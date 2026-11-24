@@ -70,9 +70,8 @@ market:
       rate: 0.07
     - limit: null
       rate: 0.12
-  borrow_rate_per_day:
-    long: 0.001
-    short: 0.0005
+  long_borrow_spread_per_day: 0.001  # 信用買いの借入金利 = 無リスク金利 r_f + このスプレッド（1日あたり。r_f より安くは借りられない。#129）
+  short_fee_per_day: 0.0005  # 空売りの貸株料（建玉総額にかかる。1日あたり）。ショートリベートは max(0, r_f − この値) で担保にだけ付く（#129）
   interest_min_charge: 10
   risk_k: 20.0
   open_ratio: 1.3
