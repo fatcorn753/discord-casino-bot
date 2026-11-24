@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from cogs.market.cog import MarketCog
-from domain import market
+from domain import market, rates
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import invoke
@@ -216,10 +216,26 @@ DAY_S = 86_400.0
 
 
 def test_margin_interest_base_and_rates():
+    rf = rates.BASE_RISK_FREE_PER_DAY
     assert market.margin_interest_base("long", 40_000.0, 8_000) == 32_000  # 借りている額
     assert market.margin_interest_base("long", 5_000.0, 6_000) == 0  # 担保のほうが多ければ、借入なし
     assert market.margin_interest_base("short", 40_000.0, 8_000) == 40_000  # 空売りは、建てた総額
-    assert market.BORROW_RATE_PER_DAY["long"] > market.BORROW_RATE_PER_DAY["short"] > 0
+    # 借入金利は r_f + スプレッド（r_f より安くは借りられない）、リベートは max(0, r_f − 貸株料)（#129）
+    assert market.long_borrow_rate_per_day(rf) == pytest.approx(rf + market.LONG_BORROW_SPREAD_PER_DAY)
+    assert market.short_rebate_rate_per_day(rf) == pytest.approx(rf - market.SHORT_FEE_PER_DAY)
+    assert market.short_rebate_rate_per_day(0.0) == 0.0
+
+
+def test_no_arbitrage_in_the_margin_carry_for_any_leverage_and_any_rf():
+    """#129: 空売りの純キャリーは「担保を通常債に置いた利回り r_f×担保」を超えず、信用買いは r_f 未満で借りられない。"""
+    for rf in (rates.RF_MIN, rates.BASE_RISK_FREE_PER_DAY, rates.RF_MAX):
+        for lev in market.SHORT_LEVERAGES:
+            notional, margin = 100_000.0, 100_000.0 / lev
+            short_net = market.margin_interest_per_day("short", notional, margin, rf)
+            assert short_net <= rf * margin + 1e-9  # レバレッジで膨らませた総額からリベートが湧かない
+            assert short_net > -rf * notional - 1e-9  # リベートは建玉総額全体には付かない
+            long_net = market.margin_interest_per_day("long", notional, margin, rf)
+            assert long_net >= rf * (notional - margin) - 1e-9  # 借入金利は r_f 以上（金利差の抜き取り不可）
 
 
 def test_long_interest_is_taken_from_the_margin_after_a_day_and_goes_to_the_bank(eco):
@@ -234,7 +250,7 @@ def test_long_interest_is_taken_from_the_margin_after_a_day_and_goes_to_the_bank
     cash0 = a.bank.bank_status(T0 + DAY_S)["cash"]
     done = eco.margin.margin_interest(T0 + DAY_S)
     borrowed = 40_000 - margin0
-    expected = int(borrowed * market.BORROW_RATE_PER_DAY["long"])
+    expected = int(borrowed * market.long_borrow_rate_per_day(rates.BASE_RISK_FREE_PER_DAY))  # r_f + スプレッド
     assert [(d[0], d[1], d[3], d[4]) for d in done] == [(G, U, "long", expected)]
     assert a.margin.margin_position(U, "cs", "long")[2] == margin0 - expected
     assert a.bank.deposit_of(2) == deposit0  # 信託には配らない（#33）
@@ -244,25 +260,80 @@ def test_long_interest_is_taken_from_the_margin_after_a_day_and_goes_to_the_bank
     )
 
 
-def test_short_pays_a_borrow_fee_on_the_whole_position_and_small_amounts_wait(eco):
+def test_long_interest_follows_the_guilds_risk_free_rate(eco):
     a = eco.for_guild(G)
     a.wallet.credit(U, 100_000, "テスト")
+    assert a.margin.long_open(U, 40_000, 1000, 5, "cs").ok  # 建玉 40,000・担保 8,000・借入 32,000
+    a.bank.bank_sync_for(G, T0)
+    eco.db.conn.execute("UPDATE teiai_bank SET rf=?, rf_ts=? WHERE guild_id=?", (rates.RF_MAX, T0, G))
+    eco.margin.margin_interest(T0)  # 数え始め
+    done = eco.margin.margin_interest(T0 + DAY_S)
+    expected = int(32_000 * market.long_borrow_rate_per_day(rates.RF_MAX))
+    assert [(d[0], d[1], d[3], d[4]) for d in done] == [(G, U, "long", expected)]
+    assert expected > int(32_000 * rates.BASE_RISK_FREE_PER_DAY)  # r_f が高いほど借入金利も高い
+
+
+def test_short_pays_a_fee_on_the_notional_but_gets_a_rebate_on_the_margin(eco):
+    a = eco.for_guild(G)
+    a.wallet.credit(U, 100_000, "テスト")
+    a.bank.bank_sync_for(G, T0)
+    a.bank.bank_set_for(G, 1_000_000, 0)  # リベートの原資
     assert a.margin.short_open(U, 10_000, 1000, 1, "cs").ok  # 建玉 10,000・担保 10,000
     eco.margin.margin_interest(T0)
-    assert eco.margin.margin_interest(T0 + 3_600) == []  # 1時間: 0.2 ペリカ。10に貯まるまで、引かない
-    m = a.margin.margin_position(U, "cs", "short")[2]
-    done = eco.margin.margin_interest(T0 + 40 * DAY_S)  # 40日ぶん: 貸株料 0.05% × 10,000 × 40 = 200
-    assert done and done[0][4] == pytest.approx(200, abs=1)
-    assert a.margin.margin_position(U, "cs", "short")[2] == m - done[0][4]
+    assert eco.margin.margin_interest(T0 + 3_600) == []  # 1時間では 10ペリカ に貯まらない
+    per_day = market.margin_interest_per_day("short", 10_000.0, 10_000, rates.BASE_RISK_FREE_PER_DAY)
+    assert per_day < 0  # 1倍なら貸株料よりショートリベートが大きい
+    cash0 = a.bank.bank_status(T0 + 40 * DAY_S)["cash"]
+    done = eco.margin.margin_interest(T0 + 40 * DAY_S)
+    expected = int(-per_day * 40)  # accrued は前回から持ち越されるので、ちょうど40日ぶん（純額はリベート）
+    assert done == [(G, U, "cs", "short", -expected)]
+    assert a.margin.margin_position(U, "cs", "short")[2] == 10_000 + expected  # 担保に足された
+    assert a.bank.bank_status(T0 + 40 * DAY_S)["cash"] == pytest.approx(cash0 - expected)  # 銀行の現金から払う
+    assert any(
+        "ショートリベート" in x["reason"]
+        for x in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))
+    )
+
+
+def test_leveraged_short_gets_the_rebate_only_on_the_margin_not_the_notional(eco):
+    a = eco.for_guild(G)
+    a.wallet.credit(U, 100_000, "テスト")
+    a.bank.bank_sync_for(G, T0)
+    a.bank.bank_set_for(G, 1_000_000, 0)
+    assert a.margin.short_open(U, 50_000, 1000, 5, "cs").ok  # 建玉 50,000・担保 10,000
+    eco.margin.margin_interest(T0)
+    done = eco.margin.margin_interest(T0 + DAY_S)
+    rf = rates.BASE_RISK_FREE_PER_DAY
+    per_day = market.margin_interest_per_day("short", 50_000.0, 10_000, rf)
+    assert -rf * 50_000 < per_day <= rf * 10_000  # 総額ではなく担保基準（レバレッジ裁定なし。#129）
+    assert done == [(G, U, "cs", "short", -int(-per_day))]
+    assert a.margin.margin_position(U, "cs", "short")[2] == 10_000 + int(-per_day)
+
+
+def test_short_rebate_waits_in_accrued_while_the_bank_has_no_cash(eco):
+    a = eco.for_guild(G)
+    a.wallet.credit(U, 100_000, "テスト")
+    assert a.margin.short_open(U, 10_000, 1000, 1, "cs").ok
+    eco.margin.margin_interest(T0)  # 数え始め。銀行の現金は 0
+    done = eco.margin.margin_interest(T0 + DAY_S)
+    assert done == []  # 払えないので、この回は動かない
+    assert a.margin.margin_position(U, "cs", "short")[2] == 10_000
+    row = eco.db.conn.execute("SELECT accrued FROM crypto_short WHERE guild_id=? AND user_id=?", (G, U)).fetchone()
+    assert row["accrued"] < 0  # 未払いのリベートは accrued に残る
+    a.bank.bank_sync_for(G, T0 + DAY_S)
+    a.bank.bank_set_for(G, 1_000_000, 0)  # あとから現金ができた
+    done = eco.margin.margin_interest(T0 + 2 * DAY_S)
+    assert done and done[0][3] == "short" and done[0][4] < 0
+    assert a.margin.margin_position(U, "cs", "short")[2] > 10_000
 
 
 def test_interest_never_takes_more_than_the_margin_and_no_double_charge(eco):
     a = eco.for_guild(G)
     a.wallet.credit(U, 100_000, "テスト")
-    assert a.margin.short_open(U, 10_000, 1000, 1, "cs").ok
+    assert a.margin.long_open(U, 50_000, 1000, 5, "cs").ok  # 借入 40,000 に r_f+スプレッド
     eco.margin.margin_interest(T0)
     eco.margin.margin_interest(T0 + 10_000 * DAY_S)  # 非常に長い間
-    assert a.margin.margin_position(U, "cs", "short")[2] >= 0
+    assert a.margin.margin_position(U, "cs", "long")[2] >= 0
     again = eco.margin.margin_interest(T0 + 10_000 * DAY_S)  # 同じ時刻に、もう一度: 追加で引かれない
     assert again == []
 
