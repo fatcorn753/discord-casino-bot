@@ -422,11 +422,21 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         return out
 
     def margin_interest(self, now: float) -> list[Any]:
-        """全サーバーの建玉に、信用金利（信用買いは借入金利、空売りは貸株料）を数えて、貯まった分を担保から引く。[(サーバー, ユーザー, 銘柄, 向き, 引いた額)]。"""
+        """全サーバーの建玉に、信用金利を経過時間ぶん数える（#129: 無リスク金利 r_f 基準に刷新）。
+
+        信用買いは借入金利（r_f + スプレッド）を担保から引き、空売りは貸株料（建玉総額）からショートリベート
+        （max(0, r_f − 貸株料) × 担保）を差し引いた純額を動かす。r_f はサーバーごとのいまの無リスク金利。
+        純額が＋に貯まれば担保から引いて帝愛銀行の手元へ、−に貯まれば帝愛銀行から担保に足す（リベート）。
+        金銭の出入りはサーバーごとに純額にまとめて1回のウォーターフォールに通す（個々に通すと順番で
+        burn・bailout が変わるため。#33 のオプション決済と同じ手順）。銀行が払えなかった分のリベートは
+        accrued に残る。[(サーバー, ユーザー, 銘柄, 向き, 動いた額)]。空売りのリベートは負の額で返す。
+        """
         done = []
         with self._db.tx():
+            settled: dict[
+                int, list[Any]
+            ] = {}  # gid -> [[table, side, key, user_id, symbol, margin, charge, rebate_due, accrued], ...]
             for side, table in self._MARGIN_TABLE.items():
-                rate = market_mod.BORROW_RATE_PER_DAY[side]
                 for r in self._conn.execute(
                     f"SELECT guild_id, user_id, symbol, entry_value, margin, interest_at, accrued FROM {table}"
                 ).fetchall():
@@ -436,32 +446,53 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                             f"UPDATE {table} SET interest_at=? WHERE guild_id=? AND user_id=? AND symbol=?", (now, *key)
                         )
                         continue
-                    base = market_mod.margin_interest_base(side, r["entry_value"], r["margin"])
-                    accrued = r["accrued"] + base * rate * max(0.0, now - r["interest_at"]) / 86400.0
-                    charge = 0
+                    try:
+                        gid = validate_guild_id(r["guild_id"])
+                    except ValueError:
+                        continue
+                    rf = self._bank.risk_free_per_day_for(gid, now)
+                    per_day = market_mod.margin_interest_per_day(side, r["entry_value"], r["margin"], rf)
+                    accrued = r["accrued"] + per_day * max(0.0, now - r["interest_at"]) / 86400.0
+                    charge = rebate = 0
                     if accrued >= market_mod.INTEREST_MIN_CHARGE:
                         charge = min(int(accrued), r["margin"])
                         accrued -= int(accrued)
-                    self._conn.execute(
-                        f"UPDATE {table} SET margin=margin-?, accrued=?, interest_at=? "
-                        "WHERE guild_id=? AND user_id=? AND symbol=?",
-                        (charge, accrued, now, *key),
+                    elif accrued <= -market_mod.INTEREST_MIN_CHARGE:
+                        rebate = int(-accrued)
+                    settled.setdefault(gid, []).append(
+                        [table, side, key, r["user_id"], r["symbol"], r["margin"], charge, rebate, accrued]
                     )
-                    if charge > 0:
-                        try:
-                            gid = validate_guild_id(r["guild_id"])
-                        except ValueError:
-                            continue
-                        name = market_mod.BY_KEY[r["symbol"]].name
-                        self._account.ledger(
-                            gid,
-                            r["user_id"],
-                            0,
-                            self._account.raw_balance(gid, r["user_id"]),
-                            f"帝愛の信用金利（{self.SIDE_NAME[side]} {name}）担保から-{charge:,}",
-                        )
-                        self._bank.bank_income_for(gid, charge, now)
-                        done.append((gid, r["user_id"], r["symbol"], side, charge))
+            for gid, rows in settled.items():
+                inflow = sum(r[6] for r in rows)  # 担保から引いた金利（銀行への入金）
+                if inflow:
+                    self._bank.bank_income_for(gid, inflow, now, thermo=False)
+                pays = self._bank.bank_pay_batch_for(gid, [r[7] for r in rows], now, offset=inflow)
+                for (table, side, key, user_id, symbol, margin, charge, rebate, accrued), paid in zip(rows, pays):
+                    self._conn.execute(
+                        f"UPDATE {table} SET margin=?, accrued=?, interest_at=? "
+                        "WHERE guild_id=? AND user_id=? AND symbol=?",
+                        (margin - charge + paid, accrued + paid, now, *key),
+                    )
+                    if charge or paid:
+                        name = market_mod.BY_KEY[symbol].name
+                        if charge:
+                            self._account.ledger(
+                                gid,
+                                user_id,
+                                0,
+                                self._account.raw_balance(gid, user_id),
+                                f"帝愛の信用金利（{self.SIDE_NAME[side]} {name}）担保から-{charge:,}",
+                            )
+                            done.append((gid, user_id, symbol, side, charge))
+                        if paid:
+                            self._account.ledger(
+                                gid,
+                                user_id,
+                                0,
+                                self._account.raw_balance(gid, user_id),
+                                f"ショートリベート（{self.SIDE_NAME[side]} {name}）担保に+{paid:,}",
+                            )
+                            done.append((gid, user_id, symbol, side, -paid))
         return done
 
     def margin_losscut(self, prices: dict[str, Any]) -> list[Any]:

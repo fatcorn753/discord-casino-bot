@@ -114,15 +114,38 @@ def capital_gains_tax(profit: int) -> int:
     return int(tax)
 
 
-BORROW_RATE_PER_DAY = dict(_CFG.borrow_rate_per_day)
+LONG_BORROW_SPREAD_PER_DAY = _CFG.long_borrow_spread_per_day  # 信用買いの借入金利は r_f + このスプレッド（#129）
+SHORT_FEE_PER_DAY = _CFG.short_fee_per_day  # 空売りの貸株料（建玉総額にかかる。#129）
 INTEREST_MIN_CHARGE = (
     _CFG.interest_min_charge
-)  # 引く金利が、この額に貯まるまでは、数えるだけで、担保から引かない（履歴を細かくしすぎない）
+)  # |金利|が、この額に貯まるまでは、数えるだけで、担保は動かさない（履歴を細かくしすぎない）
 
 
-def margin_interest_base(side: str, entry_value: float, margin: int) -> float:
+def margin_interest_base(side: str, entry_value: float, margin: float) -> float:
     """金利をかける元の額。信用買いは借りている額、空売りは建てた総額（貸株料）。"""
     return max(0.0, entry_value - margin) if side == "long" else max(0.0, entry_value)
+
+
+def long_borrow_rate_per_day(rf: float) -> float:
+    """信用買いの借入金利（1日あたり）= 無リスク金利 r_f + スプレッド。r_f より安くは借りられない（#129 の裁定防止）。"""
+    return rf + LONG_BORROW_SPREAD_PER_DAY
+
+
+def short_rebate_rate_per_day(rf: float) -> float:
+    """空売りのショートリベート率（1日あたり）= max(0, r_f − 貸株料）。担保（拘束している実資金）にだけ付く（#129）。"""
+    return max(0.0, rf - SHORT_FEE_PER_DAY)
+
+
+def margin_interest_per_day(side: str, entry_value: float, margin: float, rf: float) -> float:
+    """1日あたりの信用金利の純額。＋なら担保から引く額、−なら担保に足す額（ショートリベート）。
+
+    信用買いは、借入額（建てた総額 − 担保）に r_f + スプレッドをかける。空売りは、建玉総額に貸株料をかけ、
+    max(0, r_f − 貸株料) のリベートを**担保にだけ**足す。レバレッジで膨らんだ建玉総額からはリベートが湧かない
+    ので、空売りの純キャリーが担保を通常債に置いた場合の利回り（r_f × 担保）を超えることはない（#129）。
+    """
+    if side == "long":
+        return long_borrow_rate_per_day(rf) * margin_interest_base(side, entry_value, margin)
+    return SHORT_FEE_PER_DAY * max(0.0, entry_value) - short_rebate_rate_per_day(rf) * max(0.0, margin)
 
 
 def correlation(a: str, b: str) -> float:
