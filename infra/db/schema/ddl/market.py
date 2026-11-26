@@ -146,40 +146,73 @@ OPTION_SHORT_MARGINS_DDL = """
         FOREIGN KEY (option_id) REFERENCES options (id) ON DELETE CASCADE
     )"""
 
+MARKET_EVENTS_V7_DDL = """
+    CREATE TABLE IF NOT EXISTS market_events (     -- 市場イベント（v7 互換: v8 で id 列を廃止し (symbol, start_ts) 主キー化）
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol      TEXT NOT NULL,
+        announce_ts REAL NOT NULL,
+        start_ts    REAL NOT NULL,
+        end_ts      REAL NOT NULL,
+        factor      REAL NOT NULL
+    )"""
+
 MARKET_EVENTS_DDL = """
     CREATE TABLE IF NOT EXISTS market_events (     -- 市場イベント（ボラティリティ予告）。市場は全サーバー共通なので、サーバーに属さない
-        id          INTEGER PRIMARY KEY AUTOINCREMENT,
         symbol      TEXT NOT NULL,
         announce_ts REAL NOT NULL,                -- 予告した時刻
         start_ts    REAL NOT NULL,                -- 値動きが大きくなり始める時刻
         end_ts      REAL NOT NULL,
-        factor      REAL NOT NULL                 -- 値動きの大きさ σ の倍率
+        factor      REAL NOT NULL,                -- 値動きの大きさ σ の倍率
+        PRIMARY KEY (symbol, start_ts)
     )"""
 
-EARNINGS_DDL = """
-    CREATE TABLE IF NOT EXISTS earnings (           -- 定期決算（毎週火曜13:30）。市場は全サーバー共通なので、サーバーに属さない
+EARNINGS_V7_DDL = """
+    CREATE TABLE IF NOT EXISTS earnings (           -- 定期決算（v7 互換: v8 で id 列を廃止し (symbol, release_at) 主キー化）
         id          INTEGER PRIMARY KEY AUTOINCREMENT,
         symbol      TEXT NOT NULL,
-        announce_at REAL NOT NULL,                -- 予告の時刻（月曜9:00）
-        release_at  REAL NOT NULL,                -- 発表の時刻
-        direction   INTEGER NOT NULL CHECK (direction IN (-1, 1)),             -- 1 好決算 / -1 悪決算（発表まで、だれにも分からない）
-        size        REAL NOT NULL,                -- 理論価格の動きの大きさ
+        announce_at REAL NOT NULL,
+        release_at  REAL NOT NULL,
+        direction   INTEGER NOT NULL CHECK (direction IN (-1, 1)),
+        size        REAL NOT NULL,
         announced   INTEGER NOT NULL DEFAULT 0 CHECK (announced IN (0, 1)),
         released    INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1))
     )"""
 
-EARNINGS_MEMOS_DDL = """
-    CREATE TABLE IF NOT EXISTS earnings_memos (     -- 届けた裏情報メモ（1つの決算に、1人1回まで）
+EARNINGS_DDL = """
+    CREATE TABLE IF NOT EXISTS earnings (           -- 定期決算（毎週火曜13:30）。市場は全サーバー共通なので、サーバーに属さない
+        symbol      TEXT    NOT NULL,
+        announce_at REAL    NOT NULL,             -- 予告の時刻（月曜9:00）
+        release_at  REAL    NOT NULL,             -- 発表の時刻
+        direction   INTEGER NOT NULL CHECK (direction IN (-1, 1)),             -- 1 好決算 / -1 悪決算（発表まで、だれにも分からない）
+        size        REAL    NOT NULL,             -- 理論価格の動きの大きさ
+        announced   INTEGER NOT NULL DEFAULT 0 CHECK (announced IN (0, 1)),
+        released    INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
+        PRIMARY KEY (symbol, release_at)
+    )"""
+
+EARNINGS_MEMOS_V7_DDL = """
+    CREATE TABLE IF NOT EXISTS earnings_memos (     -- 届けた裏情報メモ（v7 互換: v8 で複合 FK へ移行）
         event_id INTEGER NOT NULL,
         guild_id INTEGER NOT NULL,
         user_id  INTEGER NOT NULL,
-        hint     INTEGER NOT NULL CHECK (hint IN (-1, 1)),                -- 噂の方向（本当とは限らない）
+        hint     INTEGER NOT NULL CHECK (hint IN (-1, 1)),
         PRIMARY KEY (event_id, guild_id, user_id),
         FOREIGN KEY (event_id) REFERENCES earnings (id) ON DELETE CASCADE
     )"""
 
-EARNINGS_SHOP_DDL = """
-    CREATE TABLE IF NOT EXISTS earnings_shop (      -- 帝愛市で売った裏情報メモ（1つの決算に、1人1枚・サーバーごとに数が限られる）
+EARNINGS_MEMOS_DDL = """
+    CREATE TABLE IF NOT EXISTS earnings_memos (     -- 届けた裏情報メモ（1つの決算に、1人1回まで）
+        symbol     TEXT    NOT NULL,
+        release_at REAL    NOT NULL,
+        guild_id   INTEGER NOT NULL,
+        user_id    INTEGER NOT NULL,
+        hint       INTEGER NOT NULL CHECK (hint IN (-1, 1)),                -- 噂の方向（本当とは限らない）
+        PRIMARY KEY (symbol, release_at, guild_id, user_id),
+        FOREIGN KEY (symbol, release_at) REFERENCES earnings (symbol, release_at) ON DELETE CASCADE
+    )"""
+
+EARNINGS_SHOP_V7_DDL = """
+    CREATE TABLE IF NOT EXISTS earnings_shop (      -- 帝愛市で売った裏情報メモ（v7 互換: v8 で複合 FK へ移行）
         event_id INTEGER NOT NULL,
         guild_id INTEGER NOT NULL,
         user_id  INTEGER NOT NULL,
@@ -188,6 +221,19 @@ EARNINGS_SHOP_DDL = """
         ts       REAL NOT NULL,
         PRIMARY KEY (event_id, guild_id, user_id),
         FOREIGN KEY (event_id) REFERENCES earnings (id) ON DELETE CASCADE
+    )"""
+
+EARNINGS_SHOP_DDL = """
+    CREATE TABLE IF NOT EXISTS earnings_shop (      -- 帝愛市で売った裏情報メモ（1つの決算に、1人1枚・サーバーごとに数が限られる）
+        symbol     TEXT    NOT NULL,
+        release_at REAL    NOT NULL,
+        guild_id   INTEGER NOT NULL,
+        user_id    INTEGER NOT NULL,
+        hint       INTEGER NOT NULL CHECK (hint IN (-1, 1)),
+        price      INTEGER NOT NULL CHECK (price >= 0),
+        ts         REAL    NOT NULL,
+        PRIMARY KEY (symbol, release_at, guild_id, user_id),
+        FOREIGN KEY (symbol, release_at) REFERENCES earnings (symbol, release_at) ON DELETE CASCADE
     )"""
 
 STATEMENTS: tuple[str, ...] = (

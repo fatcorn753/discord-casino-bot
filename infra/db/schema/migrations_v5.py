@@ -6,8 +6,8 @@ from domain import horse as horse_mod
 from infra.db.schema.ddl import (
     HORSE_BETS_DDL,
     HORSE_BETS_INDEX_DDL,
-    HORSE_ENTRIES_DDL,
     HORSE_ENTRIES_INDEX_DDL,
+    HORSE_ENTRIES_V5_DDL,
     HORSES_DDL,
     MARGIN_POSITIONS_DDL,
 )
@@ -97,7 +97,7 @@ def _migrate_horse_entries(conn: sqlite3.Connection) -> None:
         return
     conn.execute("ALTER TABLE horse_entries RENAME TO horse_entries_v4")
     conn.execute(HORSE_RACE_REGISTRATIONS_DDL)
-    conn.execute(HORSE_ENTRIES_DDL)
+    conn.execute(HORSE_ENTRIES_V5_DDL)
     conn.execute(HORSE_ENTRIES_INDEX_DDL)
     conn.execute(
         "INSERT OR IGNORE INTO horse_race_registrations (race_id, horse_id, owner_id, name, coat, silks) "

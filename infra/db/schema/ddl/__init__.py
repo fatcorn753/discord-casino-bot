@@ -47,6 +47,7 @@ from infra.db.schema.ddl.horse import (
     HORSE_ENTRIES_DDL,
     HORSE_ENTRIES_INDEX_DDL,
     HORSE_ENTRIES_V1_DDL,
+    HORSE_ENTRIES_V5_DDL,
     HORSE_ODDS_V1_DDL,
     HORSE_OWNERSHIP_DDL,
     HORSE_OWNERSHIP_INDEX_DDL,
@@ -72,7 +73,15 @@ from infra.db.schema.ddl.labor import (
 from infra.db.schema.ddl.market import (
     CRYPTO_LONG_DDL,
     CRYPTO_SHORT_DDL,
+    EARNINGS_DDL,
+    EARNINGS_MEMOS_DDL,
+    EARNINGS_MEMOS_V7_DDL,
+    EARNINGS_SHOP_DDL,
+    EARNINGS_SHOP_V7_DDL,
+    EARNINGS_V7_DDL,
     MARGIN_POSITIONS_DDL,
+    MARKET_EVENTS_DDL,
+    MARKET_EVENTS_V7_DDL,
     OPTION_PAIRS_DDL,
     OPTION_SHORT_MARGINS_DDL,
     OPTIONS_ACTIVE_INDEX_DDL,
@@ -102,6 +111,10 @@ from infra.db.schema.ddl.social import (
     QUIZ_USER_SUBMISSIONS_INDEX_DDL,
     RAFFLE_DDL,
     RAFFLE_V1_DDL,
+    STREAM_BETS_DDL,
+    STREAM_BETS_V7_DDL,
+    STREAM_ROUNDS_DDL,
+    STREAM_ROUNDS_V7_DDL,
     STREAMS_DDL,
     STREAMS_V1_DDL,
     new_quiz_order,
@@ -229,6 +242,12 @@ _V1_SKIP_SET = frozenset(
         RAFFLE_DDL,
         POLLS_DDL,
         STREAMS_DDL,
+        STREAM_ROUNDS_DDL,
+        STREAM_BETS_DDL,
+        MARKET_EVENTS_DDL,
+        EARNINGS_DDL,
+        EARNINGS_MEMOS_DDL,
+        EARNINGS_SHOP_DDL,
         ARENA_BETS_DDL,
     )
 )
@@ -305,6 +324,18 @@ def create_v1_missing_tables(conn: sqlite3.Connection) -> None:
         conn.execute(QUIZ_QUESTIONS_V1_DDL)
     if not _has_table(conn, "stream_voice_channels"):
         conn.execute(STREAMS_V1_DDL)
+    if not _has_table(conn, "stream_rounds"):
+        conn.execute(STREAM_ROUNDS_V7_DDL)
+    if not _has_table(conn, "stream_bets"):
+        conn.execute(STREAM_BETS_V7_DDL)
+    if not _has_table(conn, "market_events"):
+        conn.execute(MARKET_EVENTS_V7_DDL)
+    if not _has_table(conn, "earnings"):
+        conn.execute(EARNINGS_V7_DDL)
+    if not _has_table(conn, "earnings_memos"):
+        conn.execute(EARNINGS_MEMOS_V7_DDL)
+    if not _has_table(conn, "earnings_shop"):
+        conn.execute(EARNINGS_SHOP_V7_DDL)
     if not _has_table(conn, "arena_npc_bets"):
         conn.execute(ARENA_BETS_V1_DDL)
     if not _has_col(conn, "ledger", "kind"):
@@ -320,18 +351,27 @@ def create_v1_missing_tables(conn: sqlite3.Connection) -> None:
 
 __all__ = [
     "ALL_STATEMENTS",
+    "EARNINGS_DDL",
+    "EARNINGS_MEMOS_V7_DDL",
+    "EARNINGS_SHOP_V7_DDL",
+    "EARNINGS_V7_DDL",
     "HORSES_DDL",
     "HORSE_BETS_DDL",
     "HORSE_BETS_INDEX_DDL",
     "HORSE_ENTRIES_DDL",
     "HORSE_ENTRIES_INDEX_DDL",
+    "HORSE_ENTRIES_V5_DDL",
     "HORSE_RACES_DDL",
     "INVENTORY_DDL",
     "KYOSAI_STATE_DDL",
     "KYOSAI_STATE_V3_DDL",
     "MARGIN_POSITIONS_DDL",
+    "MARKET_EVENTS_DDL",
+    "MARKET_EVENTS_V7_DDL",
     "PROFILE_DDL",
     "SHOP_STOCK_DDL",
+    "STREAM_BETS_V7_DDL",
+    "STREAM_ROUNDS_V7_DDL",
     "TEIAI_BANK_DDL",
     "TEIAI_HOUSE_DDL",
     "USERS_DDL",

@@ -139,8 +139,8 @@ HORSE_RACE_REGISTRATIONS_DDL = """
         FOREIGN KEY (horse_id) REFERENCES horses (id) ON DELETE CASCADE
     )"""
 
-HORSE_ENTRIES_DDL = """
-    CREATE TABLE IF NOT EXISTS horse_entries (   -- 出走確定馬（NPC は horse_id・owner_id が NULL）
+HORSE_ENTRIES_V5_DDL = """
+    CREATE TABLE IF NOT EXISTS horse_entries (   -- 出走確定馬（v5 互換: v8 で id 列を廃止し (race_id, lane) 主キー化）
         id         INTEGER PRIMARY KEY AUTOINCREMENT,
         race_id    INTEGER NOT NULL,
         lane       INTEGER NOT NULL CHECK (lane >= 1),
@@ -162,6 +162,32 @@ HORSE_ENTRIES_DDL = """
         odds_place REAL    NOT NULL DEFAULT 0,
         finish     INTEGER NOT NULL DEFAULT 0,
         UNIQUE (race_id, lane),
+        FOREIGN KEY (race_id) REFERENCES horse_races (id) ON DELETE CASCADE,
+        FOREIGN KEY (horse_id) REFERENCES horses (id) ON DELETE SET NULL
+    )"""
+
+HORSE_ENTRIES_DDL = """
+    CREATE TABLE IF NOT EXISTS horse_entries (   -- 出走確定馬（NPC は horse_id・owner_id が NULL）
+        race_id    INTEGER NOT NULL,
+        lane       INTEGER NOT NULL CHECK (lane >= 1),
+        horse_id   INTEGER,
+        owner_id   INTEGER CHECK (owner_id IS NULL OR owner_id > 0),
+        name       TEXT    NOT NULL,
+        coat       TEXT    NOT NULL DEFAULT '',
+        silks      TEXT    NOT NULL DEFAULT '',
+        speed      INTEGER NOT NULL DEFAULT 50,
+        stamina    INTEGER NOT NULL DEFAULT 50,
+        power      INTEGER NOT NULL DEFAULT 50,
+        guts       INTEGER NOT NULL DEFAULT 50,
+        style      TEXT,
+        form       INTEGER NOT NULL DEFAULT 0,
+        races      INTEGER NOT NULL DEFAULT 0,
+        wins       INTEGER NOT NULL DEFAULT 0,
+        places     INTEGER NOT NULL DEFAULT 0,
+        odds_win   REAL    NOT NULL DEFAULT 0,
+        odds_place REAL    NOT NULL DEFAULT 0,
+        finish     INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (race_id, lane),
         FOREIGN KEY (race_id) REFERENCES horse_races (id) ON DELETE CASCADE,
         FOREIGN KEY (horse_id) REFERENCES horses (id) ON DELETE SET NULL
     )"""
@@ -254,7 +280,6 @@ STATEMENTS: tuple[str, ...] = (
     HORSE_RACES_INDEX_DDL,
     HORSE_RACE_REGISTRATIONS_DDL,
     HORSE_ENTRIES_DDL,
-    HORSE_ENTRIES_INDEX_DDL,
     HORSE_BETS_DDL,
     HORSE_BETS_INDEX_DDL,
     HORSE_BET_PICKS_DDL,
