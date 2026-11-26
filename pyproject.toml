@@ -15,6 +15,7 @@ dev = [
     "pyright>=1.1.414",
     "pytest>=8.0.0",
     "ruff>=0.8",
+    "sqlfluff>=4.5.0",
 ]
 
 [tool.pytest.ini_options]
@@ -40,3 +41,26 @@ executionEnvironments = [
   { root = "tests", extraPaths = ["."] },
 ]
 
+[tool.sqlfluff.core]
+dialect = "sqlite"
+max_line_length = 120
+large_file_skip_byte_limit = 0
+
+[tool.sqlfluff.indentation]
+indent_unit = "space"
+tab_space_size = 4
+
+[tool.sqlfluff.rules.capitalisation.keywords]
+capitalisation_policy = "upper"
+
+[tool.sqlfluff.rules.capitalisation.identifiers]
+extended_capitalisation_policy = "lower"
+
+[tool.sqlfluff.rules.capitalisation.functions]
+extended_capitalisation_policy = "upper"
+
+[tool.sqlfluff.rules.capitalisation.literals]
+capitalisation_policy = "upper"
+
+[tool.sqlfluff.rules.capitalisation.types]
+extended_capitalisation_policy = "upper"
