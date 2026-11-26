@@ -168,6 +168,7 @@
 | パス | 内容 |
 |---|---|
 | `base.py` | `EcoDb`（共有 DB 接続・ロック・`tx()`・`close()`）、`ScopedRepo`（ギルドスコープ共通基底。`_one()`/`_all()` は行→辞書の定型取得）、`validate_guild_id()` |
+| `sql_loader.py` / `sql/` | 外部 `.sql` ファイル（`-- name: <query>` 規約）の軽量ローダー・キャッシュと SQLFluff 管理対象クエリ群 |
 | `schema/` | DB の表定義（`tables.py`）と旧版からの列追加・データ移行（`migrations.py`） |
 | `repositories.py` | `RepositoryBundle` と `open_repositories()`（全リポジトリの構築・ブリッジ接続・`for_guild(gid)` スコープ切り替え・`db` 管理） |
 | `lazy_bridges.py` | 初期化時の循環参照を 1 パスの Constructor DI へ解決する遅延デリゲート。複数メソッドの名目的契約（`IDebtLifecycleHook`・`IStatusReader`・`IMarginCollateralGuard`・`IOverdueLoanCollector`）は `LazyBridgeBase[T]` 多重継承の `Lazy*` クラス（全メソッド明示で Pyright の完全な型検証を維持）、単一メソッドの `Callable` 契約は `lazy_*` ファクトリ関数（解決した束縛メソッドを呼ぶクロージャを返す。例: `lazy_excess_sink(lambda: kyosai.charge_excess_for)`） |
