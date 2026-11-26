@@ -100,13 +100,17 @@ def test_bets_are_held_and_the_winner_side_shares_the_pot(eco, monkeypatch):
     assert eco.streams.stream_bet(C, sid, stream.WIN, 500, NOW)[1].code == "stream_no_open_round"  # 締切のあと
     ok, res = eco.streams.stream_round_settle(HOST, sid, stream.WIN, NOW)
     assert ok and not isinstance(res, Failure)
+    assert res["round_no"] == 1
     rake = int(2000 * stream.RAKE)
     assert res["payouts"] == {A: 4000 - rake} and res["rake"] == rake
     assert bal(eco, A) == before[A] + 2000 - rake and bal(eco, B) == before[B] - 2000
     assert paid_in == [rake]  # 控除は帝愛銀行の収入
     assert must(eco.streams.stream_get(sid))["round"] is None  # 次の勝負を始められる
     assert "1戦目" in result_text(res) and "配信者の勝ち" in result_text(res)
-    opened(eco, sid)
+    v2 = opened(eco, sid)
+    assert v2["round"] is not None and v2["round"]["round_no"] == 2
+    ok2, res2 = eco.streams.stream_round_settle(HOST, sid, None, NOW)
+    assert ok2 and not isinstance(res2, Failure) and res2["round_no"] == 2
 
 
 def test_bet_rules_block_the_streamer_switching_sides_limits_and_debt(eco):
