@@ -1,6 +1,7 @@
 """定期決算イベントの記録と、裏情報メモ。数字と抽選は domain/earnings.py。
 
-市場は全サーバー共通なので、決算の予定はサーバーに属さない（表は infra/db/schema/tables.py の earnings）。メモは、サーバーごと・人ごと。
+市場は全サーバー共通なので、決算の予定はサーバーに属さない（表は infra/db/schema/tables.py の earnings、
+クエリは infra/db/sql/earnings.sql）。メモは、サーバーごと・人ごと。
 """
 
 import random
@@ -21,6 +22,7 @@ from domain.ports.contracts import (
 from domain.ports.repos import IEarningsRepo
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
+from infra.db.sql_loader import sql
 
 
 class EarningsRepo(ScopedRepo, IEarningsRepo):
@@ -42,53 +44,46 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
         """発表前の決算が無ければ、次の決算を決めて登録する。登録したら、その行を返す。"""
         rng = rng or random.SystemRandom()
         with self._db.tx():
-            if self._one("SELECT 1 FROM earnings WHERE released=0 LIMIT 1"):
+            if self._one(sql("earnings", "exists_unreleased")):
                 return None
             p = ea.plan(now, tz_hours, rng)
-            cur = self._conn.execute(
-                "INSERT INTO earnings (symbol, announce_at, release_at, direction, size) VALUES (?, ?, ?, ?, ?)",
-                (p["symbol"], p["announce_at"], p["release_at"], p["direction"], p["size"]),
-            )
-            self._conn.execute("DELETE FROM earnings WHERE released=1 AND release_at<?", (now - 30 * 86400,))
-            return cast(EarningsRow, {**p, "id": cur.lastrowid})
+            self._conn.execute(sql("earnings", "insert_earnings"), p)
+            self._conn.execute(sql("earnings", "prune_released"), {"before_ts": now - 30 * 86400})
+            return cast("EarningsRow", {**p, "announced": 0, "released": 0})
 
     def earnings_jumps(self, now: float, seconds: float) -> list[EarningsJump]:
         """now から seconds 秒の間に発表がある決算を、オプションの値付け用の形にする（対象・発表の時刻・分散）。方向は入れない。"""
         with self._lock:
             return [
                 {"symbol": r["symbol"], "jump_at": r["release_at"], "jump_var": ea.jump_variance()}
-                for r in self._all(
-                    "SELECT symbol, release_at FROM earnings WHERE released=0 AND release_at>? AND release_at<=?",
-                    (now, now + seconds),
-                )
+                for r in self._all(sql("earnings", "list_jumps"), {"now": now, "until_ts": now + seconds})
             ]
 
     def earnings_upcoming(self, now: float) -> EarningsAnnouncement | None:
         """みんなに告知ずみの、発表前の決算（対象と時刻だけ。方向と大きさは入れない）。月曜 9:00 までは None。"""
         with self._lock:
-            return self._one(
-                "SELECT id, symbol, announce_at, release_at FROM earnings WHERE released=0 AND announce_at<=? "
-                "ORDER BY release_at LIMIT 1",
-                (now,),
-            )
+            return self._one(sql("earnings", "get_upcoming"), {"now": now})
 
     def earnings_to_announce(self, now: float) -> list[EarningsAnnounceRow]:
         """告知の時刻を過ぎて、まだ告知していない決算。呼ぶと、告知ずみにする。"""
         with self._db.tx():
-            rows = self._all(
-                "SELECT id, symbol, release_at FROM earnings WHERE released=0 AND announced=0 AND announce_at<=?",
-                (now,),
-            )
+            rows = self._all(sql("earnings", "list_to_announce"), {"now": now})
             for r in rows:
-                self._conn.execute("UPDATE earnings SET announced=1 WHERE id=?", (r["id"],))
+                self._conn.execute(
+                    sql("earnings", "mark_announced"),
+                    {"symbol": r["symbol"], "release_at": r["release_at"]},
+                )
             return rows
 
     def earnings_release_due(self, now: float) -> list[EarningsRow]:
         """発表の時刻を過ぎた決算（まだ発表していないもの）を、発表ずみにして返す。理論価格に反映するのは、呼び出し側。"""
         with self._db.tx():
-            rows = self._all("SELECT * FROM earnings WHERE released=0 AND release_at<=? ORDER BY release_at", (now,))
+            rows = self._all(sql("earnings", "list_release_due"), {"now": now})
             for r in rows:
-                self._conn.execute("UPDATE earnings SET released=1 WHERE id=?", (r["id"],))
+                self._conn.execute(
+                    sql("earnings", "mark_released"),
+                    {"symbol": r["symbol"], "release_at": r["release_at"]},
+                )
             return rows
 
     def earnings_memo(self, user_id: int, now: float, rng: random.Random | None = None) -> ea.MemoInfo | None:
@@ -97,37 +92,29 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
         rng = rng or random.SystemRandom()
         with self._db.tx():
             gid = self._g()
-            ev = self._one(
-                "SELECT id, symbol, direction, release_at FROM earnings WHERE released=0 AND release_at>? "
-                "ORDER BY release_at LIMIT 1",
-                (now,),
-            )
+            ev = self._one(sql("earnings", "get_next_unreleased"), {"now": now})
             if ev is not None and ev["release_at"] - now > ea.MEMO_LEAD_HOURS * 3600:
                 return None  # 発表がまだ先なので、このデイリーでは抽選しない(帝愛市のメモ売りは今までどおり)
             if ev is None or rng.random() >= ea.MEMO_PROB:
                 return None
-            if self._one(
-                "SELECT 1 FROM earnings_memos WHERE event_id=? AND guild_id=? AND user_id=?",
-                (ev["id"], gid, user_id),
-            ):
+            key = {"symbol": ev["symbol"], "release_at": ev["release_at"], "guild_id": gid, "user_id": user_id}
+            if self._one(sql("earnings", "has_memo"), key):
                 return None
             hint = ea.memo_direction(ev["direction"], rng)
-            self._conn.execute(
-                "INSERT INTO earnings_memos (event_id, guild_id, user_id, hint) VALUES (?, ?, ?, ?)",
-                (ev["id"], gid, user_id, hint),
-            )
+            self._conn.execute(sql("earnings", "insert_memo"), {**key, "hint": hint})
             return ea.build_memo(market_mod.BY_KEY[ev["symbol"]].name, hint, ev["release_at"])
 
     def insider_stock(self, now: float) -> InsiderStock | None:
         """帝愛市の裏情報メモの在庫。{残り, 全部の数}。発表前の決算が無ければ None（売っていない）。"""
         with self._lock:
             gid = self._g()
-            ev = self._one(
-                "SELECT id FROM earnings WHERE released=0 AND release_at>? ORDER BY release_at LIMIT 1", (now,)
-            )
+            ev = self._one(sql("earnings", "get_next_unreleased_key"), {"now": now})
             if ev is None:
                 return None
-            sold = self._scalar("SELECT COUNT(*) FROM earnings_shop WHERE event_id=? AND guild_id=?", (ev["id"], gid))
+            sold = self._scalar(
+                sql("earnings", "count_shop_sold"),
+                {"symbol": ev["symbol"], "release_at": ev["release_at"], "guild_id": gid},
+            )
             return {"left": max(0, ea.SHOP_STOCK - sold), "total": ea.SHOP_STOCK}
 
     def insider_buy(self, user_id: int, now: float, rng: random.Random | None = None) -> Outcome[ea.MemoInfo]:
@@ -137,17 +124,11 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, user_id)
-            ev = self._one(
-                "SELECT id, symbol, direction, release_at FROM earnings WHERE released=0 AND release_at>? "
-                "ORDER BY release_at LIMIT 1",
-                (now,),
-            )
+            ev = self._one(sql("earnings", "get_next_unreleased"), {"now": now})
             if ev is None:
                 return False, fail("insider_no_event")
-            if self._one(
-                "SELECT 1 FROM earnings_shop WHERE event_id=? AND guild_id=? AND user_id=?",
-                (ev["id"], gid, user_id),
-            ):
+            key = {"symbol": ev["symbol"], "release_at": ev["release_at"], "guild_id": gid, "user_id": user_id}
+            if self._one(sql("earnings", "has_shop_purchase"), key):
                 return False, fail("insider_already_bought")
             stock = self.insider_stock(now)
             if stock is None or stock["left"] <= 0:
@@ -162,7 +143,6 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
             self._account.apply(gid, user_id, -price, "購入:裏情報メモ（帝愛市）")
             self._bank.bank_income_for(gid, price, now)
             self._conn.execute(
-                "INSERT INTO earnings_shop (event_id, guild_id, user_id, hint, price, ts) VALUES (?, ?, ?, ?, ?, ?)",
-                (ev["id"], gid, user_id, hint, price, now),
+                sql("earnings", "insert_shop_purchase"), {**key, "hint": hint, "price": price, "ts": now}
             )
             return True, ea.build_memo(market_mod.BY_KEY[ev["symbol"]].name, hint, ev["release_at"], ea.SHOP_TRUTH)

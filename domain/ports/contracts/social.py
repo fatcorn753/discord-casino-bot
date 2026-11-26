@@ -557,9 +557,8 @@ class StreamRow(TypedDict):
 class StreamRoundView(TypedDict):
     """配信の勝負（stream_rounds 表の行）に、いまの賭けの合計を足したもの。"""
 
-    id: int
     stream_id: int
-    guild_id: int
+    round_no: int
     label: str
     status: str  # open（受付中）/ locked（締切）/ win / lose / void
     created: float
@@ -578,7 +577,7 @@ class StreamSettleResult(TypedDict):
     """勝負の精算の結果。winner が None なら無効（全額返した）。"""
 
     stream: StreamView
-    round_id: int
+    round_no: int
     label: str
     winner: str | None
     payouts: dict[int, int]  # user_id → 返したペリカ（賭け金を含む）

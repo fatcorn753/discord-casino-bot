@@ -131,7 +131,6 @@ class RaceRepo(ScopedRepo, IRaceRepo):
     def _registered_entries(self, race_id: int) -> list[RaceEntryRow]:
         return [
             {
-                "id": r["horse_id"],
                 "race_id": r["race_id"],
                 "lane": -1,
                 "horse_id": r["horse_id"],
@@ -164,9 +163,9 @@ class RaceRepo(ScopedRepo, IRaceRepo):
             if registered_only:
                 return self._registered_entries(race_id)
             rows: list[RaceEntryRow] = self._all(
-                "SELECT id, race_id, lane, COALESCE(horse_id, 0) AS horse_id, COALESCE(owner_id, 0) AS owner_id, "
+                "SELECT race_id, lane, COALESCE(horse_id, 0) AS horse_id, COALESCE(owner_id, 0) AS owner_id, "
                 "name, coat, silks, speed, stamina, power, guts, style, form, races, wins, places, "
-                "odds_win, odds_place, finish FROM horse_entries WHERE race_id=? ORDER BY lane, id",
+                "odds_win, odds_place, finish FROM horse_entries WHERE race_id=? ORDER BY lane",
                 (race_id,),
             )
             return rows if rows else self._registered_entries(race_id)
@@ -537,7 +536,10 @@ class RaceRepo(ScopedRepo, IRaceRepo):
             for place, idx in enumerate(order, start=1):
                 e = entries[idx]
                 e["finish"] = place
-                self._conn.execute("UPDATE horse_entries SET finish=? WHERE id=?", (place, e["id"]))
+                self._conn.execute(
+                    "UPDATE horse_entries SET finish=? WHERE race_id=? AND lane=?",
+                    (place, race_id, e["lane"]),
+                )
                 prize = round((prizes_table[place - 1] if place <= len(prizes_table) else 0) * scale)
                 if not e["owner_id"]:
                     continue
