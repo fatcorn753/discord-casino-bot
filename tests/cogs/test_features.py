@@ -49,7 +49,7 @@ def test_commands_map_to_features():
     of = features.feature_of_command
     assert of("カジノ スロット") == "slot" and of("カジノ チンチロ") == "chinchiro"
     assert of("闘技場 大会") == "arena" and of("競馬 出馬表") == "horse"
-    assert of("証券 注文 現物") == "market" and of("証券 注文 債券") == "bonds"
+    assert of("証券 注文 株") == "market" and of("証券 注文 オプション") == "market" and of("証券 注文 債券") == "bonds"
     assert of("証券 保有") is None and of("証券 決済") is None  # 手じまいは、止めていてもできる
     assert of("貸付 返済") is None and of("貸付 提案") == "loan"
     assert of("共済 状況") is None and of("共済 入札") == "kyosai"

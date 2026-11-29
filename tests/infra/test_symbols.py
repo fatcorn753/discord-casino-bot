@@ -194,23 +194,19 @@ def test_old_single_symbol_tables_become_cs_without_losing_rows(tmp_path):
 
 
 # ----------------------------- コマンド ----------------------------- #
-def test_securities_group_has_four_commands_and_order_is_split_by_kind():
+def test_securities_group_has_four_commands_and_order_is_consolidated_by_kind():
     assert {c.name for c in MarketCog.group.commands} == {"注文", "保有", "市況", "決済"}
-    assert {c.name for c in MarketCog.order_group.commands} == {
-        "現物",
-        "信用",
-        "コール",
-        "プット",
-        "ペア",
-        "裸売り",
-        "債券",
-    }
+    assert {c.name for c in MarketCog.order_group.commands} == {"株", "オプション", "ペア", "債券"}  # #157
     for command in MarketCog.order_group.commands:  # 債券は銘柄の選択肢に混ざらない(#79)
         assert isinstance(command, app_commands.Command)
         symbol = next((p for p in command.parameters if p.display_name == "銘柄"), None)
         assert symbol is None or [c.value for c in symbol.choices] == prices_keys(), command.name
     assert [c.value for c in MarketCog.order_bond._params["kind"].choices] == ["normal", "junk"]
     assert [c.value for c in MarketCog.board._params["symbol"].choices] == prices_keys()
+    assert [c.value for c in MarketCog.order_stock._params["side"].choices] == ["long", "short"]
+    assert [c.value for c in MarketCog.order_stock._params["leverage"].choices] == [1, 2, 3, 5]
+    assert [c.value for c in MarketCog.order_option._params["kind"].choices] == ["call", "put"]
+    assert [c.value for c in MarketCog.order_option._params["side"].choices] == ["buy", "sell"]
 
 
 def make_cog(eco):
@@ -256,23 +252,54 @@ def test_order_subcommands_buy_spot_margin_and_bond(eco):
     cog = make_cog(eco)
     eco.for_guild(G).wallet.credit(U, 20_000, "テスト")
     it = It()
-    asyncio.run(invoke(MarketCog.order_spot, cog, it, choice("teio"), 2_000))
+    # 買い×1倍（レバレッジ省略）は現物買いにルーティングされる(#157)
+    asyncio.run(invoke(MarketCog.order_stock, cog, it, choice("teio"), choice("long"), 2_000, None))
     assert eco.for_guild(G).crypto.crypto_holding(U, "teio")[0] > 0
+    assert eco.for_guild(G).margin.long_position(U, "teio")[0] == 0
     it = It()
-    asyncio.run(invoke(MarketCog.order_margin, cog, it, choice("gold"), choice("short"), 1_000, choice(2)))
-    assert eco.for_guild(G).margin.short_position(U, "gold")[0] > 0 and "空売り" in it.sent[-1]["embed"].title
+    # 買い×2倍は信用買い、空売りはそのまま空売り
+    asyncio.run(invoke(MarketCog.order_stock, cog, it, choice("gold"), choice("long"), 1_000, choice(2)))
+    assert eco.for_guild(G).margin.long_position(U, "gold")[0] > 0
+    it = It()
+    asyncio.run(invoke(MarketCog.order_stock, cog, it, choice("numa"), choice("short"), 1_000, choice(2)))
+    assert eco.for_guild(G).margin.short_position(U, "numa")[0] > 0 and "空売り" in it.sent[-1]["embed"].title
     it = It()
     asyncio.run(invoke(MarketCog.order_bond, cog, it, choice("normal"), 1_000))
     assert len(eco.for_guild(G).bonds.bond_list(U)["active"]) == 1 and "通常債" in it.sent[-1]["embed"].title
 
 
-def test_spot_amount_suggestions_stop_at_the_spot_limit(eco):
+def test_stock_spot_buy_over_the_spot_limit_is_refused(eco):
+    from tests.domain.test_market import It
+
+    cog = make_cog(eco)
+    eco.for_guild(G).wallet.credit(U, 20_000_000, "テスト")
+    it = It()
+    asyncio.run(invoke(MarketCog.order_stock, cog, it, choice("teio"), choice("long"), 2_000_000, choice(1)))
+    assert it.sent[-1]["ephemeral"] and "上限" in it.sent[-1]["embed"].title
+    assert eco.for_guild(G).crypto.crypto_holding(U, "teio") == (0, 0)
+
+
+def test_stock_amount_suggestions_stop_at_the_spot_limit_for_spot_buy(eco):
     cog = make_cog(eco)
     eco.for_guild(G).wallet.set_balance(U, 3_000_000, "テスト")
-    it = SimpleNamespace(guild_id=G, user=SimpleNamespace(id=U))
-    spot = asyncio.run(cog._spot_amount_autocomplete(as_interaction(it), ""))
-    other = asyncio.run(cog._buy_amount_autocomplete(as_interaction(it), ""))
-    assert max(c.value for c in spot) == 1_000_000 and max(c.value for c in other) == 3_000_000
+
+    def ns(**kw):
+        return SimpleNamespace(guild_id=G, user=SimpleNamespace(id=U), namespace=SimpleNamespace(**kw))
+
+    spot = asyncio.run(cog._stock_amount_autocomplete(as_interaction(ns(side=choice("long"), leverage=None)), ""))
+    spot_lev1 = asyncio.run(
+        cog._stock_amount_autocomplete(as_interaction(ns(side=choice("long"), leverage=choice(1))), "")
+    )
+    margin = asyncio.run(
+        cog._stock_amount_autocomplete(as_interaction(ns(side=choice("long"), leverage=choice(2))), "")
+    )
+    short = asyncio.run(
+        cog._stock_amount_autocomplete(as_interaction(ns(side=choice("short"), leverage=choice(1))), "")
+    )
+    unknown = asyncio.run(cog._stock_amount_autocomplete(as_interaction(ns()), ""))
+    assert max(c.value for c in spot) == 1_000_000 and max(c.value for c in spot_lev1) == 1_000_000
+    assert max(c.value for c in margin) == 3_000_000 and max(c.value for c in short) == 3_000_000
+    assert max(c.value for c in unknown) == 3_000_000  # 売買が未選択なら広いほうの上限
 
 
 def test_bond_below_minimum_is_refused(eco):
