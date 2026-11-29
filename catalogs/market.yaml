@@ -120,8 +120,8 @@ options:
       emoji: "⚖️"
       desc: "相手の銘柄より上がると儲かる"
   short_names:
-    call: "コール裸売り"
-    put: "プット裸売り"
+    call: "コール売り"
+    put: "プット売り"
   strike_by_symbol:
     cs: 0.03
     teio: 0.02

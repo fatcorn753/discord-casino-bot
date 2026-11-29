@@ -43,9 +43,24 @@ KEEP_DAYS = get_catalogs().market().market.keep_days  # 価格の履歴を残す
 CONFIRM_FROM = orders.CONFIRM_FROM
 PERIOD_CHOICES = [app_commands.Choice(name=label, value=key) for key, (label, _) in market.PERIODS.items()]
 SYMBOL_CHOICES = [app_commands.Choice(name=f"{s.emoji} {s.name}", value=s.key) for s in market.SYMBOLS]
-LEVERAGE_CHOICES = [app_commands.Choice(name=f"{n}倍", value=n) for n in market.SHORT_LEVERAGES]
-SPOT_MAX = 1_000_000  # 現物は、1回にこの額まで買える
-AMOUNT_MAX = 10_000_000  # 現物以外の金額の欄の上限
+STOCK_LEVERAGE_CHOICES = [  # 株のレバレッジ。買いの1倍は現物買いになる
+    app_commands.Choice(name="1倍（買いなら現物）", value=1),
+    *[app_commands.Choice(name=f"{n}倍", value=n) for n in market.SHORT_LEVERAGES if n != 1],
+]
+STOCK_SIDE_CHOICES = [
+    app_commands.Choice(name="買い（上がると利益）", value="long"),
+    app_commands.Choice(name="空売り（下がると利益）", value="short"),
+]
+OPTION_KIND_CHOICES = [
+    app_commands.Choice(name="🚀 コール（上がると当たり／売りは上がると損）", value=opt.CALL),
+    app_commands.Choice(name="📉 プット（下がると当たり／売りは下がると損）", value=opt.PUT),
+]
+OPTION_SIDE_CHOICES = [
+    app_commands.Choice(name="買い（損失は掛け金のみ）", value="buy"),
+    app_commands.Choice(name="売り（証拠金を超えた損失は借金）", value="sell"),
+]
+SPOT_MAX = 1_000_000  # 現物買いは、1回にこの額まで
+AMOUNT_MAX = 10_000_000  # 証拠金・掛け金など、金額の欄の上限
 PERCENT_STEPS = (25, 50, 75, 100)  # 金額・割合の候補に出す %
 
 
@@ -72,9 +87,11 @@ class MarketCog(commands.Cog):
     group = app_commands.Group(
         name="証券", description="📈 注文・保有・市況・決済（4銘柄と債券。ゲーム内の通貨・現実のお金とは無関係）"
     )
-    # 種別ごとにサブコマンドを分け、その種別に要る欄だけを出す(#79)
+    # 株は 売買×レバレッジ の1本に、オプションは 種類×売買 の1本に統合し、ペア・債券だけ別のまま(#157, #79)
     order_group = app_commands.Group(
-        name="注文", description="現物・信用・コール・プット・ペア・裸売り・債券を注文する", parent=group
+        name="注文",
+        description="株（現物買い・信用買い・空売り）・オプション（コール・プットの買い・売り）・ペア・債券を注文する",
+        parent=group,
     )
 
     # ------------------------------ 価格の更新（MarketService へ委譲） ------------------------------ #
@@ -225,41 +242,30 @@ class MarketCog(commands.Cog):
     async def _buy_amount_autocomplete(self, interaction: discord.Interaction, current: str):
         return self._amount_choices(interaction, current, AMOUNT_MAX)
 
-    async def _spot_amount_autocomplete(self, interaction: discord.Interaction, current: str):
-        return self._amount_choices(interaction, current, SPOT_MAX)
+    async def _stock_amount_autocomplete(self, interaction: discord.Interaction, current: str):
+        """株の金額の候補。買い×1倍（現物買い）なら現物の上限まで、それ以外（信用・空売り）は証拠金の上限まで。"""
+        ns = getattr(interaction, "namespace", None)
+        side = getattr(ns, "side", None)
+        leverage = getattr(ns, "leverage", None)
+        is_spot = getattr(side, "value", side) == "long" and getattr(leverage, "value", leverage) in (None, 1)
+        return self._amount_choices(interaction, current, SPOT_MAX if is_spot else AMOUNT_MAX)
 
     # ------------------------------ 注文 ------------------------------ #
-    @order_group.command(name="現物", description="銘柄を、金額ぶん買う（手数料なし・小数で買える）")
-    @app_commands.rename(symbol="銘柄", amount="金額")
-    @app_commands.describe(symbol="買う銘柄", amount=f"使うペリカ（1回に{SPOT_MAX:,}まで）")
-    @app_commands.choices(symbol=SYMBOL_CHOICES)
-    @app_commands.autocomplete(amount=_spot_amount_autocomplete)
-    async def order_spot(
-        self,
-        interaction: discord.Interaction,
-        symbol: app_commands.Choice[str],
-        amount: app_commands.Range[int, 10, SPOT_MAX],
-    ):
-        await orders.buy_spot(self, interaction, symbol.value, amount)
-
-    @order_group.command(name="信用", description="信用買い（上がると儲かる）か空売り（下がると儲かる）を建てる")
-    @app_commands.rename(symbol="銘柄", side="売買", amount="証拠金", leverage="レバレッジ")
+    @order_group.command(name="株", description="株を買う（1倍は現物買い・2倍以上は信用買い）か、空売りする(#157)")
+    @app_commands.rename(symbol="銘柄", side="売買", amount="金額", leverage="レバレッジ")
     @app_commands.describe(
-        symbol="建てる銘柄",
-        side="信用買い（上がると利益）か空売り（下がると利益）",
-        amount="預ける証拠金。建てる総額は 証拠金 × レバレッジ（価格で割り切れない分は切り捨て）",
-        leverage="倍率（省略で1倍。大きいほど損益が大きく、強制決済されやすい）",
+        symbol="売買する銘柄",
+        side="買い（上がると利益）か空売り（下がると利益）",
+        amount=(
+            f"買いの1倍（現物買い）なら購入額（1回に{SPOT_MAX:,}まで）。"
+            "買いの2倍以上と空売りは、預ける証拠金で、建てる総額は 証拠金 × レバレッジ（価格で割り切れない分は切り捨て）"
+        ),
+        leverage="倍率（省略で1倍）。買いの1倍は現物買い（金利なし・担保にもなる）になり、2・3・5倍は信用買い。空売りは1〜5倍のどれでも建てられる",
     )
-    @app_commands.choices(
-        symbol=SYMBOL_CHOICES,
-        side=[
-            app_commands.Choice(name="信用買い（上がると利益）", value="long"),
-            app_commands.Choice(name="空売り（下がると利益）", value="short"),
-        ],
-    )
-    @app_commands.choices(leverage=LEVERAGE_CHOICES)
-    @app_commands.autocomplete(amount=_buy_amount_autocomplete)
-    async def order_margin(
+    @app_commands.choices(symbol=SYMBOL_CHOICES, side=STOCK_SIDE_CHOICES)
+    @app_commands.choices(leverage=STOCK_LEVERAGE_CHOICES)
+    @app_commands.autocomplete(amount=_stock_amount_autocomplete)
+    async def order_stock(
         self,
         interaction: discord.Interaction,
         symbol: app_commands.Choice[str],
@@ -268,47 +274,44 @@ class MarketCog(commands.Cog):
         leverage: app_commands.Choice[int] | None = None,
     ):
         lev = leverage.value if leverage else 1
+        if side.value == "long" and lev == 1:  # 買い×1倍は現物買い(#157)
+            if amount > SPOT_MAX:
+                await ui.reply_error(
+                    interaction,
+                    f"現物買いは、1回に {ui.pelica(SPOT_MAX)} までです。"
+                    "それ以上買うには、レバレッジを2倍以上にして信用買いにしてください。",
+                    title="現物買いの上限を超えています",
+                )
+                return
+            return await orders.buy_spot(self, interaction, symbol.value, amount)
         await orders.margin_order(self, interaction, side.value, symbol.value, amount, lev)
 
     @order_group.command(
-        name="コール", description="爆騰コール（6時間後に、基準より上がっていれば当たり。損失は掛け金だけ）"
+        name="オプション",
+        description="コール・プットを買う（6時間後の当たりに賭ける。損失は掛け金だけ）か、売る（借金リスクあり）(#157)",
     )
-    @app_commands.rename(symbol="銘柄", amount="掛け金", target="目標割合")
+    @app_commands.rename(symbol="銘柄", kind="種類", amount="金額", side="売買", target="目標割合")
     @app_commands.describe(
-        symbol="上がると思う銘柄",
-        amount="払う掛け金（最大の損失はこの額だけ）",
-        target="当たりの基準（現在値から何%上か。1〜50。省略すると銘柄ごとの既定値。大きいほど当たりにくく、当たると大きい）",
+        symbol="売買する銘柄",
+        kind="コール（上がると当たり／売りは上がると損）かプット（下がると当たり／売りは下がると損）",
+        amount="買いは払う掛け金（最大の損失はこの額だけ）、売りは預ける証拠金（行使価格 × 口数の20%）",
+        side="買いか売り（省略で買い）。売りは帝愛に売って、プレミアムを先にもらう（コール売り・プット売り）",
+        target="当たりの基準（現在値から何%離すか。1〜50。省略すると銘柄ごとの既定値。大きいほど当たりにくく、当たると大きい）",
     )
-    @app_commands.choices(symbol=SYMBOL_CHOICES)
+    @app_commands.choices(symbol=SYMBOL_CHOICES, kind=OPTION_KIND_CHOICES, side=OPTION_SIDE_CHOICES)
     @app_commands.autocomplete(amount=_buy_amount_autocomplete)
-    async def order_call(
+    async def order_option(
         self,
         interaction: discord.Interaction,
         symbol: app_commands.Choice[str],
+        kind: app_commands.Choice[str],
         amount: app_commands.Range[int, 10, AMOUNT_MAX],
+        side: app_commands.Choice[str] | None = None,
         target: app_commands.Range[int, 1, opt.MAX_TARGET_PCT] | None = None,
     ):
-        await orders.option_buy(self, interaction, opt.CALL, symbol.value, amount, target=target)
-
-    @order_group.command(
-        name="プット", description="暴落プット（6時間後に、基準より下がっていれば当たり。損失は掛け金だけ）"
-    )
-    @app_commands.rename(symbol="銘柄", amount="掛け金", target="目標割合")
-    @app_commands.describe(
-        symbol="下がると思う銘柄",
-        amount="払う掛け金（最大の損失はこの額だけ）",
-        target="当たりの基準（現在値から何%下か。1〜50。省略すると銘柄ごとの既定値。大きいほど当たりにくく、当たると大きい）",
-    )
-    @app_commands.choices(symbol=SYMBOL_CHOICES)
-    @app_commands.autocomplete(amount=_buy_amount_autocomplete)
-    async def order_put(
-        self,
-        interaction: discord.Interaction,
-        symbol: app_commands.Choice[str],
-        amount: app_commands.Range[int, 10, AMOUNT_MAX],
-        target: app_commands.Range[int, 1, opt.MAX_TARGET_PCT] | None = None,
-    ):
-        await orders.option_buy(self, interaction, opt.PUT, symbol.value, amount, target=target)
+        if side is not None and side.value == "sell":  # 売り＝オプション売り（旧「裸売り」）
+            return await orders.option_write(self, interaction, kind.value, symbol.value, amount, target=target)
+        await orders.option_buy(self, interaction, kind.value, symbol.value, amount, target=target)
 
     @order_group.command(name="ペア", description="ペア・ワラント（6時間後に、銘柄の上昇率が相手を上回れば当たり）")
     @app_commands.rename(symbol="銘柄", counterpart="相手", amount="掛け金")
@@ -327,34 +330,6 @@ class MarketCog(commands.Cog):
         amount: app_commands.Range[int, 10, AMOUNT_MAX],
     ):
         await orders.option_buy(self, interaction, opt.PAIR, symbol.value, amount, symbol2=counterpart.value)
-
-    @order_group.command(
-        name="裸売り", description="コール・プットを帝愛に売り、プレミアムを先にもらう（大きく動くと借金）"
-    )
-    @app_commands.rename(symbol="銘柄", kind="種別", amount="証拠金", target="目標割合")
-    @app_commands.describe(
-        symbol="売る銘柄",
-        kind="コール裸売り（上がると損）かプット裸売り（下がると損）",
-        amount="預ける証拠金（行使価格 × 口数の20%）",
-        target="行使価格（現在値から何%離すか。1〜50。省略すると銘柄ごとの既定値）",
-    )
-    @app_commands.choices(
-        symbol=SYMBOL_CHOICES,
-        kind=[
-            app_commands.Choice(name="コール裸売り（上がると損）", value=opt.CALL),
-            app_commands.Choice(name="プット裸売り（下がると損）", value=opt.PUT),
-        ],
-    )
-    @app_commands.autocomplete(amount=_buy_amount_autocomplete)
-    async def order_write(
-        self,
-        interaction: discord.Interaction,
-        symbol: app_commands.Choice[str],
-        kind: app_commands.Choice[str],
-        amount: app_commands.Range[int, 10, AMOUNT_MAX],
-        target: app_commands.Range[int, 1, opt.MAX_TARGET_PCT] | None = None,
-    ):
-        await orders.option_write(self, interaction, kind.value, symbol.value, amount, target=target)
 
     @order_group.command(name="債券", description="通常債（元本保証）かジャンク債（高利回り・倒産あり）を買う")
     @app_commands.rename(kind="種類", amount="金額")

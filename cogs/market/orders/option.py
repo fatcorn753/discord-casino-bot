@@ -1,4 +1,4 @@
-"""オプション（コール/プット/ペア）の買い・裸売り・途中決済。"""
+"""オプション（コール/プット/ペア）の買い・オプション売り（旧「裸売り」）・途中決済。"""
 
 import math
 from collections.abc import Callable
@@ -112,7 +112,7 @@ async def option_write(
     *,
     confirm_fn: Callable | None = None,
 ) -> None:
-    """コール・プットの裸売り。帝愛に売って、プレミアムを先にもらう。証拠金（行使価格の20%）を預け、満期に損失を払う。"""
+    """コール・プットのオプション売り。帝愛に売って、プレミアムを先にもらう。証拠金（行使価格の20%）を預け、満期に損失を払う。"""
     sym, label = market.BY_KEY[symbol], opt.SHORT_NAMES[kind]
     sign = 1 if kind == opt.CALL else -1
     seconds = opt.OPTION_HOURS * 3600
@@ -178,7 +178,7 @@ async def option_sell(
     *,
     confirm_fn: Callable | None = None,
 ) -> None:
-    """オプションを、満期の前に手放す。買いはいまの値段（売値）で売り、裸売りは買値で買い戻す。"""
+    """オプションを、満期の前に手放す。買いはいまの値段（売値）で売り、売りポジションは買値で買い戻す。"""
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
     async def run(uid: int) -> None:

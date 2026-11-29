@@ -83,7 +83,7 @@ async def sell_spot(
         have, cost = cog._market_svc.crypto_holding(gid, uid, sym.key)
         if have <= 0:
             await ui.reply_error(
-                interaction, f"{sym.name}を持っていません。`/証券 注文 現物` で買えます。", title="売れません"
+                interaction, f"{sym.name}を持っていません。`/証券 注文 株`（買い・1倍）で買えます。", title="売れません"
             )
             return
         units = units_from(have, percent)

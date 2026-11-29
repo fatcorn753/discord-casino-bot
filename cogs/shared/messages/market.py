@@ -83,7 +83,7 @@ MARKET_FAILURES: dict[str, FailureFormatter] = {
         f"持てるオプションの掛け金は、合計 {p['max_open']:,}ペリカ までです（あと {p['left']:,}ペリカ）。"
     ),
     "option_max_short_margin": lambda p: (
-        f"預けられる裸売りの証拠金は、合計 {p['max_margin']:,}ペリカ までです（あと {p['left']:,}ペリカ）。"
+        f"預けられるオプション売りの証拠金は、合計 {p['max_margin']:,}ペリカ までです（あと {p['left']:,}ペリカ）。"
     ),
     "option_bank_no_cash": "いま帝愛銀行の手元の現金が足りず、プレミアムを払えません（準備率が低いとき）。",
     "option_not_found": "その番号のオプションは持っていません。",
