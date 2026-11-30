@@ -303,15 +303,15 @@ def test_buy_amount_suggests_shares_of_the_balance_only_before_typing(eco):
     it = SimpleNamespace(guild_id=G, user=SimpleNamespace(id=U))
 
     async def names(current):
-        return [c.name for c in await cog._buy_amount_autocomplete(as_interaction(it), current)]
+        return [c.name for c in await cog._option_amount_autocomplete(as_interaction(it), current)]
 
     got = asyncio.run(names(""))
-    assert any("残高 8,000" in n for n in got)
-    assert [n for n in got if "%" in n] == [
-        "残高の25%（2,000ペリカ）",
-        "残高の50%（4,000ペリカ）",
-        "残高の75%（6,000ペリカ）",
-        "残高の100%（8,000ペリカ）",
+    # 割合の候補があるときは「残高 ...（選ぶと ... になります）」の1行は出さず、文言も「残高の」を繰り返さない(#160)
+    assert got == [
+        "25%（2,000ペリカ）",
+        "50%（4,000ペリカ）",
+        "75%（6,000ペリカ）",
+        "100%（8,000ペリカ）",
     ]
     typed = asyncio.run(names("500"))  # 数字を打ち始めたら、割合の候補は出さない
     assert len(typed) == 1 and "500" in typed[0]

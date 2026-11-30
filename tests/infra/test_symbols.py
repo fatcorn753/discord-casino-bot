@@ -300,6 +300,64 @@ def test_stock_amount_suggestions_stop_at_the_spot_limit_for_spot_buy(eco):
     assert max(c.value for c in spot) == 1_000_000 and max(c.value for c in spot_lev1) == 1_000_000
     assert max(c.value for c in margin) == 3_000_000 and max(c.value for c in short) == 3_000_000
     assert max(c.value for c in unknown) == 3_000_000  # 売買が未選択なら広いほうの上限
+    # 残高が上限を超えると 100% の候補から残高が読めないので、「残高 ...」の1行を先頭に出す(#160)
+    assert spot[0].value == 10 and spot[0].name == "残高 3,000,000ペリカ（選ぶと 10 になります）"
+    assert all("%" in c.name for c in margin)  # 上限以下なら割合の候補だけ
+
+
+def test_amount_suggestions_follow_each_order_commands_minimum(eco):
+    from domain import bonds
+    from domain import options as opt
+
+    cog = make_cog(eco)
+    it = SimpleNamespace(guild_id=G, user=SimpleNamespace(id=U))
+
+    async def choices(fn, current=""):
+        return [(c.value, c.name) for c in await fn(as_interaction(it), current)]
+
+    eco.for_guild(G).wallet.set_balance(U, 8_000, "テスト")
+    # 債券は最小 1,000: 割合の候補はすべて 1,000 以上で、「選ぶと 10」の行は出ない(#160)
+    assert asyncio.run(choices(cog._bond_amount_autocomplete)) == [
+        (2_000, "25%（2,000ペリカ）"),
+        (4_000, "50%（4,000ペリカ）"),
+        (6_000, "75%（6,000ペリカ）"),
+        (8_000, "100%（8,000ペリカ）"),
+    ]
+    assert min(v for v, _ in asyncio.run(choices(cog._option_amount_autocomplete))) >= opt.MIN_PREMIUM
+    # 最小額に届かない割合の候補は出さない（残高 3,000 なら 25% の 750 は出ず、50% から）
+    eco.for_guild(G).wallet.set_balance(U, 3_000, "テスト")
+    assert asyncio.run(choices(cog._bond_amount_autocomplete)) == [
+        (1_500, "50%（1,500ペリカ）"),
+        (2_250, "75%（2,250ペリカ）"),
+        (3_000, "100%（3,000ペリカ）"),
+    ]
+    # 残高が最小額未満で割合の候補が1件も出ないときだけ、「残高 ...（選ぶと 最小額 になります）」の1行だけ
+    eco.for_guild(G).wallet.set_balance(U, 900, "テスト")
+    assert asyncio.run(choices(cog._bond_amount_autocomplete)) == [
+        (bonds.MIN_AMOUNT, f"残高 900ペリカ（選ぶと {bonds.MIN_AMOUNT:,} になります）")
+    ]
+    # 最小額より小さい数字を打っても同じ1行に戻り、範囲内の数字ならその1行だけ
+    assert asyncio.run(choices(cog._bond_amount_autocomplete, "500")) == [
+        (bonds.MIN_AMOUNT, f"残高 900ペリカ（選ぶと {bonds.MIN_AMOUNT:,} になります）")
+    ]
+    assert asyncio.run(choices(cog._bond_amount_autocomplete, "1,500")) == [(1_500, "1,500（残高 900ペリカ）")]
+
+
+def test_order_commands_declare_their_real_minimum_amount():
+    from domain import bonds
+    from domain import options as opt
+
+    mins = {
+        c.name: c._params["amount"].min_value
+        for c in MarketCog.order_group.commands
+        if isinstance(c, app_commands.Command)
+    }
+    assert mins == {
+        "株": 10,
+        "オプション": opt.MIN_PREMIUM,
+        "ペア": opt.MIN_PREMIUM,
+        "債券": bonds.MIN_AMOUNT,
+    }
 
 
 def test_bond_below_minimum_is_refused(eco):
