@@ -18,9 +18,7 @@ class BankRepo(Base):
         if row is None:
             return
         if row["debt"] >= teiai.GRACE_DEBT and row["grace_until"] is None:
-            elapsed_days = (
-                max(0.0, now - row["grace_penalty_at"]) / 86400.0 if row["grace_penalty_at"] > 0 else 0.0
-            )
+            elapsed_days = max(0.0, now - row["grace_penalty_at"]) / 86400.0 if row["grace_penalty_at"] > 0 else 0.0
             decayed = teiai.decay_grace_penalty(row["grace_penalty"], elapsed_days)
             hours = teiai.effective_grace_hours(decayed)
             until = now + hours * 3600

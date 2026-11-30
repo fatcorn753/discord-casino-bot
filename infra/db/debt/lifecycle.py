@@ -14,7 +14,9 @@ class DebtRepo(Base):
         """利息加算で破産猶予ラインに達したとき、猶予入り前に流動資産を差し押さえて返済する（A-1）。"""
         seized = self._seize_assets_for(guild_id, user_id, new_debt, "強制回収:帝愛の利息超過", now=now)
         if seized > 0:
-            cur = self._one("SELECT debt, debt_principal FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            cur = self._one(
+                "SELECT debt, debt_principal FROM users WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
             assert cur is not None
             remaining = max(0, cur["debt"] - seized)
             new_principal = min(cur["debt_principal"], remaining)

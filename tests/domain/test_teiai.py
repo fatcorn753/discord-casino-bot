@@ -759,7 +759,9 @@ def test_principal_excludes_existing_interest_and_updates_on_partial_repayment(e
     assert eco.debt.repay_debt(U, 3_300) == (True, 3_300)  # 残高 5,000 < 旧元本 8,000 → 元本も 5,000 へ縮む
     assert eco.db.conn.execute("SELECT debt_principal FROM users WHERE user_id=?", (U,)).fetchone()[0] == 5_000
     assert eco.debt.repay_debt(U) == (True, 5_000)
-    row = eco.db.conn.execute("SELECT debt, debt_principal, debt_interest_at FROM users WHERE user_id=?", (U,)).fetchone()
+    row = eco.db.conn.execute(
+        "SELECT debt, debt_principal, debt_interest_at FROM users WHERE user_id=?", (U,)
+    ).fetchone()
     assert row["debt"] == 0 and row["debt_principal"] == 0 and row["debt_interest_at"] == 0
 
 
