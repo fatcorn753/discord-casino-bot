@@ -234,7 +234,7 @@ def test_order_call_shows_condition_returns_and_holdings_and_settle_sells_it(cog
     from tests.domain.test_market import It
 
     it = It()
-    asyncio.run(invoke(MarketCog.order_call, cog, it, choice("cs"), 2_000, None))
+    asyncio.run(invoke(MarketCog.order_option, cog, it, choice("cs"), choice("call"), 2_000, choice("buy"), None))
     embed = it.sent[-1]["embed"]
     assert "爆騰コール" in embed.title and "最大損失はこの掛け金のみ" in embed.description
     assert "勝利条件" in embed.description and "想定リターン" in embed.description
@@ -256,10 +256,12 @@ def test_order_put_and_refusals(cog):
     from tests.domain.test_market import It
 
     it = It()
-    asyncio.run(invoke(MarketCog.order_put, cog, it, choice("gold"), 1_000, None))
+    asyncio.run(invoke(MarketCog.order_option, cog, it, choice("gold"), choice("put"), 1_000, choice("buy"), None))
     assert "暴落プット" in it.sent[-1]["embed"].title
     it = It()
-    asyncio.run(invoke(MarketCog.order_put, cog, it, choice("gold"), 10, None))  # 掛け金が少なすぎる
+    asyncio.run(
+        invoke(MarketCog.order_option, cog, it, choice("gold"), choice("put"), 10, None, None)
+    )  # 掛け金が少なすぎる
     assert it.sent[-1]["ephemeral"] and "❌" in it.sent[-1]["embed"].title
 
 

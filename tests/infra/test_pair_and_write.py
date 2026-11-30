@@ -361,11 +361,11 @@ def test_order_naked_sell_asks_for_confirmation_and_creates_the_position(cog, mo
 
     monkeypatch.setattr(orders, "default_confirmed_reply", agree)  # 確認ダイアログは、内容だけを記録して通す
     it = It()
-    asyncio.run(invoke(MarketCog.order_write, cog, it, choice("cs"), choice("call"), 2_000, None))
+    asyncio.run(invoke(MarketCog.order_option, cog, it, choice("cs"), choice("call"), 2_000, choice("sell"), None))
     assert (
         asked and asked[0][0] is True and "借金になります" in asked[0][2]
     )  # 裸売りは、必ず確認を挟み、借金になりうることを伝える
-    assert "コール裸売り" in it.sent[-1]["embed"].title
+    assert "コール売り" in it.sent[-1]["embed"].title
     row = cog.bot.repos.for_guild(G).options.option_list(U)["active"][0]
     assert row["side"] == "short" and row["kind"] == "call"
 
@@ -421,12 +421,12 @@ def test_holdings_and_settle_for_a_naked_sell_and_a_pair(cog, monkeypatch):
         return interaction.response.send_message
 
     monkeypatch.setattr(orders, "default_confirmed_reply", agree)
-    asyncio.run(invoke(MarketCog.order_write, cog, It(), choice("cs"), choice("put"), 2_000, None))
+    asyncio.run(invoke(MarketCog.order_option, cog, It(), choice("cs"), choice("put"), 2_000, choice("sell"), None))
     asyncio.run(invoke(MarketCog.order_pair, cog, It(), choice("cs"), choice("numa"), 1_000))
     it = It()
     asyncio.run(invoke(MarketCog.holdings, cog, it))
     text = it.sent[-1]["embed"].description
-    assert "プット裸売り" in text and "いま買い戻すと" in text and "ペア・ワラント" in text and "vs" in text
+    assert "プット売り" in text and "いま買い戻すと" in text and "ペア・ワラント" in text and "vs" in text
     codes = dict(cog.positions(U, G))
     short_code = next(c for c, label in codes.items() if "買い戻し" in label)
     it = It()
@@ -481,12 +481,9 @@ def test_order_subcommands_have_only_the_fields_they_need():
         if isinstance(c, app_commands.Command)
     }
     assert params == {
-        "現物": {"銘柄", "金額"},
-        "信用": {"銘柄", "売買", "証拠金", "レバレッジ"},
-        "コール": {"銘柄", "掛け金", "目標割合"},
-        "プット": {"銘柄", "掛け金", "目標割合"},
+        "株": {"銘柄", "売買", "金額", "レバレッジ"},
+        "オプション": {"銘柄", "種類", "金額", "売買", "目標割合"},
         "ペア": {"銘柄", "相手", "掛け金"},
-        "裸売り": {"銘柄", "種別", "証拠金", "目標割合"},
         "債券": {"種類", "金額"},
     }
     assert market_events and INITIAL_BALANCE  # 読み込みの確認
@@ -556,17 +553,17 @@ def test_describe_option_done_uses_the_slot_icon_for_a_naked_short():
     row = done_row(side="short", status="expired", premium=500, paid=2_000, margin=2_000)
     text = describe_option_done(row)
     net = row["premium"] + row["paid"] - row["margin"]
-    assert text.startswith("🎰 コール裸売り") and "満期・無事" in text and f"（損益 {net:+,}）" in text
+    assert text.startswith("🎰 コール売り") and "満期・無事" in text and f"（損益 {net:+,}）" in text
     row = done_row(side="short", kind=opt.PUT, status="exercised", premium=500, paid=500, margin=2_000)
     text = describe_option_done(row)
     # 行使された裸売りの損益は、証拠金の精算ではなく満期価格の本質的価値から出す（#150）
     assert row["final"] is not None
     net = row["premium"] - opt.intrinsic(row["kind"], row["units"], row["final"], row["strike"])
-    assert text.startswith("🎰 プット裸売り") and "満期・損失" in text and f"（損益 {net:+,}）" in text
+    assert text.startswith("🎰 プット売り") and "満期・損失" in text and f"（損益 {net:+,}）" in text
     row = done_row(side="short", status="sold", premium=500, paid=300, margin=2_000)
     text = describe_option_done(row)
     net = row["premium"] + row["paid"] - row["margin"]
-    assert text.startswith("🎰 コール裸売り") and "買い戻し" in text and f"（損益 {net:+,}）" in text
+    assert text.startswith("🎰 コール売り") and "買い戻し" in text and f"（損益 {net:+,}）" in text
 
 
 def test_describe_option_done_keeps_the_kind_icon_for_the_long_side():

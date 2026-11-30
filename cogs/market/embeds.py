@@ -321,7 +321,7 @@ def holdings_embed(
         and not options["active"]
         and not options["done"]
     ):
-        return ui.embed("💼 証券", "まだ持っていません。`/証券 注文 現物` などで買えます。", ui.INFO)
+        return ui.embed("💼 証券", "まだ持っていません。`/証券 注文 株` などで買えます。", ui.INFO)
     parts, total = [], 0
     for sym in market.SYMBOLS:
         if sym.key not in spots and (("long", sym.key) not in margins) and (("short", sym.key) not in margins):
@@ -356,7 +356,7 @@ def holdings_embed(
             for r in options["active"]
         ]
         parts.append(
-            "🎫 **オプション**（満期の価格で自動決済。買いの損失は掛け金だけ・🎰裸売りの損失は借金になりうる）\n"
+            "🎫 **オプション**（満期の価格で自動決済。買いの損失は掛け金だけ・🎰売りの損失は借金になりうる）\n"
             + "\n".join(lines)
         )
     if bond_data["active"]:

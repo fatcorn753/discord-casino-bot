@@ -25,8 +25,8 @@ PAYOUT_CAP_MULT = _CFG.payout_cap_mult  # 配当の上限（掛け金の何倍�
 MIN_PREMIUM = _CFG.min_premium  # 1回の掛け金の下限
 MAX_OPEN_PREMIUM = _CFG.max_open_premium  # 1人が同時に持てる、有効なオプションの掛け金の合計の上限
 
-MARGIN_RATE = _CFG.margin_rate  # 裸売りの証拠金（行使価格 × 口数 の、この割合を、売るときに預ける）
-MAX_SHORT_MARGIN = _CFG.max_short_margin  # 1人が同時に預けられる、裸売りの証拠金の合計の上限
+MARGIN_RATE = _CFG.margin_rate  # オプション売りの証拠金（行使価格 × 口数 の、この割合を、売るときに預ける）
+MAX_SHORT_MARGIN = _CFG.max_short_margin  # 1人が同時に預けられる、オプション売りの証拠金の合計の上限
 
 CALL, PUT, PAIR = "call", "put", "pair"
 KINDS = {k: (v.name, v.emoji, v.desc) for k, v in _CFG.kinds.items()}
@@ -183,10 +183,10 @@ def pair_intrinsic(notional: int, a0: float, b0: float, a_t: float, b_t: float) 
 
 
 def margin_per_unit(strike: float) -> float:
-    """裸売りの、1口あたりの証拠金（ペリカ）。"""
+    """オプション売りの、1口あたりの証拠金（ペリカ）。"""
     return MARGIN_RATE * strike / market.UNIT
 
 
 def name_of(row) -> str:
-    """表示用の名前（買いは種類の名前、裸売りは「コール裸売り」など）。"""
+    """表示用の名前（買いは種類の名前、売りは「コール売り」など）。"""
     return SHORT_NAMES[row["kind"]] if row["side"] == "short" else KINDS[row["kind"]][0]

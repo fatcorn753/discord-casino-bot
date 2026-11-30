@@ -514,8 +514,8 @@ def create_tables(conn: sqlite3.Connection) -> None:
             final     REAL,                       -- 満期の価格（ペア・ワラントは A の価格）
             symbol2   TEXT,                       -- ペア・ワラントの、比べる相手の銘柄（なければ NULL）
             spot2     REAL,                       -- 買った時点の、相手の価格
-            side      TEXT    NOT NULL DEFAULT 'long',   -- long（買い）/ short（裸売り。帝愛に売って、プレミアムを先にもらう）
-            margin    INTEGER NOT NULL DEFAULT 0  -- 裸売りで預けた証拠金（買いは 0）
+            side      TEXT    NOT NULL DEFAULT 'long',   -- long（買い）/ short（オプション売り。帝愛に売って、プレミアムを先にもらう）
+            margin    INTEGER NOT NULL DEFAULT 0  -- オプション売りで預けた証拠金（買いは 0）
         );
         CREATE TABLE IF NOT EXISTS market_events (     -- 市場イベント（ボラティリティ予告）。市場は全サーバー共通なので、サーバーに属さない
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
