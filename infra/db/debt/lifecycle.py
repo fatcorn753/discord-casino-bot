@@ -82,7 +82,9 @@ class DebtRepo(Base):
             gid = self._g()
             uids = [
                 r["user_id"]
-                for r in self._all("SELECT user_id FROM teiai_debts WHERE guild_id=? AND debt>0 ORDER BY user_id", (gid,))
+                for r in self._all(
+                    "SELECT user_id FROM teiai_debts WHERE guild_id=? AND debt>0 ORDER BY user_id", (gid,)
+                )
             ]
             for uid in uids:
                 total += self.accrue_debt_interest_for(gid, uid, now)

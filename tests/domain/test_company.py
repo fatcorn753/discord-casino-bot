@@ -105,7 +105,9 @@ def test_found_charges_fee_and_build_cost_and_routes_them_to_teiai(eco):
     ok, c = eco.company.company_found(U, "帝愛商事", "farm", NOON)
     assert ok and c["name"] == "帝愛商事" and c["kind"] == "farm" and c["level"] == 1 and c["funds"] == 0
     assert eco.wallet.balance(U) == before - FOUND_COST
-    assert eco.bank.bank_status(NOON)["cash"] == pytest.approx(bank_before)  # 金融部門とは分離（設立費は銀行に入らない）
+    assert eco.bank.bank_status(NOON)["cash"] == pytest.approx(
+        bank_before
+    )  # 金融部門とは分離（設立費は銀行に入らない）
     assert house(eco) == co.FOUND_FEE + co.BUILD_COSTS[0]  # 設立費も建設費も、帝愛物産の買取プールへ
     assert eco.company.company_found(U, "二社目", "mine", NOON)[1].code == "company_exists"
 

@@ -185,7 +185,7 @@ def test_order_long_then_holdings_show_the_ratio_and_settle_closes_it(eco):
     cog = make_cog(eco)
     eco.for_guild(G).wallet.credit(U, 20_000, "テスト")
     it = It()
-    asyncio.run(invoke(MarketCog.order_margin, cog, it, choice("cs"), choice("long"), 2_000, choice(2)))
+    asyncio.run(invoke(MarketCog.order_stock, cog, it, choice("cs"), choice("long"), 2_000, choice(2)))
     assert "信用買い" in it.sent[-1]["embed"].title and "担保余裕度" in it.sent[-1]["embed"].description
     assert eco.for_guild(G).margin.long_position(U, "cs")[0] > 0
     it = It()
@@ -205,7 +205,7 @@ def test_order_long_is_refused_when_ratio_is_too_low(eco, monkeypatch):
     cog = make_cog(eco)
     eco.for_guild(G).wallet.credit(U, 20_000, "テスト")
     it = It()
-    asyncio.run(invoke(MarketCog.order_margin, cog, it, choice("numa"), choice("long"), 800, choice(5)))
+    asyncio.run(invoke(MarketCog.order_stock, cog, it, choice("numa"), choice("long"), 800, choice(5)))
     assert it.sent[-1]["ephemeral"] and "担保余裕度" in it.sent[-1]["embed"].description
     assert eco.for_guild(G).margin.long_positions(U) == []
 
@@ -239,7 +239,9 @@ def test_long_interest_is_taken_from_the_margin_after_a_day_and_goes_to_the_bank
     assert a.margin.margin_position(U, "cs", "long")[2] == margin0 - expected
     assert a.bank.deposit_of(2) == deposit0  # 信託には配らない（#33）
     s = a.bank.bank_status(T0 + DAY_S)
-    assert s["cash"] == pytest.approx(cash0 + expected - s["thermostat"]["burned"])  # サーモスタット経由で帝愛銀行の手元へ
+    assert s["cash"] == pytest.approx(
+        cash0 + expected - s["thermostat"]["burned"]
+    )  # サーモスタット経由で帝愛銀行の手元へ
     assert any(
         "信用金利" in x["reason"] for x in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))
     )

@@ -50,7 +50,7 @@ class OptionRow(TypedDict):
     final: float | None
     symbol2: str | None
     spot2: float | None
-    side: str  # long（買い）/ short（裸売り）
+    side: str  # long（買い）/ short（オプション売り）
     margin: int
 
 
@@ -157,7 +157,7 @@ class OptionBuyResult(TypedDict):
 
 
 class OptionWriteResult(TypedDict):
-    """裸売りした結果（option_write の成功ペイロード）。"""
+    """オプション売りした結果（option_write の成功ペイロード）。"""
 
     id: int
     units: int

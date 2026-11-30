@@ -785,9 +785,9 @@ def test_teiai_relic_auction_pays_the_bank_and_skips_the_pair_limit(eco, daily):
     assert eco.shop.inventory(B)[relic] == 1 and eco.wallet.balance(B) == b0  # 入札の時点で払っている
     st = eco.bank.bank_status(time.time())
     assert st["cash"] > st0["cash"]
-    assert (st["cash"] - st0["cash"]) + (
-        st["thermostat"]["burned"] - st0["thermostat"]["burned"]
-    ) == pytest.approx(bid, abs=1)  # 代金はサーモスタット経由で帝愛銀行へ
+    assert (st["cash"] - st0["cash"]) + (st["thermostat"]["burned"] - st0["thermostat"]["burned"]) == pytest.approx(
+        bid, abs=1
+    )  # 代金はサーモスタット経由で帝愛銀行へ
 
 
 def test_unsold_teiai_relic_auction_just_disappears(eco, daily):

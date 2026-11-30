@@ -68,7 +68,7 @@ MARGIN_POSITIONS_DDL = """
     )"""
 
 OPTIONS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS options (           -- オプション（v1 互換: v6 でペア・裸売り証拠金の子表を分離）
+    CREATE TABLE IF NOT EXISTS options (           -- オプション（v1 互換: v6 でペア・オプション売り証拠金の子表を分離）
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id INTEGER NOT NULL,
         user_id  INTEGER NOT NULL,
@@ -85,8 +85,8 @@ OPTIONS_V1_DDL = """
         final    REAL,                       -- 満期の価格（ペア・ワラントは A の価格）
         symbol2  TEXT,                       -- ペア・ワラントの、比べる相手の銘柄（なければ NULL）
         spot2    REAL,                       -- 買った時点の、相手の価格
-        side     TEXT    NOT NULL DEFAULT 'long',   -- long（買い）/ short（裸売り。帝愛に売って、プレミアムを先にもらう）
-        margin   INTEGER NOT NULL DEFAULT 0  -- 裸売りで預けた証拠金（買いは 0）
+        side     TEXT    NOT NULL DEFAULT 'long',   -- long（買い）/ short（オプション売り。帝愛に売って、プレミアムを先にもらう）
+        margin   INTEGER NOT NULL DEFAULT 0  -- オプション売りで預けた証拠金（買いは 0）
     )"""
 
 OPTIONS_V6_DDL = """
@@ -109,7 +109,7 @@ OPTIONS_V6_DDL = """
     )"""
 
 OPTIONS_DDL = """
-    CREATE TABLE IF NOT EXISTS options (           -- オプション（爆騰コール・暴落プット・ペア・裸売りの共通ヘッダ）
+    CREATE TABLE IF NOT EXISTS options (           -- オプション（爆騰コール・暴落プット・ペア・オプション売りの共通ヘッダ）
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id INTEGER NOT NULL,
         user_id  INTEGER NOT NULL,
@@ -140,7 +140,7 @@ OPTION_PAIRS_DDL = """
     )"""
 
 OPTION_SHORT_MARGINS_DDL = """
-    CREATE TABLE IF NOT EXISTS option_short_margins ( -- 裸売りオプションの預託証拠金
+    CREATE TABLE IF NOT EXISTS option_short_margins ( -- オプション売りの預託証拠金
         option_id INTEGER PRIMARY KEY,
         margin    INTEGER NOT NULL CHECK (margin > 0),
         FOREIGN KEY (option_id) REFERENCES options (id) ON DELETE CASCADE

@@ -1,4 +1,4 @@
-"""オプション（爆騰コール・暴落プット・ペア・ワラント）と裸売りの、購入・満期の決済・満期前の売却。
+"""オプション（爆騰コール・暴落プット・ペア・ワラント）とオプション売りの、購入・満期の決済・満期前の売却。
 
 表の定義は infra/db/schema/tables.py の options。値付けと数字は domain/options.py。
 相手は帝愛銀行（infra/db/bank.py）。
@@ -75,7 +75,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         )
 
     def _open_margin(self, guild_id: int, user_id: int) -> int:
-        """有効な裸売りの、証拠金の合計。"""
+        """有効なオプション売りの、証拠金の合計。"""
         return self._scalar(
             "SELECT COALESCE(SUM(sm.margin), 0) "
             "FROM options o JOIN option_short_margins sm ON sm.option_id = o.id "
@@ -171,7 +171,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         now: float,
         strike_pct: float | None = None,
     ) -> Outcome[OptionWriteResult]:
-        """帝愛に売って、プレミアムを先にもらう（裸売り）。amount は預ける証拠金の上限。(成功か, 理由か {...}) を返す。"""
+        """帝愛に売って、プレミアムを先にもらう（オプション売り）。amount は預ける証拠金の上限。(成功か, 理由か {...}) を返す。"""
         if kind not in opt.SHORT_NAMES or symbol not in market_mod.BY_KEY:
             return False, fail("invalid_spec")
         if strike_pct is not None and not 0 < strike_pct <= opt.MAX_TARGET_PCT / 100:
@@ -237,7 +237,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             }
 
     def option_close_cost(self, row: OptionRow, now: float, prices: Mapping[str, float]) -> int:
-        """裸売りを、いま買い戻すのにかかる額（買値。満期を過ぎていれば、満期の配当そのもの）。"""
+        """オプション売りを、いま買い戻すのにかかる額（買値。満期を過ぎていれば、満期の配当そのもの）。"""
         spot = prices.get(row["symbol"])
         if spot is None:
             return 0
@@ -249,7 +249,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         return math.ceil(round(ask * row["units"], 6))
 
     def option_value(self, row: OptionRow, now: float, prices: Mapping[str, float]) -> int:
-        """いま手放したときの価値。買いは売値の手取り（満期を過ぎていれば、満期の価格での配当）。裸売りは、証拠金 − 買い戻しの費用（マイナスもある）。"""
+        """いま手放したときの価値。買いは売値の手取り（満期を過ぎていれば、満期の価格での配当）。オプション売りは、証拠金 − 買い戻しの費用（マイナスもある）。"""
         if row["side"] == "short":
             return row["margin"] - self.option_close_cost(row, now, prices)
         spot = prices.get(row["symbol"])
@@ -286,7 +286,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         return min(value, row["premium"] * opt.PAYOUT_CAP_MULT)
 
     def option_values(self) -> dict[int, int]:
-        """{ユーザーID: 持っているオプションの評価額の合計}（このサーバー。ランキングの総資産に含める。裸売りの分は、マイナスになりうる）。"""
+        """{ユーザーID: 持っているオプションの評価額の合計}（このサーバー。ランキングの総資産に含める。オプション売りの分は、マイナスになりうる）。"""
         with self._lock:
             out: dict[int, int] = {}
             self.collect_values(self._g(), out)
@@ -343,7 +343,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         return True, paid
 
     def option_sell(self, user_id: int, option_id: int, now: float) -> Outcome[int]:
-        """満期の前に手放す。買いは売値で売り、裸売りは買値で買い戻す。(成功か, 理由か 受け取った額（裸売りは、証拠金の戻り。マイナスは、借金にした額）) を返す。"""
+        """満期の前に手放す。買いは売値で売り、オプション売りは買値で買い戻す。(成功か, 理由か 受け取った額（オプション売りは、証拠金の戻り。マイナスは、借金にした額）) を返す。"""
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, user_id)

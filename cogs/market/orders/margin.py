@@ -37,7 +37,7 @@ async def margin_close(
         have, entry_value, margin = cog._market_svc.margin_position(gid, uid, sym.key, side)
         if have <= 0:
             await ui.reply_error(
-                interaction, f"{sym.name}の{label}を建てていません。`/証券 注文 信用` で建てられます。", title=cannot
+                interaction, f"{sym.name}の{label}を建てていません。`/証券 注文 株` で建てられます。", title=cannot
             )
             return
         units = units_from(have, percent)

@@ -143,7 +143,9 @@ def test_income_goes_to_the_bank_even_without_depositors(eco):
     with eco.db.tx():
         eco.bank.bank_income_for(G, 5_000, NOW)
     s = eco.bank.bank_status(NOW)
-    assert s["cash"] + s["thermostat"]["burned"] == pytest.approx(5_000) and s["cash"] > 0  # 社債の償還と共済の配当の原資になる（#33 のレビュー）
+    assert (
+        s["cash"] + s["thermostat"]["burned"] == pytest.approx(5_000) and s["cash"] > 0
+    )  # 社債の償還と共済の配当の原資になる（#33 のレビュー）
 
 
 def test_game_losses_feed_the_bank(eco):

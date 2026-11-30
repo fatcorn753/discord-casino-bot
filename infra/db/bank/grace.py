@@ -50,7 +50,9 @@ class BankRepo(Base):
 
     def grace_until_for(self, guild_id: int, user_id: int) -> float | None:
         with self._lock:
-            return self._scalar("SELECT grace_until FROM teiai_grace WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            return self._scalar(
+                "SELECT grace_until FROM teiai_grace WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+            )
 
     def grace_until(self, user_id: int) -> float | None:
         return self.grace_until_for(self._g(), user_id)

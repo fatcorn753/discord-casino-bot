@@ -525,7 +525,9 @@ def test_old_users_table_without_the_new_columns_is_upgraded(tmp_path):
     c.commit()
     c.close()
     again = open_repositories(path, strict=True).for_guild(10)
-    assert again.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").fetchone() is None
+    assert (
+        again.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").fetchone() is None
+    )
     migrated = again.db.conn.execute(
         "SELECT debt, principal FROM teiai_debts WHERE guild_id=10 AND user_id=1"
     ).fetchone()
@@ -765,7 +767,10 @@ def test_principal_excludes_existing_interest_and_updates_on_partial_repayment(e
     assert eco.debt.repay_debt(U, 3_300) == (True, 3_300)  # 残高 5,000 < 旧元本 8,000 → 元本も 5,000 へ縮む
     assert eco.db.conn.execute("SELECT principal FROM teiai_debts WHERE user_id=?", (U,)).fetchone()[0] == 5_000
     assert eco.debt.repay_debt(U) == (True, 5_000)
-    assert eco.db.conn.execute("SELECT debt, principal, interest_at FROM teiai_debts WHERE user_id=?", (U,)).fetchone() is None
+    assert (
+        eco.db.conn.execute("SELECT debt, principal, interest_at FROM teiai_debts WHERE user_id=?", (U,)).fetchone()
+        is None
+    )
     st = eco.wallet.stats(U)
     assert st["debt"] == 0 and st["debt_principal"] == 0
 
@@ -793,8 +798,12 @@ def test_accrue_all_debt_interest_and_bond_cog_tick_update_idle_debtors(tmp_path
     now[0] += 2 * DAY + 10
     # ユーザーが一切操作しなくても BondCog.run_once() で定期加算される
     cog.run_once()
-    assert eco.db.conn.execute("SELECT debt FROM teiai_debts WHERE guild_id=10 AND user_id=?", (U,)).fetchone()[0] == 4_080
-    assert eco.db.conn.execute("SELECT debt FROM teiai_debts WHERE guild_id=10 AND user_id=?", (A,)).fetchone()[0] == 2_040
+    assert (
+        eco.db.conn.execute("SELECT debt FROM teiai_debts WHERE guild_id=10 AND user_id=?", (U,)).fetchone()[0] == 4_080
+    )
+    assert (
+        eco.db.conn.execute("SELECT debt FROM teiai_debts WHERE guild_id=10 AND user_id=?", (A,)).fetchone()[0] == 2_040
+    )
     assert eco.db.conn.execute("SELECT debt FROM teiai_debts WHERE guild_id=10 AND user_id=?", (B,)).fetchone() is None
 
 
