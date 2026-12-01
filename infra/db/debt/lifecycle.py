@@ -1,6 +1,10 @@
-"""借金のライフサイクル: 利息・後始末・収入からの天引き・非収入の全額充当。"""
+"""借金のライフサイクル: 利息・後始末・収入からの天引き・非収入の全額充当。
+
+クエリ定義は infra/db/sql/debt/lifecycle.sql にある。
+"""
 
 from domain import teiai
+from infra.db.sql_loader import sql
 
 from .base import DebtRepo as Base
 
@@ -14,10 +18,7 @@ class DebtRepo(Base):
         """利息加算で破産猶予ラインに達したとき、猶予入り前に流動資産を差し押さえて返済する（A-1）。"""
         seized = self._seize_assets_for(guild_id, user_id, new_debt, "強制回収:帝愛の利息超過", now=now)
         if seized > 0:
-            cur = self._one(
-                "SELECT debt, principal, bank_claim FROM teiai_debts WHERE guild_id=? AND user_id=?",
-                (guild_id, user_id),
-            )
+            cur = self._one(sql("debt/lifecycle", "get_debt_row"), (guild_id, user_id))
             if cur is not None:
                 remaining = max(0, cur["debt"] - seized)
                 new_principal = min(cur["principal"], remaining)
@@ -46,12 +47,7 @@ class DebtRepo(Base):
 
     def accrue_debt_interest_for(self, guild_id: int, user_id: int, now: float) -> int:
         """帝愛の利息（トイチ）を、借金に加える。加えた額を返す。呼び出し側のトランザクションの中で使う。"""
-        row = self._one(
-            "SELECT d.debt, d.principal, d.interest_at, d.bank_claim, g.grace_until "
-            "FROM teiai_debts d LEFT JOIN teiai_grace g ON g.guild_id=d.guild_id AND g.user_id=d.user_id "
-            "WHERE d.guild_id=? AND d.user_id=?",
-            (guild_id, user_id),
-        )
+        row = self._one(sql("debt/lifecycle", "get_debt_with_grace"), (guild_id, user_id))
         if row is None:
             return 0
         debt, since = row["debt"], row["interest_at"]
@@ -99,12 +95,7 @@ class DebtRepo(Base):
         total = 0
         with self._db.tx():
             gid = self._g()
-            uids = [
-                r["user_id"]
-                for r in self._all(
-                    "SELECT user_id FROM teiai_debts WHERE guild_id=? AND debt>0 ORDER BY user_id", (gid,)
-                )
-            ]
+            uids = [r["user_id"] for r in self._all(sql("debt/lifecycle", "list_debtors"), (gid,))]
             for uid in uids:
                 total += self.accrue_debt_interest_for(gid, uid, now)
         return total
@@ -116,11 +107,11 @@ class DebtRepo(Base):
         """借金が増減したあとの後始末。破産猶予の出入りを直し、破産者が完済したら、そこから BLACKLIST_DAYS 日が始まる。"""
         ts = self._now() if now is None else now
         self._bank.grace_update_for(guild_id, user_id, ts)
-        debt = self._scalar("SELECT debt FROM teiai_debts WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+        debt = self._scalar(sql("debt/lifecycle", "select_debt"), (guild_id, user_id))
         if debt is not None and debt > 0:
             return
         self._conn.execute(
-            "UPDATE teiai_bankruptcies SET blacklist_until=? WHERE guild_id=? AND user_id=? AND blacklist_until IS NULL",
+            sql("debt/lifecycle", "set_blacklist_until"),
             (ts + teiai.BLACKLIST_DAYS * 86400, guild_id, user_id),
         )
 

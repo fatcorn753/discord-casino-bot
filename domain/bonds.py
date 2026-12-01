@@ -1,19 +1,24 @@
 """債券の種類と計算。利率・期間は catalogs/bonds.yaml の数字だけで決まる（調整はそこを書き換える）。
 
 無リスク社債（短期債 1日・通常債 3日・長期債 7日）: 元本保証。満期の前でも、無差別価格（HJB 買戻し。domain/yield_curve.py）の値段でいつでも売れる（待つほど値段が満期の額に近づく）。
-ジャンク債: 利息が高い代わりに、満期までのどの瞬間にも倒産しうる（毎分の倒産抽選。ポアソン過程）。売れない。
-倒産の強さ（ハザード率）λ は、満期までに倒産する確率が default_pct になるように決める: 1-exp(-λ×期間) = default_pct。
-期待値は 通常債 104%、ジャンク債 (1-0.20)×1.20 = 96%（倒産の時期が満期でも途中でも変わらない）。
+ジャンク債: 利息が高い代わりに、満期までのどの瞬間にも倒産しうる（毎分の倒産抽選。ポアソン過程）。満期の前でも時価で売れる（#190）。
+
+倒産の強さ（ハザード率・信用スプレッド）λ(t) は、平時は「満期までに倒産する確率が default_pct になる」基準値 λ0: 1-exp(-λ0×期間) = default_pct だが、
+帝愛銀行の超過準備 S が減って流動性が逼迫すると、つなぎ融資の貸し渋りとして λ(t) = λ0 + Δλ(S) が上がる（クレジット・クランチ。#190）。
+Δλ(S) は流動性シャドー価格 g(S)（domain/yield_curve.shadow_price）に比例し、S が尽きる（S <= 0）と crunch_spread_per_day の上限に達する。
+期待値は 通常債 104%、ジャンク債 (1-0.20)×1.20 = 96%（倒産の時期が満期でも途中でも変わらない。平時の λ0 のとき）。
 """
 
 import math
 from dataclasses import dataclass
 
+from domain import yield_curve
 from domain.ports import get_catalogs
 
 _CFG = get_catalogs().bonds()
 MIN_AMOUNT = _CFG.min_amount
 SALE_FEE_RATE = _CFG.sale_fee_rate
+CRUNCH_SPREAD_PER_DAY = _CFG.crunch_spread_per_day  # 超過準備が尽きたときの信用スプレッド上限（1日あたり。#190）
 
 
 @dataclass(frozen=True)
@@ -48,15 +53,43 @@ SALE_DISCOUNT_PER_HOUR = (
 
 
 def hazard_per_hour(kind: Kind) -> float:
-    """ジャンク債の倒産の強さ λ（1時間あたり）。満期までの倒産確率が default_pct になる値。倒産しない債券は 0。"""
+    """ジャンク債の平時の倒産の強さ λ0（1時間あたり）。満期までの倒産確率が default_pct になる値。倒産しない債券は 0。"""
     if kind.default_pct <= 0:
         return 0.0
     return -math.log(1 - kind.default_pct / 100) / kind.hours
 
 
 def default_probability(kind: Kind, hours: float) -> float:
-    """hours 時間のあいだに倒産する確率 1-exp(-λ×hours)。"""
+    """hours 時間のあいだに倒産する確率 1-exp(-λ0×hours)。平時（超過準備が潤沢な）ベースライン。"""
     return 1 - math.exp(-hazard_per_hour(kind) * max(0.0, hours))
+
+
+def hazard_per_hour_at(kind: Kind, surplus: float, liq: yield_curve.LiquidityParams) -> float:
+    """いまの銀行の超過準備 S を織り込んだ倒産の強さ λ(t)（1時間あたり）= 平時ベースライン λ0 + Δλ(S)（#190）。
+
+    Δλ(S) = CRUNCH_SPREAD_PER_DAY × g(S)/c ÷ 24。g(S) は流動性の限界シャドー価格（domain/yield_curve.shadow_price）で、
+    超過準備 S が潤沢なほど 0 に近づき、S <= 0 で上限の 1 になる。よって λ(t) は S に対して単調減少で、
+    S → ∞ で λ0、S <= 0 で λ0 + CRUNCH_SPREAD_PER_DAY ÷ 24 になる。倒産しない債券は 0。
+    """
+    if kind.default_pct <= 0:
+        return 0.0
+    tightness = yield_curve.shadow_price(surplus, liq) / liq.distress_cost
+    return hazard_per_hour(kind) + CRUNCH_SPREAD_PER_DAY * tightness / 24.0
+
+
+def credit_spread_per_day(kind: Kind, surplus: float, liq: yield_curve.LiquidityParams) -> float:
+    """いまの信用スプレッド（ハザード率）λ(t)（1日あたり）= hazard_per_hour_at × 24。#190。"""
+    return hazard_per_hour_at(kind, surplus, liq) * 24.0
+
+
+def default_probability_at(kind: Kind, hours: float, surplus: float, liq: yield_curve.LiquidityParams) -> float:
+    """いまの銀行状態での、hours 時間のあいだに倒産する確率 1-exp(-λ(t)×hours)。#190。"""
+    return 1 - math.exp(-hazard_per_hour_at(kind, surplus, liq) * max(0.0, hours))
+
+
+def survival_probability(kind: Kind, days: float, surplus: float, liq: yield_curve.LiquidityParams) -> float:
+    """いまの銀行状態で、days 日後まで生き残る確率 exp(-λ(t)×days)。#190。"""
+    return math.exp(-credit_spread_per_day(kind, surplus, liq) * max(0.0, days))
 
 
 def sale_value(

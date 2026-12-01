@@ -46,6 +46,7 @@ class BondsCatalog(BondsCatalogContract):
     min_amount: int = Field(gt=0)
     sale_discount_per_hour: float = Field(ge=0)
     sale_fee_rate: float = Field(ge=0, lt=1)
+    crunch_spread_per_day: float = Field(ge=0)
     kinds: tuple[BondKindConfig, ...] = Field(min_length=1)
 
 

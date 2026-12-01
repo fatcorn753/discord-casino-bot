@@ -30,7 +30,7 @@
 | `data/` | 実行時のデータ。`casino.db`（SQLite 本体）と `bot.lock`（二重起動の防止）。**Git に入れない** |
 | `README.md` | 概要・コマンド一覧・導入手順・運用・docs への案内 |
 | `CONTRIBUTING.md` | 開発環境の構築・検証コマンド・4 層アーキテクチャ規約・PR の出し方 |
-| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`・`financials.md`（台帳 kind と財務 3 表の集計 #185 ＋財務 3 表の画面 #186）） |
+| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表の集計 #185 ＋財務 3 表の画面 #186）） |
 | `STRUCTURE.md` | このファイル |
 | `pyproject.toml` / `uv.lock` | Python のプロジェクト設定・ruff・pyright・pytest 設定と、依存の固定（uv） |
 | `requirements.txt` / `requirements-dev.txt` | 実行に必要な依存 / 開発（テスト・lint・型検査）に必要な依存 |
@@ -38,7 +38,7 @@
 | `.gitignore` | Git に入れないものの一覧（設定・DB・ログ・キャッシュなど） |
 | `tests/` | 自動テスト（`domain/`・`infra/`・`cogs/`・`flows/`） |
 | `web/activity/` | Discord Activity のフロントエンド（TypeScript + Vite。チンチロ卓の UI）。くわしくは下の「`web/activity/`」 |
-| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`） |
+| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`）・GitHub Actions CI（`workflows/ci.yml`。main への push/PR で ruff・pyright・pytest と `web/activity/` の `npm run check` / `npm run build` を実行） |
 
 ## `cogs/` — コマンドと画面
 
@@ -48,10 +48,10 @@
 |---|---|
 | `loader.py` | 読み込む Cog モジュール一覧（`COG_MODULES`）と `load_all_cogs()`（`main.py` とテストで共有） |
 | `shared/` | 共通 Discord 基盤（`bot.py` / `bridges.py` / `ui.py` / `texts.py` / `tasks.py` / `confirm.py` / `messages/` / `approval_guard.py` / `ranking.py` / `announce.py` / `amount.py` / `horse_display.py` / `logthrottle.py`）。`CasinoBot` と Cog 間ブリッジ（`bridges.py`: `BotBridges`・`resolve_bridge` / `require_bridge`・名目的基底クラス群。運営パネル操作は各機能ブリッジが自分の操作だけを宣言（ISP）し `(成功か, 説明)` 返却の契約を明示）し Service Locator なしで疎結合に連携、`tasks.py` で承認済みギルド走査を共通化、`logthrottle.py` で同じ原因の警告ログを間引く。`ui.py` の応答ヘルパ（`reply_embed` / `reply_error` / `reply_warn` / `reply_ok`）が `interaction.response.is_done()` を見て `response.send_message` / `followup.send` を振り分けるので、全 Cog のエラー応答はそれらへ統一されている。`cogs/` は `infra/` を import しない（ログは標準 `logging`） |
-| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
+| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿にも Activity の画面にも依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
 | `economy/` | `/ペリカ`。`cog.py`・`embeds.py`（残高・デイリー・返済・破産・ミッション・履歴の画面）・`boards.py`（ランキング・掲示板自動更新）・`financials.py`（財務 3 表ビュー：B/S・P/L・C/F タブと期間切替・残高の 📊財務3表 ボタン・`/ペリカ 財務`。#186） |
 | `teiai/` | `/ペリカ 帝愛` のパネル（`panel.py`）と海外逃亡の演出（`escape.py`）、静的 AA・状態文言（`texts.py`） |
-| `kyosai/` | `/共済`。帝愛共済（#34）の持ち口の譲渡・競り・動議と配当（`cog.py`） |
+| `kyosai/` | `/共済`。帝愛共済（#34）の持ち口の譲渡・競り・動議と配当。`cog.py`（`状況`・`譲渡`・`動議` のコマンド・毎分の見回り・動議ボタンのブリッジ）・`panel.py`（`/共済 状況` の操作パネル（入札モーダル・投票と受諾/取消のボタン/選択肢）と動議の告知投稿の Embed・ボタン） |
 | `poll/` | `/投票`。誰でも作れる賛成・反対の二択投票（`cog.py`・`views.py`） |
 | `shop/` | `/ショップ`。`cog.py`・`actions.py`・`embeds.py`・`texts.py`・`views.py`・`discord_ops.py`（ロール・ニックネーム反映） |
 | `horse/` | `/競馬`。`cog.py`・`cards.py`・`betting.py`・`stable.py`・`views.py`（ファサード） |
@@ -67,6 +67,8 @@
 | `weekly/` | 週間ランキングの自動発表（毎週月曜 0 時）と限定称号の付与（`cog.py`・`embeds.py`） |
 | `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`） |
 | `help/` | `/help`。カテゴリ別の案内（`cog.py`・`texts.py`） |
+| `stream/` | `/配信`。誰かの配信へのスパチャ（送金と同じ規則）と、配信者の勝敗への山分け賭け（`cog.py`・`views.py`） |
+| `activity/` | Discord Activity（アプリ内で開く Web 画面）のサーバー。コマンドは持たず、`config.json` に `activity` 項目があるときだけ起動（`cog.py`・`server.py`・`auth.py`）。同じチャンネルのチンチロ卓を `web/activity/` の画面と共有する |
 
 ## `services/` — アプリケーションサービス
 
@@ -97,6 +99,7 @@
 | `admin.py` | `AdminService`。運営の付与・残高の設定・還元率・パチンコの集計 |
 | `financials.py` | `FinancialsService`。台帳（ledger）の期間を切った P/L・C/F（財務 3 表）の集計（#185。集計ルールは `domain/financials.py` の純粋ロジック） |
 | `shop.py` | `ShopService`。ショップ・帝愛の競売・持ち物・称号解決の調停 |
+| `stream.py` | `StreamService`。配信（/配信）のスパチャ（送金と同じ規則）と勝敗賭けの調停 |
 
 ## `domain/` — 純粋なルール・値型・ポート契約
 
@@ -117,7 +120,7 @@
 
 | パス | 内容 |
 |---|---|
-| `slot.py` | スロット。出目の重み・払い戻し・還元率の計算 |
+| `slot.py` | スロット（3×3 の盤面・#180）。出目の重み、縦・横・斜め 8 ラインの揃い判定と払い戻し倍率、還元率（RTP）の計算 |
 | `roulette.py` | ルーレット。賭け方と払い戻し |
 | `blackjack.py` | ブラックジャックのルール |
 | `chinchiro.py` | チンチロの役と勝敗 |
@@ -140,8 +143,10 @@
 | `arena.py` | 地下闘技場の数字（戦士生成・武器強度・試合シミュレーション・オッズ・配当スケール） |
 | `market.py` / `market_events.py` / `rumor.py` | 証券の価格変動・売買計算・チャート / ボラティリティ予報と相関崩壊警報 / 平時の噂イベントと情報漏洩度 PIN（#155） |
 | `options.py` | オプションの値付け・銘柄表示名 |
-| `bonds.py` | 債券の種類・利率・期間 |
-| `rates.py` | 金利の共通計算（1日あたり・連続複利。#33・#18。r_f は帝愛銀行の準備率に連動） |
+| `bonds.py` | 債券の種類・利率・期間と、銀行の超過準備 S に連動するジャンク債の信用スプレッド λ(t) = λ0 + Δλ(S)（#190） |
+| `rates.py` | 金利の共通計算（1日あたり・連続複利。#33・#18。r_f は帝愛銀行の準備率に連動）。発行見積もりの λ(t) 反映と満期前売却価格（HJB 無差別買戻 × 生存確率 exp(-λ(t)τ)。#190） |
+| `yield_curve.py` | 厳密無裁定 CIR 期間構造＋流動性凸ポテンシャルのイールドカーブ純粋モデル（#131）。HJB 無差別価格から限界利回りカーブと信用取引基準金利を導出 |
+| `stream.py` | 配信（/配信）の数字と計算（スパチャは送金と同じ規則、勝敗賭けは山分け） |
 | `teiai.py` | 帝愛ファイナンス（借金・身分・銀行）の数字 |
 | `teiai_market.py` | 帝愛の期間限定出品（#72）。1日の出品計画・競売の値下がり・闇市品の開封（乱数は呼び出し側から渡す） |
 | `kyosai.py` | 帝愛共済（#34）の数字と計算（固定総口数の持分・配当・超過損失の負担） |
@@ -170,8 +175,8 @@
 | パス | 内容 |
 |---|---|
 | `base.py` | `EcoDb`（共有 DB 接続・ロック・`tx()`・`close()`）、`ScopedRepo`（ギルドスコープ共通基底。`_one()`/`_all()` は行→辞書の定型取得）、`validate_guild_id()` |
-| `sql_loader.py` / `sql/` | 外部 `.sql` ファイル（`-- name: <query>` 規約）の軽量ローダー・キャッシュと SQLFluff 管理対象クエリ群 |
-| `schema/` | ドメイン別 DDL（`ddl/__init__.py`・`core.py`・`teiai.py`・`market.py`・`horse.py`・`labor.py`・`company.py`・`shop.py`・`social.py`・`discord_ui.py`・`telemetry.py`）と互換ファサード（`tables.py`）、`PRAGMA user_version` ベースの連番マイグレーションランナー（`runner.py`）、移行前後の会計・資産不変条件検証（`invariants.py`）、v0 補助移行（`migrations.py`）、および v0→v7 段階移行（`migrations_v1.py`〜`migrations_v7.py`） |
+| `sql_loader.py` / `sql/` | 外部 `.sql` ファイル（`-- name: <query>` 規約）の軽量ローダー・キャッシュと SQLFluff 管理対象クエリ群。`earnings.sql`・`market_events.sql`・`pachinko.sql`・`stream.sql` に加え、`account.sql`・`bonds.sql`・`margin.sql`・`options.sql`・`loans.sql` と `bank/`・`kyosai/`・`debt/` 配下の各モジュールのクエリを収録（対応する `infra/db/*.py` は `sql("<名前空間>", "<クエリ名>")` で参照） |
+| `schema/` | ドメイン別 DDL（`ddl/__init__.py`・`core.py`・`teiai.py`・`market.py`・`horse.py`・`labor.py`・`company.py`・`shop.py`・`social.py`・`discord_ui.py`・`telemetry.py`）と互換ファサード（`tables.py`）、`PRAGMA user_version` ベースの連番マイグレーションランナー（`runner.py`）、移行前後の会計・資産不変条件検証（`invariants.py`）、v0 補助移行（`migrations.py`）、および v0→v9 段階移行（`migrations_v1.py`〜`migrations_v9.py`。v8 は複合自然キー移行、v9 は噂イベント・PIN・裏情報メモの共通シグナル #155） |
 | `repositories.py` | `RepositoryBundle` と `open_repositories()`（全リポジトリの構築・ブリッジ接続・`for_guild(gid)` スコープ切り替え・`db` 管理） |
 | `lazy_bridges.py` | 初期化時の循環参照を 1 パスの Constructor DI へ解決する遅延デリゲート。複数メソッドの名目的契約（`IDebtLifecycleHook`・`IStatusReader`・`IMarginCollateralGuard`・`IOverdueLoanCollector`）は `LazyBridgeBase[T]` 多重継承の `Lazy*` クラス（全メソッド明示で Pyright の完全な型検証を維持）、単一メソッドの `Callable` 契約は `lazy_*` ファクトリ関数（解決した束縛メソッドを呼ぶクロージャを返す。例: `lazy_excess_sink(lambda: kyosai.charge_excess_for)`） |
 | `account.py` / `inventory.py` / `profile.py` / `discord_posts.py` | 複数リポジトリが共有する単一所有プリミティブ。`AccountCore`（口座残高・台帳記帳・借金ライフサイクルフック）、`InventoryCore`（`inventory` 所持数の読み書き）、`ProfileCore`（`user_equipment` / `user_buffs` 装備・消耗バフの読み書き）、`discord_posts.py`（全 9 ドメインの Discord 投稿メタデータ単一書込ヘルパー） |
@@ -189,6 +194,7 @@
 |---|---|
 | `conftest.py` | テスト共通の準備（`ScopedRepo.for_guild`・`RepositoryBundle.for_guild` シングルスコーピング、ミッション・イベント固定など） |
 | `support.py` | テスト共有ビルダー（`make_test_bot`・`make_*_cog`・`make_casino_deps` 等） |
+| `fakes.py` | discord の型を受け取る関数へテスト用フェイクを渡すための型検査境界（#62） |
 | `domain/` | 純粋ドメインロジック・`domain/games/` の単体テスト |
 | `infra/` | `catalogs/*.yaml` 検証・DB 永続化・v0 からの無損失マイグレーション＆冪等性検証（`test_migrations.py`）・`RepositoryBundle` ギルド分離・ポート境界＆規約ガード（`test_architecture_ports.py`）・Bridge OCP/ISP/LSP 検証（`test_bridge_ocp_lsp.py`）・外部 `.sql` 規約＆`EXPLAIN` 静的検証（`test_sql_files.py`）・銀行・証拠金・P2P 等のテスト |
 | `cogs/` | Cog・埋め込み・モーダル・承認・共通 UI 部品のテスト |

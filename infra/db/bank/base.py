@@ -1,4 +1,7 @@
-"""帝愛銀行リポジトリの基礎部分: コンストラクタ・2層熟成・利付債トランシェ同期・手元現金管理。"""
+"""帝愛銀行リポジトリの基礎部分: コンストラクタ・2層熟成・利付債トランシェ同期・手元現金管理。
+
+クエリ定義は infra/db/sql/bank/base.sql にある。
+"""
 
 import math
 from typing import cast
@@ -21,6 +24,7 @@ from domain.ports.bridges import (
 from domain.ports.repos import IBankRepo
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
+from infra.db.sql_loader import sql
 
 _DAY = 86400.0
 
@@ -51,20 +55,16 @@ class BankRepo(ScopedRepo, IBankRepo):
         self._excess_sink: ExcessLossSink = excess_sink or noop_excess_loss_sink
 
     def _ensure_bank_children(self, guild_id: int) -> None:
-        self._conn.execute("INSERT OR IGNORE INTO teiai_thermostat (guild_id) VALUES (?)", (guild_id,))
-        self._conn.execute("INSERT OR IGNORE INTO teiai_trust (guild_id) VALUES (?)", (guild_id,))
+        self._conn.execute(sql("bank/base", "ensure_thermostat"), (guild_id,))
+        self._conn.execute(sql("bank/base", "ensure_trust"), (guild_id,))
 
     def _risk_free_raw_for(self, guild_id: int) -> float:
-        v = self._scalar("SELECT rf FROM teiai_trust WHERE guild_id=?", (guild_id,))
+        v = self._scalar(sql("bank/base", "select_rf"), (guild_id,))
         return float(v) if v is not None and v > 0 else rates.BASE_RISK_FREE_PER_DAY
 
     def _season_deposits_for(self, guild_id: int, now: float) -> None:
         """未熟成信託枠 $D_{\\mathrm{new}}$ を現在時刻 `now` まで連続熟成させる（#142）。"""
-        rows = self._all(
-            "SELECT user_id, amount, unseasoned_amount, seasoned_ts FROM teiai_deposits "
-            "WHERE guild_id=? AND unseasoned_amount > 0",
-            (guild_id,),
-        )
+        rows = self._all(sql("bank/base", "list_unseasoned_deposits"), (guild_id,))
         for r in rows:
             amount = float(r["amount"])
             unseasoned = min(amount, max(0.0, float(r["unseasoned_amount"])))
@@ -72,7 +72,7 @@ class BankRepo(ScopedRepo, IBankRepo):
             s_ts = float(r["seasoned_ts"])
             if s_ts <= 0.0:
                 self._conn.execute(
-                    "UPDATE teiai_deposits SET unseasoned_amount=?, seasoned_ts=? WHERE guild_id=? AND user_id=?",
+                    sql("bank/base", "set_seasoning"),
                     (unseasoned, now, guild_id, r["user_id"]),
                 )
                 continue
@@ -85,17 +85,13 @@ class BankRepo(ScopedRepo, IBankRepo):
                 rates.TRUST_PARAMS,
             )
             self._conn.execute(
-                "UPDATE teiai_deposits SET unseasoned_amount=?, seasoned_ts=? WHERE guild_id=? AND user_id=?",
+                sql("bank/base", "set_seasoning"),
                 (min(amount, next_bal.unseasoned), now, guild_id, r["user_id"]),
             )
 
     def _sync_loan_tranches_for(self, guild_id: int, cash: float, now: float) -> tuple[float, float]:
         """利付債トランシェのクーポン受取と満期元本回収を反映し、(更新後現金, 稼働中元本合計) を返す（#127）。"""
-        rows = self._all(
-            "SELECT id, principal, rate_per_day, due_at, last_coupon_at FROM teiai_loan_tranches "
-            "WHERE guild_id=? AND status='active' ORDER BY id",
-            (guild_id,),
-        )
+        rows = self._all(sql("bank/base", "list_active_tranches"), (guild_id,))
         active_principal = 0.0
         for r in rows:
             principal = float(r["principal"])
@@ -107,24 +103,20 @@ class BankRepo(ScopedRepo, IBankRepo):
                 coupon = principal * math.expm1(rate * dt_days) if dt_days > 0.0 else 0.0
                 cash += principal + coupon
                 self._conn.execute(
-                    "UPDATE teiai_loan_tranches SET status='matured', last_coupon_at=? WHERE id=?",
+                    sql("bank/base", "mark_tranche_matured"),
                     (due_at, r["id"]),
                 )
                 continue
             dt_days = max(0.0, (now - last_at) / _DAY)
             if dt_days > 0.0:
                 cash += principal * math.expm1(rate * dt_days)
-                self._conn.execute("UPDATE teiai_loan_tranches SET last_coupon_at=? WHERE id=?", (now, r["id"]))
+                self._conn.execute(sql("bank/base", "set_tranche_coupon_at"), (now, r["id"]))
             active_principal += principal
         return cash, active_principal
 
     def _required_reserve_for_sync(self, guild_id: int, now: float) -> float:
         """sync 時に余剰貸出バッファ判定へ使う必要準備額（#142）。"""
-        dep = self._one(
-            "SELECT COALESCE(SUM(amount), 0) AS total, COALESCE(SUM(unseasoned_amount), 0) AS unseasoned "
-            "FROM teiai_deposits WHERE guild_id=? AND amount>0",
-            (guild_id,),
-        )
+        dep = self._one(sql("bank/base", "sum_deposits"), (guild_id,))
         total_dep = float(dep["total"]) if dep is not None else 0.0
         unseasoned = min(total_dep, float(dep["unseasoned"]) if dep is not None else 0.0)
         locks = self.bank_locks_for(guild_id, now)
@@ -142,10 +134,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         return cash - self._required_reserve_for_sync(guild_id, now)
 
     def _bond_obligations_for_sync(self, guild_id: int, now: float) -> list[tuple[float, float]]:
-        rows = self._all(
-            "SELECT kind, principal, due, rate, face_value FROM bonds WHERE guild_id=? AND status='active'",
-            (guild_id,),
-        )
+        rows = self._all(sql("bank/base", "list_active_bonds_full"), (guild_id,))
         obs: list[tuple[float, float]] = []
         for r in rows:
             if r["face_value"] is not None:
@@ -174,20 +163,16 @@ class BankRepo(ScopedRepo, IBankRepo):
         term_days = teiai.LOAN_TRANCHE_DAYS
         coupon_rate = yield_curve.cir_yield(rates.CIR_PARAMS, r_t, term_days)
         self._conn.execute(
-            "INSERT INTO teiai_loan_tranches "
-            "(guild_id, principal, rate_per_day, issued_at, due_at, last_coupon_at, status) "
-            "VALUES (?, ?, ?, ?, ?, ?, 'active')",
+            sql("bank/base", "insert_tranche"),
             (guild_id, deploy_amt, coupon_rate, now, now + term_days * _DAY, now),
         )
         return cash - deploy_amt, active_principal + deploy_amt
 
     def bank_sync_for(self, guild_id: int, now: float) -> dict[str, float]:
         """銀行の現金・信託熟成・利付債トランシェ回収・余剰貸出を現在時刻まで同期する。"""
-        row = self._one("SELECT cash, loaned, ts FROM teiai_bank WHERE guild_id=?", (guild_id,))
+        row = self._one(sql("bank/base", "get_bank_row"), (guild_id,))
         if row is None:
-            self._conn.execute(
-                "INSERT INTO teiai_bank (guild_id, cash, loaned, ts) VALUES (?, 0, 0, ?)", (guild_id, now)
-            )
+            self._conn.execute(sql("bank/base", "insert_bank"), (guild_id, now))
             self._ensure_bank_children(guild_id)
             return {"cash": 0.0, "loaned": 0.0}
         self._ensure_bank_children(guild_id)
@@ -214,7 +199,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         next_ts = max(prev_ts, now)
         if cash != float(row["cash"]) or loaned_next != loaned or next_ts != prev_ts:
             self._conn.execute(
-                "UPDATE teiai_bank SET cash=?, loaned=?, ts=? WHERE guild_id=?",
+                sql("bank/base", "set_bank_state"),
                 (cash, loaned_next, next_ts, guild_id),
             )
         return {"cash": cash, "loaned": loaned_next}
@@ -224,4 +209,4 @@ class BankRepo(ScopedRepo, IBankRepo):
         return cast(float, 0.0)
 
     def bank_set_for(self, guild_id: int, cash: float, loaned: float) -> None:
-        self._conn.execute("UPDATE teiai_bank SET cash=?, loaned=? WHERE guild_id=?", (cash, loaned, guild_id))
+        self._conn.execute(sql("bank/base", "set_bank_cash_loaned"), (cash, loaned, guild_id))
