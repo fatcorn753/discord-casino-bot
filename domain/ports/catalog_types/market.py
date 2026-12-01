@@ -115,6 +115,36 @@ class EarningsSectionContract:
     memo_truth: float
     shop_truth: float
     shop_stock: int
+    shop_step_pct: float
+    shop_price_cap: int
+
+
+@dataclass(frozen=True)
+class RumorSectionContract:
+    """平時の噂イベントと情報漏洩度（PIN）の確率過程（#155）。"""
+
+    announce_interval_minutes: int
+    cooldown_min: int
+    mean_leak_hours: float
+    leak_hours_min: float
+    leak_hours_max: float
+    real_prob: float
+    size_range: tuple[float, float]
+    keep_days: int
+    base_x_mean: float
+    base_x_kappa_per_day: float
+    base_x_sigma_per_day: float
+    leak_x: float
+    earnings_x: float
+    hazard_per_day: float
+    info_delta: float
+    spread_eta: float
+    option_pin_spread_k: float
+    memo_prob: float
+    memo_truth: float
+    shop_stock: int
+    shop_base_pct: float
+    shop_step_pct: float
 
 
 @dataclass(frozen=True)
@@ -123,3 +153,4 @@ class MarketCatalogContract:
     options: OptionsSectionContract
     events: MarketEventsSectionContract
     earnings: EarningsSectionContract
+    rumor: RumorSectionContract
