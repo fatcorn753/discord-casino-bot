@@ -308,16 +308,29 @@ def open_repositories(
     )
     bankrupt_prep_hook = compose_bankrupt_prep_hooks((p2p.prepare, kyosai.prepare))
 
-    valuation_source = compose_valuation_sources(
-        (
-            crypto.collect_values,
-            margin.collect_values,
-            bonds.collect_values,
-            bank.collect_values,
-            options.collect_values,
-            company.collect_values,
-        )
+    # 純資産は B/S に一本化する。富豪の判定（wallet）は、現金と借金を除いた B/S の各項目を評価額として使う。
+    balance_sheet_collectors = (
+        valuation_source_collector("deposit", compose_valuation_sources((bank.collect_values,))),
+        valuation_source_collector("crypto", compose_valuation_sources((crypto.collect_values, margin.collect_values))),
+        valuation_source_collector("margin_owed", margin.collect_shortfalls),
+        valuation_source_collector("bonds", bonds.collect_values),
+        valuation_source_collector("options", options.collect_values),
+        valuation_source_collector("company", company.collect_values),
+        inventory_asset_collector(db),
+        labor_asset_collector(db),
+        horse_asset_collector(db, horses.horse_worth),
+        p2p_asset_collector(db, horses.horse_worth),
+        loan_asset_collector(db, loans),
     )
+    asset_collector = compose_asset_collectors((cash_and_debt_collector(db), *balance_sheet_collectors))
+    non_cash_collector = compose_asset_collectors(balance_sheet_collectors)
+
+    def valuation_source(guild_id: int, totals: dict[int, int]) -> None:
+        def add(uid: int, _key: str, value: int) -> None:
+            totals[uid] = totals.get(uid, 0) + value
+
+        non_cash_collector(guild_id, add, clock.now_ts())
+
     wallet = WalletRepo(
         db,
         account,
@@ -331,23 +344,6 @@ def open_repositories(
         profile=profile,
     )
 
-    asset_collector = compose_asset_collectors(
-        (
-            cash_and_debt_collector(db),
-            valuation_source_collector("deposit", compose_valuation_sources((bank.collect_values,))),
-            valuation_source_collector(
-                "crypto", compose_valuation_sources((crypto.collect_values, margin.collect_values))
-            ),
-            valuation_source_collector("bonds", bonds.collect_values),
-            valuation_source_collector("options", options.collect_values),
-            valuation_source_collector("company", company.collect_values),
-            inventory_asset_collector(db),
-            labor_asset_collector(db),
-            horse_asset_collector(db, horses.horse_worth),
-            p2p_asset_collector(db, horses.horse_worth),
-            loan_asset_collector(db, loans),
-        )
-    )
     assets = AssetRepo(db, asset_collector, horse_worth_fn=horses.horse_worth, strict=strict)
 
     with db.tx():

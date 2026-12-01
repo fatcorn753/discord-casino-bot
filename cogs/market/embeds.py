@@ -381,7 +381,7 @@ def holdings_embed(
     if bond_data["done"]:
         e.add_field(name="債券の最近の決着", value="\n".join(describe_done(r) for r in bond_data["done"]), inline=False)
     e.set_footer(
-        text="下のメニューで持ち物を選び、ボタンで決済します（現物・信用は割合も選べる。債券・オプションは全部だけ）。ランキングの総資産には債券の元本も含まれます"
+        text="下のメニューで持ち物を選び、ボタンで決済します（現物・信用は割合も選べる。債券・オプションは全部だけ）。ランキングの純資産には債券の元本も含まれます"
     )
     return e
 

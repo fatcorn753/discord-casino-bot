@@ -183,7 +183,7 @@ class IWalletBalanceRepo(IGuildScopedRepo):
 
 
 class IWalletRankingReader(IGuildScopedRepo):
-    """サーバーの参加者・身分表示・金融純資産の順位（読み取り）。"""
+    """サーバーの参加者・身分表示・純資産の順位（読み取り）。"""
 
     def wealthy_ids(self) -> set[int]:
         raise NotImplementedError

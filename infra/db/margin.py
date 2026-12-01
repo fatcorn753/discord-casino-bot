@@ -120,6 +120,21 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             self.collect_values(self._g(), out)
             return out
 
+    def collect_shortfalls(self, guild_id: int, totals: dict[int, int]) -> None:
+        """担保を超えて膨らんだ含み損（マイナスの評価額）を、人ごとにマイナスで足す（負債として B/S に出す）。"""
+        with self._lock:
+            prices = self._market.latest_prices()
+            rows = self._all(
+                "SELECT user_id, symbol, side, units, entry_value, margin FROM margin_positions WHERE guild_id=?",
+                (guild_id,),
+            )
+            for r in rows:
+                if r["symbol"] not in prices:
+                    continue
+                pnl = market_mod.margin_pnl(r["side"], r["units"], r["entry_value"], prices[r["symbol"]])
+                if (value := r["margin"] + pnl) < 0:
+                    totals[r["user_id"]] = totals.get(r["user_id"], 0) + value
+
     def collect_values(self, guild_id: int, totals: dict[int, int]) -> None:
         with self._lock:
             prices = self._market.latest_prices()

@@ -229,3 +229,17 @@ def test_liquid_ranking_leaves_out_fixed_assets(eco):
     assert [(u, t) for u, t, _g in repos.ranked_assets("liquid")] == [(A, 1000), (B, 1000)]
     text = must(ranking.build_embed(repos, None, "t", measure="liquid").description)
     assert text.index(f"<@{A}>") < text.index(f"<@{B}>") and "**1,000ペリカ**" in text
+
+
+def test_wealthy_follows_the_balance_sheet_net_assets(eco):
+    """富豪の判定は B/S の純資産と同じ。持ち物は数え、個人からの借入は引く。"""
+    from domain import teiai
+
+    card = next(i for i in shop.CATALOG if i.kind == shop.CARD_COLOR and not i.limited and i.price > 0)
+    set_test_balance(eco, A, teiai.WEALTHY_ASSETS - card.price + 1)
+    eco.db.conn.commit()
+    assert A not in eco.wallet.wealthy_ids()  # 現金だけでは 1 ペリカ足りない
+    give(eco, A, card.id)  # 持ち物の買値ぶんが純資産に入り、富豪になる
+    assert A in eco.wallet.wealthy_ids()
+    net = next(t for u, t, _p in eco.assets.net_assets() if u == A)
+    assert net >= teiai.WEALTHY_ASSETS
