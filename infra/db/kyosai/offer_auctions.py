@@ -236,7 +236,13 @@ class KyosaiRepo(Base):
             self._conn.execute("UPDATE kyosai_offer_bids SET status='outbid', settled_at=? WHERE id=?", (now, r["id"]))
             if r["escrow"] > 0:
                 self._account.ensure(gid, r["bidder"])
-                self._account.apply(gid, r["bidder"], r["escrow"], "共済:オファー競りの入札の返金（上回られ）")
+                self._account.apply(
+                    gid,
+                    r["bidder"],
+                    r["escrow"],
+                    "共済:オファー競りの入札の返金（上回られ）",
+                    kind="kyosai_auction_refund",
+                )
             if r["bidder"] != new_bidder:
                 self._note.note_for(
                     gid,
@@ -339,7 +345,7 @@ class KyosaiRepo(Base):
 
         self._refund_outbid_rows(gid, board.id, buyer, unit_price, pruned_rows, now)
         if escrow > 0:
-            self._account.apply(gid, buyer, -escrow, "共済:オファー競りの入札（預かり）")
+            self._account.apply(gid, buyer, -escrow, "共済:オファー競りの入札（預かり）", kind="kyosai_auction_bid")
         cur = self._conn.execute(
             "INSERT INTO kyosai_offer_bids "
             "(guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, escrow, created_at) "
@@ -410,7 +416,13 @@ class KyosaiRepo(Base):
             )
             if b["escrow"] > 0:
                 self._account.ensure(gid, b["bidder"])
-                self._account.apply(gid, b["bidder"], b["escrow"], "共済:オファー競りの入札の返金（枠自動取消）")
+                self._account.apply(
+                    gid,
+                    b["bidder"],
+                    b["escrow"],
+                    "共済:オファー競りの入札の返金（枠自動取消）",
+                    kind="kyosai_auction_refund",
+                )
             self._note.note_for(
                 gid, b["bidder"], "kyosai_offer_auction_cancelled", frame_id=board_id, refund=b["escrow"]
             )
@@ -543,7 +555,7 @@ class KyosaiRepo(Base):
             net = total - fee
             if net > 0:
                 self._account.ensure(gid, seller)
-                self._account.apply(gid, seller, net, "共済:口の売却（競り）", income=net)
+                self._account.apply(gid, seller, net, "共済:口の売却（競り）", income=net, kind="kyosai_unit_sell")
             if fee > 0:
                 self._bank.bank_income_for(gid, fee, now)
         self._conn.execute(
@@ -557,7 +569,7 @@ class KyosaiRepo(Base):
             "共済:オファー競りの入札の返金（差額）" if alloc.won_units > 0 else "共済:オファー競りの入札の返金（落選）"
         )
         self._account.ensure(gid, alloc.bidder)
-        self._account.apply(gid, alloc.bidder, alloc.refund_amount, reason)
+        self._account.apply(gid, alloc.bidder, alloc.refund_amount, reason, kind="kyosai_auction_refund")
 
     def _notify_settlement_bid(self, gid: int, board_id: int, alloc: kyosai.BidAllocation) -> None:
         total = alloc.won_units * alloc.unit_price

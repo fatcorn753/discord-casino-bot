@@ -80,7 +80,13 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             )
             if r["escrow"] > 0:
                 self._account.ensure(guild_id, r["bidder"])
-                self._account.apply(guild_id, r["bidder"], r["escrow"], "共済:オファー競りの入札の返金（出品取消）")
+                self._account.apply(
+                    guild_id,
+                    r["bidder"],
+                    r["escrow"],
+                    "共済:オファー競りの入札の返金（出品取消）",
+                    kind="kyosai_auction_refund",
+                )
             self._note.note_for(
                 guild_id,
                 r["bidder"],
@@ -136,7 +142,13 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             )
             if row["escrow"] > 0:
                 self._account.ensure(guild_id, user_id)
-                self._account.apply(guild_id, user_id, row["escrow"], "共済:オファー競りの入札の返金（取引停止）")
+                self._account.apply(
+                    guild_id,
+                    user_id,
+                    row["escrow"],
+                    "共済:オファー競りの入札の返金（取引停止）",
+                    kind="kyosai_auction_refund",
+                )
             pulled += 1
         return pulled
 
