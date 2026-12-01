@@ -1,14 +1,16 @@
 """証券の市場（CSトークン・TEIO重工・NUMAバイオ・GOLD地金）。価格の動き・売買の計算・文字のチャート。Discord と DB に依存しない純粋なロジック。
 
 価格は全サーバー共通。4銘柄が1分ごとに、相関をもって動く（分散共分散行列とコレスキー分解）。値動きの向きは読めない（平均への引き戻しなどの偏りは入れない）。ただし、銘柄ごとに、ごく小さな期待成長率（drift。1日で GOLD 0.3%〜NUMA 1.0%、通常債の約1.3%/日より控えめ）がある。リスクを取って株を持つ理由になる。
-売買の手数料は今はかけていない（FEE_RATE で変えられる）。ペリカも銘柄も、現実のお金とは関係ない。
+売買の手数料は今はかけていない（FEE_RATE で変えられる）。ただし情報漏洩度（#155 の噂・PIN）が高い銘柄では、
+売買のたびに動的スプレッド（buy_quote / sell_quote の spread）がかかる。ペリカも銘柄も、現実のお金とは関係ない。
 """
 
 import math
 import random
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from domain import rumor
 from domain.errors import Failure, fail
 from domain.ports import get_catalogs
 
@@ -120,6 +122,14 @@ INTEREST_MIN_CHARGE = (
 )  # 引く金利が、この額に貯まるまでは、数えるだけで、担保から引かない（履歴を細かくしすぎない）
 
 
+def borrow_rate_per_day(side: str, pin: float = 0.0) -> float:
+    """信用金利（1日あたり）。基底の貸株料/借入金利に、情報漏洩度 π の逆選択分 π·λ·I を上乗せする（#155）。
+
+    上乗せは非負なので、short 側 < long 側 の並び（無裁定）は π の値に関わらず保たれる。
+    """
+    return BORROW_RATE_PER_DAY[side] + rumor.borrow_pin_rate_per_day(pin)
+
+
 def margin_interest_base(side: str, entry_value: float, margin: int) -> float:
     """金利をかける元の額。信用買いは借りている額、空売りは建てた総額（貸株料）。"""
     return max(0.0, entry_value - margin) if side == "long" else max(0.0, entry_value)
@@ -195,13 +205,17 @@ LOSSCUT_RATIO = _CFG.losscut_ratio  # 維持率がこれを下回ったら、損
 COLLATERAL_HAIRCUT = dict(_CFG.collateral_haircut)  # 現物・通常債・ジャンク債を、担保として数える掛目
 
 
-def required_margin(exposure: dict[str, float]) -> float:
+def required_margin(exposure: dict[str, float], jump: Mapping[str, float] | None = None) -> float:
     """必要証拠金。exposure は {銘柄: 符号つきの建玉額（買い建てが＋、空売りが−）}。
 
     RISK_K × √(wᵀΣw)。相関のある建玉（CSの買いとTEIOの売りなど）は、互いの値動きを打ち消すので、必要額が小さくなる。
+    jump は {銘柄: 1分あたりに上乗せするジャンプ分散}（#155: 告知後の決算対象銘柄に ea.jump_variance()/60 を足す）。
+    対角成分に足すので、発表前の必要証拠金が物理的に引き上がり、直前スナイプのギャップ破産を防ぐ。
     """
     w = [exposure.get(s.key, 0.0) for s in SYMBOLS]
     var = sum(w[i] * COVARIANCE[i][j] * w[j] for i in range(len(w)) for j in range(len(w)))
+    if jump:
+        var += sum(w[i] * w[i] * jump.get(s.key, 0.0) for i, s in enumerate(SYMBOLS))
     return RISK_K * math.sqrt(max(0.0, var))
 
 
@@ -210,26 +224,31 @@ def fmt(price: float) -> str:
     return f"{price:,.2f}" if price < 100 else f"{price:,.0f}"
 
 
-def _fee(gross: int) -> int:
-    return math.ceil(gross * FEE_RATE)
+def _fee(gross: int, spread: float = 0.0) -> int:
+    """手数料。基底の FEE_RATE に、動的スプレッド（#155 の PIN 連動分）を足した割合をかける。"""
+    return math.ceil(gross * (FEE_RATE + spread))
 
 
-def buy_quote(amount: int, price: float) -> tuple[int, int, int]:
-    """amount ペリカの範囲で買える最大の口数。(口数, 支払い総額, うち手数料)。買えなければ (0, 0, 0)。"""
-    units = int(amount * UNIT // (price * (1 + FEE_RATE)))
+def buy_quote(amount: int, price: float, spread: float = 0.0) -> tuple[int, int, int]:
+    """amount ペリカの範囲で買える最大の口数。(口数, 支払い総額, うち手数料)。買えなければ (0, 0, 0)。
+
+    spread は動的スプレッド（取引額にかかる割合。#155: 噂・決算告知で情報漏洩度が高い銘柄ほど大きい）。
+    """
+    rate = FEE_RATE + spread
+    units = int(amount * UNIT // (price * (1 + rate)))
     while units > 0:
         gross = math.ceil(round(units * price / UNIT, 6))
-        fee = _fee(gross)
+        fee = _fee(gross, spread)
         if gross + fee <= amount:
             return units, gross + fee, fee
         units -= 1
     return 0, 0, 0
 
 
-def sell_quote(units: int, price: float) -> tuple[int, int]:
-    """units 口を売ったときの (受け取る額, 手数料)。"""
+def sell_quote(units: int, price: float, spread: float = 0.0) -> tuple[int, int]:
+    """units 口を売ったときの (受け取る額, 手数料)。spread は動的スプレッド（#155）。"""
     gross = int(round(units * price / UNIT, 6) // 1)  # 小数の誤差で1ペリカずれないよう丸めてから切り捨てる
-    fee = _fee(gross)
+    fee = _fee(gross, spread)
     return max(0, gross - fee), fee
 
 
