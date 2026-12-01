@@ -120,7 +120,7 @@ def test_ranking_view_can_switch_back_and_forth(eco):
     import discord
 
     assert view.net.style == discord.ButtonStyle.primary and view.liquid.style == discord.ButtonStyle.secondary
-    assert "流動資産" in seen[0] and "純資産" in seen[1]
+    assert "正味流動資産" in seen[0] and "純資産" in seen[1]
 
 
 def test_labor_tool_upgrades_count_toward_assets(eco):
@@ -172,7 +172,9 @@ def test_gross_and_net_rankings_differ_by_liabilities(eco):
     gross = must(ranking.build_embed(repos, None, "t", measure="gross").description)
     assert net.index(f"<@{B}>") < net.index(f"<@{A}>") and gross.index(f"<@{A}>") < gross.index(f"<@{B}>")
     assert "**1,000ペリカ**（流動 1,900・負債 900）" in net  # 区分の小計が、内訳を開かずに見える
-    assert "**1,900ペリカ**（流動 1,900・負債 900）" in gross
+    assert (
+        "**1,900ペリカ**" in gross and "1,900・負債" not in gross
+    )  # 総資産には負債を出さない（流動と同額なので括弧ごと省く）
 
 
 def test_balance_card_shows_bs_groups_and_net_rank(tmp_path):
@@ -226,8 +228,8 @@ def test_liquid_ranking_leaves_out_fixed_assets(eco):
     give(eco, B, relic)
     repos = make_ranking_repos(eco)
     assert [u for u, _t, _g in repos.ranked_assets("net")] == [B, A]
-    assert [(u, t) for u, t, _g in repos.ranked_assets("liquid")] == [(A, 1000), (B, 1000)]
-    text = must(ranking.build_embed(repos, None, "t", measure="liquid").description)
+    assert [(u, t) for u, t, _g in repos.ranked_assets("liquid_net")] == [(A, 1000), (B, 1000)]
+    text = must(ranking.build_embed(repos, None, "t", measure="liquid_net").description)
     assert text.index(f"<@{A}>") < text.index(f"<@{B}>") and "**1,000ペリカ**" in text
 
 
@@ -243,3 +245,28 @@ def test_wealthy_follows_the_balance_sheet_net_assets(eco):
     assert A in eco.wallet.wealthy_ids()
     net = next(t for u, t, _p in eco.assets.net_assets() if u == A)
     assert net >= teiai.WEALTHY_ASSETS
+
+
+def test_liquid_net_ranking_puts_debtors_below_and_hides_duplicates(eco):
+    # A は現金 1,900・借金 900（グロス流動 1,900）、B は借金なしで現金 1,500。正味流動資産では B が上
+    set_test_balance(eco, A, 1900, guild_id=G)
+    set_test_debt(eco, A, 900, guild_id=G)
+    set_test_balance(eco, B, 1500, guild_id=G)
+    eco.db.conn.commit()
+    repos = make_ranking_repos(eco)
+    assert [(u, t) for u, t, _g in repos.ranked_assets("liquid_net")] == [(B, 1500), (A, 1000)]
+    text = must(ranking.build_embed(repos, None, "t", measure="liquid_net").description)
+    assert text.index(f"<@{B}>") < text.index(f"<@{A}>")
+    assert "**1,000ペリカ**（流動 1,900・負債 900）" in text  # 主数値は正味。括弧は固定を省く
+    assert "固定" not in text
+    assert (
+        "**1,500ペリカ**\n" in text + "\n" and "**1,500ペリカ**（" not in text
+    )  # 負債なしは主数値と重複するので括弧なし
+
+
+def test_liquid_net_can_be_negative_when_debt_exceeds_liquid(eco):
+    set_test_balance(eco, A, 100, guild_id=G)
+    set_test_debt(eco, A, 400, guild_id=G)
+    eco.db.conn.commit()
+    ranked = make_ranking_repos(eco).ranked_assets("liquid_net")
+    assert ranked[-1][0] == A and ranked[-1][1] == -300

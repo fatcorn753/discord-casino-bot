@@ -12,7 +12,7 @@ from services.ranking import RankingService
 
 
 class RankingView(ui.OwnerView):
-    """ランキングの切り替え（純資産 / 流動資産）と、自分の資産の内訳。押せるのは、開いた本人だけ。"""
+    """ランキングの切り替え（純資産 / 正味流動資産）と、自分の資産の内訳。押せるのは、開いた本人だけ。"""
 
     def __init__(self, ranking_repos: RankingService, user_id: int, guild_id: int):
         super().__init__(
@@ -28,10 +28,10 @@ class RankingView(ui.OwnerView):
             return ranking.build_embed(
                 self.repos,
                 None,
-                "🏆 このサーバーのランキング（流動資産）",
+                "🏆 このサーバーのランキング（正味流動資産）",
                 self.user_id,
-                footer="流動資産 = 現金・預金・株式・債券など、すぐペリカにできる資産（馬・持ち物などの固定資産は含まない） ｜ 内訳は「自分の内訳」で",
-                measure="liquid",
+                footer="正味流動資産 = 流動資産（現金・預金・株式・債券など、すぐペリカにできる資産）− 負債（固定資産は含まない） ｜ 内訳は「自分の内訳」で",
+                measure="liquid_net",
             )
         return ranking.build_embed(
             self.repos,
@@ -55,7 +55,7 @@ class RankingView(ui.OwnerView):
     async def net(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await self._switch(interaction, "net")
 
-    @discord.ui.button(label="流動資産", emoji="💧", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="正味流動資産", emoji="💧", style=discord.ButtonStyle.secondary)
     async def liquid(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await self._switch(interaction, "liquid")
 

@@ -18,7 +18,7 @@ PART_KEYS: tuple[str, ...] = LIQUID_KEYS + FIXED_KEYS + LIABILITY_KEYS
 
 
 def asset_groups(parts: dict) -> dict[str, int]:
-    """内訳を、貸借対照表の区分に小計する。{liquid, fixed, gross（liquid+fixed）, liabilities（正の額）, net（=parts の合計）}。"""
+    """内訳を、貸借対照表の区分に小計する。{liquid, fixed, gross（liquid+fixed）, liabilities（正の額）, liquid_net（正味流動資産 = liquid−liabilities）, net（=parts の合計）}。"""
     liquid = sum(parts.get(k, 0) for k in LIQUID_KEYS)
     fixed = sum(parts.get(k, 0) for k in FIXED_KEYS)
     liabilities = -sum(parts.get(k, 0) for k in LIABILITY_KEYS)
@@ -27,6 +27,7 @@ def asset_groups(parts: dict) -> dict[str, int]:
         "fixed": fixed,
         "gross": liquid + fixed,
         "liabilities": liabilities,
+        "liquid_net": liquid - liabilities,
         "net": liquid + fixed - liabilities,
     }
 

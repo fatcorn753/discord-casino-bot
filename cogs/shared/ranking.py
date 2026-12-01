@@ -11,10 +11,20 @@ MEDALS = ui.MEDALS
 TOP_N = 10
 
 
-def _groups_text(g: dict[str, int]) -> str:
-    """流動資産・固定資産・負債の小計（0 の区分は省く）。内訳を開かなくても、区分が分かるように。"""
-    parts = [("流動", g["liquid"]), ("固定", g["fixed"]), ("負債", g["liabilities"])]
+def _groups_text(g: dict[str, int], measure: str = "net") -> str:
+    """主数値の内訳になる区分の小計（0 の区分は省く）。主数値と同じ区分は括弧に出さない。
+
+    net は 流動・固定・負債、liquid_net（正味流動資産）は 流動・負債、gross は 流動・固定。
+    """
+    parts = [("流動", g["liquid"])]
+    if measure != "liquid_net":
+        parts.append(("固定", g["fixed"]))
+    if measure != "gross":
+        parts.append(("負債", g["liabilities"]))
     shown = [f"{name} {value:,}" for name, value in parts if value]
+    # 区分が 1 つだけで主数値と同額になるとき（負債なしの正味流動資産・固定なしの総資産）は、重複なので出さない
+    if measure != "net" and len(shown) == 1 and parts[0][1] == g[measure]:
+        return ""
     return f"（{'・'.join(shown)}）" if shown else ""
 
 
@@ -29,7 +39,7 @@ def build_embed(
 ) -> discord.Embed:
     """上位 TOP_N 人のランキングの埋め込みを作る。guild_ids を渡すと、その人たちの中での順位。
 
-    measure は "net"（純資産）・"liquid"（流動資産）・"gross"（総資産）のどれか（domain.types.asset_groups のキー）。
+    measure は "net"（純資産）・"liquid_net"（正味流動資産 = 流動資産 − 負債。負債が上回ればマイナス表示）・"gross"（総資産）のどれか（domain.types.asset_groups のキー）。
     viewer_id を渡すと、その人が圏外のときに、自分の順位を最後に足す。
     """
     ranked = repos.ranked_assets(measure, guild_ids)
@@ -40,7 +50,7 @@ def build_embed(
 
         def row(rank: int, uid: int, total: int, g: dict[str, int]) -> str:
             mark = teiai.STATUS_MARK.get(repos.display_status(uid, wealthy), "")
-            return f"{MEDALS.get(rank, f'`{rank:>2}`')} <@{uid}>{mark}\u3000**{ui.pelica(total)}**{_groups_text(g)}"
+            return f"{MEDALS.get(rank, f'`{rank:>2}`')} <@{uid}>{mark}\u3000**{ui.pelica(total)}**{_groups_text(g, measure)}"
 
         lines = [row(r, uid, total, g) for r, (uid, total, g) in enumerate(ranked[:TOP_N], 1)]
         if viewer_id:  # 閲覧者が圏外なら、その順位の行も末尾に足す
