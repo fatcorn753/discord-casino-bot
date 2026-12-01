@@ -30,6 +30,10 @@ class IOverdueLoanCollector:
     def finalize_bankrupt_loan_for(self, loan_id: int, repaid: bool) -> None:
         raise NotImplementedError
 
+    def seize_lender_loans_for(self, guild_id: int, user_id: int) -> int:
+        """破産・逃亡する貸し手の承諾待ち提案を取り消し、成立済み貸付債権を帝愛へ移管する。移管件数を返す。"""
+        raise NotImplementedError
+
 
 class NoOpOverdueLoanCollector(IOverdueLoanCollector):
     """個人間貸付契約未接続時の LSP 準拠 Null 実装。"""
@@ -51,6 +55,9 @@ class NoOpOverdueLoanCollector(IOverdueLoanCollector):
 
     def finalize_bankrupt_loan_for(self, loan_id: int, repaid: bool) -> None:
         return None
+
+    def seize_lender_loans_for(self, guild_id: int, user_id: int) -> int:
+        return 0
 
 
 class ISpotCollateralReader:

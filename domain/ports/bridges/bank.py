@@ -22,6 +22,12 @@ ExcessLossSink = Callable[[int, int, float], int]
 # (guild_id, user_id, forced, escape) -> (成功か, 結果 | Failure)
 BankruptExecutor = Callable[[int, int, bool, bool], Outcome[BankruptResult]]
 GainsTaxCollector = Callable[[int, int, int, bool, str], int]
+BankIncomeSink = Callable[[int, int, float], None]
+
+
+def noop_bank_income_sink(guild_id: int, amount: int, now: float) -> None:
+    """銀行入金シンク未接続時の LSP 準拠の既定動作。"""
+    return None
 
 
 def noop_market_price_reader() -> dict[str, float]:
@@ -154,6 +160,16 @@ class IBankCdsBridge:
     def cds_void_for(self, guild_id: int, target_id: int) -> None:
         raise NotImplementedError
 
+    def bank_income_for(
+        self,
+        guild_id: int,
+        amount: int,
+        now: float,
+        *,
+        thermo: bool = True,
+    ) -> None:
+        raise NotImplementedError
+
 
 class NoOpBankCdsBridge(IBankCdsBridge):
     """銀行 CDS ブリッジ未接続時の LSP 準拠 Null 実装。"""
@@ -174,4 +190,14 @@ class NoOpBankCdsBridge(IBankCdsBridge):
         return 0
 
     def cds_void_for(self, guild_id: int, target_id: int) -> None:
+        return None
+
+    def bank_income_for(
+        self,
+        guild_id: int,
+        amount: int,
+        now: float,
+        *,
+        thermo: bool = True,
+    ) -> None:
         return None

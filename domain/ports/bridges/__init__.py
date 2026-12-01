@@ -12,6 +12,7 @@
 """
 
 from domain.ports.bridges.bank import (
+    BankIncomeSink,
     BankruptExecutor,
     ExcessLossSink,
     GainsTaxCollector,
@@ -25,6 +26,7 @@ from domain.ports.bridges.bank import (
     NoOpBankCdsBridge,
     NoOpNoticeSink,
     compose_grace_enter_hooks,
+    noop_bank_income_sink,
     noop_bankrupt_executor,
     noop_excess_loss_sink,
     noop_grace_enter_hook,
@@ -39,7 +41,9 @@ from domain.ports.bridges.debt import (
     NoOpDebtLifecycleHook,
     NoOpDebtOps,
     NoOpStatusReader,
+    SeedAssetCheck,
     noop_debt_repay_hook,
+    noop_seed_asset_check,
 )
 from domain.ports.bridges.loans import (
     IOverdueLoanCollector,
@@ -82,6 +86,7 @@ __all__ = [
     "AddAssetPart",
     "AssetCollector",
     "AssetSeizureStep",
+    "BankIncomeSink",
     "BankruptExecutor",
     "BankruptPrepHook",
     "DebtRepayHook",
@@ -112,6 +117,7 @@ __all__ = [
     "NoOpOverdueLoanCollector",
     "NoOpSpotCollateralReader",
     "NoOpStatusReader",
+    "SeedAssetCheck",
     "SeizureValueStep",
     "ShopBelongings",
     "ValuationSource",
@@ -124,6 +130,7 @@ __all__ = [
     "compose_seizure_value_steps",
     "compose_valuation_sources",
     "noop_asset_seizure_step",
+    "noop_bank_income_sink",
     "noop_bankrupt_executor",
     "noop_bankrupt_prep_hook",
     "noop_debt_repay_hook",
@@ -133,6 +140,7 @@ __all__ = [
     "noop_liquidation_step",
     "noop_market_price_reader",
     "noop_margin_ratio_reader",
+    "noop_seed_asset_check",
     "noop_seizure_value_step",
     "noop_wealthy_reader",
 ]

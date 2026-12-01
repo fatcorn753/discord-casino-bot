@@ -11,11 +11,17 @@ from domain.errors import Outcome, fail
 
 # 単一コールバック契約（Callable 型エイリアス）: (guild_id, user_id, amount, label) -> 充当額
 DebtRepayHook = Callable[[int, int, int, str], int]
+SeedAssetCheck = Callable[[int, int], bool]
 
 
 def noop_debt_repay_hook(guild_id: int, user_id: int, amount: int, label: str) -> int:
     """返済フック未接続時に 0 充当を返す LSP 準拠の既定動作。"""
     return 0
+
+
+def noop_seed_asset_check(guild_id: int, user_id: int) -> bool:
+    """資産・預かり金確認未接続時に False を返す LSP 準拠の既定動作。"""
+    return False
 
 
 class IDebtLifecycleHook:
