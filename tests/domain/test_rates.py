@@ -35,14 +35,13 @@ def test_effective_short_rate_rises_when_surplus_falls():
 def test_bond_issue_quote_is_split_invariant_and_roundtrip_is_non_positive():
     r_t = rates.BASE_RISK_FREE_PER_DAY
     surplus = 100_000.0
-    for kind in (bonds.KINDS["normal_1d"], bonds.NORMAL, bonds.KINDS["normal_7d"]):
-        face_full, pct_full = rates.bond_issue_quote(kind, r_t, surplus, 10_000)
-        face_half, _ = rates.bond_issue_quote(kind, r_t, surplus, 5_000)
-        assert face_full > 10_000 and pct_full > 0.0
-        # 線形領域（充足余剰下）では分割発行の額面が一致する
-        assert abs(face_full - 2 * face_half) <= 1
-        sale_now = rates.bond_buyback_payout(face_full, r_t, surplus, kind.hours / 24.0)
-        assert sale_now < 10_000  # 売買手数料により即時往復裁定は不可
+    face_full, pct_full = rates.bond_issue_quote(bonds.NORMAL, r_t, surplus, 10_000)
+    face_half, _ = rates.bond_issue_quote(bonds.NORMAL, r_t, surplus, 5_000)
+    assert face_full > 10_000 and pct_full > 0.0
+    # 線形領域（充足余剰下）では分割発行の額面が一致する
+    assert abs(face_full - 2 * face_half) <= 1
+    sale_now = rates.bond_buyback_payout(face_full, r_t, surplus, bonds.NORMAL.hours / 24.0)
+    assert sale_now < 10_000  # 売買手数料により即時往復裁定は不可
 
 
 def test_junk_rate_keeps_credit_spread_and_scales_with_maturity():

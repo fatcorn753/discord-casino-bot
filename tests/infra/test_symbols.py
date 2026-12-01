@@ -202,12 +202,7 @@ def test_securities_group_has_four_commands_and_order_is_consolidated_by_kind():
         assert isinstance(command, app_commands.Command)
         symbol = next((p for p in command.parameters if p.display_name == "銘柄"), None)
         assert symbol is None or [c.value for c in symbol.choices] == prices_keys(), command.name
-    assert [c.value for c in MarketCog.order_bond._params["kind"].choices] == [
-        "normal_1d",
-        "normal",
-        "normal_7d",
-        "junk",
-    ]
+    assert [c.value for c in MarketCog.order_bond._params["kind"].choices] == ["normal", "junk"]
     assert [c.value for c in MarketCog.board._params["symbol"].choices] == prices_keys()
     assert [c.value for c in MarketCog.order_stock._params["side"].choices] == ["long", "short"]
     assert [c.value for c in MarketCog.order_stock._params["leverage"].choices] == [1, 2, 3, 5]
