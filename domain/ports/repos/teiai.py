@@ -25,6 +25,9 @@ from domain.ports.contracts import (
     KyosaiDaily,
     KyosaiMotionProposeRow,
     KyosaiMotionViewRow,
+    KyosaiOfferAuctionResult,
+    KyosaiOfferBidResult,
+    KyosaiOfferBoardStatus,
     KyosaiOfferPurchaseResult,
     KyosaiStatus,
     LoanBook,
@@ -232,6 +235,7 @@ class IKyosaiRepo(IGuildScopedRepo):
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
+        auction: bool | None = None,
     ) -> Outcome[OfferFrame]:
         raise NotImplementedError
 
@@ -245,6 +249,7 @@ class IKyosaiRepo(IGuildScopedRepo):
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
+        auction: bool | None = None,
     ) -> Outcome[OfferFrame]:
         raise NotImplementedError
 
@@ -254,13 +259,27 @@ class IKyosaiRepo(IGuildScopedRepo):
     def kyosai_offer_frames_of(self, seller: int, now: float) -> list[OfferFrame]:
         raise NotImplementedError
 
+    def kyosai_offer_board_statuses(self, seller: int, now: float) -> dict[int, KyosaiOfferBoardStatus]:
+        raise NotImplementedError
+
     def kyosai_buyable_offers(self, buyer: int, now: float) -> list[KyosaiBuyableOffer]:
         raise NotImplementedError
 
     def kyosai_offer_buy(self, buyer: int, frame_id: int, units: int, now: float) -> Outcome[KyosaiOfferPurchaseResult]:
         raise NotImplementedError
 
+    def kyosai_offer_bid(
+        self, buyer: int, frame_id: int, unit_price: int, units: int, now: float
+    ) -> Outcome[KyosaiOfferBidResult]:
+        raise NotImplementedError
+
+    def kyosai_settle_offer_auctions(self, now: float) -> list[KyosaiOfferAuctionResult]:
+        raise NotImplementedError
+
     def kyosai_expire_offer_frames(self, now: float) -> int:
+        raise NotImplementedError
+
+    def collect_bid_escrow(self, guild_id: int, totals: dict[int, int]) -> None:
         raise NotImplementedError
 
     def kyosai_propose(self, user_id: int, premium: float, now: float) -> Outcome[KyosaiMotionProposeRow]:
