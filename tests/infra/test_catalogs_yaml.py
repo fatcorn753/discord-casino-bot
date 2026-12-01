@@ -115,7 +115,7 @@ def test_python_runtime_types_preserved() -> None:
     assert all(isinstance(kinds, tuple) for _, kinds in _shop_embeds.TABS.values())
     assert isinstance(rtplevel.GAMES, tuple)
     assert isinstance(rtplevel.LEVELS, tuple)
-    assert all(isinstance(title, str) and isinstance(lines, list) for title, lines in help_cog.PAGES.values())
+    assert all(isinstance(p.title, str) and isinstance(p.sections, tuple) for p in help_cog.PAGES.values())
 
 
 def test_strict_model_rejects_unknown_keys(tmp_path: Path) -> None:
