@@ -21,6 +21,7 @@ from domain.ports.contracts import (
     HoldingBook,
     InsiderStock,
     MarginPosition,
+    MarginRateQuote,
     MarginStatus,
     MarketEventPlan,
     MarketEventRow,
@@ -184,6 +185,12 @@ class IMarginRepo(IGuildScopedRepo, IMarginCollateralGuard):
         raise NotImplementedError
 
     def margin_status(self, user_id: int, prices: Mapping[str, float] | None = None) -> MarginStatus:
+        raise NotImplementedError
+
+    def margin_unpaid_fees(self, user_id: int) -> dict[tuple[str, str], float]:
+        raise NotImplementedError
+
+    def margin_rates_info(self, now: float) -> MarginRateQuote:
         raise NotImplementedError
 
     def short_open(self, user_id: int, units: int, price: float, leverage: int, symbol: str = "cs") -> "CryptoResult":

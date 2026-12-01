@@ -13,6 +13,7 @@ from domain.ports import get_catalogs
 
 _CFG = get_catalogs().bonds()
 MIN_AMOUNT = _CFG.min_amount
+SALE_FEE_RATE = _CFG.sale_fee_rate
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class Kind:
     name: str
     emoji: str
     hours: int  # 満期までの時間
-    rate: int  # 利息（元本に対する％）
+    rate: float  # 利息（元本に対する％）
     default_pct: int  # 倒産する確率（％）
     sellable: bool  # 満期の前に、DCF の値段で売れるか
 

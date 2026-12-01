@@ -115,6 +115,9 @@ def capital_gains_tax(profit: int) -> int:
 
 
 BORROW_RATE_PER_DAY = dict(_CFG.borrow_rate_per_day)
+SHORT_LIQUIDITY_SENSITIVITY = _CFG.short_liquidity_sensitivity
+SHORT_PIN_GAP_FEE = _CFG.short_pin_gap_fee
+SHORT_PIN_FEE_CAP = _CFG.short_pin_fee_cap
 INTEREST_MIN_CHARGE = (
     _CFG.interest_min_charge
 )  # 引く金利が、この額に貯まるまでは、数えるだけで、担保から引かない（履歴を細かくしすぎない）
@@ -123,6 +126,28 @@ INTEREST_MIN_CHARGE = (
 def margin_interest_base(side: str, entry_value: float, margin: int) -> float:
     """金利をかける元の額。信用買いは借りている額、空売りは建てた総額（貸株料）。"""
     return max(0.0, entry_value - margin) if side == "long" else max(0.0, entry_value)
+
+
+def long_borrow_rate_per_day(r_eff: float) -> float:
+    """信用買いの日次借入金利 $r_{\\mathrm{long}} = r_{\\mathrm{eff}}(r_t, S) + s_{\\mathrm{long}}$（#129）。"""
+    return r_eff + BORROW_RATE_PER_DAY["long"]
+
+
+def short_borrow_fee_per_day(symbol: str, r_t: float, r_eff: float, *, pin: int = 0) -> float:
+    """空売りの日次貸株料率 $f_{\\mathrm{borrow}, i}$（基底＋銀行流動性引当＋ストップ高ギャップ保険料、#129）。"""
+    sym = BY_KEY[symbol]
+    base = BORROW_RATE_PER_DAY["short"]
+    liq_provision = SHORT_LIQUIDITY_SENSITIVITY * (sym.sigma / CS.sigma) * max(0.0, r_eff - r_t)
+    gap_fee = SHORT_PIN_GAP_FEE if pin > 0 else 0.0
+    fee = base + liq_provision + gap_fee
+    if pin > 0:
+        return min(fee, SHORT_PIN_FEE_CAP)
+    return fee
+
+
+def short_net_fee_per_day(r_t: float, borrow_fee: float, margin: int, notional: float) -> float:
+    """空売りの1日あたり純費用（$-\\mathrm{CF}_{\\mathrm{short}} = f_{\\mathrm{borrow}} N - r_t M$）。負なら受取リベート、正なら逆日歩（#129）。"""
+    return borrow_fee * max(0.0, notional) - r_t * max(0, margin)
 
 
 def correlation(a: str, b: str) -> float:

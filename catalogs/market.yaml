@@ -73,6 +73,9 @@ market:
   borrow_rate_per_day:
     long: 0.001
     short: 0.0005
+  short_liquidity_sensitivity: 0.25
+  short_pin_gap_fee: 0.005
+  short_pin_fee_cap: 0.02
   interest_min_charge: 10
   risk_k: 20.0
   open_ratio: 1.3

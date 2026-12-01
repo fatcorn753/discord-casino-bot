@@ -10,6 +10,7 @@
   賛成・反対を口数で数え、賛成が反対より多く、かつ賛成が流通口数の一定割合以上なら可決。締めた順に後勝ちで決まる
 """
 
+from domain import yield_curve
 from domain.ports import get_catalogs
 
 _CFG = get_catalogs().teiai().kyosai
@@ -52,6 +53,27 @@ def dividend_pool(available: float, liabilities: int) -> int:
     if surplus <= 0:
         return 0
     return min(DIVIDEND_CAP, int(surplus * DIVIDEND_SHARE))
+
+
+def solvency_dividend_pool(
+    available: float,
+    core_liabilities: float,
+    net_worth: float,
+    *,
+    unseasoned_deposits: float = 0.0,
+) -> int:
+    """純資産 $NW$ とコア流動性余剰の両方で上限管理した共済の日次配当原資（#142）。"""
+    return int(
+        yield_curve.solvency_capped_dividend_pool(
+            available,
+            core_liabilities,
+            net_worth,
+            target_ratio=TARGET_RATIO,
+            dividend_share=DIVIDEND_SHARE,
+            dividend_cap=float(DIVIDEND_CAP),
+            unseasoned_deposits=unseasoned_deposits,
+        )
+    )
 
 
 def gate_locked(theta: float | None, grace_debtors: int) -> bool:

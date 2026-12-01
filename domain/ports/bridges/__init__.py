@@ -32,6 +32,7 @@ from domain.ports.bridges.bank import (
     noop_market_price_reader,
 )
 from domain.ports.bridges.debt import (
+    DebtRecoverySink,
     DebtRepayHook,
     IDebtLifecycleHook,
     IDebtOps,
@@ -39,6 +40,7 @@ from domain.ports.bridges.debt import (
     NoOpDebtLifecycleHook,
     NoOpDebtOps,
     NoOpStatusReader,
+    noop_debt_recovery_sink,
     noop_debt_repay_hook,
 )
 from domain.ports.bridges.loans import (
@@ -84,6 +86,7 @@ __all__ = [
     "AssetSeizureStep",
     "BankruptExecutor",
     "BankruptPrepHook",
+    "DebtRecoverySink",
     "DebtRepayHook",
     "ExcessLossSink",
     "GainsTaxCollector",
@@ -126,6 +129,7 @@ __all__ = [
     "noop_asset_seizure_step",
     "noop_bankrupt_executor",
     "noop_bankrupt_prep_hook",
+    "noop_debt_recovery_sink",
     "noop_debt_repay_hook",
     "noop_excess_loss_sink",
     "noop_grace_enter_hook",

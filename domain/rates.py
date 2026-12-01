@@ -1,13 +1,36 @@
-"""金利の共通の計算（#33・#18）。金利はすべて「1日あたり・連続複利」で表す。
+"""金利・イールドカーブの共通計算（#33・#131 Phase 2）。金利はすべて「1日あたり・連続複利」で表す。
 
-#18: r_f は帝愛銀行の準備率 θ に連動して動く。θ が低い（現金が足りない）ほど金利を上げて、債券で現金を集める。
-
-無リスク金利 r_f は、元本保証の通常債（帝愛社債）の利率が基準。帝愛信託の利率は r_f に上乗せをしたもの。
+外生短期無リスク金利 $r_t$（厳密 1 ファクター CIR）と超過準備凸ポテンシャル $\\Psi(S; E)$ に基づき、
+社債の発行・途中買戻の厳密無差別価格、実効短期金利、および信託の 2 層熟成・余剰貸出パラメータを提供する。
 """
 
 import math
+import random
 
-from domain import bonds, teiai
+from domain import bonds, teiai, thermostat, yield_curve
+
+CIR_PARAMS = yield_curve.CirParams(
+    kappa=teiai.CIR_KAPPA_PER_DAY,
+    mu=teiai.CIR_MU_PER_DAY,
+    sigma=teiai.CIR_SIGMA,
+    lam=teiai.CIR_LAMBDA,
+)
+
+LIQ_PARAMS = yield_curve.LiquidityParams(
+    reserve_ratio=teiai.RESERVE_RATIO,
+    loan_recovery_per_day=teiai.LOAN_RECOVERY_PER_DAY,
+    distress_cost=teiai.LIQ_DISTRESS_COST,
+    capacity=float(thermostat.E_MIN),
+)
+
+TRUST_PARAMS = yield_curve.TrustParams(
+    seasoning_rate_per_day=teiai.TRUST_SEASONING_RATE_PER_DAY,
+    deploy_rate_per_day=teiai.TRUST_DEPLOY_RATE_PER_DAY,
+    deploy_buffer=teiai.TRUST_DEPLOY_BUFFER,
+)
+
+BASE_RISK_FREE_PER_DAY = CIR_PARAMS.mu  # 平時の長期平均短期金利（0.3%/日）
+_SOLVE_FACE_ITERS = 80
 
 
 def per_day(rate_pct: float, hours: float) -> float:
@@ -15,52 +38,80 @@ def per_day(rate_pct: float, hours: float) -> float:
     return math.log(1 + rate_pct / 100) / (hours / 24)
 
 
-BASE_RISK_FREE_PER_DAY = per_day(bonds.NORMAL.rate, bonds.NORMAL.hours)  # 通常債（72時間で 4%）≒ 1.31%/日
-
-
 def growth(rate_per_day: float, days: float) -> float:
     """rate_per_day で days 日運用したときの増え方（元本に対する割合。exp(r·t) − 1）。"""
     return math.expm1(rate_per_day * max(0.0, days))
 
 
-RF_MIN = per_day(teiai.RF_MIN_PCT, bonds.NORMAL.hours)
-RF_MAX = per_day(teiai.RF_MAX_PCT, bonds.NORMAL.hours)
-_NOISE_MAX_DAYS = 1 / 24  # 止まっていたあとの1回の揺らぎは、1時間ぶんまで（長い停止で金利が飛ばないように）
-# 売却の割引率のうち、金利でない分（手間賃）。基準の金利のとき、これまでの割引率（SALE_DISCOUNT_PER_HOUR）と同じになる
-SALE_SPREAD_PER_HOUR = max(0.0, bonds.SALE_DISCOUNT_PER_HOUR - BASE_RISK_FREE_PER_DAY / 24)
-
-
-def rf_target(theta: float | None) -> float:
-    """準備率 θ のときの r_f の目標 μ(θ)（1日あたり）。θ が None（信託も社債もない）なら基準の金利。"""
-    if theta is None:
-        return BASE_RISK_FREE_PER_DAY
-    return RF_MIN + (RF_MAX - RF_MIN) * math.exp(-teiai.RF_ALPHA * max(0.0, theta))
-
-
-def rf_step(r: float, theta: float | None, days: float, z: float) -> float:
-    """r_f を days 日だけ進める（CIR 風）。z は標準正規乱数。
-
-    平均回帰は厳密に（μ + (r − μ)·exp(−κ·dt)）、揺らぎは σ·√(r·dt)·z。結果は [下限, 上限] に収める。
-    """
-    if days <= 0:
+def cir_step(r: float, days: float, rng: random.Random) -> float:
+    """外生短期金利 $r_t$ を非心カイ二乗厳密遷移で `days` 日進める（#131）。"""
+    if days <= 0.0:
         return r
-    mu = rf_target(theta)
-    drift = mu + (r - mu) * math.exp(-teiai.RF_KAPPA_PER_DAY * days)
-    noise = teiai.RF_SIGMA * math.sqrt(max(r, 0.0) * min(days, _NOISE_MAX_DAYS)) * z
-    return min(max(drift + noise, RF_MIN), RF_MAX)
+    return yield_curve.cir_exact_step(CIR_PARAMS, r, days, rng, risk_neutral=False)
 
 
-def bond_rate_pct(kind: bonds.Kind, rf: float) -> float:
-    """いまの r_f で買う債券の利率（満期までの ％。小数2桁）。
-
-    その種類の基準の利率を1日あたりの連続複利に直し、基準の r_f との差（スプレッド）を保ったまま、いまの r_f に乗せて
-    満期までの利率に戻す。通常債はスプレッド 0 なので、r_f を満期までの利率に直したものになる。
-    満期の長さが違う種類でも、r_f の動きが満期の長さに比例して効く（3日債の動きを1日債にそのまま足さない）。
-    """
-    spread = per_day(kind.rate, kind.hours) - BASE_RISK_FREE_PER_DAY
-    return round(max(0.0, math.expm1((rf + spread) * kind.hours / 24) * 100), 2)
+def effective_short_rate(r: float, surplus: float) -> float:
+    """銀行の超過準備 $S$ を織り込んだ実効短期金利 $r_{\\mathrm{eff}}(r_t, S)$。"""
+    return yield_curve.effective_short_rate(LIQ_PARAMS, r, surplus)
 
 
-def sale_discount_per_hour(rf: float) -> float:
-    """売却（DCF）の割引率（1時間あたり）= いまの r_f + 売却スプレッド。"""
-    return rf / 24 + SALE_SPREAD_PER_HOUR
+def solve_face_for_payment(r: float, surplus: float, payment: float, tau_days: float) -> float:
+    """支払額 `payment` に対して無差別価値 $V$ を保存する社債の満期受取額 $F$ を二分法で逆算する。"""
+    if payment <= 0.0:
+        return 0.0
+    if tau_days <= 0.0:
+        return payment
+    lo = 0.0
+    hi = max(1.0, payment / max(1e-9, yield_curve.cir_bond_price(CIR_PARAMS, r, tau_days)))
+    while yield_curve.indifference_issue_price(CIR_PARAMS, LIQ_PARAMS, r, surplus, hi, tau_days) < payment:
+        hi *= 2.0
+    for _ in range(_SOLVE_FACE_ITERS):
+        mid = 0.5 * (lo + hi)
+        if yield_curve.indifference_issue_price(CIR_PARAMS, LIQ_PARAMS, r, surplus, mid, tau_days) < payment:
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def bond_issue_quote(kind: bonds.Kind, r: float, surplus: float, payment: int) -> tuple[int, float]:
+    """購入額 `payment` の社債を発行したときの (満期受取額, 満期までの利率 ％) を無差別価格で求める。"""
+    if payment <= 0:
+        return (0, 0.0)
+    tau = kind.hours / 24.0
+    rf_face = solve_face_for_payment(r, surplus, float(payment), tau)
+    if kind.default_pct > 0:
+        # 信用リスク債（ジャンク債）は平時ベースラインからの信用スプレッド倍率を無差別額面へ乗せる
+        base_p0 = yield_curve.cir_bond_price(CIR_PARAMS, CIR_PARAMS.mu, tau)
+        junk_mult = (1.0 + kind.rate / 100.0) * base_p0
+        face_exact = max(float(payment), rf_face * junk_mult)
+    else:
+        face_exact = max(float(payment), rf_face)
+    payout = max(payment, round(face_exact))
+    rate_pct = round((payout / payment - 1.0) * 100.0, 2)
+    return (payout, rate_pct)
+
+
+def bond_buyback_payout(
+    face_value: float,
+    r: float,
+    surplus: float,
+    remaining_days: float,
+    *,
+    fee_rate: float = bonds.SALE_FEE_RATE,
+) -> int:
+    """残存 `remaining_days` の社債（満期受取額 `face_value`）を途中買戻する無差別手取りを返す。"""
+    if face_value <= 0.0:
+        return 0
+    if remaining_days <= 0.0:
+        return int(face_value)
+    price = yield_curve.indifference_buyback_price(
+        CIR_PARAMS,
+        LIQ_PARAMS,
+        r,
+        surplus,
+        face_value,
+        remaining_days,
+        fee_rate=fee_rate,
+    )
+    return max(0, min(int(face_value), int(price)))

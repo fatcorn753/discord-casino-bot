@@ -89,6 +89,10 @@ class IBankCashFlow:
     def bank_locks_for(self, guild_id: int, now: float) -> float:
         raise NotImplementedError
 
+    def excess_reserve_for(self, guild_id: int, now: float) -> float:
+        """超過準備 S = (C - D_new - locks) - theta_0 D_core - sum theta(tau_i) F_i。"""
+        raise NotImplementedError
+
     def bank_income_for(
         self,
         guild_id: int,
