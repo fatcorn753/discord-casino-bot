@@ -61,6 +61,7 @@ class SkinContract:
     chain_wait: Sequence[str] | None = None
     reach_text: str = ""
     pseudo_text: str = ""
+    pseudo_line: str = ""
 
 
 @dataclass(frozen=True)

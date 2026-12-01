@@ -302,7 +302,9 @@ def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash():
     assert set(pachinko.REEL_SYMBOLS) <= set(vip.reel_symbols)  # 既定のどの絵柄にも飾りがある
     assert all(_graphemes(v) == 1 for v in vip.reel_symbols.values())  # リールの幅が崩れない
     assert len(set(vip.reel_symbols.values())) == len(vip.reel_symbols)  # 別の絵柄が同じ見た目にならない
-    assert all(_graphemes(v) == 1 for v in vip.frame_deco.values())
+    assert all(
+        _graphemes(v) == 1 for k, v in vip.frame_deco.items() if _graphemes(k) == 1
+    )  # 長い鍵（見出しの一部）は除く
     assert skins.SKINS["skin_numa"].reel_symbols is None and skins.SKINS["skin_numa"].frame_deco is None
     assert all(s.reel_symbols is None for season in skins.SEASONS for s in season.skins)
 
@@ -353,7 +355,7 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
     staging = play_pa.Staging("gold", "premium")
     plain = play_pa.spin_frames(random.Random(2), spin, staging=staging)
     dressed = play_pa.spin_frames(random.Random(2), spin, staging=staging, skin=vip)
-    assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: 🖤🖤♠️🖤" in dressed[0].text
+    assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: ▪️▪️🍷▪️" in dressed[0].text
     assert "⚪" not in "".join(f.text for f in dressed) and "🌀" not in "".join(f.text for f in dressed)
     assert play_pa.skin_frames(plain, None) is plain  # 装備なしは、同じものをそのまま返す
 
@@ -458,3 +460,27 @@ def test_vip_pachinko_pseudo_and_revive_texts_use_black_rose_wording():
     assert "花びら返し 2" in text  # 擬似連の呼び名
     assert any(line in text for line, _ in must(vip.revive_text))  # 復活の台詞
     assert not any(line in text for line, _ in texts.PACHINKO_REVIVE_TEXT)
+
+
+def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often():
+    """同じ絵文字が1画面に並びすぎると安っぽい。リール行と保留行を除いて、1コマで同じ絵文字は2回まで。"""
+    import random
+    import re
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    emoji = re.compile("[\U0001f300-\U0001faff\u2660-\u2667\u25aa\u2728\u26a1][\ufe0f]?")
+    vip = skins.SKINS["skin_vip"]
+    spins = [
+        pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (30, 30, 10, 2, 2, 2, 2), 0.2),
+        pachinko.SpinInfo("red", pachinko.SUPER, True, (10, 2, 2), 0.2),
+        pachinko.SpinInfo("blue", pachinko.NORMAL, True, (2,), 0.05),
+        pachinko.SpinInfo("", "", True, (2,), 0.01),
+    ]
+    for seed in range(40):
+        for spin in spins:
+            for f in play_pa.hit_scene(random.Random(seed), spin, "1回転目", skin=vip):
+                body = "\n".join(line for line in f.text.split("\n") if not line.startswith(("┃", "保留:")))
+                found = emoji.findall(body)
+                assert all(found.count(e) <= 2 for e in set(found)), (seed, f.text)

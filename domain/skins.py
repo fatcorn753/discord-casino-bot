@@ -49,6 +49,7 @@ class Skin:
     chain_wait: tuple[str, ...] | None = None  # 連チャンの継続を待つ間のひと言
     reach_text: str = ""  # リーチの見出し（「リーチ！」の代わり。空なら、いつもの文）
     pseudo_text: str = ""  # 擬似連の呼び名（空なら、いつもの「擬似連」）
+    pseudo_line: str = ""  # 擬似連の「止まったように見える」コマの一言（{name} {n} を使える。空なら、いつもの文）
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ def _skin(s: SkinContract) -> Skin:
         chain_wait=tuple(s.chain_wait) if s.chain_wait is not None else None,
         reach_text=s.reach_text,
         pseudo_text=s.pseudo_text,
+        pseudo_line=s.pseudo_line,
     )
 
 

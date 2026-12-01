@@ -101,6 +101,7 @@ class SkinConfig(SkinContract):
     chain_wait: tuple[str, ...] | None = None
     reach_text: str = ""
     pseudo_text: str = ""
+    pseudo_line: str = ""
 
 
 def _aware(text: str) -> datetime.datetime:

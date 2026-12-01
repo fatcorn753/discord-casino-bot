@@ -180,7 +180,12 @@ def _pick(skin, attr: str, default):
     return getattr(skin, attr, None) or default
 
 
-def _pseudo_cycles(rng: random.Random, count: int, top_mood: str = "red", name: str = "擬似連") -> list:
+PSEUDO_LINE = "…止まった…？ いや、揺れている…！ **{name} {n}**"
+
+
+def _pseudo_cycles(
+    rng: random.Random, count: int, top_mood: str = "red", name: str = "擬似連", line: str = PSEUDO_LINE
+) -> list:
     """擬似連: 止まったように見えて、揺れて、再び回り出す。count 回ぶん。止まったように見えるコマは、3つとも違う絵柄にする。
     合計の回数は先に出さず、「擬似連 2 → 擬似連 3 …」と1段ずつ上げる。2段目からの色は、リーチの格の色（top_mood）にする。"""
     frames = []
@@ -190,7 +195,7 @@ def _pseudo_cycles(rng: random.Random, count: int, top_mood: str = "red", name: 
             _text_frame(
                 "",
                 tuple(rng.sample(pachinko.REEL_SYMBOLS, 3)),
-                f"…止まった…？ いや、揺れている…！ **{name} {k + 1}**",
+                line.format(name=name, n=k + 1),
                 mood,
             )
         )
@@ -269,7 +274,7 @@ def _spin_frames(
     mood = {pachinko.NORMAL: "blue", pachinko.SUPER: "red", pachinko.PREMIUM: "gold"}[tier]
     pseudo = rng.choice(pachinko.PSEUDO_COUNTS.get(tier, [0]))
     frames += _pseudo_cycles(
-        rng, pseudo, mood, _pick(skin, "pseudo_text", "擬似連")
+        rng, pseudo, mood, _pick(skin, "pseudo_text", "擬似連"), _pick(skin, "pseudo_line", PSEUDO_LINE)
     )  # ③ 擬似連（あれば）。そのあと、あらためて左右が止まる
     frames.append(_text_frame("", (sym, SPINNING, SPINNING)))
     frames.append(
