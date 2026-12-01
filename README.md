@@ -142,7 +142,7 @@ casino-bot/
 ```
 ## 謝辞
 [iotaish](https://github.com/iotaish)
-
+@iotaish
 ## ライセンス
 [MIT License](LICENSE)。自由に使えて、改変・再配布もできます（著作権表示を残してください）。
 このソフトウェアは現状のまま提供され、利用による損害について作者は責任を負いません。
