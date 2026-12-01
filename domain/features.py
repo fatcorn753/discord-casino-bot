@@ -57,8 +57,7 @@ COMMANDS: dict[str, str] = {
 # 止めていても使えるコマンド（見るだけ・手じまい・返済。止めた機能から抜けられるように）
 ALWAYS_ALLOWED: frozenset[str] = frozenset(
     {
-        "共済 状況",
-        "共済 取消",
+        "共済 状況",  # パネルの「取消する」は機能停止中でも使える（ cogs/kyosai/panel.py ）
         "貸付 返済",
         "貸付 一覧",
         "会社 状況",
