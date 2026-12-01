@@ -9,8 +9,10 @@ from .common import (
     CONFIRM_FROM,
     RNG,
     default_confirmed_reply,
+    margin_jump_note,
     margin_quote,
     run_trade,
+    spread_note,
     units_from,
     worth,
 )
@@ -26,6 +28,7 @@ __all__ = [
     "buy_spot",
     "default_confirmed_reply",
     "margin_close",
+    "margin_jump_note",
     "margin_order",
     "margin_quote",
     "option_buy",
@@ -33,6 +36,7 @@ __all__ = [
     "option_write",
     "run_trade",
     "sell_spot",
+    "spread_note",
     "units_from",
     "worth",
 ]

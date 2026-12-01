@@ -11,7 +11,7 @@ from cogs.shared import ui
 from cogs.shared.messages import format_failure
 from domain import market
 
-from .common import CONFIRM_FROM, margin_quote, run_trade, units_from, worth
+from .common import CONFIRM_FROM, margin_jump_note, margin_quote, run_trade, spread_note, units_from, worth
 
 if TYPE_CHECKING:
     from cogs.market.cog import MarketCog
@@ -47,7 +47,7 @@ async def margin_close(
             interaction,
             worth(have, units, price) >= CONFIRM_FROM,
             f"{verb}ますか？",
-            f"**{shown}** を{verb}て、{label}を閉じます。\n\n{margin_position_text(side, have, entry_value, margin, price)}",
+            f"**{shown}** を{verb}て、{label}を閉じます。\n\n{margin_position_text(side, have, entry_value, margin, price)}{spread_note(cog, sym.key)}",
             f"{verb}る",
         )
         if reply is None:
@@ -126,7 +126,7 @@ async def margin_order(
             f"証拠金 {ui.pelica(collateral)} × レバレッジ **{leverage}倍** → 建玉総額 約 {ui.pelica(target_notional)}"
             f"（実際は **{market.lots(units)}**・{ui.pelica(int(notional))}）\n"
             f"預ける担保 **{ui.pelica(margin)}**（価格で割り切れない分は切り捨てるので、証拠金以下）\n"
-            f"価格が{gain}です。口座ぜんたいの担保余裕度が {market.LOSSCUT_RATIO:.0%} を下回ると、損の大きい建玉から強制決済されます。",
+            f"価格が{gain}です。口座ぜんたいの担保余裕度が {market.LOSSCUT_RATIO:.0%} を下回ると、損の大きい建玉から強制決済されます。{spread_note(cog, sym.key)}{margin_jump_note(cog, sym.key)}",
             f"{label}する",
         )
         if reply is None:

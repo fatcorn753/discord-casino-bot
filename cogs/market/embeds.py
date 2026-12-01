@@ -177,11 +177,40 @@ def event_lines(events_rows: Sequence[Mapping[str, Any]], now: float) -> str:
 
 
 def earnings_lines(ev: Mapping[str, Any] | None) -> str:
-    """今週の決算発表の予告（月曜9:00から、発表まで）。なければ空文字。"""
+    """今週の決算発表の予告（月曜9:00から、発表まで）。なければ空文字。告知中は必要証拠金アップも note する（#155）。"""
     if ev is None:
         return ""
     sym = market.BY_KEY[ev["symbol"]]
-    return f"📢 {sym.emoji} **{sym.name}** の決算発表: <t:{int(ev['release_at'])}:F>（<t:{int(ev['release_at'])}:R>）\n好決算なら急騰、悪決算なら急落。サプライズなら、値幅制限を突き抜ける。"
+    return (
+        f"📢 {sym.emoji} **{sym.name}** の決算発表: <t:{int(ev['release_at'])}:F>（<t:{int(ev['release_at'])}:R>）\n"
+        "好決算なら急騰、悪決算なら急落。サプライズなら、値幅制限を突き抜ける。\n"
+        f"⚠️ 発表前の急変動に備え、{sym.name} を建てるときの必要証拠金が上がっています。"
+    )
+
+
+def rumor_lines(rumor_rows: Sequence[Mapping[str, Any]], now: float, pin_map: Mapping[str, float] | None = None) -> str:
+    """漏れている噂と、情報漏洩度（#155）が高い銘柄の注意書き。なければ空文字。発動時刻は出さない（非公開）。"""
+    lines = []
+    for r in rumor_rows:
+        if r.get("resolved") or now >= r["jump_at"]:
+            continue
+        sym = market.BY_KEY[r["symbol"]]
+        lines.append(
+            f"⚠️ {sym.emoji}{sym.name} に**不穏な噂**が流れています（<t:{int(r['leak_ts'])}:R> から。いつ動くか・上か下かは不明）。\n"
+            "この銘柄は、売買のスプレッドと貸株料（信用金利）が上がっています。"
+        )
+    if pin_map:
+        hot = [
+            s
+            for s in market.SYMBOLS
+            if pin_map.get(s.key, 0.0) >= 0.2
+            and not any(not r.get("resolved") and r["symbol"] == s.key and now < r["jump_at"] for r in rumor_rows)
+        ]
+        for sym in hot:  # 噂以外（例: 決算告知中）で π が高い銘柄
+            lines.append(
+                f"⚠️ {sym.emoji}{sym.name} は、裏でなにかありそうな気配です（売買のスプレッド・貸株料が上がっています）。"
+            )
+    return "\n".join(lines[:4])
 
 
 def alert_lines(price_histories: dict[str, list[float]]) -> str:
@@ -266,7 +295,7 @@ def chart_embed(
         note = f"{TICK_MINUTES}分ごとに自動で更新（あと{max(1, int((live_until - now) // 60))}分）"
     else:
         note = f"{TICK_MINUTES}分ごとに値が動きます"
-    e.set_footer(text=f"{note} ｜ 売買の手数料はありません ｜ ゲーム内の通貨です")
+    e.set_footer(text=f"{note} ｜ 売買はふだん無料（噂・決算告知のある銘柄はスプレッドあり） ｜ ゲーム内の通貨です")
     return e
 
 
@@ -278,8 +307,10 @@ def summary_embed(
     alert_histories: dict[str, list[float]],
     cut_rows: list,
     now: float,
+    rumor_rows: Sequence[Mapping[str, Any]] = (),
+    pin_map: Mapping[str, float] | None = None,
 ) -> discord.Embed:
-    """全銘柄のいまの価格と、銘柄どうしの連動、市場イベント・警報・ロスカット水準。"""
+    """全銘柄のいまの価格と、銘柄どうしの連動、市場イベント・噂（#155）・警報・ロスカット水準。"""
     lines = []
     for sym in market.SYMBOLS:
         prices = [p for _, p, _ in hist_24h[sym.key]] or [latest[sym.key]]
@@ -295,6 +326,7 @@ def summary_embed(
     for name, text in (
         ("📢 決算発表", earnings_lines(upcoming_earnings)),
         ("⚡ 市場イベント", event_lines(event_rows, now)),
+        ("📣 流れている噂", rumor_lines(rumor_rows, now, pin_map)),
         ("🔀 相関崩壊の警報", alert_lines(alert_histories)),
         ("🎯 ロスカットが密集しているところ", cut_lines(latest, cut_rows) if cut_rows else ""),
     ):

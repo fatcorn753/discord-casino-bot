@@ -122,8 +122,12 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "auction_insufficient_qty": "その数は残っていません。",
     "auction_horse_sold": "その馬は、もう売れてしまいました。",
     "insider_no_event": "いま、売れる情報はありません（次の決算が決まるまで、お待ちください）。",
+    "insider_not_announced": "決算のメモは、月曜9:00の告知が出てから売り出されます（それより前にこっそり買うことはできません）。",
     "insider_already_bought": "この決算の裏情報メモは、もう買っています。",
     "insider_sold_out": "この決算の裏情報メモは、売り切れです（サーバーで5枚まで）。",
+    "rumor_no_event": "いまは流れている噂がありません（噂が出るまで、お待ちください）。",
+    "rumor_already_bought": "この噂のメモは、もう買っています。",
+    "rumor_sold_out": "この噂のメモは、売り切れです（サーバーで3枚まで）。",
     # 帝愛銀行・借金・CDS・逃亡・破産
     "bank_katagi_only": "帝愛信託に入れられるのは、🟢 カタギだけです（借金か延滞がある人、破産者は入れられません）。",
     "bank_min_deposit": lambda p: f"帝愛信託は {p['min_deposit']:,}ペリカ 以上からです。",
