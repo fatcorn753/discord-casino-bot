@@ -79,7 +79,7 @@ class Casino(commands.Cog):
     ):
         await play_pachinko(interaction, self._deps, bet, sets)
 
-    @casino.command(name="スロット", description="🍒 3つのリール。揃えれば大きく増える")
+    @casino.command(name="スロット", description="🍒 3×3 の盤面。縦・横・斜めの8ラインで3つ揃えば当たり")
     @app_commands.rename(bet="賭け金")
     @app_commands.describe(bet=BET_HELP)
     @app_commands.autocomplete(bet=_bet_autocomplete)
