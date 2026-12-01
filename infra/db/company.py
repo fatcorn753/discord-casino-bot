@@ -179,7 +179,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < cost:
                 return False, fail("company_found_short", cost=cost, balance=bal)
-            self._account.apply(gid, user_id, -cost, f"会社設立:{name}（設立費・建設費）")
+            self._account.apply(gid, user_id, -cost, f"会社設立:{name}（設立費・建設費）", kind="company_found")
             self._house.house_receive_for(gid, cost)
             self._conn.execute(
                 "INSERT INTO companies (guild_id, user_id, name, kind, stock_ts, upkeep_day, created) "
@@ -204,7 +204,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
-            self._account.apply(gid, user_id, -amount, f"会社へ出資:{c['name']}")
+            self._account.apply(gid, user_id, -amount, f"会社へ出資:{c['name']}", kind="company_invest")
             c["funds"] += amount
             self._save(c)
             return True, c["funds"]
@@ -233,7 +233,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 return False, fail("company_withdraw_over", need=take, free=free, locked=locked)
             c["funds"] -= take
             self._save(c)
-            self._account.apply(gid, user_id, take, f"会社から引き出し:{c['name']}")
+            self._account.apply(gid, user_id, take, f"会社から引き出し:{c['name']}", kind="company_withdraw")
             return True, take
 
     def company_ship(self, user_id: int, now: float) -> Outcome[CompanyShipResult]:
@@ -258,7 +258,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             for investor_id, money in shares.items():
                 c["funds"] -= money
                 self._account.ensure(gid, investor_id)
-                self._account.apply(gid, investor_id, money, f"配当:{c['name']}")
+                self._account.apply(gid, investor_id, money, f"配当:{c['name']}", kind="company_dividend")
                 self._conn.execute(
                     "UPDATE company_stakes SET dividends=dividends+? WHERE guild_id=? AND owner_id=? AND investor_id=?",
                     (money, gid, user_id, investor_id),
@@ -334,7 +334,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             bal = self._account.raw_balance(gid, investor_id)
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
-            self._account.apply(gid, investor_id, -amount, f"出資:{c['name']}")
+            self._account.apply(gid, investor_id, -amount, f"出資:{c['name']}", kind="company_invest")
             c["funds"] += amount
             self._save(c)
             self._conn.execute(
@@ -442,6 +442,7 @@ def company_seizure_step(account: AccountCore, company: CompanyRepo, notices: IN
                 0,
                 account.raw_balance(guild_id, user_id),
                 f"強制執行:会社資金の差し押さえ（{taken:,}ペリカ）",
+                kind="seizure_memo",
             )
             notices.note_for(guild_id, user_id, "seize_company", taken=taken)
         return taken
@@ -455,6 +456,6 @@ def company_liquidation_step(account: AccountCore, company: CompanyRepo) -> Liqu
     def liquidate(guild_id: int, user_id: int, now: float) -> None:
         saved = company._company_dissolve_for(guild_id, user_id)
         if saved:
-            account.apply(guild_id, user_id, saved, "破産:会社資金の差し押さえ")
+            account.apply(guild_id, user_id, saved, "破産:会社資金の差し押さえ", kind="bankrupt_company_return")
 
     return liquidate

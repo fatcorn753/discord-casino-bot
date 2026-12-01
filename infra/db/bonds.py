@@ -80,7 +80,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
             rf = self._bank.risk_free_per_day_for(gid, now)
             surplus = self._bank.excess_reserve_for(gid, now)
             face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount)
-            self._account.apply(gid, user_id, -amount, f"債券購入:{kind.name}")
+            self._account.apply(gid, user_id, -amount, f"債券購入:{kind.name}", kind="bond_buy")
             self._bank.bank_income_for(gid, amount, now, thermo=False)
             self._conn.execute(
                 "INSERT INTO bonds (guild_id, user_id, kind, principal, due, ts, rate, face_value) "
@@ -160,7 +160,9 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 # 帝愛の持ち口の分が払われずに残っても、社債は元本と利息を満額払う（シニアの保証。未払いは excess_unpaid）
                 paid = row["principal"] + interest
                 self._account.ensure(gid, row["user_id"])
-                self._account.apply(gid, row["user_id"], paid, f"債券償還:{kind.name}", income=interest)
+                self._account.apply(
+                    gid, row["user_id"], paid, f"債券償還:{kind.name}", income=interest, kind="bond_redemption"
+                )
                 self._debt_repay(gid, row["user_id"], row["principal"], f"帝愛への返済（債券の元本:{kind.name}）")
                 self._conn.execute("UPDATE bonds SET status='paid', paid=? WHERE id=?", (paid, row["id"]))
                 out.append({**row, "status": "paid", "paid": paid})
@@ -230,11 +232,13 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         )
         if row is None:
             return
-        self._settle_early_for(guild_id, user_id, row["principal"], payout, now, "破産:債券の差し押さえ")
+        self._settle_early_for(
+            guild_id, user_id, row["principal"], payout, now, "破産:債券の差し押さえ", kind="bond_seizure"
+        )
         self._conn.execute("UPDATE bonds SET status='cancelled', paid=? WHERE id=?", (payout, bond_id))
 
     def _settle_early_for(
-        self, guild_id: int, user_id: int, principal: int, payout: int, now: float, reason: str
+        self, guild_id: int, user_id: int, principal: int, payout: int, now: float, reason: str, kind: str = "bond_sell"
     ) -> None:
         """満期の前に payout で払い戻す（売却・破産の換金）。
 
@@ -242,7 +246,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         上乗せなら流出）だけをサーモスタットに通す。払えない分は 現金 → 信託 → 熱浴・共済 の順で負担する（#33・#35）。
         """
         self._bank.bank_pay_batch_for(guild_id, [payout], now, offset=principal)
-        self._account.apply(guild_id, user_id, payout, reason)
+        self._account.apply(guild_id, user_id, payout, reason, kind=kind)
 
     def bond_cancel_locked_for(
         self, guild_id: int, user_id: int, bond_id: int, now: float | None = None

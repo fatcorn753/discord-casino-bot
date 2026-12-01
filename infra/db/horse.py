@@ -182,6 +182,7 @@ class HorseRepo(ScopedRepo, IHorseRepo):
                     value,
                     f"競馬:引退{'金' if value > 0 else '費用'}（{h['name']}）",
                     income=max(0, value),
+                    kind="horse_retire",
                 )
             self.horse_retire_for(horse_id)
             return True, value
@@ -288,7 +289,7 @@ class HorseRepo(ScopedRepo, IHorseRepo):
                     fail("insufficient_balance_need", need=price, balance=bal),
                     bal,
                 )
-            self._account.apply(gid, user_id, -price, f"競売:競走馬（{row['name']}）")
+            self._account.apply(gid, user_id, -price, f"競売:競走馬（{row['name']}）", kind="horse_buy")
             self.horse_assign_owner_for(gid, horse_id, user_id)
             self._bank.bank_income_for(gid, price, now)
             return PurchaseResult(True, balance=self._account.raw_balance(gid, user_id))

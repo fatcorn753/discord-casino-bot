@@ -62,7 +62,7 @@ def deposit_liquidation_step(account: AccountCore, bank: BankRepo) -> Liquidatio
     def liquidate(guild_id: int, user_id: int, now: float) -> None:
         saved = bank.deposit_take_for(guild_id, user_id, bank.deposit_of_for(guild_id, user_id), now)
         if saved:
-            account.apply(guild_id, user_id, saved, "破産:預金の差し押さえ")
+            account.apply(guild_id, user_id, saved, "破産:預金の差し押さえ", kind="bankrupt_deposit_return")
 
     return liquidate
 

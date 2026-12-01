@@ -383,9 +383,10 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 user_id,
                 -margin,
                 f"{name}{label}担保:{market_mod.lots(units)}@{market_mod.fmt(price)}（{leverage}倍）",
+                kind="margin_deposit",
             )
             if fee > 0:  # 動的スプレッドは帝愛銀行の収入（往復で取られるので、発表直前のスナイプは回避できない・#155）
-                self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド")
+                self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド", kind="margin_spread")
                 self._bank.bank_income_for(gid, fee, self._now())
             self._conn.execute(
                 "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
@@ -448,7 +449,13 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         if fee > 0:
             self._bank.bank_income_for(guild_id, min(fee, max(0, part_margin + pnl - paid_fee_now)), self._now())
         if payout:
-            self._account.apply(guild_id, user_id, payout, f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}")
+            self._account.apply(
+                guild_id,
+                user_id,
+                payout,
+                f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}",
+                kind="margin_close",
+            )
         if whole:
             self._conn.execute(
                 "DELETE FROM margin_positions WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
@@ -647,6 +654,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 0,
                 self._account.raw_balance(raw_gid, user_id),
                 f"帝愛の信用金利（{self.SIDE_NAME[side]} {name}）担保から-{charge:,}",
+                kind="margin_interest_memo",
             )
             charge_event = (raw_gid, user_id, symbol, side, charge)
         return charge, rebate_payout, charge_event
@@ -710,6 +718,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                     0,
                     self._account.raw_balance(gid, uid),
                     f"帝愛の空売りリベート（{name}）担保へ+{paid:,}",
+                    kind="margin_rebate_memo",
                 )
                 events.append((gid, uid, sym, "short", -paid))
         elif inflow_total > 0:

@@ -125,7 +125,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if bal < cost:
                 return False, fail("option_insufficient_balance", cost=cost, balance=bal)
             label = opt.KINDS[kind][0]
-            self._account.apply(gid, user_id, -cost, f"{label}購入:{market_mod.BY_KEY[symbol].name}")
+            self._account.apply(gid, user_id, -cost, f"{label}購入:{market_mod.BY_KEY[symbol].name}", kind="option_buy")
             self._bank.bank_income_for(gid, cost, now)
             expiry = now + seconds
             cur = self._conn.execute(
@@ -198,12 +198,20 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if premium > available:
                 return False, fail("option_bank_no_cash")
             self._account.apply(
-                gid, user_id, -margin, f"{opt.SHORT_NAMES[kind]}の証拠金:{market_mod.BY_KEY[symbol].name}"
+                gid,
+                user_id,
+                -margin,
+                f"{opt.SHORT_NAMES[kind]}の証拠金:{market_mod.BY_KEY[symbol].name}",
+                kind="option_margin",
             )
             paid = self._bank.bank_pay_for(gid, premium, now)
             if paid:
                 self._account.apply(
-                    gid, user_id, paid, f"{opt.SHORT_NAMES[kind]}のプレミアム:{market_mod.BY_KEY[symbol].name}"
+                    gid,
+                    user_id,
+                    paid,
+                    f"{opt.SHORT_NAMES[kind]}のプレミアム:{market_mod.BY_KEY[symbol].name}",
+                    kind="option_premium",
                 )
             expiry = now + seconds
             cur = self._conn.execute(
@@ -322,14 +330,22 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             # 先に決済済みにする（超えた分の支払いで差し押さえが走っても、同じ建玉を、もう一度買い戻そうとしない）
             self._conn.execute("UPDATE options SET status='sold', paid=? WHERE id=?", (max(0, back), option_id))
             if back > 0:
-                self._account.apply(guild_id, user_id, back, f"{name_of(row)}の買い戻し（証拠金の戻り）")
+                self._account.apply(
+                    guild_id, user_id, back, f"{name_of(row)}の買い戻し（証拠金の戻り）", kind="option_buyback"
+                )
             elif back < 0:  # 買い戻しの費用が証拠金を超えた分は、強制執行と借金で払う
                 self._debt.owe_for(guild_id, user_id, -back, f"{name_of(row)}の買い戻し")
             return True, back
         value = self.option_value(row, now, prices)
         paid = self._bank.bank_pay_for(guild_id, value, now) if value > 0 else 0
         if paid:
-            self._account.apply(guild_id, user_id, paid, f"{name_of(row)}売却:{market_mod.BY_KEY[row['symbol']].name}")
+            self._account.apply(
+                guild_id,
+                user_id,
+                paid,
+                f"{name_of(row)}売却:{market_mod.BY_KEY[row['symbol']].name}",
+                kind="option_sell",
+            )
         self._conn.execute("UPDATE options SET status='sold', paid=? WHERE id=?", (paid, option_id))
         return True, paid
 
@@ -394,7 +410,9 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                         paid = max(0, r["margin"] - gross)  # 証拠金の戻り
                         self._bank.bank_income_for(gid, gross, now, thermo=False)
                         if paid:
-                            self._account.apply(gid, r["user_id"], paid, f"{name_of(r)}の満期（証拠金の戻り）")
+                            self._account.apply(
+                                gid, r["user_id"], paid, f"{name_of(r)}の満期（証拠金の戻り）", kind="option_expiry"
+                            )
                         if gross > r["margin"]:  # 損失が証拠金を超えた分は、全建玉の確定後に強制執行と借金で払う
                             shortfalls.append((r["user_id"], gross - r["margin"], f"{name_of(r)}の損失"))
                     case _:
@@ -406,6 +424,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                                 paid,
                                 f"{name_of(r)}の配当:{market_mod.BY_KEY[r['symbol']].name}",
                                 income=max(0, paid - r["premium"]),
+                                kind="option_payout",
                             )
                 self._conn.execute(
                     "UPDATE options SET status=?, paid=?, final=? WHERE id=?", (status, paid, final, r["id"])

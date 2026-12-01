@@ -52,7 +52,7 @@ class BankRepo(Base):
                         have=int(have),
                         room=room,
                     )
-            self._account.apply(gid, buyer_id, -stake, f"CDS の掛け金（対象 {target_id}・{odds}倍）")
+            self._account.apply(gid, buyer_id, -stake, f"CDS の掛け金（対象 {target_id}・{odds}倍）", kind="cds_stake")
             self.bank_income_for(gid, stake, now)
             self._conn.execute(
                 "INSERT INTO cds (guild_id, buyer_id, target_id, stake, odds, ts, expires) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -115,7 +115,9 @@ class BankRepo(Base):
             pay = self.bank_pay_for(guild_id, int(claim * scale), now)
             if pay > 0:
                 self._account.ensure(guild_id, buyer)
-                self._account.apply(guild_id, buyer, pay, f"CDS の配当（対象 {target_id} が強制破産）", income=pay)
+                self._account.apply(
+                    guild_id, buyer, pay, f"CDS の配当（対象 {target_id} が強制破産）", income=pay, kind="cds_payout"
+                )
                 self._notices.note_for(guild_id, buyer, "cds_default_payout", target_id=target_id, pay=pay)
             self._conn.execute("UPDATE cds SET status='paid', paid=? WHERE id=?", (pay, cid))
             total_paid += pay

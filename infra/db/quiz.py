@@ -203,11 +203,13 @@ class QuizRepo(ScopedRepo, IQuizRepo):
             debt_added = 0
             if correct and eligible:
                 if author:
-                    taken = -self._account.apply(gid, author, -q["reward"], "クイズ報酬の支払い")
+                    taken = -self._account.apply(
+                        gid, author, -q["reward"], "クイズ報酬の支払い", kind="quiz_reward_pay"
+                    )
                     # 残高で払えなかった分は、強制執行したうえで、残りが出題者の借金になる
                     debt_added = self._debt.owe_for(gid, author, q["reward"] - taken, "クイズの報酬の支払い")
                 paid = self._account.apply(
-                    gid, user_id, q["reward"], "クイズ報酬", income=q["reward"]
+                    gid, user_id, q["reward"], "クイズ報酬", income=q["reward"], kind="quiz_reward"
                 )  # 持ち主の問題の報酬は、システムから出る（増える）。みんなの問題は出題者から
             result: QuizAnswerResult = {
                 "correct": correct,
@@ -244,11 +246,15 @@ class QuizRepo(ScopedRepo, IQuizRepo):
         assert earned is not None
         diff = entitled - earned
         if diff > 0:
-            self._account.apply(guild_id, q["author_id"], diff, "クイズ出題報酬", income=diff)
+            self._account.apply(
+                guild_id, q["author_id"], diff, "クイズ出題報酬", income=diff, kind="quiz_author_reward"
+            )
             moved = diff
         elif diff < 0:
             self._account.ensure(guild_id, q["author_id"])
-            moved = self._account.apply(guild_id, q["author_id"], diff, "クイズ出題報酬（調整）")
+            moved = self._account.apply(
+                guild_id, q["author_id"], diff, "クイズ出題報酬（調整）", kind="quiz_author_reward"
+            )
         else:
             moved = 0
         self._conn.execute("UPDATE quiz_user_submissions SET earned=? WHERE question_id=?", (earned + moved, q["id"]))

@@ -196,7 +196,7 @@ class RaceRepo(ScopedRepo, IRaceRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < fee:
                 return False, fail("race_entry_fee_short", fee=fee, balance=bal)
-            self._account.apply(gid, user_id, -fee, f"競馬:出走料（{h['name']}）")
+            self._account.apply(gid, user_id, -fee, f"競馬:出走料（{h['name']}）", kind="race_entry_fee")
             self._conn.execute(
                 "INSERT INTO horse_race_registrations (race_id, horse_id, owner_id, name, coat, silks) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -217,7 +217,7 @@ class RaceRepo(ScopedRepo, IRaceRepo):
             )
             if not cur.rowcount:
                 return False, fail("race_not_entered")
-            self._account.apply(gid, user_id, horse_mod.ENTRY_FEE, "競馬:出走料の返金")
+            self._account.apply(gid, user_id, horse_mod.ENTRY_FEE, "競馬:出走料の返金", kind="race_entry_refund")
             return True, ""
 
     def race_close_entries(self, race_id: int, rng: random.Random | None = None) -> RaceCloseResult | None:
@@ -423,7 +423,9 @@ class RaceRepo(ScopedRepo, IRaceRepo):
             if bal < stake:
                 return False, fail("insufficient_balance", balance=bal)
             label = "・".join(names)
-            self._account.apply(gid, user_id, -stake, f"競馬:馬券（{horse_mod.BET_KINDS[kind]}・{label}）")
+            self._account.apply(
+                gid, user_id, -stake, f"競馬:馬券（{horse_mod.BET_KINDS[kind]}・{label}）", kind="race_bet"
+            )
             self._account.record_wager(gid, user_id, stake)
             cur = self._conn.execute(
                 "INSERT INTO horse_bets (guild_id, race_id, user_id, kind, stake, odds, created) "
@@ -549,7 +551,9 @@ class RaceRepo(ScopedRepo, IRaceRepo):
                     prize = round(prize * (1 + buffs_by_owner[e["owner_id"]].get("prize", 0.0)))
                     skim = round(prize * teiai.HORSE_PRIZE_SKIM_RATE)
                     net = prize - skim
-                    self._account.apply(gid, e["owner_id"], net, f"競馬賞金:{e['name']}（{place}着）", income=net)
+                    self._account.apply(
+                        gid, e["owner_id"], net, f"競馬賞金:{e['name']}（{place}着）", income=net, kind="horse_prize"
+                    )
                     prizes[e["owner_id"]] = prizes.get(e["owner_id"], 0) + net
                     prize = net
                 self._conn.execute(
@@ -567,6 +571,7 @@ class RaceRepo(ScopedRepo, IRaceRepo):
                             value,
                             f"競馬:定年引退{'金' if value > 0 else '費用'}（{horse['name']}）",
                             income=max(0, value),
+                            kind="horse_retire",
                         )
                     self._horses.horse_retire_for(horse["id"])
                     retired.append({**horse, "value": value})
@@ -578,7 +583,12 @@ class RaceRepo(ScopedRepo, IRaceRepo):
                 pay = horse_mod.payout(raw_bet["stake"], raw_bet["odds"]) if hit else 0
                 if pay:
                     self._account.apply(
-                        gid, raw_bet["user_id"], pay, "競馬:払い戻し", income=max(0, pay - raw_bet["stake"])
+                        gid,
+                        raw_bet["user_id"],
+                        pay,
+                        "競馬:払い戻し",
+                        income=max(0, pay - raw_bet["stake"]),
+                        kind="race_payout",
                     )
                 else:
                     lost += raw_bet["stake"]

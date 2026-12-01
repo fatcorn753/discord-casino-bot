@@ -134,7 +134,7 @@ class ArenaRepo(ScopedRepo, IArenaRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
-            self._account.apply(gid, user_id, -amount, f"闘技場:{fighter['name']}に賭け")
+            self._account.apply(gid, user_id, -amount, f"闘技場:{fighter['name']}に賭け", kind="arena_bet")
             self._conn.execute(
                 "INSERT INTO arena_bets (tournament_id, stage, fighter_id, user_id, amount, created) "
                 "VALUES (?, ?, ?, ?, ?, ?)",
@@ -204,7 +204,14 @@ class ArenaRepo(ScopedRepo, IArenaRepo):
             self._bank.bank_income_for(guild_id, int(leftover * teiai.LOSS_SHARE), now)
         for b, pay in zip(player_bets, pays, strict=True):
             if pay:
-                self._account.apply(guild_id, b["user_id"], pay, "闘技場:勝利の配当", income=max(0, pay - b["amount"]))
+                self._account.apply(
+                    guild_id,
+                    b["user_id"],
+                    pay,
+                    "闘技場:勝利の配当",
+                    income=max(0, pay - b["amount"]),
+                    kind="arena_payout",
+                )
             self._conn.execute("UPDATE arena_bets SET payout=?, settled=1 WHERE id=?", (pay, b["id"]))
         self._conn.execute(
             "UPDATE arena_npc_bets SET settled=1 WHERE tournament_id=? AND stage=? AND fighter_id=? AND settled=0",

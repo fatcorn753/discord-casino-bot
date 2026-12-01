@@ -206,7 +206,9 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 luck_bonus=buffs.get("luck", 0.0),
             )
             if plan["balance_spent"] > 0:
-                self._account.apply(guild_id, user_id, -plan["balance_spent"], "地下作業:契約の更新")
+                self._account.apply(
+                    guild_id, user_id, -plan["balance_spent"], "地下作業:契約の更新", kind="labor_renew"
+                )
             for wid, expires in plan["renewed"]:
                 self._conn.execute("UPDATE labor_workers SET expires_at=? WHERE id=?", (expires, wid))
             for wid in plan["removed"]:
@@ -288,9 +290,10 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 0,
                 self._account.raw_balance(guild_id, user_id),
                 f"慈善団体への寄付（地下作業のピンハネ {skimmed:,}ペリカ）",
+                kind="pinhane_memo",
             )
             self._bank.bank_income_for(guild_id, skimmed, self._now())  # 帝愛銀行へ入る（サーモスタット経由）
-        self._account.apply(guild_id, user_id, net, "地下作業:稼ぎ", income=net)
+        self._account.apply(guild_id, user_id, net, "地下作業:稼ぎ", income=net, kind="labor_earn")
         row["pot"] = 0
         row["pot_workers"] = 0
         row["ores"] = {}
@@ -531,7 +534,9 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 return False, fail("labor_tool_max", tool_name=labor_mod.TOOL_NAME[tool])
             if self._account.raw_balance(gid, user_id) < cost:
                 return False, fail("labor_insufficient_balance", cost=cost)
-            self._account.apply(gid, user_id, -cost, f"地下作業:{labor_mod.TOOL_NAME[tool]}の強化")
+            self._account.apply(
+                gid, user_id, -cost, f"地下作業:{labor_mod.TOOL_NAME[tool]}の強化", kind="labor_tool_upgrade"
+            )
             row[tool] += 1
             self._labor_save(gid, user_id, row)
             return True, ""
@@ -551,7 +556,9 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             if self._account.raw_balance(gid, user_id) < cost:
                 self._labor_save(gid, user_id, row)
                 return False, fail("labor_hire_insufficient_balance", cost=cost)
-            self._account.apply(gid, user_id, -cost, f"地下作業:{labor_mod.WORKER_NAME[kind]}と契約")
+            self._account.apply(
+                gid, user_id, -cost, f"地下作業:{labor_mod.WORKER_NAME[kind]}と契約", kind="labor_contract"
+            )
             self._conn.execute(
                 "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (?, ?, ?, ?)",
                 (gid, user_id, kind, now + labor_mod.CONTRACT_DAYS * 86400.0),
@@ -589,7 +596,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 if row["_existed"] or self._workers_of(gid, user_id):
                     self._labor_save(gid, user_id, row)
                 return False, fail("labor_insufficient_balance", cost=cost)
-            self._account.apply(gid, user_id, -cost, "地下作業:寮の強化")
+            self._account.apply(gid, user_id, -cost, "地下作業:寮の強化", kind="labor_dorm_upgrade")
             row["dorm"] += 1
             self._labor_save(gid, user_id, row)
             return True, ""
