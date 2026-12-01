@@ -343,6 +343,17 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
     ("earnings_shop_count", (("earnings_shop", (), "COUNT(*)"),)),
     ("stream_rounds_count", (("stream_rounds", (), "COUNT(*)"),)),
     ("stream_bets_amount_sum", (("stream_bets", ("amount",), "COALESCE(SUM(amount), 0)"),)),
+    (
+        "kyosai_offer_trades_total_sum",
+        (
+            ("kyosai_offer_trades", ("total",), "COALESCE(SUM(total), 0)"),
+            (
+                "kyosai_offers",
+                ("status", "price", "seller", "buyer", "units"),
+                "COALESCE(SUM(CASE WHEN status='done' AND seller>0 AND buyer>0 AND units>0 THEN MAX(0, price) ELSE 0 END), 0)",
+            ),
+        ),
+    ),
 )
 
 

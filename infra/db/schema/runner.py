@@ -23,8 +23,9 @@ from infra.db.schema.migrations_v6 import migrate_v5_to_v6
 from infra.db.schema.migrations_v7 import migrate_v6_to_v7
 from infra.db.schema.migrations_v8 import migrate_v7_to_v8
 from infra.db.schema.migrations_v9 import migrate_v8_to_v9
+from infra.db.schema.migrations_v10 import migrate_v9_to_v10
 
-CURRENT_SCHEMA_VERSION = 9
+CURRENT_SCHEMA_VERSION = 10
 
 
 @dataclass(frozen=True)
@@ -102,6 +103,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=9,
         name="v8_to_v9_rumors_pin_and_memo_common_signal",
         fn=migrate_v8_to_v9,
+    ),
+    MigrationStep(
+        version=10,
+        name="v9_to_v10_kyosai_offer_frames",
+        fn=migrate_v9_to_v10,
     ),
 )
 

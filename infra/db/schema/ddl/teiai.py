@@ -248,18 +248,65 @@ KYOSAI_AUCTIONS_DDL = """
         status     TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'sold', 'unsold'))  -- open / sold / unsold
     )"""
 
-KYOSAI_OFFERS_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offers (     -- 口の譲渡の申し出（売り手 → 買い手。買い手が受けると成立）
+KYOSAI_OFFERS_V1_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offers (     -- 旧: 口の譲渡の申し出（v10 で kyosai_offer_frames / kyosai_offer_trades へ移行して廃止）
         id       INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id INTEGER NOT NULL,
         seller   INTEGER NOT NULL,
         buyer    INTEGER NOT NULL,
         units    INTEGER NOT NULL CHECK (units > 0),
-        price    INTEGER NOT NULL CHECK (price >= 0),                  -- 全部でいくら
+        price    INTEGER NOT NULL CHECK (price >= 0),
         expires  REAL    NOT NULL,
-        status   TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'cancelled')),   -- open / done / cancelled
-        done_at  REAL    NOT NULL DEFAULT 0         -- 成立した時刻（同じ2人の、24時間の取引額の上限に使う）
+        status   TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'cancelled')),
+        done_at  REAL    NOT NULL DEFAULT 0
     )"""
+
+KYOSAI_OFFER_FRAMES_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        seller         INTEGER NOT NULL CHECK (seller > 0),
+        parent_id      INTEGER,
+        units          INTEGER NOT NULL CHECK (units >= 0),
+        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
+        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'private', 'user')),
+        target_user_id INTEGER,
+        expiration     REAL    NOT NULL,
+        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
+        created_at     REAL    NOT NULL DEFAULT 0,
+        CHECK (
+            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
+            OR (target_kind IN ('public', 'private') AND target_user_id IS NULL)
+        ),
+        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
+    )"""
+
+KYOSAI_OFFER_FRAMES_ACTIVE_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_active
+    ON kyosai_offer_frames (guild_id, seller, expiration) WHERE status = 'active'"""
+
+KYOSAI_OFFER_FRAMES_PARENT_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_parent
+    ON kyosai_offer_frames (parent_id) WHERE parent_id IS NOT NULL"""
+
+KYOSAI_OFFER_TRADES_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_trades ( -- オファー枠の成立取引（24時間ペア上限・手数料履歴用。#193）
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id   INTEGER NOT NULL,
+        frame_id   INTEGER,
+        seller     INTEGER NOT NULL CHECK (seller > 0),
+        buyer      INTEGER NOT NULL CHECK (buyer > 0),
+        units      INTEGER NOT NULL CHECK (units > 0),
+        unit_price INTEGER NOT NULL CHECK (unit_price >= 0),
+        total      INTEGER NOT NULL CHECK (total >= 0),
+        fee        INTEGER NOT NULL CHECK (fee >= 0),
+        traded_at  REAL    NOT NULL,
+        FOREIGN KEY (frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE SET NULL
+    )"""
+
+KYOSAI_OFFER_TRADES_PAIR_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_kyosai_offer_trades_pair
+    ON kyosai_offer_trades (guild_id, traded_at, seller, buyer)"""
 
 KYOSAI_MOTIONS_V1_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_motions (    -- 動議（v1 互換: v6 で UI 列を discord_posts へ分離）
@@ -404,7 +451,11 @@ STATEMENTS: tuple[str, ...] = (
     BOND_DEFAULT_CHECKS_DDL,
     KYOSAI_UNITS_DDL,
     KYOSAI_AUCTIONS_DDL,
-    KYOSAI_OFFERS_DDL,
+    KYOSAI_OFFER_FRAMES_DDL,
+    KYOSAI_OFFER_FRAMES_ACTIVE_INDEX_DDL,
+    KYOSAI_OFFER_FRAMES_PARENT_INDEX_DDL,
+    KYOSAI_OFFER_TRADES_DDL,
+    KYOSAI_OFFER_TRADES_PAIR_INDEX_DDL,
     KYOSAI_MOTIONS_DDL,
     KYOSAI_VOTES_DDL,
     SEIZED_ITEMS_DDL,
