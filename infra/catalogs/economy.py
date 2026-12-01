@@ -46,6 +46,7 @@ class BondsCatalog(BondsCatalogContract):
     min_amount: int = Field(gt=0)
     sale_discount_per_hour: float = Field(ge=0)
     sale_fee_rate: float = Field(ge=0, lt=1)
+    crunch_spread_per_day: float = Field(ge=0)
     kinds: tuple[BondKindConfig, ...] = Field(min_length=1)
 
 
@@ -190,6 +191,7 @@ class LoansSection(LoansSectionContract):
     user_min_principal: int = Field(gt=0)
     min_term_days: int = Field(gt=0)
     max_term_days: int = Field(gt=0)
+    liquid_term_max_days: int = Field(gt=0)
     offer_hours: int = Field(gt=0)
     max_borrower_open: int = Field(gt=0)
     max_lender_open: int = Field(gt=0)

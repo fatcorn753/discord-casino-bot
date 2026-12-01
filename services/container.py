@@ -13,6 +13,7 @@ from services.casino import CasinoService
 from services.company import CompanyService
 from services.economy import EconomyService
 from services.event import EventService
+from services.financials import FinancialsService
 from services.horse import HorseService
 from services.kyosai import KyosaiService
 from services.labor import LaborService
@@ -53,6 +54,7 @@ class ServiceRegistry:
     stream: StreamService
     event: EventService
     admin: AdminService
+    financials: FinancialsService
 
 
 def build_services(
@@ -130,4 +132,5 @@ def build_services(
         event=EventService(events=repos.events, clock=clock),
         admin=AdminService(wallet=repos.wallet, rtp=repos.rtp, pachinko=repos.pachinko),
         ranking=RankingService(wallet=repos.wallet, assets=repos.assets),
+        financials=FinancialsService(wallet=repos.wallet, clock=clock),
     )

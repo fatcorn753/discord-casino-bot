@@ -76,8 +76,8 @@ class LazyMarginCollateralGuard(LazyBridgeBase[IMarginCollateralGuard], IMarginC
     ) -> Failure | None:
         return self._resolve().check_spot_sell(guild_id, user_id, symbol, units, have, price)
 
-    def check_bond_cancel(self, guild_id: int, user_id: int, kind: str, principal: int) -> Failure | None:
-        return self._resolve().check_bond_cancel(guild_id, user_id, kind, principal)
+    def check_bond_cancel(self, guild_id: int, user_id: int, bond_id: int) -> Failure | None:
+        return self._resolve().check_bond_cancel(guild_id, user_id, bond_id)
 
 
 class LazyOverdueLoanCollector(LazyBridgeBase[IOverdueLoanCollector], IOverdueLoanCollector):

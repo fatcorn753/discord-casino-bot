@@ -11,6 +11,7 @@ from discord.ext import commands, tasks
 
 from cogs.economy import boards, embeds
 from cogs.economy.boards import RankingView as RankingView
+from cogs.economy.financials import BalanceMenuView, FinancialStatementsView
 from cogs.shared import ranking, ui
 from cogs.shared.amount import balance_choices
 from cogs.shared.bridges import DeferredShopTitleBridge, IShopTitleBridge
@@ -24,6 +25,7 @@ from domain.ports.clock import IClock
 from domain.ports.repos import IGuildRepo
 from domain.ports.session import ISessionGuard
 from services.economy import EconomyService
+from services.financials import FinancialsService
 from services.ranking import RankingService
 from services.teiai import TeiaiService
 
@@ -92,6 +94,7 @@ class EconomyCog(commands.Cog):
         economy_svc: EconomyService,
         teiai_svc: TeiaiService,
         ranking_svc: RankingService,
+        financials_svc: FinancialsService,
         guild_repo: IGuildRepo,
         sessions: ISessionGuard,
         clock: IClock,
@@ -103,6 +106,7 @@ class EconomyCog(commands.Cog):
         self._economy_svc = economy_svc
         self._teiai = teiai_svc
         self._ranking = ranking_svc
+        self._financials = financials_svc
         self._guild_repo = guild_repo
         self._sessions = sessions
         self._clock = clock
@@ -115,11 +119,30 @@ class EconomyCog(commands.Cog):
     @app_commands.describe(member="見たい人（省略時: 自分）")
     async def balance(self, interaction: discord.Interaction, member: discord.Member | None = None):
         target = member or interaction.user
-        card = self._economy_svc.balance_card(ui.guild_id_of(interaction), interaction.user.id, target.id)
+        gid = ui.guild_id_of(interaction)
+        card = self._economy_svc.balance_card(gid, interaction.user.id, target.id)
         if card is None:
             return await interaction.response.send_message(embed=embeds.no_account_embed(target.display_name))
+        # 他人の残高には、個人の収支（P/L・C/F）が見える財務 3 表へのボタンを出さない（プライバシー配慮）
+        embed = embeds.balance_embed(card, target.display_name, target.display_avatar.url)
+        if target.id == interaction.user.id:
+            menu = BalanceMenuView(self._financials, self._ranking, target.id, gid, target.display_name)
+            return await interaction.response.send_message(embed=embed, view=menu)
+        await interaction.response.send_message(embed=embed)
+
+    @group.command(
+        name="財務",
+        description="自分の財務3表（貸借対照表・損益計算書・キャッシュフロー計算書。期間も切替可）を自分だけに表示",
+    )
+    async def financials(self, interaction: discord.Interaction):
+        gid, uid = ui.guild_id_of(interaction), interaction.user.id
+        if not self._economy_svc.history(gid, uid, 1):  # 口座がなければ財務 3 表も空なので案内だけ
+            return await interaction.response.send_message(
+                embed=embeds.no_account_embed(interaction.user.display_name), ephemeral=True
+            )
+        view = FinancialStatementsView(self._financials, self._ranking, uid, gid, interaction.user.display_name)
         await interaction.response.send_message(
-            embed=embeds.balance_embed(card, target.display_name, target.display_avatar.url)
+            embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
         )
 
     @group.command(name="デイリー", description="6時間ごとにもらえる無料ボーナス")
@@ -199,7 +222,7 @@ class EconomyCog(commands.Cog):
 
     @group.command(
         name="ランキング",
-        description="このサーバーで、ペリカの多い順に並べる（正味流動資産・資産の内訳も見られる）",
+        description="このサーバーで、ペリカの多い順に並べる（純資産・総資産・流動資産・運転資本・内訳も見られる）",
     )
     @app_commands.rename(member="内訳")
     @app_commands.describe(member="この人の資産の内訳を見る（省略でランキング）")
@@ -328,6 +351,7 @@ async def setup(bot: "CasinoBot"):
             economy_svc=bot.services.economy,
             teiai_svc=bot.services.teiai,
             ranking_svc=bot.services.ranking,
+            financials_svc=bot.services.financials,
             guild_repo=bot.repos.guild,
             sessions=bot.sessions,
             clock=bot.services.clock,

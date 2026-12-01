@@ -92,7 +92,7 @@ def panel_embed(svc: KyosaiService, guild_id: int, uid: int) -> discord.Embed:
 
 
 def motion_embed(m: Mapping[str, Any]) -> discord.Embed:
-    """動議の投稿（提案のときに告知チャンネルへ出す。ボタンで投票すると書き換わり、締めると結果になる）。"""
+    """動議の投稿（動議を出したときに告知チャンネルへ出す。ボタンで投票すると書き換わり、締めると結果になる）。"""
     closed = m.get("status", "open") != "open"
     lines = [
         f"<@{m['proposer']}> が、帝愛信託の上乗せ金利を **1日 {m['premium']:.2%}** にする動議を出しました。",

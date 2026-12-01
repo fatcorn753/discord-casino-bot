@@ -1,6 +1,10 @@
-"""最前線サーモスタット（熱浴）: 流入の吸収・流出の肩代わりの内部状態。"""
+"""最前線サーモスタット（熱浴）: 流入の吸収・流出の肩代わりの内部状態。
+
+クエリ定義は infra/db/sql/bank/thermostat.sql にある。
+"""
 
 from domain import thermostat
+from infra.db.sql_loader import sql
 
 from .base import BankRepo as Base
 
@@ -8,10 +12,7 @@ from .base import BankRepo as Base
 class BankRepo(Base):
     def _thermo_state_for(self, guild_id: int, now: float) -> thermostat.State:
         """いまの時刻まで冷ました状態（銀行の行がある前提。bank_sync_for のあとで呼ぶ）。"""
-        row = self._one(
-            "SELECT load, capacity, ts FROM teiai_thermostat WHERE guild_id=?",
-            (guild_id,),
-        )
+        row = self._one(sql("bank/thermostat", "get_thermo_state"), (guild_id,))
         if row is None:
             return thermostat.State(load=0.0, capacity=thermostat.E_MIN)
         state = thermostat.State(load=row["load"], capacity=max(row["capacity"], thermostat.E_MIN))
@@ -21,9 +22,7 @@ class BankRepo(Base):
         self, guild_id: int, state: thermostat.State, now: float, burned: float = 0.0, bailed: float = 0.0
     ) -> None:
         self._conn.execute(
-            "INSERT INTO teiai_thermostat (guild_id, load, capacity, ts, burned, bailed) VALUES (?, ?, ?, ?, ?, ?) "
-            "ON CONFLICT(guild_id) DO UPDATE SET load=excluded.load, capacity=excluded.capacity, ts=excluded.ts, "
-            "burned=burned+excluded.burned, bailed=bailed+excluded.bailed",
+            sql("bank/thermostat", "upsert_thermo_state"),
             (guild_id, state.load, state.capacity, now, burned, bailed),
         )
 

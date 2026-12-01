@@ -1,7 +1,11 @@
-"""毎日の配当と休眠口座の回収。"""
+"""毎日の配当と休眠口座の回収。
+
+クエリ定義は infra/db/sql/kyosai/daily.sql にある。
+"""
 
 from domain import kyosai
 from domain.ports.contracts import KyosaiDaily
+from infra.db.sql_loader import sql
 
 from .base import DAY
 from .excess import KyosaiRepo as Base
@@ -13,17 +17,16 @@ class KyosaiRepo(Base):
         with self._db.tx():
             gid = self._g()
             self.bank_sync(gid, now)
-            last = self._scalar("SELECT div_ts FROM kyosai_state WHERE guild_id=?", (gid,))
+            last = self._scalar(sql("kyosai/daily", "select_div_ts"), (gid,))
             if not last:
                 self._conn.execute(
-                    "INSERT INTO kyosai_state (guild_id, div_ts) VALUES (?, ?) "
-                    "ON CONFLICT(guild_id) DO UPDATE SET div_ts=excluded.div_ts",
+                    sql("kyosai/daily", "upsert_div_ts"),
                     (gid, now),
                 )
                 return None
             if now - last < DAY:
                 return None
-            self._conn.execute("UPDATE kyosai_state SET div_ts=? WHERE guild_id=?", (now, gid))
+            self._conn.execute(sql("kyosai/daily", "set_div_ts"), (now, gid))
             recovered = self._recover_dormant_for(gid, now)
             available, core_liabilities, net_worth, unseasoned, _ = self._bank.kyosai_reserve_snapshot_for(gid, now)
             holdings = self._holdings_for(gid)
@@ -45,7 +48,7 @@ class KyosaiRepo(Base):
                     self._account.ensure(gid, user_id)
                     self._account.apply(gid, user_id, share, "共済:配当", income=share, kind="kyosai_dividend")
                     paid += share
-                self._conn.execute("UPDATE kyosai_state SET paid=paid+? WHERE guild_id=?", (paid, gid))
+                self._conn.execute(sql("kyosai/daily", "add_paid"), (paid, gid))
             result: KyosaiDaily = {"pool": pool, "paid": paid, "recovered": recovered}
             return result
 
@@ -58,13 +61,9 @@ class KyosaiRepo(Base):
         since = now - kyosai.DORMANT_DAYS * DAY
         recovered = 0
         for user_id, _units in self._holdings_for(guild_id, with_house=False):
-            last = self._scalar(
-                "SELECT MAX(ts) FROM ledger WHERE guild_id=? AND user_id=? "
-                "AND kind NOT IN ('kyosai_dividend', 'trust_interest', 'kyosai_excess_charge')",
-                (guild_id, user_id),
-            )
+            last = self._scalar(sql("kyosai/daily", "select_last_activity_ts"), (guild_id, user_id))
             if last is None:
-                row = self._one("SELECT created_at FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+                row = self._one(sql("kyosai/daily", "select_created_at"), (guild_id, user_id))
                 last = row["created_at"] if row and row["created_at"] else None
             if last is not None and last < since:
                 recovered += self.recover_units_for(guild_id, user_id, now)

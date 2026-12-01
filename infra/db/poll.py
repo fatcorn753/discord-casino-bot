@@ -124,7 +124,7 @@ class PollRepo(ScopedRepo, IPollRepo):
             before = self._view_for(gid, poll_id)
             if before is None:
                 return False, fail("poll_closed")
-            self._account.apply(gid, user_id, -poll.RIG_COST, "投票:票の書き換え")
+            self._account.apply(gid, user_id, -poll.RIG_COST, "投票:票の書き換え", kind="poll_rig")
             self._bank.bank_income_for(gid, poll.RIG_COST, now)
             real_yes, real_no = self._real_for(poll_id)
             self._conn.execute(

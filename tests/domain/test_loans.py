@@ -61,6 +61,15 @@ def test_interest_is_simple_per_day_with_rounding_up_and_a_term_cap():
     assert loans.full_term_total(1000, 20, 10) == 1200 and loans.rate_text(25) == "2.5%" and loans.rate_text(0) == "0%"
 
 
+# ----------------------------- 流動・固定の長短分類（3日基準） ----------------------------- #
+def test_short_term_loan_boundary_is_liquid_term_max_days_and_overdue_is_fixed():
+    assert loans.LIQUID_TERM_MAX_DAYS == 3
+    assert loans.is_short_term_loan(1, "active") and loans.is_short_term_loan(loans.LIQUID_TERM_MAX_DAYS, "active")
+    assert not loans.is_short_term_loan(loans.LIQUID_TERM_MAX_DAYS + 1, "active")
+    assert not loans.is_short_term_loan(loans.MAX_TERM_DAYS, "active")
+    assert not loans.is_short_term_loan(1, "overdue")  # 延滞中は期間に関わらず固定資産（延滞債権）
+
+
 # ----------------------------- 提案 ----------------------------- #
 def test_offer_validation(eco):
     cases = [

@@ -52,7 +52,7 @@ def test_commands_map_to_features():
     assert of("証券 注文 株") == "market" and of("証券 注文 オプション") == "market" and of("証券 注文 債券") == "bonds"
     assert of("証券 保有") is None and of("証券 決済") is None  # 手じまいは、止めていてもできる
     assert of("貸付 返済") is None and of("貸付 提案") == "loan"
-    assert of("共済 状況") is None and of("共済 オファー") == "kyosai" and of("共済 提案") == "kyosai"
+    assert of("共済 状況") is None and of("共済 オファー") == "kyosai" and of("共済 動議") == "kyosai"
     assert of("ペリカ 残高") is None and of("運営 機能 停止") is None
     assert set(features.COMMANDS.values()) <= set(features.FEATURES)
     assert set(features.CASINO_GAMES.values()) <= set(features.FEATURES)

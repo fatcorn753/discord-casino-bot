@@ -31,6 +31,7 @@ def deposit_seizure_step(account: AccountCore, bank: BankRepo, notices: INoticeS
                 0,
                 account.raw_balance(guild_id, user_id),
                 f"強制執行:預金の差し押さえ（{taken:,}ペリカ）",
+                kind="seizure_memo",
             )
             notices.note_for(guild_id, user_id, "seize_deposit", taken=taken)
         return taken

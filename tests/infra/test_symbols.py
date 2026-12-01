@@ -386,16 +386,16 @@ def test_positions_and_settle_command_close_each_kind(eco):
     a.crypto.crypto_buy(U, 1_000, cog._market_svc.latest_price("cs"), "cs")
     a.margin.short_open(U, 2_000, cog._market_svc.latest_price("teio"), 1, "teio")  # 確認ボタンが出ない小さい額
     a.bonds.bond_buy(U, "normal", 1_000, 1.0)
-    a.bonds.bond_buy(U, "junk", 1_000, 1.0)  # ジャンク債は売れない: 候補に出ない
+    a.bonds.bond_buy(U, "junk", 1_000, 1.0)  # #190: ジャンク債も満期前に売れるので候補に出る
     codes = [c for c, _ in cog.positions(U, G)]
-    bond_id = next(c for c in codes if c.startswith("bond:"))
-    assert codes[:2] == ["spot:cs", "short:teio"] and len(codes) == 3
-    for code in ("spot:cs", "short:teio", bond_id):
+    bond_ids = [c for c in codes if c.startswith("bond:")]
+    assert codes[:2] == ["spot:cs", "short:teio"] and len(codes) == 4 and len(bond_ids) == 2
+    for code in ("spot:cs", "short:teio", *bond_ids):
         it = It()
         asyncio.run(invoke(MarketCog.settle, cog, it, code, None))
         assert "❌" not in it.sent[-1]["embed"].title, code
     assert a.crypto.holdings(U) == [] and a.margin.short_positions(U) == []
-    assert [r["kind"] for r in a.bonds.bond_list(U)["active"]] == ["junk"]
+    assert a.bonds.bond_list(U)["active"] == []  # 両方の債券が時価で売れた
     it = It()
     asyncio.run(invoke(MarketCog.settle, cog, it, "bond:99999", None))  # 無い番号
     assert "売れません" in it.sent[-1]["embed"].title

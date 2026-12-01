@@ -1,8 +1,12 @@
-"""自己破産: 全財産の換金・差し押さえと、帝愛 → 貸付の順の配当。"""
+"""自己破産: 全財産の換金・差し押さえと、帝愛 → 貸付の順の配当。
+
+クエリ定義は infra/db/sql/debt/bankrupt.sql にある。
+"""
 
 from domain import teiai
 from domain.errors import Outcome, fail
 from domain.ports.contracts import BankruptResult
+from infra.db.sql_loader import sql
 
 from .base import _take_cash
 from .escape import DebtRepo as Base
@@ -66,6 +70,7 @@ class DebtRepo(Base):
                         loan["lender_id"],
                         pay,
                         f"貸付の配当（借り手の自己破産）←{user_id}（#{loan['id']}）",
+                        kind="loan_bankrupt_dividend",
                     )
                     loan["paid"] += pay
                     self._loans.record_bankrupt_payment_for(loan["id"], loan["paid"])
@@ -75,15 +80,13 @@ class DebtRepo(Base):
                 forgiven += left
                 self._loans.finalize_bankrupt_loan_for(loan["id"], left <= 0)
             if pool > 0:
-                self._account.apply(guild_id, user_id, pool, "破産の整理のあまり")
+                self._account.apply(guild_id, user_id, pool, "破産の整理のあまり", kind="bankrupt_residual")
             debt_now = self._account.debt(guild_id, user_id)
             compressed = max(0, debt_now - (0 if escape else teiai.BANKRUPT_FLOOR))
             final_debt = max(0, debt_now - compressed)
             self._account.set_debt(guild_id, user_id, final_debt, final_debt, 0.0)
             self._conn.execute(
-                "INSERT INTO teiai_bankruptcies (guild_id, user_id, bankrupt_at, blacklist_until) "
-                "VALUES (?, ?, ?, NULL) "
-                "ON CONFLICT(guild_id, user_id) DO UPDATE SET bankrupt_at=excluded.bankrupt_at, blacklist_until=NULL",
+                sql("debt/bankrupt", "upsert_bankruptcy"),
                 (guild_id, user_id, now),
             )
             self.after_debt_change(guild_id, user_id)

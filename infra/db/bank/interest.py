@@ -1,10 +1,14 @@
-"""無リスク金利の遷移・帝愛信託の利息支払い・キャピタルゲイン税の徴収。"""
+"""無リスク金利の遷移・帝愛信託の利息支払い・キャピタルゲイン税の徴収。
+
+クエリ定義は infra/db/sql/bank/interest.sql にある。
+"""
 
 import random
 from typing import cast
 
 from domain import market as market_mod
 from domain import rates
+from infra.db.sql_loader import sql
 
 from .flow import BankRepo as Base
 
@@ -14,7 +18,7 @@ class BankRepo(Base):
 
     def risk_free_per_day_for(self, guild_id: int, now: float) -> float:
         """外生短期無リスク金利 r_t（1日あたり。連続複利。CIR で毎分動く。#131）。未開始なら基準の平均金利。"""
-        v = self._scalar("SELECT rf FROM teiai_trust WHERE guild_id=?", (guild_id,))
+        v = self._scalar(sql("bank/interest", "select_rf"), (guild_id,))
         return v if v is not None and v > 0 else rates.BASE_RISK_FREE_PER_DAY
 
     def bank_rf_tick(self, now: float, rng: random.Random | None = None) -> float:
@@ -23,15 +27,14 @@ class BankRepo(Base):
         with self._db.tx():
             gid = self._g()
             self.bank_sync_for(gid, now)
-            row = self._one("SELECT rf, rf_ts FROM teiai_trust WHERE guild_id=?", (gid,))
+            row = self._one(sql("bank/interest", "select_rf_ts"), (gid,))
             rf_cur = row["rf"] if row is not None else 0.0
             rf_ts = row["rf_ts"] if row is not None else 0.0
             r = rf_cur if rf_cur > 0 else rates.BASE_RISK_FREE_PER_DAY
             if rf_ts > 0 and now > rf_ts:
                 r = rates.cir_step(r, (now - rf_ts) / 86400.0, rng)
             self._conn.execute(
-                "INSERT INTO teiai_trust (guild_id, rf, rf_ts) VALUES (?, ?, ?) "
-                "ON CONFLICT(guild_id) DO UPDATE SET rf=excluded.rf, rf_ts=excluded.rf_ts",
+                sql("bank/interest", "upsert_rf"),
                 (gid, r, now),
             )
             return r
@@ -52,13 +55,12 @@ class BankRepo(Base):
         with self._db.tx():
             gid = self._g()
             self.bank_sync_for(gid, now)
-            row = self._one("SELECT trust_ts, accrued FROM teiai_trust WHERE guild_id=?", (gid,))
+            row = self._one(sql("bank/interest", "select_trust_accrual"), (gid,))
             trust_ts = row["trust_ts"] if row is not None else 0.0
             accrued = row["accrued"] if row is not None else 0.0
             if trust_ts <= 0:
                 self._conn.execute(
-                    "INSERT INTO teiai_trust (guild_id, trust_ts) VALUES (?, ?) "
-                    "ON CONFLICT(guild_id) DO UPDATE SET trust_ts=excluded.trust_ts",
+                    sql("bank/interest", "upsert_trust_ts"),
                     (gid, now),
                 )
                 return 0
@@ -84,9 +86,7 @@ class BankRepo(Base):
                 self.bank_set_for(gid, cash["cash"] + paid - credited, cash["loaned"])
             carry = max(0.0, due - int(due)) + (paid - credited if total > 0 else 0)
             self._conn.execute(
-                "INSERT INTO teiai_trust (guild_id, trust_ts, accrued, paid) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(guild_id) DO UPDATE SET trust_ts=excluded.trust_ts, "
-                "accrued=excluded.accrued, paid=paid+excluded.paid",
+                sql("bank/interest", "upsert_trust_accrual"),
                 (gid, now, carry, credited),
             )
             return credited
@@ -101,6 +101,7 @@ class BankRepo(Base):
                 0,
                 self._account.raw_balance(guild_id, user_id),
                 f"帝愛のキャピタルゲイン税（{what} 利益{profit:,} → 税{tax:,}）",
+                kind="gains_tax_memo",
             )
             self.bank_income_for(guild_id, tax, self._now())
         return tax

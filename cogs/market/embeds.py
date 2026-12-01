@@ -425,7 +425,8 @@ def holdings_embed(
             maturity = r.get("face_value") or bonds.maturity_payout(k, r["principal"], r.get("rate"))
             lines.append(
                 f"`#{r['id']}` {k.emoji} {k.name} 元本 {ui.pelica(r['principal'])} → 満期 {due_text(r['due'])}（受取 {ui.pelica(maturity)}）"
-                + (f"　いま売ると {ui.pelica(bond_quotes[r['id']])}" if k.sellable else "　⚠️ 倒産しうる・売れない")
+                + (f"　いま売ると {ui.pelica(bond_quotes[r['id']])}" if k.sellable else "　売れない")
+                + ("　⚠️ 倒産しうる" if k.default_pct else "")
             )
         parts.append("🏦 **債券**\n" + "\n".join(lines))
     ratio_text = margin_ratio_text(margin_status) if margins and margin_status is not None else ""
@@ -518,7 +519,8 @@ def bond_buy_embed(kind_key: str, amount: int, now: float, quote: BondQuote) -> 
     ]
     if k.default_pct:
         lines.append(
-            f"⚠️ 満期までに **{k.default_pct}%の確率で倒産**します（満期を待たず、**途中のどの瞬間にも**起こります）。倒産すると元本は戻りません。売ることもできません。"
+            f"⚠️ 満期までに **{k.default_pct}%の確率で倒産**します（満期を待たず、**途中のどの瞬間にも**起こります。倒産すると元本は戻りません）。"
+            f"満期の前でも時価で売れます（`/証券 決済`。いま売ると {ui.pelica(quote['sale'])}）。銀行が逼迫して信用スプレッドが上がると、時価は下がります。"
         )
     else:
         lines.append(

@@ -9,6 +9,7 @@ from domain.ports.contracts import (
     OfferFrame,
     OfferTarget,
 )
+from infra.db.sql_loader import sql
 
 from .auction import KyosaiRepo as Base
 from .base import DAY
@@ -61,15 +62,11 @@ class KyosaiRepo(Base):
     def _pair_total_for(self, guild_id: int, a: int, b: int, now: float) -> int:
         """この2人（どちらが売り手でも）の、24時間の取引額の合計。P2P の取引と共済オファー購入を合算する。"""
         kyosai_sum = self._scalar(
-            "SELECT COALESCE(SUM(total), 0) FROM kyosai_offer_trades WHERE guild_id=? AND traded_at>? "
-            "AND ((seller=? AND buyer=?) OR (seller=? AND buyer=?))",
+            sql("kyosai/offers", "sum_pair_kyosai_volume"),
             (guild_id, now - DAY, a, b, b, a),
         )
         market_sum = self._scalar(
-            "SELECT COALESCE(SUM(c.sold_price), 0) "
-            "FROM market_listings l JOIN market_closures c ON c.listing_id = l.id "
-            "WHERE l.guild_id=? AND l.status='sold' AND c.closed_at>? "
-            "AND ((l.seller_id=? AND c.buyer_id=?) OR (l.seller_id=? AND c.buyer_id=?))",
+            sql("kyosai/offers", "sum_pair_market_volume"),
             (guild_id, now - DAY, a, b, b, a),
         )
         return kyosai_sum + market_sum
@@ -358,10 +355,10 @@ class KyosaiRepo(Base):
         if used + total > p2p.PAIR_DAILY_LIMIT:
             return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used, amount=total)
         if total > 0:
-            self._account.apply(gid, buyer, -total, "共済:口の購入")
+            self._account.apply(gid, buyer, -total, "共済:口の購入", kind="kyosai_unit_buy")
             self._account.ensure(gid, frame.seller)
             net = total - fee
-            self._account.apply(gid, frame.seller, net, "共済:口の売却", income=net)
+            self._account.apply(gid, frame.seller, net, "共済:口の売却", income=net, kind="kyosai_unit_sell")
             if fee > 0:
                 self._bank.bank_income_for(gid, fee, now)
         self._move_units_for(gid, frame.seller, buyer, units, now)

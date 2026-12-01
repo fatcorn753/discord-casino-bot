@@ -232,7 +232,7 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
             if bal < price:
                 return False, fail("insufficient_balance_need", need=price, balance=bal)
             hint = self._leak_hint_for(ev, rng)  # 共通シグナル（複数人で同じ・#155）
-            self._account.apply(gid, user_id, -price, "購入:裏情報メモ（帝愛市）")
+            self._account.apply(gid, user_id, -price, "購入:裏情報メモ（帝愛市）", kind="memo_purchase")
             self._bank.bank_income_for(gid, price, now)
             self._conn.execute(
                 sql("earnings", "insert_shop_purchase"), {**key, "hint": hint, "price": price, "ts": now}
@@ -293,7 +293,7 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < price:
                 return False, fail("insufficient_balance_need", need=price, balance=bal)
-            self._account.apply(gid, user_id, -price, "購入:噂メモ（帝愛市）")
+            self._account.apply(gid, user_id, -price, "購入:噂メモ（帝愛市）", kind="memo_purchase")
             self._bank.bank_income_for(gid, price, now)
             self._conn.execute(
                 "INSERT INTO rumor_shop (symbol, leak_ts, guild_id, user_id, hint, price, ts) "

@@ -1,17 +1,19 @@
-"""帝愛の持ち口の競り（#93。値段は入札で決まる）。"""
+"""帝愛の持ち口の競り（#93。値段は入札で決まる）。
+
+クエリ定義は infra/db/sql/kyosai/auction.sql にある。
+"""
 
 from domain import kyosai, p2p
 from domain.errors import Outcome, fail
 from domain.ports.contracts import KyosaiAuctionEventRow, KyosaiAuctionRow
+from infra.db.sql_loader import sql
 
 from .daily import KyosaiRepo as Base
 
 
 class KyosaiRepo(Base):
     def _open_auction_for(self, guild_id: int) -> KyosaiAuctionRow | None:
-        return self._one(
-            "SELECT * FROM kyosai_auctions WHERE guild_id=? AND status='open' ORDER BY id LIMIT 1", (guild_id,)
-        )
+        return self._one(sql("kyosai/auction", "get_open_auction"), (guild_id,))
 
     def kyosai_auction_tick(self, now: float) -> list[KyosaiAuctionEventRow]:
         """締切を過ぎた競りを締め（落札なら口を渡し、代金を銀行の収入にする）、帝愛の持ち口があれば次の競りを出す。
@@ -29,19 +31,17 @@ class KyosaiRepo(Base):
                     self._account.ensure(gid, row["top_bidder"])
                     self._move_units_for(gid, kyosai.HOUSE, row["top_bidder"], row["units"], now)
                     self._bank.bank_income_for(gid, row["top_bid"], now)
-                    self._conn.execute("UPDATE kyosai_auctions SET status='sold' WHERE id=?", (row["id"],))
+                    self._conn.execute(sql("kyosai/auction", "mark_auction_sold"), (row["id"],))
                     events.append({**row, "event": "sold"})
                 else:
-                    self._conn.execute("UPDATE kyosai_auctions SET status='unsold' WHERE id=?", (row["id"],))
+                    self._conn.execute(sql("kyosai/auction", "mark_auction_unsold"), (row["id"],))
                     events.append({**row, "event": "unsold"})
                 row = None
             house = self.units_of_for(gid, kyosai.HOUSE)
             if row is None and house > 0:
                 units = min(house, kyosai.AUCTION_LOT)
                 ends = now + kyosai.AUCTION_HOURS * 3600
-                cur = self._conn.execute(
-                    "INSERT INTO kyosai_auctions (guild_id, units, ends) VALUES (?, ?, ?)", (gid, units, ends)
-                )
+                cur = self._conn.execute(sql("kyosai/auction", "insert_auction"), (gid, units, ends))
                 auction_id = cur.lastrowid
                 assert auction_id is not None
                 listed: KyosaiAuctionRow = {
@@ -79,13 +79,15 @@ class KyosaiRepo(Base):
                 return False, fail("insufficient_balance_need", need=amount, balance=bal)
             if row["top_bidder"] is not None and row["top_bid"] > 0:
                 self._account.ensure(gid, row["top_bidder"])
-                self._account.apply(gid, row["top_bidder"], row["top_bid"], "共済:競りの入札の返金")
+                self._account.apply(
+                    gid, row["top_bidder"], row["top_bid"], "共済:競りの入札の返金", kind="kyosai_auction_refund"
+                )
                 if row["top_bidder"] != user_id:
                     self._note.note_for(gid, row["top_bidder"], "kyosai_outbid", units=row["units"], amount=amount)
-            self._account.apply(gid, user_id, -amount, "共済:競りの入札（預かり）")
+            self._account.apply(gid, user_id, -amount, "共済:競りの入札（預かり）", kind="kyosai_auction_bid")
             ends = p2p.end_after_bid(row["ends"], now)
             self._conn.execute(
-                "UPDATE kyosai_auctions SET top_bid=?, top_bidder=?, ends=? WHERE id=?",
+                sql("kyosai/auction", "set_top_bid"),
                 (amount, user_id, ends, row["id"]),
             )
             return True, {**row, "top_bid": amount, "top_bidder": user_id, "ends": ends}

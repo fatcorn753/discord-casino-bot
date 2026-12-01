@@ -150,7 +150,7 @@ class EscrowRepo(ScopedRepo, IEscrowRepo):
             if pool <= 0:
                 return 0
             self._account.ensure(gid, user_id)
-            self._account.apply(gid, user_id, pool, "ジャックポット", income=pool)
+            self._account.apply(gid, user_id, pool, "ジャックポット", income=pool, kind="jackpot")
             self._conn.execute(
                 "UPDATE jackpot SET pool=0, last_user=?, last_amount=?, last_at=? WHERE guild_id=?",
                 (user_id, pool, self._now(), gid),

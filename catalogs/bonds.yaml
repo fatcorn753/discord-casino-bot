@@ -2,6 +2,9 @@
 min_amount: 1000
 sale_discount_per_hour: 0.001
 sale_fee_rate: 0.01
+# クレジット・クランチの信用スプレッド上限（1日あたり・連続複利。#190）。
+# 銀行の超過準備 S が尽きる（S <= 0）と、ジャンク債のハザード率 λ(t) にこの値が上乗せされる
+crunch_spread_per_day: 0.25
 
 kinds:
   - key: normal_1d
@@ -31,4 +34,4 @@ kinds:
     hours: 24
     rate: 20
     default_pct: 20
-    sellable: false
+    sellable: true

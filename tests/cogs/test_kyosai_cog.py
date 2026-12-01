@@ -1,4 +1,4 @@
-"""帝愛共済（/共済 状況・/共済 オファー のパネルと /共済 提案 の動議の投稿）: 投稿を覚え、締めたら結果に書き換えてボタンを外す。
+"""帝愛共済（/共済 状況・/共済 オファー のパネルと /共済 動議 の動議の投稿）: 投稿を覚え、締めたら結果に書き換えてボタンを外す。
 
 入札・投票・購入は `/共済 状況` のパネル、オファー枠の追加・編集・削除は `/共済 オファー` のパネルから操作する（#191・#193）。
 """
@@ -170,8 +170,8 @@ def test_button_on_a_closed_motion_shows_the_result_and_removes_the_buttons(tmp_
 
 
 def test_group_keeps_only_status_offer_and_propose():
-    """個別の 入札・投票・受諾・取消 と旧 譲渡 コマンドはなく、/共済 は 状況・オファー・提案 に整理した（#191・#193）。"""
-    assert {c.name for c in KyosaiCog.group.commands} == {"状況", "オファー", "提案"}
+    """個別の 入札・投票・受諾・取消 と旧 譲渡 コマンドはなく、/共済 は 状況・オファー・動議 に整理した（#191・#193）。"""
+    assert {c.name for c in KyosaiCog.group.commands} == {"状況", "オファー", "動議"}
 
 
 def test_status_command_sends_the_panel_with_the_action_buttons(tmp_path):

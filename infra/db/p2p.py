@@ -234,7 +234,9 @@ class P2PRepo(ScopedRepo, IP2PRepo):
         fee = p2p.fee_of(price)
         self._account.ensure(guild_id, row["seller_id"])
         label = self._p2p_label_for(guild_id, row)
-        self._account.apply(guild_id, row["seller_id"], price - fee, f"取引:売却（{label}）", income=price - fee)
+        self._account.apply(
+            guild_id, row["seller_id"], price - fee, f"取引:売却（{label}）", income=price - fee, kind="p2p_sell"
+        )
         self._bank.bank_income_for(guild_id, fee, now)
         self._p2p_give(guild_id, buyer_id, row)
         self._p2p_close(row["id"], "sold", now, buyer_id, price)
@@ -267,7 +269,9 @@ class P2PRepo(ScopedRepo, IP2PRepo):
                 return False, fail("p2p_is_auction")
             if reason := self._p2p_buyer_check(gid, buyer_id, row, row["price"], now):
                 return False, reason
-            self._account.apply(gid, buyer_id, -row["price"], f"取引:購入（{self._p2p_label_for(gid, row)}）")
+            self._account.apply(
+                gid, buyer_id, -row["price"], f"取引:購入（{self._p2p_label_for(gid, row)}）", kind="p2p_buy"
+            )
             self._p2p_sell(gid, row, buyer_id, row["price"], now)
             return True, row["price"]
 
@@ -293,11 +297,13 @@ class P2PRepo(ScopedRepo, IP2PRepo):
             label = self._p2p_label_for(gid, row)
             if row["bidder_id"]:  # 抜かれた人に、預かっていたお金を返す
                 self._account.ensure(gid, row["bidder_id"])
-                self._account.apply(gid, row["bidder_id"], row["bid"], f"取引:入札の返金（{label}）")
+                self._account.apply(
+                    gid, row["bidder_id"], row["bid"], f"取引:入札の返金（{label}）", kind="p2p_bid_refund"
+                )
                 self._notices.note_for(
                     gid, row["bidder_id"], "p2p_outbid", label=label, amount=amount, refund=row["bid"]
                 )
-            self._account.apply(gid, bidder_id, -amount, f"取引:入札（{label}）")
+            self._account.apply(gid, bidder_id, -amount, f"取引:入札（{label}）", kind="p2p_bid")
             end_at = p2p.end_after_bid(row["end_at"], now)
             self._conn.execute(
                 "INSERT INTO market_auction_bids (listing_id, bidder_id, amount) VALUES (?, ?, ?) "
@@ -331,7 +337,11 @@ class P2PRepo(ScopedRepo, IP2PRepo):
             if row["bidder_id"]:  # 最高入札者に、預かっていたお金を返す
                 self._account.ensure(guild_id, row["bidder_id"])
                 self._account.apply(
-                    guild_id, row["bidder_id"], row["bid"], f"取引:入札の返金（{label}・出品者の取引停止）"
+                    guild_id,
+                    row["bidder_id"],
+                    row["bid"],
+                    f"取引:入札の返金（{label}・出品者の取引停止）",
+                    kind="p2p_bid_refund",
                 )
                 self._notices.note_for(
                     guild_id, row["bidder_id"], "p2p_seller_pulled_back", label=label, refund=row["bid"]
@@ -344,7 +354,11 @@ class P2PRepo(ScopedRepo, IP2PRepo):
             (guild_id, user_id),
         ):
             self._account.apply(
-                guild_id, user_id, row["bid"], f"取引:入札の返金（{self._p2p_label_for(guild_id, row)}・取引停止）"
+                guild_id,
+                user_id,
+                row["bid"],
+                f"取引:入札の返金（{self._p2p_label_for(guild_id, row)}・取引停止）",
+                kind="p2p_bid_refund",
             )
             self._conn.execute("DELETE FROM market_auction_bids WHERE listing_id=?", (row["id"],))
             pulled["bids"] += 1
@@ -397,7 +411,7 @@ class P2PRepo(ScopedRepo, IP2PRepo):
                     out.append((row, "sold"))
                     continue
                 self._account.apply(
-                    gid, buyer, row["bid"], f"取引:入札の返金（{label}）"
+                    gid, buyer, row["bid"], f"取引:入札の返金（{label}）", kind="p2p_bid_refund"
                 )  # 受け取れないので、返金して出品も戻す
                 self._notices.note_for(gid, buyer, "p2p_won_failed", label=label, reason=reason, refund=row["bid"])
                 self._p2p_close(row["id"], "expired", now)

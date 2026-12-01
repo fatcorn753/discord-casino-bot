@@ -1,31 +1,25 @@
-"""帝愛信託の預金: 2層残高の読み取り・利率決定・100%現金預入・LIFO+HJBスイング引出・強制差し押さえ。"""
+"""帝愛信託の預金: 2層残高の読み取り・利率決定・100%現金預入・LIFO+HJBスイング引出・強制差し押さえ。
+
+クエリ定義は infra/db/sql/bank/deposits.sql にある。
+"""
 
 import math
 
 from domain import rates, teiai, yield_curve
 from domain.errors import Outcome, fail
 from domain.ports.contracts import TrustAccountStatus, TrustWithdrawPreview
+from infra.db.sql_loader import sql
 
 from .thermostat import BankRepo as Base
 
 
 class BankRepo(Base):
     def _deposits_for(self, guild_id: int) -> list[tuple[int, int]]:
-        return [
-            (r["user_id"], r["amount"])
-            for r in self._all(
-                "SELECT user_id, amount FROM teiai_deposits WHERE guild_id=? AND amount>0 ORDER BY user_id",
-                (guild_id,),
-            )
-        ]
+        return [(r["user_id"], r["amount"]) for r in self._all(sql("bank/deposits", "list_depositors"), (guild_id,))]
 
     def _deposit_layers_for(self, guild_id: int) -> tuple[int, float, float]:
         """(信託総額, 未熟成合計 D_new, コア合計 D_core) を返す。"""
-        row = self._one(
-            "SELECT COALESCE(SUM(amount), 0) AS total, COALESCE(SUM(unseasoned_amount), 0) AS unseasoned "
-            "FROM teiai_deposits WHERE guild_id=? AND amount>0",
-            (guild_id,),
-        )
+        row = self._one(sql("bank/deposits", "sum_deposits"), (guild_id,))
         if row is None:
             return 0, 0.0, 0.0
         total = int(row["total"])
@@ -34,10 +28,7 @@ class BankRepo(Base):
         return total, unseasoned, core
 
     def _user_trust_balance_for(self, guild_id: int, user_id: int) -> tuple[int, yield_curve.TrustBalance]:
-        row = self._one(
-            "SELECT amount, unseasoned_amount FROM teiai_deposits WHERE guild_id=? AND user_id=?",
-            (guild_id, user_id),
-        )
+        row = self._one(sql("bank/deposits", "get_deposit"), (guild_id, user_id))
         if row is None or row["amount"] <= 0:
             return 0, yield_curve.TrustBalance(unseasoned=0.0, core=0.0)
         total = int(row["amount"])
@@ -47,7 +38,7 @@ class BankRepo(Base):
 
     def deposit_of_for(self, guild_id: int, user_id: int) -> int:
         with self._lock:
-            v = self._scalar("SELECT amount FROM teiai_deposits WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            v = self._scalar(sql("bank/deposits", "select_deposit_amount"), (guild_id, user_id))
             return v if v is not None else 0
 
     def deposit_of(self, user_id: int) -> int:
@@ -69,7 +60,7 @@ class BankRepo(Base):
 
     def trust_premium_for(self, guild_id: int) -> float:
         """信託の上乗せ金利。共済の動議で決まっていればその値、なければ設定の既定値（#34）。"""
-        row = self._one("SELECT premium FROM teiai_trust WHERE guild_id=?", (guild_id,))
+        row = self._one(sql("bank/deposits", "select_trust_premium"), (guild_id,))
         if row is None or row["premium"] is None:
             return teiai.TRUST_PREMIUM_PER_DAY
         return row["premium"]
@@ -78,8 +69,7 @@ class BankRepo(Base):
         """共済の動議で決まった信託の上乗せ金利を保存する。"""
         self.bank_sync_for(guild_id, now)
         self._conn.execute(
-            "INSERT INTO teiai_trust (guild_id, premium) VALUES (?, ?) "
-            "ON CONFLICT(guild_id) DO UPDATE SET premium=excluded.premium",
+            sql("bank/deposits", "upsert_trust_premium"),
             (guild_id, premium),
         )
 
@@ -144,14 +134,9 @@ class BankRepo(Base):
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
             state = self.bank_sync_for(gid, now)
-            self._account.apply(gid, user_id, -amount, "帝愛への預金")
+            self._account.apply(gid, user_id, -amount, "帝愛への預金", kind="trust_deposit")
             self._conn.execute(
-                "INSERT INTO teiai_deposits (guild_id, user_id, amount, unseasoned_amount, seasoned_ts) "
-                "VALUES (?, ?, ?, ?, ?) "
-                "ON CONFLICT(guild_id, user_id) DO UPDATE SET "
-                "amount=amount+excluded.amount, "
-                "unseasoned_amount=unseasoned_amount+excluded.unseasoned_amount, "
-                "seasoned_ts=excluded.seasoned_ts",
+                sql("bank/deposits", "upsert_deposit_add"),
                 (gid, user_id, amount, float(amount), now),
             )
             self.bank_set_for(gid, state["cash"] + float(amount), state["loaned"])
@@ -179,14 +164,14 @@ class BankRepo(Base):
             new_amount = have - want
             new_unseasoned = 0.0 if new_amount <= 0 else max(0.0, bal.unseasoned - quote.from_unseasoned)
             self._conn.execute(
-                "UPDATE teiai_deposits SET amount=?, unseasoned_amount=?, seasoned_ts=? WHERE guild_id=? AND user_id=?",
+                sql("bank/deposits", "set_deposit_layers"),
                 (new_amount, min(float(new_amount), new_unseasoned), now, gid, user_id),
             )
             self.bank_set_for(gid, state["cash"] - float(payout), state["loaned"])
             reason = (
                 f"帝愛からの引き出し（信託財産留保額 {exit_fee:,}ペリカ）" if exit_fee > 0 else "帝愛からの引き出し"
             )
-            self._account.apply(gid, user_id, payout, reason)
+            self._account.apply(gid, user_id, payout, reason, kind="trust_withdraw")
             return True, payout
 
     def deposit_take_for(self, guild_id: int, user_id: int, need: int, now: float) -> int:
@@ -200,7 +185,7 @@ class BankRepo(Base):
         from_unseasoned = min(float(take), bal.unseasoned)
         new_unseasoned = 0.0 if new_amount <= 0 else max(0.0, bal.unseasoned - from_unseasoned)
         self._conn.execute(
-            "UPDATE teiai_deposits SET amount=?, unseasoned_amount=?, seasoned_ts=? WHERE guild_id=? AND user_id=?",
+            sql("bank/deposits", "set_deposit_layers"),
             (new_amount, min(float(new_amount), new_unseasoned), now, guild_id, user_id),
         )
         self.bank_set_for(guild_id, max(0.0, state["cash"] - take), state["loaned"])

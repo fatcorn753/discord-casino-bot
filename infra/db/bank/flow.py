@@ -1,6 +1,11 @@
-"""銀行の入出金: 手元現金・信託第一損失・熱浴肩代わり・共済負担のウォーターフォール。"""
+"""銀行の入出金: 手元現金・信託第一損失・熱浴肩代わり・共済負担のウォーターフォール。
+
+クエリ定義は infra/db/sql/bank/flow.sql にある。
+"""
 
 import math
+
+from infra.db.sql_loader import sql
 
 from .reserve import BankRepo as Base
 
@@ -95,8 +100,7 @@ class BankRepo(Base):
             charged = min(left, max(0, self._excess_sink(guild_id, left, now)))
             if left > charged:
                 self._conn.execute(
-                    "INSERT INTO teiai_trust (guild_id, excess_unpaid) VALUES (?, ?) "
-                    "ON CONFLICT(guild_id) DO UPDATE SET excess_unpaid=excess_unpaid+excluded.excess_unpaid",
+                    sql("bank/flow", "add_excess_unpaid"),
                     (guild_id, left - charged),
                 )
         self.bank_set_for(guild_id, cash, state["loaned"])
@@ -104,11 +108,7 @@ class BankRepo(Base):
 
     def _trust_haircut_for(self, guild_id: int, need: float) -> int:
         """帝愛信託の残高を、按分して need まで減らす（第一損失）。未熟成枠も同率で圧縮し、減らした額を返す。"""
-        rows = self._all(
-            "SELECT user_id, amount, unseasoned_amount FROM teiai_deposits "
-            "WHERE guild_id=? AND amount>0 ORDER BY user_id",
-            (guild_id,),
-        )
+        rows = self._all(sql("bank/flow", "list_depositors_with_layers"), (guild_id,))
         total = sum(int(r["amount"]) for r in rows)
         if total <= 0:
             return 0
@@ -118,7 +118,7 @@ class BankRepo(Base):
             new_amt = int(int(r["amount"]) * factor)
             new_unseasoned = min(float(new_amt), max(0.0, float(r["unseasoned_amount"]) * factor))
             self._conn.execute(
-                "UPDATE teiai_deposits SET amount=?, unseasoned_amount=? WHERE guild_id=? AND user_id=?",
+                sql("bank/flow", "set_deposit_amounts"),
                 (new_amt, new_unseasoned, guild_id, r["user_id"]),
             )
         return take
