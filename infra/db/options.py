@@ -1,7 +1,7 @@
 """オプション（爆騰コール・暴落プット・ペア・ワラント）とオプション売りの、購入・満期の決済・満期前の売却。
 
 表の定義は infra/db/schema/tables.py の options。値付けと数字は domain/options.py。
-相手は帝愛銀行（infra/db/bank.py）。
+相手は帝愛銀行（infra/db/bank.py）。クエリ定義は infra/db/sql/options.sql にある。
 """
 
 import math
@@ -20,15 +20,7 @@ from infra.db.base import EcoDb, ScopedRepo
 from infra.db.earnings import EarningsRepo
 from infra.db.market import MarketDataRepo
 from infra.db.market_events import MarketEventRepo
-
-_SELECT_OPTION = (
-    "SELECT o.id, o.guild_id, o.user_id, o.kind, o.symbol, o.strike, o.units, "
-    "o.premium, o.expiry, o.spot, o.ts, o.status, o.paid, o.final, "
-    "op.symbol2, op.spot2, o.side, COALESCE(sm.margin, 0) AS margin "
-    "FROM options o "
-    "LEFT JOIN option_pairs op ON op.option_id = o.id "
-    "LEFT JOIN option_short_margins sm ON sm.option_id = o.id"
-)
+from infra.db.sql_loader import sql
 
 
 class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
@@ -63,9 +55,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
 
     def _price_at(self, symbol: str, ts: float) -> float | None:
         """ts 以前の、最後の価格（満期の価格）。その前の記録がなければ、いまの価格。"""
-        v = self._scalar(
-            "SELECT price FROM market_prices WHERE symbol=? AND ts<=? ORDER BY ts DESC LIMIT 1", (symbol, ts)
-        )
+        v = self._scalar(sql("options", "price_at"), (symbol, ts))
         if v is not None:
             return v
         return self._market.latest_prices().get(symbol)
@@ -129,15 +119,14 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             self._bank.bank_income_for(gid, cost, now)
             expiry = now + seconds
             cur = self._conn.execute(
-                "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'long')",
+                sql("options", "insert_option_long"),
                 (gid, user_id, kind, symbol, strike, units, cost, expiry, spot, now),
             )
             option_id = cur.lastrowid
             assert option_id is not None
             if kind == opt.PAIR and symbol2 is not None and spot2 is not None:
                 self._conn.execute(
-                    "INSERT INTO option_pairs (option_id, symbol2, spot2) VALUES (?, ?, ?)",
+                    sql("options", "insert_option_pair"),
                     (option_id, symbol2, spot2),
                 )
             return True, {
@@ -207,14 +196,13 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 )
             expiry = now + seconds
             cur = self._conn.execute(
-                "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'short')",
+                sql("options", "insert_option_short"),
                 (gid, user_id, kind, symbol, strike, units, paid, expiry, spot, now),
             )
             option_id = cur.lastrowid
             assert option_id is not None
             self._conn.execute(
-                "INSERT INTO option_short_margins (option_id, margin) VALUES (?, ?)",
+                sql("options", "insert_short_margin"),
                 (option_id, margin),
             )
             return True, {
@@ -286,13 +274,13 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
     def collect_values(self, guild_id: int, totals: dict[int, int]) -> None:
         with self._lock:
             now, prices = self._now(), self._market.latest_prices()
-            for r in self._all(f"{_SELECT_OPTION} WHERE o.guild_id=? AND o.status='active'", (guild_id,)):
+            for r in self._all(sql("options", "list_active_options"), (guild_id,)):
                 totals[r["user_id"]] = totals.get(r["user_id"], 0) + self.option_value(r, now, prices)
 
     def option_list(self, user_id: int, recent: int = 5) -> HoldingBook:
         """有効なもの（満期が近い順）と、最近決着したもの（新しい順）。"""
         with self._lock:
-            rows = self._all(f"{_SELECT_OPTION} WHERE o.guild_id=? AND o.user_id=? ORDER BY o.id", (self._g(), user_id))
+            rows = self._all(sql("options", "list_options"), (self._g(), user_id))
         active = sorted((r for r in rows if r["status"] == "active"), key=lambda r: r["expiry"])
         done = [r for r in reversed(rows) if r["status"] != "active"][:recent]
         return {"active": active, "done": done}
@@ -302,14 +290,14 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         return [
             r["id"]
             for r in self._all(
-                "SELECT id FROM options WHERE guild_id=? AND user_id=? AND status='active' ORDER BY id",
+                sql("options", "list_active_option_ids"),
                 (guild_id, user_id),
             )
         ]
 
     def option_close_locked_for(self, guild_id: int, user_id: int, option_id: int, now: float) -> Outcome[int]:
         row = self._one(
-            f"{_SELECT_OPTION} WHERE o.id=? AND o.guild_id=? AND o.user_id=? AND o.status='active'",
+            sql("options", "get_active_option"),
             (option_id, guild_id, user_id),
         )
         if row is None:
@@ -320,7 +308,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             back = row["margin"] - cost
             self._bank.bank_income_for(guild_id, cost, now)  # 買い戻しの費用は、銀行に入る
             # 先に決済済みにする（超えた分の支払いで差し押さえが走っても、同じ建玉を、もう一度買い戻そうとしない）
-            self._conn.execute("UPDATE options SET status='sold', paid=? WHERE id=?", (max(0, back), option_id))
+            self._conn.execute(sql("options", "mark_sold"), (max(0, back), option_id))
             if back > 0:
                 self._account.apply(guild_id, user_id, back, f"{name_of(row)}の買い戻し（証拠金の戻り）")
             elif back < 0:  # 買い戻しの費用が証拠金を超えた分は、強制執行と借金で払う
@@ -330,7 +318,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         paid = self._bank.bank_pay_for(guild_id, value, now) if value > 0 else 0
         if paid:
             self._account.apply(guild_id, user_id, paid, f"{name_of(row)}売却:{market_mod.BY_KEY[row['symbol']].name}")
-        self._conn.execute("UPDATE options SET status='sold', paid=? WHERE id=?", (paid, option_id))
+        self._conn.execute(sql("options", "mark_sold"), (paid, option_id))
         return True, paid
 
     def option_sell(self, user_id: int, option_id: int, now: float) -> Outcome[int]:
@@ -339,7 +327,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             gid = self._g()
             self._account.ensure(gid, user_id)
             held = self._one(
-                "SELECT kind, symbol, side FROM options WHERE id=? AND guild_id=? AND user_id=? AND status='active'",
+                sql("options", "get_active_option_side"),
                 (option_id, gid, user_id),
             )
             # 持っているコールは、ストップ安では売れない
@@ -358,9 +346,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         with self._db.tx():
             gid = self._g()
             due: list[tuple[OptionRow, float, int]] = []
-            rows: list[OptionRow] = self._all(
-                f"{_SELECT_OPTION} WHERE o.guild_id=? AND o.status='active' AND o.expiry<=? ORDER BY o.id", (gid, now)
-            )
+            rows: list[OptionRow] = self._all(sql("options", "list_due_options"), (gid, now))
             for r in rows:
                 final = self._price_at(r["symbol"], r["expiry"])
                 symbol2 = r["symbol2"] if r["kind"] == opt.PAIR else None
@@ -407,9 +393,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                                 f"{name_of(r)}の配当:{market_mod.BY_KEY[r['symbol']].name}",
                                 income=max(0, paid - r["premium"]),
                             )
-                self._conn.execute(
-                    "UPDATE options SET status=?, paid=?, final=? WHERE id=?", (status, paid, final, r["id"])
-                )
+                self._conn.execute(sql("options", "settle_option"), (status, paid, final, r["id"]))
                 out.append({**r, "status": status, "paid": paid, "final": final, "gross": gross})
             if not longs and inflow:
                 self._bank.bank_thermo_batch_for(gid, inflow, now)
