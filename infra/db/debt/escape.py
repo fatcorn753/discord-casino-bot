@@ -1,4 +1,7 @@
-"""海外逃亡: 成否の抽選と、失敗時の罰金・成功時の自己破産。"""
+"""海外逃亡: 成否の抽選と、失敗時の罰金・成功時の自己破産。
+
+クエリ定義は infra/db/sql/debt/escape.sql にある。
+"""
 
 import random
 from typing import cast
@@ -6,6 +9,7 @@ from typing import cast
 from domain import teiai
 from domain.errors import Failure, Outcome, fail
 from domain.ports.contracts import EscapeResult
+from infra.db.sql_loader import sql
 
 from .repay import DebtRepo as Base
 
@@ -14,7 +18,7 @@ class DebtRepo(Base):
     def escape_left(self, user_id: int) -> int:
         """海外逃亡を、あと何回試せるか。読み取り専用。"""
         with self._lock:
-            v = self._scalar("SELECT tries FROM teiai_escapes WHERE guild_id=? AND user_id=?", (self._g(), user_id))
+            v = self._scalar(sql("debt/escape", "select_escape_tries"), (self._g(), user_id))
         return max(0, teiai.ESCAPE_MAX_TRIES - (v if v is not None else 0))
 
     def escape_attempt(self, user_id: int, now: float, rng: random.Random | None = None) -> Outcome[EscapeResult]:
@@ -28,9 +32,7 @@ class DebtRepo(Base):
             debt = self._account.debt(gid, user_id)
             if debt < teiai.ESCAPE_MIN_DEBT:
                 return False, fail("escape_min_debt", min_debt=teiai.ESCAPE_MIN_DEBT)
-            row = self._one(
-                "SELECT last_attempt_at, tries FROM teiai_escapes WHERE guild_id=? AND user_id=?", (gid, user_id)
-            )
+            row = self._one(sql("debt/escape", "get_escape_row"), (gid, user_id))
             tries = int(row["tries"]) if row is not None else 0
             last_attempt_at = row["last_attempt_at"] if row is not None else None
             if tries >= teiai.ESCAPE_MAX_TRIES:
@@ -39,9 +41,7 @@ class DebtRepo(Base):
             if now < ready:
                 return False, fail("escape_cooldown", ready=ready)
             self._conn.execute(
-                "INSERT INTO teiai_escapes (guild_id, user_id, last_attempt_at, tries) VALUES (?, ?, ?, 1) "
-                "ON CONFLICT(guild_id, user_id) DO UPDATE SET "
-                "last_attempt_at=excluded.last_attempt_at, tries=teiai_escapes.tries+1",
+                sql("debt/escape", "upsert_escape_attempt"),
                 (gid, user_id, now),
             )
             if rng.random() < teiai.ESCAPE_CHANCE:

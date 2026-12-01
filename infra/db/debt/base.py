@@ -1,4 +1,7 @@
-"""帝愛ファイナンスリポジトリの基礎部分: コンストラクタと身分・借金の読み取り。"""
+"""帝愛ファイナンスリポジトリの基礎部分: コンストラクタと身分・借金の読み取り。
+
+クエリ定義は infra/db/sql/debt/base.sql にある。
+"""
 
 from domain import teiai
 from domain.ports.bridges import (
@@ -22,6 +25,7 @@ from domain.ports.bridges import (
 from domain.ports.repos import IDebtRepo
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
+from infra.db.sql_loader import sql
 
 
 def _take_cash(account: AccountCore, guild_id: int, user_id: int, need: int, reason: str) -> int:
@@ -67,14 +71,7 @@ class DebtRepo(ScopedRepo, IDebtRepo):
     def status_for(self, guild_id: int, user_id: int, now: float) -> str:
         """身分。読み取り専用で、口座は作らない。"""
         with self._lock:
-            row = self._one(
-                "SELECT COALESCE(d.debt, 0) AS debt, b.bankrupt_at, b.blacklist_until "
-                "FROM accounts a "
-                "LEFT JOIN teiai_debts d ON d.guild_id=a.guild_id AND d.user_id=a.user_id "
-                "LEFT JOIN teiai_bankruptcies b ON b.guild_id=a.guild_id AND b.user_id=a.user_id "
-                "WHERE a.guild_id=? AND a.user_id=?",
-                (guild_id, user_id),
-            )
+            row = self._one(sql("debt/base", "get_status_row"), (guild_id, user_id))
             if row is None:
                 return teiai.KATAGI
             if row["bankrupt_at"] is not None and row["blacklist_until"] is None and row["debt"] > 0:
@@ -89,10 +86,7 @@ class DebtRepo(ScopedRepo, IDebtRepo):
     def loan_blacklisted_for(self, guild_id: int, user_id: int, now: float) -> bool:
         """破産のブラックリストの間か（貸付・種銭・帝愛の信用を使えない）。"""
         with self._lock:
-            row = self._one(
-                "SELECT bankrupt_at, blacklist_until FROM teiai_bankruptcies WHERE guild_id=? AND user_id=?",
-                (guild_id, user_id),
-            )
+            row = self._one(sql("debt/base", "get_bankruptcy_row"), (guild_id, user_id))
         if row is None or row["bankrupt_at"] is None:
             return False
         if row["blacklist_until"] is None:
