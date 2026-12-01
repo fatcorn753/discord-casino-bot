@@ -5,6 +5,7 @@
 元本は銀行の負債なので、出し入れをサーモスタットに通さない（thermo=False）。銀行が得をした・損をした分
 （ジャンク債の倒産で残った元本、売却の値引き・上乗せ、利息）だけを、サーモスタットに通す。
 満期の元本と利息はまとめて、現金 → 信託 → 熱浴・共済の順で満額払う（#35。手元の現金で打ち切らない）。
+クエリ定義は infra/db/sql/bonds.sql にある。
 """
 
 import random
@@ -26,13 +27,7 @@ from domain.ports.contracts import ActiveBond, BondQuote, BondRow, HoldingBook
 from domain.ports.repos import IBondRepo
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
-
-_SELECT_BOND = (
-    "SELECT b.id, b.guild_id, b.user_id, b.kind, b.principal, b.due, b.status, "
-    "b.paid, b.ts, c.checked_at AS checked, b.rate, b.face_value "
-    "FROM bonds b "
-    "LEFT JOIN bond_default_checks c ON c.bond_id = b.id"
-)
+from infra.db.sql_loader import sql
 
 
 def _bond_maturity_payout(row: Mapping[str, Any] | BondRow, kind: bonds_mod.Kind) -> int:
@@ -83,8 +78,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
             self._account.apply(gid, user_id, -amount, f"債券購入:{kind.name}", kind="bond_buy")
             self._bank.bank_income_for(gid, amount, now, thermo=False)
             self._conn.execute(
-                "INSERT INTO bonds (guild_id, user_id, kind, principal, due, ts, rate, face_value) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                sql("bonds", "insert_bond"),
                 (gid, user_id, kind_key, amount, now + kind.hours * 3600, now, rate, face_value),
             )
             return True, ""
@@ -93,28 +87,17 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         """{ユーザーID: 預けている元本の合計}（このサーバーの、保有中の債券。ランキングの総資産に含める）。"""
         with self._lock:
             gid = self._g()
-            return {
-                r["user_id"]: r["p"]
-                for r in self._all(
-                    "SELECT user_id, SUM(principal) AS p FROM bonds WHERE guild_id=? AND status='active' GROUP BY user_id",
-                    (gid,),
-                )
-            }
+            return {r["user_id"]: r["p"] for r in self._all(sql("bonds", "sum_active_principal_by_user"), (gid,))}
 
     def collect_values(self, guild_id: int, totals: dict[int, int]) -> None:
         with self._lock:
-            for r in self._all(
-                "SELECT user_id, SUM(principal) AS p FROM bonds WHERE guild_id=? AND status='active' GROUP BY user_id",
-                (guild_id,),
-            ):
+            for r in self._all(sql("bonds", "sum_active_principal_by_user"), (guild_id,)):
                 totals[r["user_id"]] = totals.get(r["user_id"], 0) + r["p"]
 
     def bond_list(self, user_id: int, recent: int = 5) -> HoldingBook[BondRow]:
         """保有中（満期が近い順）と、直近に決着したもの（新しい順）。"""
         with self._lock:
-            rows: list[BondRow] = self._all(
-                f"{_SELECT_BOND} WHERE b.guild_id=? AND b.user_id=? ORDER BY b.id", (self._g(), user_id)
-            )
+            rows: list[BondRow] = self._all(sql("bonds", "list_bonds"), (self._g(), user_id))
         active = sorted((r for r in rows if r["status"] == "active"), key=lambda r: r["due"])
         done = [r for r in reversed(rows) if r["status"] != "active"][:recent]
         return {"active": active, "done": done}
@@ -131,9 +114,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         with self._db.tx():
             gid = self._g()
             surplus = self._bank.excess_reserve_for(gid, now)  # いまの超過準備 S（λ(t) の参照元。#190）
-            bond_rows: list[BondRow] = self._all(
-                f"{_SELECT_BOND} WHERE b.guild_id=? AND b.status='active' ORDER BY b.id", (gid,)
-            )
+            bond_rows: list[BondRow] = self._all(sql("bonds", "list_active_bonds"), (gid,))
             for row in bond_rows:
                 kind = bonds_mod.KINDS[row["kind"]]
                 until = min(now, row["due"])
@@ -142,14 +123,13 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 if roll and rng.random() < bonds_mod.default_probability_at(
                     kind, (until - since) / 3600, surplus, rates.LIQ_PARAMS
                 ):
-                    self._conn.execute("UPDATE bonds SET status='defaulted', paid=0 WHERE id=?", (row["id"],))
+                    self._conn.execute(sql("bonds", "mark_defaulted"), (row["id"],))
                     offset += row["principal"]  # 返さなくてよくなった元本は、銀行の儲け（流入）になる
                     out.append({**row, "status": "defaulted", "paid": 0})
                     continue
                 if roll:
                     self._conn.execute(
-                        "INSERT INTO bond_default_checks (bond_id, checked_at) VALUES (?, ?) "
-                        "ON CONFLICT(bond_id) DO UPDATE SET checked_at=excluded.checked_at",
+                        sql("bonds", "upsert_default_check"),
                         (row["id"], until),
                     )
                 if row["due"] > now:
@@ -170,7 +150,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                     gid, row["user_id"], paid, f"債券償還:{kind.name}", income=interest, kind="bond_redemption"
                 )
                 self._debt_repay(gid, row["user_id"], row["principal"], f"帝愛への返済（債券の元本:{kind.name}）")
-                self._conn.execute("UPDATE bonds SET status='paid', paid=? WHERE id=?", (paid, row["id"]))
+                self._conn.execute(sql("bonds", "mark_paid"), (paid, row["id"]))
                 out.append({**row, "status": "paid", "paid": paid})
         return sorted(out, key=lambda o: o["id"])
 
@@ -212,7 +192,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         with self._db.tx():
             gid = self._g()
             row = self._one(
-                "SELECT id FROM bonds WHERE id=? AND guild_id=? AND user_id=? AND status='active'",
+                sql("bonds", "get_active_bond_kind_principal"),
                 (bond_id, gid, user_id),
             )
             if row is not None:
@@ -226,14 +206,14 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         return [
             ActiveBond(id=r["id"], kind=r["kind"], principal=r["principal"])
             for r in self._all(
-                "SELECT id, kind, principal FROM bonds WHERE guild_id=? AND user_id=? AND status='active' ORDER BY id",
+                sql("bonds", "list_active_bond_ids"),
                 (guild_id, user_id),
             )
         ]
 
     def bond_write_off_for(self, guild_id: int, user_id: int, bond_id: int, payout: int, now: float) -> None:
         row = self._one(
-            "SELECT principal FROM bonds WHERE id=? AND guild_id=? AND user_id=? AND status='active'",
+            sql("bonds", "get_active_bond_principal"),
             (bond_id, guild_id, user_id),
         )
         if row is None:
@@ -241,7 +221,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         self._settle_early_for(
             guild_id, user_id, row["principal"], payout, now, "破産:債券の差し押さえ", kind="bond_seizure"
         )
-        self._conn.execute("UPDATE bonds SET status='cancelled', paid=? WHERE id=?", (payout, bond_id))
+        self._conn.execute(sql("bonds", "mark_cancelled"), (payout, bond_id))
 
     def _settle_early_for(
         self, guild_id: int, user_id: int, principal: int, payout: int, now: float, reason: str, kind: str = "bond_sell"
@@ -259,7 +239,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
     ) -> Outcome[int]:
         """bond_cancel の本体（呼び出し側が、ロックとトランザクションの中で使う）。"""
         row = self._one(
-            "SELECT * FROM bonds WHERE id=? AND guild_id=? AND user_id=? AND status='active'",
+            sql("bonds", "get_active_bond_row"),
             (bond_id, guild_id, user_id),
         )
         if row is None:
@@ -271,5 +251,5 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         refund = self._sale_value_for(guild_id, row, at)
         # もともと自分のお金なので、借金の徴収はしない
         self._settle_early_for(guild_id, user_id, row["principal"], refund, at, "返金:債券売却")
-        self._conn.execute("UPDATE bonds SET status='cancelled', paid=? WHERE id=?", (refund, bond_id))
+        self._conn.execute(sql("bonds", "mark_cancelled"), (refund, bond_id))
         return True, refund

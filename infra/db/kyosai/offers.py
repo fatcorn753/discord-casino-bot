@@ -1,8 +1,12 @@
-"""口の譲渡（プレイヤー間の売買）: 申し出・承諾・取消と、送金抜け道対策の上限。"""
+"""口の譲渡（プレイヤー間の売買）: 申し出・承諾・取消と、送金抜け道対策の上限。
+
+クエリ定義は infra/db/sql/kyosai/offers.sql にある。
+"""
 
 from domain import kyosai, p2p
 from domain.errors import Outcome, fail
 from domain.ports.contracts import KyosaiOfferDoneRow, KyosaiOfferRow
+from infra.db.sql_loader import sql
 
 from .auction import KyosaiRepo as Base
 from .base import DAY
@@ -10,24 +14,16 @@ from .base import DAY
 
 class KyosaiRepo(Base):
     def _offered_units_for(self, guild_id: int, seller: int, now: float) -> int:
-        return self._scalar(
-            "SELECT COALESCE(SUM(units), 0) FROM kyosai_offers "
-            "WHERE guild_id=? AND seller=? AND status='open' AND expires>?",
-            (guild_id, seller, now),
-        )
+        return self._scalar(sql("kyosai/offers", "sum_open_offered_units"), (guild_id, seller, now))
 
     def _pair_total_for(self, guild_id: int, a: int, b: int, now: float) -> int:
         """この2人（どちらが売り手でも）の、24時間の取引額の合計。P2P の取引と、共済の口の譲渡を合わせて数える。"""
         kyosai_sum = self._scalar(
-            "SELECT COALESCE(SUM(price), 0) FROM kyosai_offers WHERE guild_id=? AND status='done' AND done_at>? "
-            "AND ((seller=? AND buyer=?) OR (seller=? AND buyer=?))",
+            sql("kyosai/offers", "sum_pair_kyosai_volume"),
             (guild_id, now - DAY, a, b, b, a),
         )
         market_sum = self._scalar(
-            "SELECT COALESCE(SUM(c.sold_price), 0) "
-            "FROM market_listings l JOIN market_closures c ON c.listing_id = l.id "
-            "WHERE l.guild_id=? AND l.status='sold' AND c.closed_at>? "
-            "AND ((l.seller_id=? AND c.buyer_id=?) OR (l.seller_id=? AND c.buyer_id=?))",
+            sql("kyosai/offers", "sum_pair_market_volume"),
             (guild_id, now - DAY, a, b, b, a),
         )
         return kyosai_sum + market_sum
@@ -55,7 +51,7 @@ class KyosaiRepo(Base):
             if free < units:
                 return False, fail("kyosai_units_short", have=max(0, free))
             cur = self._conn.execute(
-                "INSERT INTO kyosai_offers (guild_id, seller, buyer, units, price, expires) VALUES (?, ?, ?, ?, ?, ?)",
+                sql("kyosai/offers", "insert_offer"),
                 (gid, seller, buyer, units, price, now + kyosai.OFFER_HOURS * 3600),
             )
             lastrowid = cur.lastrowid
@@ -68,7 +64,7 @@ class KyosaiRepo(Base):
             gid = self._g()
             self.bank_sync(gid, now)
             row: KyosaiOfferRow | None = self._one(
-                "SELECT * FROM kyosai_offers WHERE id=? AND guild_id=? AND buyer=? AND status='open' AND expires>?",
+                sql("kyosai/offers", "get_open_offer_for_buyer"),
                 (offer_id, gid, buyer, now),
             )
             if row is None:
@@ -76,7 +72,7 @@ class KyosaiRepo(Base):
             if self._gate_locked_for(gid, now):
                 return False, fail("kyosai_gate_locked")
             if self.units_of_for(gid, row["seller"]) < row["units"]:
-                self._conn.execute("UPDATE kyosai_offers SET status='cancelled' WHERE id=?", (offer_id,))
+                self._conn.execute(sql("kyosai/offers", "cancel_offer"), (offer_id,))
                 return False, fail("kyosai_offer_not_found")
             self._account.ensure(gid, buyer)
             debt = self._account.debt(gid, buyer)
@@ -96,15 +92,14 @@ class KyosaiRepo(Base):
                 self._account.apply(gid, row["seller"], net, "共済:口の売却", income=net, kind="kyosai_unit_sell")
                 self._bank.bank_income_for(gid, fee, now)
             self._move_units_for(gid, row["seller"], buyer, row["units"], now)
-            self._conn.execute("UPDATE kyosai_offers SET status='done', done_at=? WHERE id=?", (now, offer_id))
+            self._conn.execute(sql("kyosai/offers", "mark_offer_done"), (now, offer_id))
             return True, {**row, "fee": fee}
 
     def kyosai_cancel(self, user_id: int, offer_id: int) -> bool:
         """自分が出した（または自分あての）申し出を取り消す。"""
         with self._db.tx():
             cur = self._conn.execute(
-                "UPDATE kyosai_offers SET status='cancelled' "
-                "WHERE id=? AND guild_id=? AND status='open' AND (seller=? OR buyer=?)",
+                sql("kyosai/offers", "cancel_offer_if_open"),
                 (offer_id, self._g(), user_id, user_id),
             )
             return cur.rowcount > 0
@@ -112,7 +107,6 @@ class KyosaiRepo(Base):
     def kyosai_offers_of(self, user_id: int, now: float) -> list[KyosaiOfferRow]:
         with self._lock:
             return self._all(
-                "SELECT * FROM kyosai_offers WHERE guild_id=? AND status='open' AND expires>? "
-                "AND (seller=? OR buyer=?) ORDER BY id",
+                sql("kyosai/offers", "list_open_offers_for_user"),
                 (self._g(), now, user_id, user_id),
             )

@@ -1,25 +1,20 @@
-"""動議（信託の上乗せ金利。#94: いくつも並行でき、締めた順に後勝ち）。"""
+"""動議（信託の上乗せ金利。#94: いくつも並行でき、締めた順に後勝ち）。
+
+クエリ定義は infra/db/sql/kyosai/motions.sql にある。
+"""
 
 from domain import kyosai
 from domain.errors import Outcome, fail
 from domain.ports.contracts import KyosaiMotionProposeRow, KyosaiMotionRow, KyosaiMotionViewRow
 from infra.db.discord_posts import set_discord_message
+from infra.db.sql_loader import sql
 
 from .offers import KyosaiRepo as Base
-
-_SELECT_MOTION = (
-    "SELECT m.id, m.guild_id, m.proposer, m.premium, m.created, m.closes, m.status, m.yes, m.no, "
-    "COALESCE(p.channel_id, 0) AS channel_id, COALESCE(p.message_id, 0) AS message_id "
-    "FROM kyosai_motions m "
-    "LEFT JOIN discord_posts p ON p.entity_type = 'kyosai_motion' AND p.entity_id = m.id"
-)
 
 
 class KyosaiRepo(Base):
     def _open_motions_for(self, guild_id: int) -> list[KyosaiMotionRow]:
-        return self._all(
-            f"{_SELECT_MOTION} WHERE m.guild_id=? AND m.status='open' ORDER BY m.closes, m.id", (guild_id,)
-        )
+        return self._all(sql("kyosai/motions", "list_open_motions"), (guild_id,))
 
     def kyosai_propose(self, user_id: int, premium: float, now: float) -> Outcome[KyosaiMotionProposeRow]:
         """動議を出す。(成功か, Failure か動議の行)。
@@ -38,21 +33,17 @@ class KyosaiRepo(Base):
             mine = [m for m in self._open_motions_for(gid) if m["proposer"] == user_id]
             if len(mine) >= kyosai.MOTION_MAX_OPEN_PER_USER:
                 return False, fail("kyosai_motion_open", max=kyosai.MOTION_MAX_OPEN_PER_USER)
-            last = self._scalar(
-                "SELECT MAX(created) FROM kyosai_motions WHERE guild_id=? AND proposer=?", (gid, user_id)
-            )
+            last = self._scalar(sql("kyosai/motions", "select_last_motion_created"), (gid, user_id))
             if last and now - last < kyosai.MOTION_COOLDOWN_HOURS * 3600:
                 return False, fail("kyosai_motion_cooldown", until=last + kyosai.MOTION_COOLDOWN_HOURS * 3600)
             closes = now + kyosai.MOTION_HOURS * 3600
             cur = self._conn.execute(
-                "INSERT INTO kyosai_motions (guild_id, proposer, premium, created, closes) VALUES (?, ?, ?, ?, ?)",
+                sql("kyosai/motions", "insert_motion"),
                 (gid, user_id, premium, now, closes),
             )
             motion_id = cur.lastrowid
             assert motion_id is not None
-            self._conn.execute(
-                "INSERT INTO kyosai_votes (motion_id, user_id, yes) VALUES (?, ?, 1)", (motion_id, user_id)
-            )
+            self._conn.execute(sql("kyosai/motions", "insert_proposer_vote"), (motion_id, user_id))
             proposed: KyosaiMotionProposeRow = {
                 "id": motion_id,
                 "proposer": user_id,
@@ -82,8 +73,7 @@ class KyosaiRepo(Base):
             if self.units_of_for(gid, user_id) <= 0:
                 return False, fail("kyosai_no_units")
             self._conn.execute(
-                "INSERT INTO kyosai_votes (motion_id, user_id, yes) VALUES (?, ?, ?) "
-                "ON CONFLICT(motion_id, user_id) DO UPDATE SET yes=excluded.yes",
+                sql("kyosai/motions", "upsert_vote"),
                 (motion["id"], user_id, 1 if yes else 0),
             )
             return True, motion["id"]
@@ -91,7 +81,7 @@ class KyosaiRepo(Base):
     def _tally_for(self, guild_id: int, motion_id: int) -> tuple[int, int]:
         """賛成・反対の口数（締めるときの、いまの口数で数える。譲った口が二重に数えられないように）。"""
         yes = no = 0
-        for r in self._all("SELECT user_id, yes FROM kyosai_votes WHERE motion_id=?", (motion_id,)):
+        for r in self._all(sql("kyosai/motions", "list_votes"), (motion_id,)):
             units = self.units_of_for(guild_id, r["user_id"])
             if r["yes"]:
                 yes += units
@@ -118,9 +108,7 @@ class KyosaiRepo(Base):
                 yes, no = self._tally_for(gid, motion["id"])
                 passed = kyosai.motion_passes(yes, no, circulating)
                 status = "passed" if passed else "rejected"
-                self._conn.execute(
-                    "UPDATE kyosai_motions SET status=?, yes=?, no=? WHERE id=?", (status, yes, no, motion["id"])
-                )
+                self._conn.execute(sql("kyosai/motions", "close_motion"), (status, yes, no, motion["id"]))
                 if passed:
                     self.bank_sync(gid, now)
                     self._bank.set_trust_premium_for(gid, motion["premium"], now)
@@ -130,7 +118,7 @@ class KyosaiRepo(Base):
     def kyosai_set_motion_message(self, motion_id: int, channel_id: int, message_id: int) -> None:
         """動議の告知の投稿を覚えておく（締めたときに、結果へ書き換えてボタンを外すため）。"""
         with self._db.tx():
-            if self._one("SELECT 1 FROM kyosai_motions WHERE id=? AND guild_id=?", (motion_id, self._g())) is None:
+            if self._one(sql("kyosai/motions", "motion_exists"), (motion_id, self._g())) is None:
                 return
             set_discord_message(self._conn, "kyosai_motion", motion_id, message_id, channel_id)
 
@@ -138,7 +126,7 @@ class KyosaiRepo(Base):
         """動議1件と、いまの賛成・反対の口数（ボタンの投稿の書き換え用）。"""
         with self._lock:
             gid = self._g()
-            row: KyosaiMotionRow | None = self._one(f"{_SELECT_MOTION} WHERE m.id=? AND m.guild_id=?", (motion_id, gid))
+            row: KyosaiMotionRow | None = self._one(sql("kyosai/motions", "get_motion"), (motion_id, gid))
             if row is None:
                 return None
             yes, no = self._tally_for(gid, motion_id) if row["status"] == "open" else (row["yes"], row["no"])

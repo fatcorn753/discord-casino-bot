@@ -1,4 +1,7 @@
-"""帝愛共済リポジトリの基礎部分: コンストラクタと口（持ち口）の管理・回収・引き戻し。"""
+"""帝愛共済リポジトリの基礎部分: コンストラクタと口（持ち口）の管理・回収・引き戻し。
+
+クエリ定義は infra/db/sql/kyosai/base.sql にある。
+"""
 
 from domain import kyosai
 from domain.ports.repos import IKyosaiRepo
@@ -6,6 +9,7 @@ from infra.db.account import AccountCore
 from infra.db.bank import BankRepo
 from infra.db.base import EcoDb, ScopedRepo
 from infra.db.notices import NoticeRepo
+from infra.db.sql_loader import sql
 
 DAY = 86400
 
@@ -28,37 +32,32 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
     # 口
 
     def _holdings_for(self, guild_id: int, *, with_house: bool = True) -> list[tuple[int, int]]:
-        rows = self._all(
-            "SELECT user_id, units FROM kyosai_units WHERE guild_id=? AND units>0 ORDER BY user_id", (guild_id,)
-        )
+        rows = self._all(sql("kyosai/base", "list_unit_holders"), (guild_id,))
         players = [(r["user_id"], r["units"]) for r in rows]
         if not with_house:
             return players
-        house = self._scalar("SELECT house_units FROM kyosai_state WHERE guild_id=?", (guild_id,))
+        house = self._scalar(sql("kyosai/base", "select_house_units"), (guild_id,))
         return [(kyosai.HOUSE, house), *players] if house and house > 0 else players
 
     def units_of_for(self, guild_id: int, user_id: int) -> int:
         if user_id == kyosai.HOUSE:
-            v = self._scalar("SELECT house_units FROM kyosai_state WHERE guild_id=?", (guild_id,))
+            v = self._scalar(sql("kyosai/base", "select_house_units"), (guild_id,))
             return v if v is not None else 0
-        v = self._scalar("SELECT units FROM kyosai_units WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+        v = self._scalar(sql("kyosai/base", "select_units"), (guild_id, user_id))
         return v if v is not None else 0
 
     def _move_units_for(self, guild_id: int, src: int, dst: int, units: int, now: float) -> None:
         if src == kyosai.HOUSE:
             self._ensure_state_for(guild_id)
-            self._conn.execute("UPDATE kyosai_state SET house_units=house_units-? WHERE guild_id=?", (units, guild_id))
+            self._conn.execute(sql("kyosai/base", "decrease_house_units"), (units, guild_id))
         else:
-            self._conn.execute(
-                "UPDATE kyosai_units SET units=units-? WHERE guild_id=? AND user_id=?", (units, guild_id, src)
-            )
+            self._conn.execute(sql("kyosai/base", "decrease_units"), (units, guild_id, src))
         if dst == kyosai.HOUSE:
             self._ensure_state_for(guild_id)
-            self._conn.execute("UPDATE kyosai_state SET house_units=house_units+? WHERE guild_id=?", (units, guild_id))
+            self._conn.execute(sql("kyosai/base", "increase_house_units"), (units, guild_id))
         else:
             self._conn.execute(
-                "INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, ?) "
-                "ON CONFLICT(guild_id, user_id) DO UPDATE SET units=units+excluded.units",
+                sql("kyosai/base", "upsert_units_add"),
                 (guild_id, dst, units),
             )
 
@@ -69,7 +68,7 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             self.bank_sync(guild_id, now)
             self._move_units_for(guild_id, user_id, kyosai.HOUSE, units, now)
             self._conn.execute(
-                "UPDATE kyosai_offers SET status='cancelled' WHERE guild_id=? AND seller=? AND status='open'",
+                sql("kyosai/base", "cancel_open_offers"),
                 (guild_id, user_id),
             )
         return units
@@ -85,21 +84,18 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
     def _kyosai_pull_back_for(self, guild_id: int, user_id: int, now: float) -> int:
         """その人が最高入札者になっている進行中の競りをすべて取り消し、預かり金を手元へ戻す。引き戻した件数を返す。"""
         pulled = 0
-        for row in self._all(
-            "SELECT id, top_bid FROM kyosai_auctions WHERE guild_id=? AND status='open' AND top_bidder=?",
-            (guild_id, user_id),
-        ):
+        for row in self._all(sql("kyosai/base", "list_open_top_bidder_auctions"), (guild_id, user_id)):
             if row["top_bid"] > 0:
                 self._account.ensure(guild_id, user_id)
                 self._account.apply(
                     guild_id, user_id, row["top_bid"], "共済:競りの入札の返金（取引停止）", kind="kyosai_auction_refund"
                 )
-            self._conn.execute("UPDATE kyosai_auctions SET top_bid=0, top_bidder=NULL WHERE id=?", (row["id"],))
+            self._conn.execute(sql("kyosai/base", "reset_top_bid"), (row["id"],))
             pulled += 1
         return pulled
 
     def _ensure_state_for(self, guild_id: int) -> None:
-        self._conn.execute("INSERT OR IGNORE INTO kyosai_state (guild_id) VALUES (?)", (guild_id,))
+        self._conn.execute(sql("kyosai/base", "ensure_state"), (guild_id,))
 
     def bank_sync(self, guild_id: int, now: float) -> None:
         self._bank.bank_sync_for(guild_id, now)
@@ -108,14 +104,12 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
 
     def _ensure_supply_for(self, guild_id: int) -> None:
         """口がまだ1つもないサーバーでは、総口数をすべて帝愛の持ち口として用意する（競りで売り出す。#93）。"""
-        house = self._scalar("SELECT house_units FROM kyosai_state WHERE guild_id=?", (guild_id,)) or 0
-        circ = self._scalar("SELECT COALESCE(SUM(units), 0) FROM kyosai_units WHERE guild_id=?", (guild_id,)) or 0
+        house = self._scalar(sql("kyosai/base", "select_house_units"), (guild_id,)) or 0
+        circ = self._scalar(sql("kyosai/base", "sum_circulating_units"), (guild_id,)) or 0
         if house + circ <= 0:
-            self._conn.execute("UPDATE kyosai_state SET house_units=? WHERE guild_id=?", (kyosai.TOTAL_UNITS, guild_id))
+            self._conn.execute(sql("kyosai/base", "set_house_units"), (kyosai.TOTAL_UNITS, guild_id))
 
     def _gate_locked_for(self, guild_id: int, now: float) -> bool:
         _, _, _, _, core_ratio = self._bank.kyosai_reserve_snapshot_for(guild_id, now)
-        debtors = self._scalar(
-            "SELECT COUNT(*) FROM teiai_grace WHERE guild_id=? AND grace_until IS NOT NULL", (guild_id,)
-        )
+        debtors = self._scalar(sql("kyosai/base", "count_grace_debtors"), (guild_id,))
         return kyosai.gate_locked(core_ratio, debtors)

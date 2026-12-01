@@ -1,8 +1,12 @@
-"""自己破産: 全財産の換金・差し押さえと、帝愛 → 貸付の順の配当。"""
+"""自己破産: 全財産の換金・差し押さえと、帝愛 → 貸付の順の配当。
+
+クエリ定義は infra/db/sql/debt/bankrupt.sql にある。
+"""
 
 from domain import teiai
 from domain.errors import Outcome, fail
 from domain.ports.contracts import BankruptResult
+from infra.db.sql_loader import sql
 
 from .base import _take_cash
 from .escape import DebtRepo as Base
@@ -82,9 +86,7 @@ class DebtRepo(Base):
             final_debt = max(0, debt_now - compressed)
             self._account.set_debt(guild_id, user_id, final_debt, final_debt, 0.0)
             self._conn.execute(
-                "INSERT INTO teiai_bankruptcies (guild_id, user_id, bankrupt_at, blacklist_until) "
-                "VALUES (?, ?, ?, NULL) "
-                "ON CONFLICT(guild_id, user_id) DO UPDATE SET bankrupt_at=excluded.bankrupt_at, blacklist_until=NULL",
+                sql("debt/bankrupt", "upsert_bankruptcy"),
                 (guild_id, user_id, now),
             )
             self.after_debt_change(guild_id, user_id)
