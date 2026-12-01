@@ -1,4 +1,7 @@
-"""信用取引（空売り・信用買い）・クロスマージン・金利・ロスカット。"""
+"""信用取引（空売り・信用買い）・クロスマージン・金利・ロスカット。
+
+クエリ定義は infra/db/sql/margin.sql にある。
+"""
 
 import logging
 import math
@@ -28,6 +31,7 @@ from infra.db.base import EcoDb, ScopedRepo, validate_guild_id
 from infra.db.earnings import EarningsRepo
 from infra.db.market import MarketDataRepo
 from infra.db.market_events import MarketEventRepo
+from infra.db.sql_loader import sql
 
 _log = logging.getLogger(__name__)
 
@@ -80,8 +84,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
 
     def _margin_position_for(self, guild_id: int, user_id: int, symbol: str, side: str) -> MarginPosition:
         r = self._one(
-            "SELECT units, entry_value, margin FROM margin_positions "
-            "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+            sql("margin", "get_position"),
             (guild_id, user_id, symbol, side),
         )
         return (r["units"], r["entry_value"], r["margin"]) if r else (0, 0.0, 0)
@@ -102,9 +105,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         return [
             (r["side"], r["symbol"], r["units"], r["entry_value"], r["margin"])
             for r in self._all(
-                "SELECT side, symbol, units, entry_value, margin FROM margin_positions "
-                "WHERE guild_id=? AND user_id=? AND units>0 "
-                "ORDER BY CASE side WHEN 'short' THEN 0 ELSE 1 END, symbol",
+                sql("margin", "list_positions"),
                 (guild_id, user_id),
             )
         ]
@@ -127,9 +128,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             return [
                 (r["user_id"], r["units"], r["entry_value"])
                 for r in self._all(
-                    "SELECT user_id, units, entry_value FROM margin_positions "
-                    "WHERE guild_id=? AND symbol=? AND side='short' AND units>0 "
-                    "ORDER BY units DESC, user_id LIMIT ?",
+                    sql("margin", "list_short_holders"),
                     (self._g(), symbol, limit),
                 )
             ]
@@ -146,7 +145,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         with self._lock:
             prices = self._market.latest_prices()
             rows = self._all(
-                "SELECT user_id, symbol, side, units, entry_value, margin FROM margin_positions WHERE guild_id=?",
+                sql("margin", "list_all_positions"),
                 (guild_id,),
             )
             for r in rows:
@@ -160,8 +159,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         with self._lock:
             prices = self._market.latest_prices()
             rows = self._all(
-                "SELECT user_id, symbol, side, units, entry_value, margin, unpaid_fee "
-                "FROM margin_positions WHERE guild_id=?",
+                sql("margin", "list_all_positions_with_fees"),
                 (guild_id,),
             )
             for r in rows:
@@ -179,7 +177,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             if symbol in prices:
                 total += market_mod.sell_quote(units, prices[symbol])[0] * hair["spot"]
         for r in self._all(
-            "SELECT kind, SUM(principal) AS p FROM bonds WHERE guild_id=? AND user_id=? AND status='active' GROUP BY kind",
+            sql("margin", "sum_active_bonds_by_kind"),
             (guild_id, user_id),
         ):
             total += r["p"] * hair.get(r["kind"], 0.0)
@@ -191,9 +189,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         return [
             (r["side"], r["symbol"], r["units"], r["entry_value"], r["margin"], float(r["unpaid_fee"]))
             for r in self._all(
-                "SELECT side, symbol, units, entry_value, margin, unpaid_fee FROM margin_positions "
-                "WHERE guild_id=? AND user_id=? AND units>0 "
-                "ORDER BY CASE side WHEN 'short' THEN 0 ELSE 1 END, symbol",
+                sql("margin", "list_positions_with_fees"),
                 (guild_id, user_id),
             )
         ]
@@ -252,8 +248,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             return {
                 (r["side"], r["symbol"]): float(r["unpaid_fee"])
                 for r in self._all(
-                    "SELECT side, symbol, unpaid_fee FROM margin_positions "
-                    "WHERE guild_id=? AND user_id=? AND units>0 AND unpaid_fee>0",
+                    sql("margin", "list_unpaid_fees"),
                     (self._g(), user_id),
                 )
             }
@@ -388,9 +383,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド")
                 self._bank.bank_income_for(gid, fee, self._now())
             self._conn.execute(
-                "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id, user_id, symbol, side) DO UPDATE SET "
-                "units=units+excluded.units, entry_value=entry_value+excluded.entry_value, margin=margin+excluded.margin",
+                sql("margin", "upsert_position"),
                 (gid, user_id, symbol, side, units, notional, margin),
             )
             return CryptoResult(True, units=units, money=margin, balance=self._account.raw_balance(gid, user_id))
@@ -417,8 +410,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
     ) -> CryptoResult:
         """建玉を units 口、決済する（None なら全部）。担保 + 損益 − 未払い金利が戻る。不足時は owe_for で取り立てる。"""
         row = self._one(
-            "SELECT units, entry_value, margin, unpaid_fee FROM margin_positions "
-            "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+            sql("margin", "get_position_with_fee"),
             (guild_id, user_id, symbol, side),
         )
         have = int(row["units"]) if row else 0
@@ -451,14 +443,12 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             self._account.apply(guild_id, user_id, payout, f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}")
         if whole:
             self._conn.execute(
-                "DELETE FROM margin_positions WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+                sql("margin", "delete_position"),
                 (guild_id, user_id, symbol, side),
             )
         else:
             self._conn.execute(
-                "UPDATE margin_positions SET units=units-?, entry_value=entry_value-?, margin=margin-?, "
-                "unpaid_fee=MAX(0.0, unpaid_fee-?) "
-                "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+                sql("margin", "reduce_position"),
                 (units, part_entry, part_margin, part_unpaid, guild_id, user_id, symbol, side),
             )
         shortfall = -net_before_tax
@@ -536,10 +526,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         with self._lock:
             gid = self._g()
             prices = prices or self._market.latest_prices()
-            uids = {
-                r["user_id"]
-                for r in self._all("SELECT DISTINCT user_id FROM margin_positions WHERE guild_id=? AND units>0", (gid,))
-            }
+            uids = {r["user_id"] for r in self._all(sql("margin", "list_position_user_ids"), (gid,))}
             positions = [
                 (uid, side, symbol, units)
                 for uid in uids
@@ -602,7 +589,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         interest_at = float(row["interest_at"])
         if interest_at <= 0.0:
             self._conn.execute(
-                "UPDATE margin_positions SET interest_at=? WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+                sql("margin", "reset_interest_at"),
                 (now, *key),
             )
             return 0, None, None
@@ -634,8 +621,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             if rebate_cash > 0:
                 rebate_payout = (user_id, symbol, rebate_cash)
         self._conn.execute(
-            "UPDATE margin_positions SET margin=margin-?, accrued=?, unpaid_fee=?, interest_at=? "
-            "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+            sql("margin", "apply_interest"),
             (charge, accrued, unpaid, now, *key),
         )
         charge_event: tuple[int, int, str, str, int] | None = None
@@ -699,8 +685,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 if paid <= 0:
                     continue
                 self._conn.execute(
-                    "UPDATE margin_positions SET margin=margin+? "
-                    "WHERE guild_id=? AND user_id=? AND symbol=? AND side='short'",
+                    sql("margin", "add_short_rebate"),
                     (paid, gid, uid, sym),
                 )
                 name = market_mod.BY_KEY[sym].name
@@ -728,10 +713,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             pins = {sym.key: self._market.market_pin(sym.key) for sym in market_mod.SYMBOLS}
             leak_map = self._market_events.pin_map(now) if self._market_events is not None else {}
             leak_add = {k: rumor_mod.borrow_pin_rate_per_day(v) for k, v in leak_map.items()}
-            rows = self._all(
-                "SELECT guild_id, user_id, symbol, side, units, entry_value, margin, interest_at, accrued, unpaid_fee "
-                "FROM margin_positions WHERE units>0"
-            )
+            rows = self._all(sql("margin", "list_open_positions_all_guilds"))
             by_guild: dict[int, list[dict[str, Any]]] = {}
             for r in rows:
                 by_guild.setdefault(int(r["guild_id"]), []).append(r)
@@ -744,10 +726,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         done = []
         with self._db.tx():
             accounts = sorted(
-                {
-                    (r["guild_id"], r["user_id"])
-                    for r in self._all("SELECT DISTINCT guild_id, user_id FROM margin_positions")
-                }
+                {(r["guild_id"], r["user_id"]) for r in self._all(sql("margin", "list_all_position_accounts"))}
             )
             for guild_id, user_id in accounts:
                 try:
