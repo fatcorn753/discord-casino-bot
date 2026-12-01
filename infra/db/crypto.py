@@ -127,6 +127,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
                 user_id,
                 -total,
                 f"{market_mod.BY_KEY[symbol].name}購入:{market_mod.lots(units)}@{market_mod.fmt(price)}",
+                kind="crypto_buy",
             )
             self._conn.execute(
                 "INSERT INTO crypto (guild_id, user_id, symbol, units, cost) VALUES (?, ?, ?, ?, ?) "
@@ -176,7 +177,11 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         self._account.ensure(guild_id, user_id)
         tax = self._tax(guild_id, user_id, proceeds - removed, taxable, f"{name}売却")
         self._account.apply(
-            guild_id, user_id, proceeds - tax, f"{name}売却:{market_mod.lots(units)}@{market_mod.fmt(price)}"
+            guild_id,
+            user_id,
+            proceeds - tax,
+            f"{name}売却:{market_mod.lots(units)}@{market_mod.fmt(price)}",
+            kind="crypto_sell",
         )
         if units == have:
             self._conn.execute(

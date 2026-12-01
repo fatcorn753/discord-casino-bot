@@ -39,6 +39,7 @@ class DebtRepo(Base):
                     0,
                     self._account.raw_balance(guild_id, user_id),
                     f"強制回収:帝愛の利息超過（{seized:,}ペリカ）",
+                    kind="seizure_memo",
                 )
                 self._notices.note_for(guild_id, user_id, "debt_auto_seized", seized=seized, debt=remaining)
         self.after_debt_change(guild_id, user_id, now=now)
@@ -86,6 +87,7 @@ class DebtRepo(Base):
             0,
             balance,
             f"帝愛の利息（トイチ・日利{teiai.DEBT_RATE_PER_DAY:.0%}・{days}日分）+{add:,}",
+            kind="debt_interest_memo",
         )
         self._notices.note_for(guild_id, user_id, "debt_interest", add=add, rate=teiai.DEBT_RATE_PER_DAY)
         if new_debt >= teiai.GRACE_DEBT and row["grace_until"] is None:
@@ -133,7 +135,12 @@ class DebtRepo(Base):
             if to_bank > 0:
                 self._debt_recovery(guild_id, to_bank, self._now())
             self._account.ledger(
-                guild_id, user_id, -pay, self._account.raw_balance(guild_id, user_id), "帝愛への返済（収入から天引き）"
+                guild_id,
+                user_id,
+                -pay,
+                self._account.raw_balance(guild_id, user_id),
+                "帝愛への返済（収入から天引き）",
+                kind="debt_withhold",
             )
             self.after_debt_change(guild_id, user_id)
         return pay + self._loans.collect_overdue_for(guild_id, user_id, amount - pay)
@@ -145,7 +152,9 @@ class DebtRepo(Base):
             to_bank = self._account.pay_debt_from_balance(guild_id, user_id, pay)
             if to_bank > 0:
                 self._debt_recovery(guild_id, to_bank, self._now())
-            self._account.ledger(guild_id, user_id, -pay, self._account.raw_balance(guild_id, user_id), label)
+            self._account.ledger(
+                guild_id, user_id, -pay, self._account.raw_balance(guild_id, user_id), label, kind="debt_repay"
+            )
             self.after_debt_change(guild_id, user_id)
         return pay + self._loans.collect_overdue_for(
             guild_id, user_id, min(amount - pay, self._account.raw_balance(guild_id, user_id))

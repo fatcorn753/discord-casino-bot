@@ -56,6 +56,7 @@
 | [docs/shop.md](docs/shop.md) | ショップ・称号・名前の色・プレイヤー間の取引と競り・帝愛の競売 |
 | [docs/stream.md](docs/stream.md) | 配信（スパチャ・勝敗の賭けと山分けの計算・八百長への対策） |
 | [docs/admin.md](docs/admin.md) | サーバーの承認・ランキング掲示板・持ち主向けの管理コマンド |
+| [docs/financials.md](docs/financials.md) | 台帳（ledger）の `kind` 体系と財務 3 表（P/L・C/F）の期間集計の定義 |
 
 
 ## 導入手順

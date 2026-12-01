@@ -103,7 +103,9 @@ class RecordRepo(ScopedRepo, IRecordRepo):
                     (g, user_id, d, m.id, min(progress, m.target), int(done)),
                 )
                 if done:
-                    self._account.apply(g, user_id, m.reward, f"ミッション報酬:{m.name}", income=m.reward)
+                    self._account.apply(
+                        g, user_id, m.reward, f"ミッション報酬:{m.name}", income=m.reward, kind="mission_reward"
+                    )
                     completed.append((m, m.reward))
             if completed:
                 n = self._scalar(
@@ -111,7 +113,9 @@ class RecordRepo(ScopedRepo, IRecordRepo):
                 )
                 if n >= missions_mod.PER_DAY:
                     bonus = missions_mod.COMPLETE_BONUS
-                    self._account.apply(g, user_id, bonus, "ミッション全達成ボーナス", income=bonus)
+                    self._account.apply(
+                        g, user_id, bonus, "ミッション全達成ボーナス", income=bonus, kind="mission_bonus"
+                    )
             return {"streak": streak, "new_best": new_best, "completed": completed, "bonus": bonus}
 
     def mission_status(self, user_id: int, day: datetime.date) -> list[tuple[missions_mod.Mission, int, bool]]:

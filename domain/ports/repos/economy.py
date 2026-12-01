@@ -210,6 +210,14 @@ class IWalletStatsReader(IGuildScopedRepo):
     def history(self, user_id: int, limit: int = 10) -> list[LedgerEntry]:
         raise NotImplementedError
 
+    def ledger_rows_between(self, user_id: int, since: float, until: float) -> list[LedgerEntry]:
+        """期間 [since, until) の台帳行（古い順）。財務 3 表（P/L・C/F）の集計に使う（#185）。"""
+        raise NotImplementedError
+
+    def balance_at(self, user_id: int, ts: float) -> int | None:
+        """時刻 ts より前の最後の台帳行の balance_after（= その時点の残高）。行がなければ None。"""
+        raise NotImplementedError
+
 
 class IWalletRepo(IWalletBalanceRepo, IWalletRankingReader, IWalletStatsReader):
     """ウォレットの全契約。利用側は必要な部分契約だけに依存する。"""

@@ -116,7 +116,9 @@ class ShopRepo(ScopedRepo, IShopRepo):
                     fail("insufficient_balance_need", need=total, balance=bal),
                     bal,
                 )
-            self._account.apply(gid, user_id, -total, f"購入:{label}" + (f"×{qty}" if qty > 1 else ""))
+            self._account.apply(
+                gid, user_id, -total, f"購入:{label}" + (f"×{qty}" if qty > 1 else ""), kind="shop_purchase"
+            )
             if stock is not None:  # 在庫を減らす（減らしたあとの在庫と、その時刻を記録する）
                 self._conn.execute(
                     "INSERT INTO shop_stock (guild_id, user_id, item_id, stock, updated) VALUES (?, ?, ?, ?, ?) "

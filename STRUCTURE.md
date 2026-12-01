@@ -30,7 +30,7 @@
 | `data/` | 実行時のデータ。`casino.db`（SQLite 本体）と `bot.lock`（二重起動の防止）。**Git に入れない** |
 | `README.md` | 概要・コマンド一覧・導入手順・運用・docs への案内 |
 | `CONTRIBUTING.md` | 開発環境の構築・検証コマンド・4 層アーキテクチャ規約・PR の出し方 |
-| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）） |
+| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表・#185）） |
 | `STRUCTURE.md` | このファイル |
 | `pyproject.toml` / `uv.lock` | Python のプロジェクト設定・ruff・pyright・pytest 設定と、依存の固定（uv） |
 | `requirements.txt` / `requirements-dev.txt` | 実行に必要な依存 / 開発（テスト・lint・型検査）に必要な依存 |
@@ -97,6 +97,7 @@
 | `poll.py` | `PollService`。投票（/投票）の作成・投票・票数の書き換え・締切の精算 |
 | `event.py` | `EventService`。突発イベントの告知状態と、持ち主が開く特別イベント |
 | `admin.py` | `AdminService`。運営の付与・残高の設定・還元率・パチンコの集計 |
+| `financials.py` | `FinancialsService`。台帳（ledger）の期間を切った P/L・C/F（財務 3 表）の集計（#185。集計ルールは `domain/financials.py` の純粋ロジック） |
 | `shop.py` | `ShopService`。ショップ・帝愛の競売・持ち物・称号解決の調停 |
 | `stream.py` | `StreamService`。配信（/配信）のスパチャ（送金と同じ規則）と勝敗賭けの調停 |
 
@@ -158,6 +159,7 @@
 | `skins.py` | ゲーム演出スキン定義 |
 | `missions.py` / `events.py` / `weekly.py` / `earnings.py` | デイリーミッション / 突発イベント / 週間集計 / 決算ジャンプ |
 | `history.py` | ペリカの増減履歴の行整形 |
+| `financials.py` | `ledger.kind` の語彙・C/F 3 区分（営業/投資/財務）・P/L（収益/費用/振替除外）の分類と期間集計の純粋ロジック。旧行（kind=''）の reason フォールバック分類と期間（今日/今週/通算/任意 `[since, until)`）の切り方もここ（#185） |
 | `quizimport.py` / `quizpay.py` / `duration.py` | クイズ一括入力 / 出題報酬 / 期間文字列パース |
 
 ## `infra/` — 技術詳細・永続化・I/O
@@ -178,7 +180,7 @@
 | `repositories.py` | `RepositoryBundle` と `open_repositories()`（全リポジトリの構築・ブリッジ接続・`for_guild(gid)` スコープ切り替え・`db` 管理） |
 | `lazy_bridges.py` | 初期化時の循環参照を 1 パスの Constructor DI へ解決する遅延デリゲート。複数メソッドの名目的契約（`IDebtLifecycleHook`・`IStatusReader`・`IMarginCollateralGuard`・`IOverdueLoanCollector`）は `LazyBridgeBase[T]` 多重継承の `Lazy*` クラス（全メソッド明示で Pyright の完全な型検証を維持）、単一メソッドの `Callable` 契約は `lazy_*` ファクトリ関数（解決した束縛メソッドを呼ぶクロージャを返す。例: `lazy_excess_sink(lambda: kyosai.charge_excess_for)`） |
 | `account.py` / `inventory.py` / `profile.py` / `discord_posts.py` | 複数リポジトリが共有する単一所有プリミティブ。`AccountCore`（口座残高・台帳記帳・借金ライフサイクルフック）、`InventoryCore`（`inventory` 所持数の読み書き）、`ProfileCore`（`user_equipment` / `user_buffs` 装備・消耗バフの読み書き）、`discord_posts.py`（全 9 ドメインの Discord 投稿メタデータ単一書込ヘルパー） |
-| `escrow.py` / `wallet.py` | 賭け金預かり・精算（`EscrowRepo`）と残高・デイリー・ランキング・統計・送金（`WalletRepo`） |
+| `escrow.py` / `wallet.py` | 賭け金預かり・精算（`EscrowRepo`）と残高・デイリー・ランキング・統計・送金（`WalletRepo`）。`WalletRepo` は台帳の期間読み出し（`ledger_rows_between`・`balance_at`。財務 3 表の集計用・#185）も持つ |
 | `assets.py` / `auction.py` / `bonds.py` / `company.py` / `crypto.py` / `earnings.py` / `events.py` / `guild.py` / `horse.py` / `labor.py` / `loans.py` / `margin.py` / `market.py` / `market_events.py` / `notices.py` / `options.py` / `p2p.py` / `pachinko.py` / `poll.py` / `quiz.py` / `race.py` / `raffle.py` / `records.py` / `relics.py` / `rtp.py` / `shop.py` / `stream.py` / `arena.py` | 機能別の独立リポジトリ群。`assets.py` の資産コレクタと `debt/`・`company.py` の差し押さえ/換金/競売ステップは、単一メソッドのラッパークラスではなく `AssetCollector` / `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数（各 `domain/ports/repos/` 契約を実装するリポジトリの束縛メソッドもそのまま渡せる） |
 | `bank/` | `BankRepo`（帝愛銀行・破産猶予・CDS）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・手元現金の同期）→ `thermostat.py`（熱浴の内部状態）→ `deposits.py`（信託預金の読取・利率・入出金）→ `reserve.py`（準備率・ロック・`bank_status`）→ `flow.py`（入出金ウォーターフォール）→ `interest.py`（金利遷移・信託利息・利得税）→ `house.py`（胴元口座）→ `grace.py`（破産猶予）→ `cds.py`（CDS）。`__init__.py` が最終クラス `BankRepo` を再エクスポートし、`from infra.db.bank import BankRepo` は従来どおり使える |
 | `debt/` | `DebtRepo`（借金・身分・強制執行・種銭・自己破産・海外逃亡）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・身分と借金の読み取り）→ `lifecycle.py`（利息・後始末・天引き）→ `ops.py`（強制執行と借金の発生）→ `repay.py`（返済）→ `escape.py`（海外逃亡）→ `bankrupt.py`（自己破産）。差し押さえ `seizure.py`・換金 `liquidation.py`・競売査定 `seizure_value.py` は `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数群。`__init__.py` が最終クラス `DebtRepo` と戦略ステップ群を再エクスポートし、`from infra.db.debt import DebtRepo` は従来どおり使える |

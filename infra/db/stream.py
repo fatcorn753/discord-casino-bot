@@ -187,7 +187,7 @@ class StreamRepo(ScopedRepo, IStreamRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < amount:
                 return False, fail("insufficient_balance_need", need=amount, balance=bal)
-            self._account.apply(gid, user_id, -amount, f"配信の賭け（#{stream_id}）")
+            self._account.apply(gid, user_id, -amount, f"配信の賭け（#{stream_id}）", kind="stream_bet")
             self._conn.execute(
                 sql("stream", "upsert_bet"),
                 {"stream_id": stream_id, "round_no": r["round_no"], "user_id": user_id, "side": side, "amount": amount},
@@ -211,7 +211,9 @@ class StreamRepo(ScopedRepo, IStreamRepo):
         for uid, paid in result.payouts.items():
             stake = bets[uid][1]
             reason = f"配信の賭けの返金（#{stream_id}）" if result.refunded else f"配信の賭けの配当（#{stream_id}）"
-            self._account.apply(gid, uid, paid, reason, income=0 if result.refunded else paid - stake)
+            self._account.apply(
+                gid, uid, paid, reason, income=0 if result.refunded else paid - stake, kind="stream_payout"
+            )
         if result.rake:
             self._bank.bank_income_for(gid, result.rake, now)
         status = "void" if winner is None else winner

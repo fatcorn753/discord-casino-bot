@@ -90,10 +90,10 @@ class KyosaiRepo(Base):
                 return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used, amount=row["price"])
             fee = p2p.fee_of(row["price"])
             if row["price"]:
-                self._account.apply(gid, buyer, -row["price"], "共済:口の購入")
+                self._account.apply(gid, buyer, -row["price"], "共済:口の購入", kind="kyosai_unit_buy")
                 self._account.ensure(gid, row["seller"])
                 net = row["price"] - fee
-                self._account.apply(gid, row["seller"], net, "共済:口の売却", income=net)
+                self._account.apply(gid, row["seller"], net, "共済:口の売却", income=net, kind="kyosai_unit_sell")
                 self._bank.bank_income_for(gid, fee, now)
             self._move_units_for(gid, row["seller"], buyer, row["units"], now)
             self._conn.execute("UPDATE kyosai_offers SET status='done', done_at=? WHERE id=?", (now, offer_id))

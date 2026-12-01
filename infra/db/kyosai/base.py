@@ -91,7 +91,9 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         ):
             if row["top_bid"] > 0:
                 self._account.ensure(guild_id, user_id)
-                self._account.apply(guild_id, user_id, row["top_bid"], "共済:競りの入札の返金（取引停止）")
+                self._account.apply(
+                    guild_id, user_id, row["top_bid"], "共済:競りの入札の返金（取引停止）", kind="kyosai_auction_refund"
+                )
             self._conn.execute("UPDATE kyosai_auctions SET top_bid=0, top_bidder=NULL WHERE id=?", (row["id"],))
             pulled += 1
         return pulled
