@@ -70,6 +70,7 @@ class DebtRepo(Base):
                         loan["lender_id"],
                         pay,
                         f"貸付の配当（借り手の自己破産）←{user_id}（#{loan['id']}）",
+                        kind="loan_bankrupt_dividend",
                     )
                     loan["paid"] += pay
                     self._loans.record_bankrupt_payment_for(loan["id"], loan["paid"])
@@ -79,7 +80,7 @@ class DebtRepo(Base):
                 forgiven += left
                 self._loans.finalize_bankrupt_loan_for(loan["id"], left <= 0)
             if pool > 0:
-                self._account.apply(guild_id, user_id, pool, "破産の整理のあまり")
+                self._account.apply(guild_id, user_id, pool, "破産の整理のあまり", kind="bankrupt_residual")
             debt_now = self._account.debt(guild_id, user_id)
             compressed = max(0, debt_now - (0 if escape else teiai.BANKRUPT_FLOOR))
             final_debt = max(0, debt_now - compressed)

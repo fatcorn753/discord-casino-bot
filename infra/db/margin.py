@@ -8,6 +8,7 @@ import math
 from collections.abc import Mapping
 from typing import Any
 
+from domain import bonds as bonds_mod
 from domain import market as market_mod
 from domain import rates
 from domain import rumor as rumor_mod
@@ -169,18 +170,39 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 net = round(r["margin"] + pnl - float(r["unpaid_fee"]))
                 totals[r["user_id"]] = totals.get(r["user_id"], 0) + max(0, net)
 
+    def _bond_collateral_value_for(self, row: Mapping[str, Any], rf: float, surplus: float, now: float) -> float:
+        """その債券 1 件の担保評価額（掛目つき）。倒産しうるが売れる債券（ジャンク債）は理論時価（#190 の売却手取り）×掛目、それ以外は元本×掛目。"""
+        hair = market_mod.COLLATERAL_HAIRCUT.get(row["kind"], 0.0)
+        kind = bonds_mod.KINDS[row["kind"]]
+        if not kind.sellable or kind.default_pct <= 0:
+            return float(row["principal"]) * hair
+        face = row["face_value"]
+        if face is None:
+            face = bonds_mod.maturity_payout(kind, int(row["principal"]), row["rate"])
+        remaining_days = max(0.0, (float(row["due"]) - now) / 86400.0)
+        sale = rates.bond_sale_payout(kind, float(face), rf, surplus, remaining_days)
+        return sale * hair
+
+    def _bond_collateral_for(self, guild_id: int, user_id: int, now: float) -> float:
+        """保有中の債券すべての担保評価額の合計（#190: ジャンク債も時価ベースで評価する）。"""
+        rows = self._all(
+            sql("margin", "list_active_bonds_for_collateral"),
+            (guild_id, user_id),
+        )
+        if not rows:
+            return 0.0
+        rf = self._bank.risk_free_per_day_for(guild_id, now)
+        surplus = self._bank.excess_reserve_for(guild_id, now)
+        return math.fsum(self._bond_collateral_value_for(r, rf, surplus, now) for r in rows)
+
     def _collateral_value_for(self, guild_id: int, user_id: int, prices: Mapping[str, float]) -> float:
-        """代用有価証券の評価（現物は売った手取り×掛目、債券は元本×掛目）。信用取引の担保には数えない。"""
+        """代用有価証券の評価（現物は売った手取り×掛目、債券は時価または元本×掛目。#190）。信用取引の担保には数えない。"""
         hair = market_mod.COLLATERAL_HAIRCUT
         total = 0.0
         for symbol, units, _cost in self._crypto.holdings_for(guild_id, user_id):
             if symbol in prices:
                 total += market_mod.sell_quote(units, prices[symbol])[0] * hair["spot"]
-        for r in self._all(
-            sql("margin", "sum_active_bonds_by_kind"),
-            (guild_id, user_id),
-        ):
-            total += r["p"] * hair.get(r["kind"], 0.0)
+        total += self._bond_collateral_for(guild_id, user_id, self._now())
         return total
 
     def _margin_positions_with_fees_for(
@@ -297,10 +319,18 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             return fail("crypto_collateral_locked", ratio=after["ratio"], open_ratio=market_mod.OPEN_RATIO)
         return None
 
-    def check_bond_cancel(self, guild_id: int, user_id: int, kind: str, principal: int) -> Failure | None:
-        if not self.margin_positions_for(guild_id, user_id):
+    def check_bond_cancel(self, guild_id: int, user_id: int, bond_id: int) -> Failure | None:
+        """その債券を売ると担保からいくら減るか（#190: 時価×掛目）を計算し、維持率が下がりすぎるなら拒否する。"""
+        row = self._one(
+            sql("margin", "get_active_bond_for_collateral"),
+            (bond_id, guild_id, user_id),
+        )
+        if row is None or not self.margin_positions_for(guild_id, user_id):
             return None
-        drop = principal * market_mod.COLLATERAL_HAIRCUT.get(kind, 0.0)
+        now = self._now()
+        rf = self._bank.risk_free_per_day_for(guild_id, now)
+        surplus = self._bank.excess_reserve_for(guild_id, now)
+        drop = self._bond_collateral_value_for(row, rf, surplus, now)
         after = self._margin_status_locked_for(
             guild_id, user_id, self._market.latest_prices(), drop_collateral=drop, jump=self._jump_map()
         )
@@ -378,9 +408,10 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 user_id,
                 -margin,
                 f"{name}{label}担保:{market_mod.lots(units)}@{market_mod.fmt(price)}（{leverage}倍）",
+                kind="margin_deposit",
             )
             if fee > 0:  # 動的スプレッドは帝愛銀行の収入（往復で取られるので、発表直前のスナイプは回避できない・#155）
-                self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド")
+                self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド", kind="margin_spread")
                 self._bank.bank_income_for(gid, fee, self._now())
             self._conn.execute(
                 sql("margin", "upsert_position"),
@@ -440,7 +471,13 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         if fee > 0:
             self._bank.bank_income_for(guild_id, min(fee, max(0, part_margin + pnl - paid_fee_now)), self._now())
         if payout:
-            self._account.apply(guild_id, user_id, payout, f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}")
+            self._account.apply(
+                guild_id,
+                user_id,
+                payout,
+                f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}",
+                kind="margin_close",
+            )
         if whole:
             self._conn.execute(
                 sql("margin", "delete_position"),
@@ -633,6 +670,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 0,
                 self._account.raw_balance(raw_gid, user_id),
                 f"帝愛の信用金利（{self.SIDE_NAME[side]} {name}）担保から-{charge:,}",
+                kind="margin_interest_memo",
             )
             charge_event = (raw_gid, user_id, symbol, side, charge)
         return charge, rebate_payout, charge_event
@@ -695,6 +733,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                     0,
                     self._account.raw_balance(gid, uid),
                     f"帝愛の空売りリベート（{name}）担保へ+{paid:,}",
+                    kind="margin_rebate_memo",
                 )
                 events.append((gid, uid, sym, "short", -paid))
         elif inflow_total > 0:

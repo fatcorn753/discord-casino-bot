@@ -79,10 +79,12 @@ class KyosaiRepo(Base):
                 return False, fail("insufficient_balance_need", need=amount, balance=bal)
             if row["top_bidder"] is not None and row["top_bid"] > 0:
                 self._account.ensure(gid, row["top_bidder"])
-                self._account.apply(gid, row["top_bidder"], row["top_bid"], "共済:競りの入札の返金")
+                self._account.apply(
+                    gid, row["top_bidder"], row["top_bid"], "共済:競りの入札の返金", kind="kyosai_auction_refund"
+                )
                 if row["top_bidder"] != user_id:
                     self._note.note_for(gid, row["top_bidder"], "kyosai_outbid", units=row["units"], amount=amount)
-            self._account.apply(gid, user_id, -amount, "共済:競りの入札（預かり）")
+            self._account.apply(gid, user_id, -amount, "共済:競りの入札（預かり）", kind="kyosai_auction_bid")
             ends = p2p.end_after_bid(row["ends"], now)
             self._conn.execute(
                 sql("kyosai/auction", "set_top_bid"),

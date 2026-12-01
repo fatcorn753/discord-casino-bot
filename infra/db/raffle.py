@@ -85,7 +85,7 @@ class RaffleRepo(ScopedRepo, IRaffleRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < row["fee"]:
                 return False, fail("raffle_insufficient_balance", fee=row["fee"], balance=bal)
-            self._account.apply(gid, user_id, -row["fee"], "抽選参加費")
+            self._account.apply(gid, user_id, -row["fee"], "抽選参加費", kind="raffle_fee")
             self._conn.execute("INSERT INTO raffle_entries (raffle_id, user_id) VALUES (?, ?)", (row["id"], user_id))
             return True, ""
 
@@ -105,10 +105,12 @@ class RaffleRepo(ScopedRepo, IRaffleRepo):
             raffle.update(winner=None, prize=0, refunded=False)
             if cancel or len(entries) < 2:
                 for uid in entries:
-                    self._account.apply(gid, uid, raffle["fee"], "返金:抽選")
+                    self._account.apply(gid, uid, raffle["fee"], "返金:抽選", kind="raffle_refund")
                 raffle["refunded"] = True
             else:
                 raffle["winner"] = rng.choice(entries)
                 raffle["prize"] = raffle["fee"] * len(entries)  # 手数料なし。集めた参加費の全額
-                self._account.apply(gid, raffle["winner"], raffle["prize"], "抽選当選", income=raffle["prize"])
+                self._account.apply(
+                    gid, raffle["winner"], raffle["prize"], "抽選当選", income=raffle["prize"], kind="raffle_prize"
+                )
             return raffle

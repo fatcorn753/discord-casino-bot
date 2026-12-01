@@ -101,6 +101,7 @@ class BankRepo(Base):
                 0,
                 self._account.raw_balance(guild_id, user_id),
                 f"帝愛のキャピタルゲイン税（{what} 利益{profit:,} → 税{tax:,}）",
+                kind="gains_tax_memo",
             )
             self.bank_income_for(guild_id, tax, self._now())
         return tax

@@ -20,6 +20,7 @@ class BondsCatalogContract:
     min_amount: int
     sale_discount_per_hour: float
     sale_fee_rate: float
+    crunch_spread_per_day: float  # クレジット・クランチ時の信用スプレッド上限（1日あたり。#190）
     kinds: tuple[BondKindContract, ...]
 
 
@@ -158,6 +159,7 @@ class LoansSectionContract:
     user_min_principal: int
     min_term_days: int
     max_term_days: int
+    liquid_term_max_days: int
     offer_hours: int
     max_borrower_open: int
     max_lender_open: int

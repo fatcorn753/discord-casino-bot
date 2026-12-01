@@ -75,7 +75,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
             rf = self._bank.risk_free_per_day_for(gid, now)
             surplus = self._bank.excess_reserve_for(gid, now)
             face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount)
-            self._account.apply(gid, user_id, -amount, f"債券購入:{kind.name}")
+            self._account.apply(gid, user_id, -amount, f"債券購入:{kind.name}", kind="bond_buy")
             self._bank.bank_income_for(gid, amount, now, thermo=False)
             self._conn.execute(
                 sql("bonds", "insert_bond"),
@@ -103,20 +103,26 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         return {"active": active, "done": done}
 
     def bond_settle(self, now: float, rng: random.Random | None = None) -> list[BondRow]:
-        """ジャンク債の倒産抽選と、満期を過ぎた債券の決着（このサーバー全員分）。決着した行（status と paid つき）を返す。"""
+        """ジャンク債の倒産抽選と、満期を過ぎた債券の決着（このサーバー全員分）。決着した行（status と paid つき）を返す。
+
+        倒産抽選は、その時点の銀行の超過準備 S に連動したリアルタイムの信用スプレッド λ(t)（#190）で引く。
+        """
         rng = rng if rng is not None else cast("random.Random", random)
         out: list[BondRow] = []
         offset = 0  # このバッチの流入（倒産で返さなくてよくなった元本と、満期で返す元本）
         matured: list[tuple[BondRow, Any, int]] = []
         with self._db.tx():
             gid = self._g()
+            surplus = self._bank.excess_reserve_for(gid, now)  # いまの超過準備 S（λ(t) の参照元。#190）
             bond_rows: list[BondRow] = self._all(sql("bonds", "list_active_bonds"), (gid,))
             for row in bond_rows:
                 kind = bonds_mod.KINDS[row["kind"]]
                 until = min(now, row["due"])
                 since = row["checked"] if row["checked"] is not None else row["ts"]
                 roll = bool(kind.default_pct) and until > since  # ジャンク債の倒産抽選の対象か
-                if roll and rng.random() < bonds_mod.default_probability(kind, (until - since) / 3600):
+                if roll and rng.random() < bonds_mod.default_probability_at(
+                    kind, (until - since) / 3600, surplus, rates.LIQ_PARAMS
+                ):
                     self._conn.execute(sql("bonds", "mark_defaulted"), (row["id"],))
                     offset += row["principal"]  # 返さなくてよくなった元本は、銀行の儲け（流入）になる
                     out.append({**row, "status": "defaulted", "paid": 0})
@@ -140,7 +146,9 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 # 帝愛の持ち口の分が払われずに残っても、社債は元本と利息を満額払う（シニアの保証。未払いは excess_unpaid）
                 paid = row["principal"] + interest
                 self._account.ensure(gid, row["user_id"])
-                self._account.apply(gid, row["user_id"], paid, f"債券償還:{kind.name}", income=interest)
+                self._account.apply(
+                    gid, row["user_id"], paid, f"債券償還:{kind.name}", income=interest, kind="bond_redemption"
+                )
                 self._debt_repay(gid, row["user_id"], row["principal"], f"帝愛への返済（債券の元本:{kind.name}）")
                 self._conn.execute(sql("bonds", "mark_paid"), (paid, row["id"]))
                 out.append({**row, "status": "paid", "paid": paid})
@@ -165,22 +173,22 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         tau_days = kind.hours / 24.0
         if kind.sellable:
             surplus_after = surplus + amount - yield_curve.maturity_weight(rates.LIQ_PARAMS, tau_days) * face_value
-            sale = rates.bond_buyback_payout(float(face_value), rf, surplus_after, tau_days)
+            sale = rates.bond_sale_payout(kind, float(face_value), rf, surplus_after, tau_days)
         else:
             sale = 0
         return BondQuote(rate=rate, payout=face_value, sale=sale)
 
     def _sale_value_for(self, guild_id: int, row: Any, now: float) -> int:
-        """厳密無差別買戻価格（#131）。"""
+        """満期前の売却手取り。無リスク社債は厳密無差別買戻価格（#131）、ジャンク債はさらに生存確率 exp(-λ(t)τ) を掛けた時価（#190）。"""
         kind = bonds_mod.KINDS[row["kind"]]
         face = _bond_maturity_payout(row, kind)
         rf = self._bank.risk_free_per_day_for(guild_id, now)
         surplus = self._bank.excess_reserve_for(guild_id, now)
         remaining_days = max(0.0, (float(row["due"]) - now) / 86400.0)
-        return rates.bond_buyback_payout(float(face), rf, surplus, remaining_days)
+        return rates.bond_sale_payout(kind, float(face), rf, surplus, remaining_days)
 
     def bond_cancel(self, user_id: int, bond_id: int, now: float | None = None) -> Outcome[int]:
-        """満期前に、DCF の値段で売る（通常債だけ）。(成功か, 理由か受け取った額) を返す。"""
+        """満期前に、いまの時価（無差別買戻価格。ジャンク債はさらに生存確率つき。#190）で売る。(成功か, 理由か受け取った額) を返す。"""
         with self._db.tx():
             gid = self._g()
             row = self._one(
@@ -188,7 +196,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 (bond_id, gid, user_id),
             )
             if row is not None:
-                reason = self._collateral_guard.check_bond_cancel(gid, user_id, row["kind"], row["principal"])
+                reason = self._collateral_guard.check_bond_cancel(gid, user_id, bond_id)
                 if reason is not None:
                     return False, reason
             return self.bond_cancel_locked_for(gid, user_id, bond_id, now)
@@ -210,11 +218,13 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         )
         if row is None:
             return
-        self._settle_early_for(guild_id, user_id, row["principal"], payout, now, "破産:債券の差し押さえ")
+        self._settle_early_for(
+            guild_id, user_id, row["principal"], payout, now, "破産:債券の差し押さえ", kind="bond_seizure"
+        )
         self._conn.execute(sql("bonds", "mark_cancelled"), (payout, bond_id))
 
     def _settle_early_for(
-        self, guild_id: int, user_id: int, principal: int, payout: int, now: float, reason: str
+        self, guild_id: int, user_id: int, principal: int, payout: int, now: float, reason: str, kind: str = "bond_sell"
     ) -> None:
         """満期の前に payout で払い戻す（売却・破産の換金）。
 
@@ -222,7 +232,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         上乗せなら流出）だけをサーモスタットに通す。払えない分は 現金 → 信託 → 熱浴・共済 の順で負担する（#33・#35）。
         """
         self._bank.bank_pay_batch_for(guild_id, [payout], now, offset=principal)
-        self._account.apply(guild_id, user_id, payout, reason)
+        self._account.apply(guild_id, user_id, payout, reason, kind=kind)
 
     def bond_cancel_locked_for(
         self, guild_id: int, user_id: int, bond_id: int, now: float | None = None

@@ -1,4 +1,4 @@
-"""/help — はじめての人向けの短い案内と、ボタンで開くカテゴリ別の説明。"""
+"""/help — はじめての人向けの短い案内と、選択肢で開くカテゴリ別の説明。"""
 
 from typing import TYPE_CHECKING
 
@@ -6,7 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.help.texts import BUTTONS, HOME_DESCRIPTION, HOME_TITLE, PAGES, home_footer
+from cogs.help.texts import HOME_DESCRIPTION, HOME_TITLE, PAGES, home_footer
 from cogs.shared import ui
 from domain.games.rtplevel import MIN_BET
 
@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from cogs.shared.bot import CasinoBot
 
 HOME = "home"
+HOME_LABEL = "🏠 はじめに"
 
 
 def page_embed(key: str) -> discord.Embed:
@@ -21,33 +22,59 @@ def page_embed(key: str) -> discord.Embed:
         e = ui.embed(HOME_TITLE, HOME_DESCRIPTION, ui.GOLD)
         e.set_footer(text=home_footer(MIN_BET))
         return e
-    title, lines = PAGES[key]
-    return ui.embed(title, "\n".join(lines), ui.GOLD)
+    page = PAGES[key]
+    e = ui.embed(page.title, page.intro, ui.GOLD)
+    # 見出しごとの欄にして、行頭に「・」を付ける（詰まった一文の羅列にしない）
+    for heading, lines in page.sections:
+        e.add_field(name=heading, value="\n".join(f"・{line}" for line in lines), inline=False)
+    e.set_footer(text="下の選択肢で、ほかの項目に切り替えられます")
+    return e
 
 
-def _make_callback(key: str):
-    async def callback(interaction: discord.Interaction):
-        await interaction.response.edit_message(embed=page_embed(key), view=HelpView(key))
-
-    return callback
+def _split_label(label: str) -> tuple[str, str]:
+    """「🎰 ゲーム」→（絵文字, 名前）。選択肢は絵文字を別に渡すと見やすい。"""
+    emoji, _, name = label.partition(" ")
+    return emoji, name
 
 
 class HelpView(discord.ui.View):
+    """項目を選ぶ選択肢（名前とひとことの説明つき）と、はじめに戻るボタン。"""
+
     def __init__(self, current: str = HOME, timeout: float = 180):
         super().__init__(timeout=timeout)
-        for key, label in BUTTONS:
-            button = discord.ui.Button(
-                label=label, style=discord.ButtonStyle.primary if key == current else discord.ButtonStyle.secondary
+        options = []
+        for key, page in PAGES.items():
+            emoji, name = _split_label(page.label)
+            options.append(
+                discord.SelectOption(
+                    label=name, value=key, description=page.summary, emoji=emoji, default=key == current
+                )
             )
-            button.callback = _make_callback(key)
-            self.add_item(button)
+        self.pages: discord.ui.Select = discord.ui.Select(placeholder="📚 見たい項目を選ぶ", options=options, row=0)
+        self.pages.callback = self._pick
+        self.add_item(self.pages)
+        home = discord.ui.Button(
+            label=HOME_LABEL,
+            style=discord.ButtonStyle.primary if current == HOME else discord.ButtonStyle.secondary,
+            disabled=current == HOME,
+            row=1,
+        )
+        home.callback = self._home
+        self.add_item(home)
+
+    async def _pick(self, interaction: discord.Interaction) -> None:
+        key = self.pages.values[0]
+        await interaction.response.edit_message(embed=page_embed(key), view=HelpView(key))
+
+    async def _home(self, interaction: discord.Interaction) -> None:
+        await interaction.response.edit_message(embed=page_embed(HOME), view=HelpView(HOME))
 
 
 class Help(commands.Cog):
     def __init__(self) -> None:
         pass
 
-    @app_commands.command(name="help", description="📖 はじめての人向けの案内（ボタンでくわしい説明）")
+    @app_commands.command(name="help", description="📖 はじめての人向けの案内（項目を選ぶと、くわしい説明）")
     async def help(self, interaction: discord.Interaction):
         await interaction.response.send_message(embed=page_embed(HOME), view=HelpView(), ephemeral=True)
 

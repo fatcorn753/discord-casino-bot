@@ -81,9 +81,12 @@ def bond_issue_quote(kind: bonds.Kind, r: float, surplus: float, payment: int) -
     tau = kind.hours / 24.0
     rf_face = solve_face_for_payment(r, surplus, float(payment), tau)
     if kind.default_pct > 0:
-        # 信用リスク債（ジャンク債）は平時ベースラインからの信用スプレッド倍率を無差別額面へ乗せる
+        # 信用リスク債（ジャンク債）は信用スプレッド λ(t) を織り込む（#190）: いまの超過準備 S での生存確率
+        # exp(-λ(t)τ) が平時（1 - default_pct）から下がった分だけ、無差別額面を上乗せする。平時は従来どおりの倍率
         base_p0 = yield_curve.cir_bond_price(CIR_PARAMS, CIR_PARAMS.mu, tau)
-        junk_mult = (1.0 + kind.rate / 100.0) * base_p0
+        survival = bonds.survival_probability(kind, tau, surplus, LIQ_PARAMS)
+        survival_base = 1.0 - kind.default_pct / 100.0
+        junk_mult = (1.0 + kind.rate / 100.0) * base_p0 * (survival_base / max(survival, 1e-12))
         face_exact = max(float(payment), rf_face * junk_mult)
     else:
         face_exact = max(float(payment), rf_face)
@@ -115,3 +118,29 @@ def bond_buyback_payout(
         fee_rate=fee_rate,
     )
     return max(0, min(int(face_value), int(price)))
+
+
+def bond_sale_payout(
+    kind: bonds.Kind,
+    face_value: float,
+    r: float,
+    surplus: float,
+    remaining_days: float,
+    *,
+    fee_rate: float = bonds.SALE_FEE_RATE,
+) -> int:
+    """満期前の売却手取り（#190）。無リスク社債は HJB 無差別買戻価格そのもの。
+
+    倒産しうる債券（ジャンク債）は、無差別買戻価格（無リスク割引＋流動性ポテンシャル＋売却手数料）に
+    さらに生存確率 exp(-λ(t)τ) を掛ける: P = M・exp(-(r_f + λ(t))τ)・(1-δ) を HJB 基盤のうえに無裁定に統合した価格。
+    経過して生き残った分だけ τ が縮んで時価は上がり、銀行が逼迫して λ(t) が跳ねると時価は即座に下がる。
+    """
+    if face_value <= 0.0:
+        return 0
+    if remaining_days <= 0.0:
+        return int(face_value)
+    base = bond_buyback_payout(face_value, r, surplus, remaining_days, fee_rate=fee_rate)
+    if kind.default_pct <= 0:
+        return base
+    survival = bonds.survival_probability(kind, remaining_days, surplus, LIQ_PARAMS)
+    return max(0, min(int(face_value), int(base * survival)))

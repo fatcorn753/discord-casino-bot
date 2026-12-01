@@ -87,7 +87,9 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         for row in self._all(sql("kyosai/base", "list_open_top_bidder_auctions"), (guild_id, user_id)):
             if row["top_bid"] > 0:
                 self._account.ensure(guild_id, user_id)
-                self._account.apply(guild_id, user_id, row["top_bid"], "共済:競りの入札の返金（取引停止）")
+                self._account.apply(
+                    guild_id, user_id, row["top_bid"], "共済:競りの入札の返金（取引停止）", kind="kyosai_auction_refund"
+                )
             self._conn.execute(sql("kyosai/base", "reset_top_bid"), (row["id"],))
             pulled += 1
         return pulled

@@ -65,6 +65,7 @@ class DebtRepo(Base):
                 0,
                 self._account.raw_balance(gid, user_id),
                 f"海外逃亡に失敗（罰金 {fine:,}ペリカが借金に加わる）",
+                kind="escape_fine_memo",
             )
             self.after_debt_change(gid, user_id)
             failed: EscapeResult = {

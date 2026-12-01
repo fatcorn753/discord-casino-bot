@@ -32,7 +32,7 @@ def _take_cash(account: AccountCore, guild_id: int, user_id: int, need: int, rea
     """手元の現金から need まで差し押さえる。取れた額を返す。"""
     take = min(account.raw_balance(guild_id, user_id), need)
     if take > 0:
-        account.apply(guild_id, user_id, -take, reason)
+        account.apply(guild_id, user_id, -take, reason, kind="seizure_cash")
     return take
 
 

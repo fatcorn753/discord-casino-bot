@@ -107,13 +107,25 @@ SELECT
 FROM margin_positions
 WHERE units > 0;
 
--- name: sum_active_bonds_by_kind
+-- name: list_active_bonds_for_collateral
 SELECT
     kind,
-    SUM(principal) AS p
+    principal,
+    due,
+    rate,
+    face_value
 FROM bonds
-WHERE guild_id = ? AND user_id = ? AND status = 'active'
-GROUP BY kind;
+WHERE guild_id = ? AND user_id = ? AND status = 'active';
+
+-- name: get_active_bond_for_collateral
+SELECT
+    kind,
+    principal,
+    due,
+    rate,
+    face_value
+FROM bonds
+WHERE id = ? AND guild_id = ? AND user_id = ? AND status = 'active';
 
 -- name: upsert_position
 INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin)

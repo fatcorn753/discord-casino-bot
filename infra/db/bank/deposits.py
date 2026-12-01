@@ -134,7 +134,7 @@ class BankRepo(Base):
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
             state = self.bank_sync_for(gid, now)
-            self._account.apply(gid, user_id, -amount, "帝愛への預金")
+            self._account.apply(gid, user_id, -amount, "帝愛への預金", kind="trust_deposit")
             self._conn.execute(
                 sql("bank/deposits", "upsert_deposit_add"),
                 (gid, user_id, amount, float(amount), now),
@@ -171,7 +171,7 @@ class BankRepo(Base):
             reason = (
                 f"帝愛からの引き出し（信託財産留保額 {exit_fee:,}ペリカ）" if exit_fee > 0 else "帝愛からの引き出し"
             )
-            self._account.apply(gid, user_id, payout, reason)
+            self._account.apply(gid, user_id, payout, reason, kind="trust_withdraw")
             return True, payout
 
     def deposit_take_for(self, guild_id: int, user_id: int, need: int, now: float) -> int:

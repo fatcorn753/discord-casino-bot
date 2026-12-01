@@ -132,7 +132,13 @@ class AuctionRepo(ScopedRepo, IAuctionRepo):
                     fail("insufficient_balance_need", need=total, balance=bal),
                     bal,
                 )
-            self._account.apply(gid, user_id, -total, f"競売:{shop_mod.label(item)}" + (f"×{qty}" if qty > 1 else ""))
+            self._account.apply(
+                gid,
+                user_id,
+                -total,
+                f"競売:{shop_mod.label(item)}" + (f"×{qty}" if qty > 1 else ""),
+                kind="auction_buy",
+            )
             for row_id, n in take:
                 self._conn.execute("UPDATE seized_items SET qty = qty - ? WHERE id=?", (n, row_id))
                 self._conn.execute("DELETE FROM seized_items WHERE id=? AND qty<=0", (row_id,))
@@ -236,7 +242,11 @@ class AuctionRepo(ScopedRepo, IAuctionRepo):
                 if shop_mod.BY_ID[got].unique and got in owned:
                     got, outcome = item.id, tm.SAME
             self._account.apply(
-                gid, user_id, -total, f"帝愛の出品:{shop_mod.label(item)}" + (f"×{qty}" if qty > 1 else "")
+                gid,
+                user_id,
+                -total,
+                f"帝愛の出品:{shop_mod.label(item)}" + (f"×{qty}" if qty > 1 else ""),
+                kind="teiai_market_buy",
             )
             self._conn.execute("UPDATE teiai_market SET qty = qty - ? WHERE id=?", (qty, listing_id))
             self._inventory.add(gid, user_id, got, qty)

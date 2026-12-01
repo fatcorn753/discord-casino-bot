@@ -7,6 +7,7 @@ from services.company import CompanyService
 from services.container import ServiceRegistry, build_services
 from services.economy import BalanceCard, DailyClaimOutcome, EconomyService, MissionBoard
 from services.event import EventService
+from services.financials import CashFlowReport, FinancialsService, ProfitLossReport
 from services.horse import HorseDesk, HorseService
 from services.labor import LaborService
 from services.loan import LoanService, LoanTickOutcome
@@ -25,11 +26,13 @@ __all__ = [
     "BalanceCard",
     "BeginGameResult",
     "BuyItemPrecheck",
+    "CashFlowReport",
     "CasinoService",
     "CompanyService",
     "DailyClaimOutcome",
     "EconomyService",
     "EventService",
+    "FinancialsService",
     "HorseDesk",
     "HorseService",
     "LaborService",
@@ -38,6 +41,7 @@ __all__ = [
     "MarketService",
     "MissionBoard",
     "P2PService",
+    "ProfitLossReport",
     "QuizService",
     "RaffleService",
     "RankingService",
