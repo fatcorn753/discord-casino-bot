@@ -79,7 +79,28 @@ def test_horse_is_worth_price_plus_retire_value_and_stays_while_listed(eco):
 def test_loans_are_split_into_lent_asset_and_owed_liability(eco):
     insert_test_loan(eco, A, B, 1000, guild_id=G, term_days=7, accepted_at=time.time(), due=time.time() + 86400)
     eco.db.conn.commit()
-    assert parts(eco, A)["loans_lent"] == 1000 and parts(eco, B)["loans_owed"] == -1000
+    # 期間7日 > 3日なので固定資産（長期貸付金）側に集計される
+    assert parts(eco, A)["loans_lent_long"] == 1000 and parts(eco, B)["loans_owed"] == -1000
+
+
+def test_loans_split_at_3_days_into_liquid_short_and_fixed_long_or_overdue(eco):
+    """3日以下の正常な貸付は流動（短期貸付金）、3日超と延滞中は固定（長期貸付金・延滞債権）。純資産は区分移動のみで不変。"""
+    from domain.types import asset_groups
+
+    now = time.time()
+    insert_test_loan(eco, A, B, 1000, guild_id=G, term_days=3, accepted_at=now, due=now + 3 * 86400)  # 3日: 流動
+    insert_test_loan(eco, A, B, 2000, guild_id=G, term_days=4, accepted_at=now, due=now + 4 * 86400)  # 3日超: 固定
+    insert_test_loan(
+        eco, A, B, 4000, guild_id=G, term_days=1, status="overdue", accepted_at=now, due=now + 86400
+    )  # 延滞: 固定
+    eco.db.conn.commit()
+    p = parts(eco, A)
+    assert p["loans_lent_short"] == 1000 and p["loans_lent_long"] == 2000 + 4000
+    assert parts(eco, B)["loans_owed"] == -(1000 + 2000 + 4000)
+    g = asset_groups(p)
+    assert g["liquid"] == 1000 + 1000  # 現金 1,000 + 短期貸付金 1,000
+    assert g["fixed"] == 6000
+    assert g["net"] == sum(p.values()) == g["liquid"] + g["fixed"] - g["liabilities"]  # 純資産の不変条件
 
 
 def test_net_ranking_and_breakdown_embeds(eco):

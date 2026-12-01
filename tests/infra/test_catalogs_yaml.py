@@ -80,6 +80,7 @@ def test_cross_catalog_consistency() -> None:
     assert earnings.RELEASE_WEEKDAY == 1
     assert eco_types.DAILY_BASE > 0
     assert loans.USER_MIN_PRINCIPAL > 0
+    assert 0 < loans.LIQUID_TERM_MAX_DAYS <= loans.MAX_TERM_DAYS
     assert quizpay.BASE_REWARD > 0
     assert quizimport.MAX_CHOICE_LEN == quiz_cog.MAX_CHOICE_LEN
     assert quizimport.DEFAULT_REWARD == quiz_cog.DEFAULT_REWARD
