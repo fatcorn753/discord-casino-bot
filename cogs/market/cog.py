@@ -189,7 +189,8 @@ class MarketCog(commands.Cog):
             s.key: [p for _, p, _ in self._market_svc.market_history(since_alert, s.key)] for s in market.SYMBOLS
         }
         cut_rows = self._market_svc.margin_cut_map(guild_id, latest) if guild_id else []
-        return summary_embed(hist_24h, latest, upcoming, ev_rows, alert_histories, cut_rows, now)
+        margin_rates = self._market_svc.margin_rates_info(guild_id, now) if guild_id else None
+        return summary_embed(hist_24h, latest, upcoming, ev_rows, alert_histories, cut_rows, now, margin_rates)
 
     @group.command(
         name="市況", description=f"価格・連動・チャート。銘柄を選ぶと、{LIVE_MINUTES}分間、自動で更新するチャートを出す"
@@ -381,6 +382,8 @@ class MarketCog(commands.Cog):
             snap["option_quotes"],
             snap["bond_quotes"],
             snap["margin_status"],
+            snap.get("margin_unpaid"),
+            snap.get("margin_rates"),
         )
 
     async def open_holdings(self, interaction: discord.Interaction) -> None:

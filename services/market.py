@@ -19,6 +19,7 @@ from domain.ports.contracts import (
     EarningsRow,
     HoldingsSnapshot,
     MarginPosition,
+    MarginRateQuote,
     MarginStatus,
     MarketEventRow,
     OptionBuyResult,
@@ -166,6 +167,8 @@ class MarketService:
             r["id"]: bonds_g.bond_price(r, now) for r in bond_data["active"] if bonds.KINDS[r["kind"]].sellable
         }
         margin_status = margin_g.margin_status(uid, prices) if margins else None
+        margin_unpaid = margin_g.margin_unpaid_fees(uid)
+        margin_rates = margin_g.margin_rates_info(now)
         return {
             "prices": prices,
             "spots": spots,
@@ -175,6 +178,8 @@ class MarketService:
             "option_quotes": option_quotes,
             "bond_quotes": bond_quotes,
             "margin_status": margin_status,
+            "margin_unpaid": margin_unpaid,
+            "margin_rates": margin_rates,
         }
 
     # ------------------------------ 定時処理・チャート掲示（Cog の tick から） ------------------------------ #
@@ -274,6 +279,10 @@ class MarketService:
 
     def margin_status(self, guild_id: int, uid: int, prices: Mapping[str, float]) -> MarginStatus:
         return self._margin.for_guild(guild_id).margin_status(uid, prices)
+
+    def margin_rates_info(self, guild_id: int, now: float | None = None) -> MarginRateQuote:
+        ts = self.clock.now_ts() if now is None else now
+        return self._margin.for_guild(guild_id).margin_rates_info(ts)
 
     # ------------------------------ オプション ------------------------------ #
     def option_buy(

@@ -12,7 +12,7 @@ from cogs.shared.messages.market import PIN_ACTION_TEXT
 from domain import bonds, market, market_events
 from domain import options as opt
 from domain.options import name_of
-from domain.ports.contracts import BondQuote, BondRow, HoldingBook, MarginStatus, OptionRow
+from domain.ports.contracts import BondQuote, BondRow, HoldingBook, MarginRateQuote, MarginStatus, OptionRow
 
 TICK_MINUTES = 1
 HOLDER_ROWS = 10  # チャートに載せる保有者の数
@@ -28,15 +28,18 @@ def tax_line(res: Any) -> str:
     return f"🕴️ 帝愛の税（利益の累進課税）: **−{res.tax:,}ペリカ**（帝愛銀行の収入になります）\n"
 
 
-def margin_position_text(side: str, units: int, entry_value: float, margin: int, price: float) -> str:
+def margin_position_text(
+    side: str, units: int, entry_value: float, margin: int, price: float, unpaid_fee: float = 0.0
+) -> str:
     """信用取引の建玉の状態（建値・いまの価格・損益・担保）。強制決済は口座ぜんたいの担保余裕度で決まる。"""
     avg = entry_value * market.UNIT / units
     pnl = market.margin_pnl(side, units, entry_value, price)
     pct = (avg - price) / avg * 100 if side == "short" else (price - avg) / avg * 100
     hint = "下がると利益" if side == "short" else "上がると利益"
+    extra = f"\n⚠️ 未払いの信用金利: **{int(unpaid_fee):,}ペリカ**（決済時に差し引かれます）" if unpaid_fee >= 1 else ""
     return (
         f"建てている: **{market.lots(units)}**\n建値 {market.fmt(avg)} → いま {market.fmt(price)}　{'🔺' if pct >= 0 else '🔻'}**{pct:+.1f}%**（{hint}）\n"
-        f"含み損益: **{pnl:+,}ペリカ**　担保: {ui.pelica(margin)}"
+        f"含み損益: **{pnl:+,}ペリカ**　担保: {ui.pelica(margin)}{extra}"
     )
 
 
@@ -270,6 +273,21 @@ def chart_embed(
     return e
 
 
+def _margin_rates_line(rates: MarginRateQuote | None) -> str:
+    """信用取引の現行金利・空売り（1日あたり）を直感的な1〜2行で返す。"""
+    if rates is None:
+        return ""
+    short_parts = []
+    for sym in market.SYMBOLS:
+        net = rates["short_rebate_1x"].get(sym.key, 0.0)
+        if net < 0:
+            short_parts.append(f"{sym.emoji}**逆日歩 {-net:.2%}**")
+        else:
+            short_parts.append(f"{sym.emoji}+{net:.2%}")
+    reason = "（銀行の手元余裕が減っているため金利・品貸料が上昇中）" if rates["tight"] else "（現金担保分に受取利息）"
+    return f"\n\n**信用の日利**　買い金利 {rates['long_rate']:.2%}　空売り（現金担保1倍時）{' / '.join(short_parts)} {reason}"
+
+
 def summary_embed(
     hist_24h: dict[str, list],
     latest: dict[str, float],
@@ -278,6 +296,7 @@ def summary_embed(
     alert_histories: dict[str, list[float]],
     cut_rows: list,
     now: float,
+    margin_rates: MarginRateQuote | None = None,
 ) -> discord.Embed:
     """全銘柄のいまの価格と、銘柄どうしの連動、市場イベント・警報・ロスカット水準。"""
     lines = []
@@ -290,7 +309,12 @@ def summary_embed(
         lines.append(
             f"{sym.emoji} **{sym.name}**　**{market.pel(s['last'])}**（1枚）　{arrow} {s['change']:+.1f}%（24時間）　高値 {market.fmt(s['high'])} 安値 {market.fmt(s['low'])}"
         )
-    body = "\n".join(lines) + "\n\n**銘柄どうしの連動（直近24時間の1分ごとの値動き）**\n" + correlation_table(hist_24h)
+    body = (
+        "\n".join(lines)
+        + "\n\n**銘柄どうしの連動（直近24時間の1分ごとの値動き）**\n"
+        + correlation_table(hist_24h)
+        + _margin_rates_line(margin_rates)
+    )
     e = ui.embed("📈 市況（全銘柄）", body + "\n下のメニューで、銘柄と期間のチャートを見られます。", ui.GOLD)
     for name, text in (
         ("📢 決算発表", earnings_lines(upcoming_earnings)),
@@ -312,6 +336,8 @@ def holdings_embed(
     option_quotes: dict[int, int],
     bond_quotes: dict[int, int],
     margin_status: MarginStatus | None,
+    margin_unpaid: Mapping[tuple[str, str], float] | None = None,
+    margin_rates: MarginRateQuote | None = None,
 ) -> discord.Embed:
     if (
         not spots
@@ -340,8 +366,9 @@ def holdings_embed(
         for side, icon in (("long", "📈"), ("short", "📉")):
             if (side, sym.key) in margins:
                 units, entry, margin = margins[(side, sym.key)]
+                unpaid = (margin_unpaid or {}).get((side, sym.key), 0.0)
                 lines.append(
-                    f"{icon} **{market.SIDE_NAME[side]}**\n{margin_position_text(side, units, entry, margin, price)}"
+                    f"{icon} **{market.SIDE_NAME[side]}**\n{margin_position_text(side, units, entry, margin, price, unpaid)}"
                 )
                 total += market.margin_pnl(side, units, entry, price)
         parts.append("\n".join(lines))
@@ -363,14 +390,19 @@ def holdings_embed(
         lines = []
         for r in bond_data["active"]:
             k = bonds.KINDS[r["kind"]]
+            maturity = r.get("face_value") or bonds.maturity_payout(k, r["principal"], r.get("rate"))
             lines.append(
-                f"`#{r['id']}` {k.emoji} {k.name} 元本 {ui.pelica(r['principal'])} → 満期 {due_text(r['due'])}（受取 {ui.pelica(bonds.maturity_payout(k, r['principal'], r.get('rate')))}）"
+                f"`#{r['id']}` {k.emoji} {k.name} 元本 {ui.pelica(r['principal'])} → 満期 {due_text(r['due'])}（受取 {ui.pelica(maturity)}）"
                 + (f"　いま売ると {ui.pelica(bond_quotes[r['id']])}" if k.sellable else "　⚠️ 倒産しうる・売れない")
             )
         parts.append("🏦 **債券**\n" + "\n".join(lines))
     ratio_text = margin_ratio_text(margin_status) if margins and margin_status is not None else ""
     if ratio_text:
         parts.append(ratio_text)
+    if margins and margin_rates is not None:
+        rates_note = _margin_rates_line(margin_rates).strip()
+        if rates_note:
+            parts.append(rates_note)
     e = ui.embed("💼 証券", "\n\n".join(parts) or "いま持っている銘柄はありません。", ui.OK if total >= 0 else ui.ERROR)
     if options["done"]:
         e.add_field(

@@ -225,16 +225,17 @@ def test_margin_interest_base_and_rates():
 def test_long_interest_is_taken_from_the_margin_after_a_day_and_goes_to_the_bank(eco):
     a = eco.for_guild(G)
     a.wallet.credit(U, 100_000, "テスト")
-    a.wallet.credit(2, 20_000, "テスト")
+    a.wallet.credit(2, 200_000, "テスト")
     a.bank.bank_deposit(2, 20_000, 1.0)
     assert a.margin.long_open(U, 40_000, 1000, 5, "cs").ok
     margin0 = a.margin.margin_position(U, "cs", "long")[2]
     assert eco.margin.margin_interest(T0) == []  # 数え始め
     deposit0 = a.bank.deposit_of(2)
     cash0 = a.bank.bank_status(T0 + DAY_S)["cash"]
+    r_long = a.margin.margin_rates_info(T0 + DAY_S)["long_rate"]
     done = eco.margin.margin_interest(T0 + DAY_S)
     borrowed = 40_000 - margin0
-    expected = int(borrowed * market.BORROW_RATE_PER_DAY["long"])
+    expected = int(borrowed * r_long)
     assert [(d[0], d[1], d[3], d[4]) for d in done] == [(G, U, "long", expected)]
     assert a.margin.margin_position(U, "cs", "long")[2] == margin0 - expected
     assert a.bank.deposit_of(2) == deposit0  # 信託には配らない（#33）
@@ -252,10 +253,13 @@ def test_short_pays_a_borrow_fee_on_the_whole_position_and_small_amounts_wait(ec
     a.wallet.credit(U, 100_000, "テスト")
     assert a.margin.short_open(U, 10_000, 1000, 1, "cs").ok  # 建玉 10,000・担保 10,000
     eco.margin.margin_interest(T0)
-    assert eco.margin.margin_interest(T0 + 3_600) == []  # 1時間: 0.2 ペリカ。10に貯まるまで、引かない
+    assert eco.margin.margin_interest(T0 + 300) == []  # 5分: 10未満は貯まるまで引かない
     m = a.margin.margin_position(U, "cs", "short")[2]
-    done = eco.margin.margin_interest(T0 + 40 * DAY_S)  # 40日ぶん: 貸株料 0.05% × 10,000 × 40 = 200
-    assert done and done[0][4] == pytest.approx(200, abs=1)
+    rates_q = a.margin.margin_rates_info(T0 + 40 * DAY_S)
+    net_day = market.short_net_fee_per_day(rates_q["r_t"], rates_q["short_borrow_fee"]["cs"], m, 10_000.0)
+    expected = int(net_day * 40)
+    done = eco.margin.margin_interest(T0 + 40 * DAY_S)
+    assert done and done[0][4] == pytest.approx(expected, abs=1)
     assert a.margin.margin_position(U, "cs", "short")[2] == m - done[0][4]
 
 
@@ -312,3 +316,102 @@ def test_min_collateral_message_says_the_balance_is_not_enough(eco):
     res = a.margin.long_open(U, 15 * market.UNIT, 1.0, 2)  # 担保 ceil(7.5)=8
     text = format_failure(res.reason)
     assert not res.ok and "残高 5ペリカ では足りません" in text
+
+
+# ------------------------------------------------------------------ #
+# Stage 3 (#129 分離CF_short・逆日歩・未払い金利回収)
+# ------------------------------------------------------------------ #
+def test_short_rebate_pays_only_on_cash_margin_and_not_substitute_collateral(eco):
+    """平時余剰下では現金証拠金1倍空売りはリベート受取(+)、代用有価証券担保の高レバ空売りは逆日歩支払(-)。"""
+    a = eco.for_guild(G)
+    # 銀行に十分な超過準備（余剰）を確保する（S >= E）
+    a.bank.bank_sync_for(G, T0)
+    with eco.db.tx():
+        a.bank.bank_set_for(G, 1_000_000.0, 0.0)
+    set_price(eco, "cs", 1000.0)
+    # User 1: 現金証拠金 10,000 (1倍・M=N)
+    a.wallet.credit(1, 50_000, "テスト")
+    assert a.margin.short_open(1, 10_000, 1000.0, 1, "cs").ok
+    # User 2: 現物 50,000 を代用担保にしつつ 5倍空売り (M=2,000, N=10,000)
+    a.wallet.credit(2, 100_000, "テスト")
+    assert a.crypto.crypto_buy(2, 50_000, 1000.0, "gold").ok
+    assert a.margin.short_open(2, 10_000, 1000.0, 5, "cs").ok
+
+    m1_0 = a.margin.margin_position(1, "cs", "short")[2]
+    m2_0 = a.margin.margin_position(2, "cs", "short")[2]
+    eco.margin.margin_interest(T0)
+    eco.margin.margin_interest(T0 + 2 * DAY_S)
+    # User 1 は現金証拠金 r_t*M > f_borrow*N のためリベートを受取り担保が増える
+    assert a.margin.margin_position(1, "cs", "short")[2] > m1_0
+    # User 2 は代用株にリベートが付かないため f_borrow*N > r_t*M となり担保が引かれる
+    assert a.margin.margin_position(2, "cs", "short")[2] == m2_0  # 2日ではまだ<10（2*(5-6)=? いや5-0.6*2）
+    eco.margin.margin_interest(T0 + 10 * DAY_S)
+    assert a.margin.margin_position(2, "cs", "short")[2] < m2_0
+
+
+def test_short_borrow_fee_tight_bank_and_pin_gap_fee_capped():
+    """銀行逼迫時は銘柄ボラ順に貸株料が上がり、ストップ高張り付き時はギャップ保険料が上限付きで加算される。"""
+    r_t, r_eff_tight = 0.003, 0.05
+    fees = [market.short_borrow_fee_per_day(k, r_t, r_eff_tight, pin=0) for k in ("numa", "cs", "teio", "gold")]
+    assert fees[0] > fees[1] > fees[2] > fees[3]
+    fee_pin = market.short_borrow_fee_per_day("numa", r_t, r_eff_tight, pin=1)
+    assert fee_pin == market.SHORT_PIN_FEE_CAP
+    fee_pin_normal = market.short_borrow_fee_per_day("gold", r_t, r_t, pin=1)
+    assert fee_pin_normal == pytest.approx(market.BORROW_RATE_PER_DAY["short"] + market.SHORT_PIN_GAP_FEE)
+
+
+def test_unpaid_interest_persists_reduces_equity_and_settles_to_bank_claim(eco):
+    """未払い信用金利は切り捨て消滅せず、unpaid_fee として有効証拠金を押し下げ決済時に owe_for 回収される。"""
+    a = eco.for_guild(G)
+    set_price(eco, "cs", 1000.0)
+    a.wallet.credit(U, 50_000, "テスト")
+    assert a.margin.long_open(U, 10_000, 1000.0, 5, "cs").ok  # 担保 2,000・借入 8,000
+    eco.margin.margin_interest(T0)
+    # 極端な流動性逼迫で多額の金利を発生させ、担保 2,000 を枯渇＋未払いにする
+    a.wallet.credit(2, 20_000, "テスト")
+    a.bank.bank_deposit(2, 10_000, T0)
+    with eco.db.tx():
+        a.bank.bank_set_for(G, 0.0, 0.0)  # S = -req_reserve << 0
+    eco.margin.margin_interest(T0 + 30 * DAY_S)
+    assert a.margin.margin_position(U, "cs", "long")[2] == 0
+    unpaid = a.margin.margin_unpaid_fees(U)[("long", "cs")]
+    assert unpaid > 0
+    status = a.margin.margin_status(U, START)
+    assert status["equity"] < 0
+    # 決済すると損益・金利未払いが owe_for(..., bank_claim=unpaid) 経由で借金・銀行回収債権に計上される
+    a.wallet.set_balance(U, 0, "回収確認用")
+    res = a.margin.margin_close(U, "long", None, 1000.0, "cs")
+    assert res.ok and a.margin.margin_unpaid_fees(U) == {}
+    assert a.debt.debt(U) >= int(unpaid)
+    row = eco.db.conn.execute("SELECT bank_claim FROM teiai_debts WHERE guild_id=? AND user_id=?", (G, U)).fetchone()
+    assert row["bank_claim"] >= int(unpaid)
+
+
+def test_stage3_embeds_have_zero_math_jargon_and_show_intuitive_numbers(eco):
+    """#156: Discord の画面には CIR/HJB/VaR/PIN/シャドー価格 等の専門用語を出さない。"""
+    from cogs.market.cog import MarketCog
+    from cogs.teiai.panel import panel_embed
+    from tests.fakes import must
+    from tests.support import make_market_cog, make_test_bot
+
+    a = eco.for_guild(G)
+    a.wallet.credit(U, 50_000, "テスト")
+    a.bank.bank_deposit(U, 10_000, T0)
+    set_price(eco, "cs", 1000.0)
+    a.margin.short_open(U, 10_000, 1000.0, 1, "cs")
+
+    bot = make_test_bot(repos=eco)
+    mcog: MarketCog = make_market_cog(bot)
+    mcog._market_svc.latest_prices()
+    teiai_em = panel_embed(bot.services.teiai, G, U)
+    summary_em = mcog.summary_embed(G)
+    holdings_em = mcog.holdings_embed(U, G)
+
+    for em in (teiai_em, summary_em, holdings_em):
+        text = "\n".join(
+            [must(em.title), em.description or "", em.footer.text or ""] + [f"{f.name} {f.value}" for f in em.fields]
+        )
+        for jargon in ("CIR", "HJB", "VaR", "PIN", "シャドー価格", "ポテンシャル", "無差別"):
+            assert jargon not in text
+    assert "定着待ち" in "\n".join(f"{f.value}" for f in teiai_em.fields)
+    assert "信用の日利" in (summary_em.description or "")

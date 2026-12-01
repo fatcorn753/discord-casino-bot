@@ -18,7 +18,7 @@ from cogs.teiai.texts import LEVEL_TEXT as LEVEL_TEXT
 from cogs.teiai.texts import THERMOSTAT_OBSERVING, THERMOSTAT_TITLE
 from domain import teiai
 from domain.errors import Failure
-from domain.ports.contracts import BankStatus, BankThermostat, CdsHoldings, HouseAccount
+from domain.ports.contracts import BankStatus, BankThermostat, CdsHoldings, HouseAccount, TrustAccountStatus
 from services.teiai import TeiaiService
 
 
@@ -51,8 +51,16 @@ def bank_lines(bank: BankStatus) -> str:
         f"{mark} **{LEVEL_TEXT[bank['level']]}**　{ratio_text}",
         f"信託総額 {ui.pelica(bank['deposits'])}　手元の現金 {ui.pelica(int(bank['cash']))}　地下融資 {ui.pelica(int(bank['loaned']))}",
         f"引当金のロック {ui.pelica(int(bank['locks']))}　**引き出せる現金 {ui.pelica(max(0, int(bank['available'])))}**",
-        f"信託の利率 **1日 {bank['trust_rate']:.2%}**（無リスク金利 {bank['risk_free']:.2%} + 上乗せ。金利は準備率に連動し、いまの目標は {bank['rf_target']:.2%}）　これまでの利息 {ui.pelica(int(bank['trust_paid']))}",
+        f"信託の利率 **1日 {bank['trust_rate']:.2%}**（基準金利 {bank['risk_free']:.2%} + 上乗せ。基準の平均は {bank['rf_target']:.2%}）　これまでの利息 {ui.pelica(int(bank['trust_paid']))}",
     ]
+    if bank["unseasoned_deposits"] >= 1:
+        lines.append(
+            f"信託の内訳: 定着済み {ui.pelica(int(bank['core_deposits']))}　定着待ち {ui.pelica(int(bank['unseasoned_deposits']))}"
+        )
+    if bank["exit_fee_rate"] >= 0.0005:
+        lines.append(
+            f"⚠️ 銀行の手元余裕が減っているため、定着済み分の解約には約 {bank['exit_fee_rate']:.1%} の解約留保がかかります。"
+        )
     if bank["bonds"] > 0:
         lines.append(f"帝愛社債の元本残高 {ui.pelica(bank['bonds'])}（準備率は、信託と社債の合計に対する割合）")
     if bank["excess_unpaid"] >= 1:
@@ -73,6 +81,7 @@ def render_teiai_panel_embed(
     grace_until: float | None,
     cds: CdsHoldings,
     uid: int,
+    trust: TrustAccountStatus | None = None,
 ) -> discord.Embed:
     """帝愛銀行と自分の状況の画面を組み立てる（純粋な Base）。"""
     color = {"safe": ui.OK, "warn": ui.GOLD, "danger": ui.ERROR, "frozen": ui.ERROR}[bank["level"]]
@@ -97,6 +106,15 @@ def render_teiai_panel_embed(
         e.add_field(name="💀 掛けられている CDS（配当見込みの合計）", value=ui.pelica(claims), inline=False)
     shown_status = display_status if status == teiai.KATAGI else status
     me = [f"身分: {teiai.STATUS_LABEL[shown_status]}　帝愛信託: **{ui.pelica(deposit)}**"]
+    if trust is not None and deposit > 0:
+        if trust["unseasoned"] >= 1:
+            me.append(
+                f"　（うち 定着済み {ui.pelica(int(trust['core']))} ・ 定着待ち {ui.pelica(int(trust['unseasoned']))}）"
+            )
+        if trust["full_exit_fee"] >= 1:
+            me.append(
+                f"　⚠️ いま全額引き出すと解約留保 {ui.pelica(trust['full_exit_fee'])} が引かれ、受取は **{ui.pelica(trust['full_payout'])}** です（定着待ち分から先に引出）"
+            )
     if debt:
         me.append(
             f"帝愛への借金: **{ui.pelica(debt)}**（利息: 1日 {teiai.DEBT_RATE_PER_DAY:.0%}・元本の{teiai.DEBT_INTEREST_CAP_MULT:g}倍まで）"
@@ -118,8 +136,8 @@ def render_teiai_panel_embed(
         me.append(f"あなたに掛けられている CDS: {cds['on_me']}件")
     e.add_field(name="あなた", value="\n".join(me), inline=False)
     e.set_footer(
-        text="帝愛信託はカタギだけ。いつでも出し入れでき、決まった利息が毎時つく。ただし銀行が払いきれない損失を最初に負う（元本割れあり・借金にはならない）。"
-        f"元本保証がほしいなら /証券 の債券。CDS は、対象が時間切れで強制破産したときだけ配当（{teiai.CDS_TERM_DAYS}日で失効）"
+        text="帝愛信託はカタギだけ。入れた分は1日ほどで定着し、銀行逼迫中の定着済み解約には留保がかかる場合があります。銀行が払いきれない損失を最初に負います（元本割れあり・借金にはならない）。"
+        f"元本保証は /証券 の債券。CDS は期限切れ強制破産時のみ配当（{teiai.CDS_TERM_DAYS}日で失効）"
     )
     return e
 
@@ -139,6 +157,7 @@ def panel_embed(teiai_svc: TeiaiService, guild_id: int, uid: int) -> discord.Emb
         grace_until=snap.grace_until,
         cds=snap.cds,
         uid=snap.uid,
+        trust=snap.trust,
     )
 
 
@@ -246,10 +265,19 @@ class TeiaiPanel(ui.OwnerView):
         await self._reply_bank(interaction, ok, text)
 
     async def _withdraw(self, interaction: discord.Interaction, amount: int | None) -> None:
-        ok, result = self.teiai.withdraw(ui.guild_id_of(interaction), interaction.user.id, amount)  # None は全額
+        gid = ui.guild_id_of(interaction)
+        uid = interaction.user.id
+        quote = self.teiai.trust_withdraw_quote(gid, uid, amount)
+        ok, result = self.teiai.withdraw(gid, uid, amount)  # None は全額
         if ok:
             assert not isinstance(result, Failure)
-            text = f"**{ui.pelica(result)}** を引き出しました。"
+            if quote["exit_fee"] > 0:
+                text = (
+                    f"**{ui.pelica(result)}** を引き出しました"
+                    f"（銀行逼迫による解約留保 {ui.pelica(quote['exit_fee'])} を差し引き済み）。"
+                )
+            else:
+                text = f"**{ui.pelica(result)}** を引き出しました。"
         else:
             text = format_failure(result)
         await self._reply_bank(interaction, ok, text)
