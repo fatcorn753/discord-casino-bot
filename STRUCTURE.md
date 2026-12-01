@@ -48,7 +48,7 @@
 |---|---|
 | `loader.py` | 読み込む Cog モジュール一覧（`COG_MODULES`）と `load_all_cogs()`（`main.py` とテストで共有） |
 | `shared/` | 共通 Discord 基盤（`bot.py` / `bridges.py` / `ui.py` / `texts.py` / `tasks.py` / `confirm.py` / `messages/` / `approval_guard.py` / `ranking.py` / `announce.py` / `amount.py` / `horse_display.py` / `logthrottle.py`）。`CasinoBot` と Cog 間ブリッジ（`bridges.py`: `BotBridges`・`resolve_bridge` / `require_bridge`・名目的基底クラス群。運営パネル操作は各機能ブリッジが自分の操作だけを宣言（ISP）し `(成功か, 説明)` 返却の契約を明示）し Service Locator なしで疎結合に連携、`tasks.py` で承認済みギルド走査を共通化、`logthrottle.py` で同じ原因の警告ログを間引く。`ui.py` の応答ヘルパ（`reply_embed` / `reply_error` / `reply_warn` / `reply_ok`）が `interaction.response.is_done()` を見て `response.send_message` / `followup.send` を振り分けるので、全 Cog のエラー応答はそれらへ統一されている。`cogs/` は `infra/` を import しない（ログは標準 `logging`） |
-| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
+| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿にも Activity の画面にも依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
 | `economy/` | `/ペリカ`。`cog.py`・`embeds.py`（残高・デイリー・返済・破産・ミッション・履歴の画面）・`boards.py`（ランキング・掲示板自動更新） |
 | `teiai/` | `/ペリカ 帝愛` のパネル（`panel.py`）と海外逃亡の演出（`escape.py`）、静的 AA・状態文言（`texts.py`） |
 | `kyosai/` | `/共済`。帝愛共済（#34）の持ち口の譲渡・競り・動議と配当（`cog.py`） |
@@ -67,6 +67,8 @@
 | `weekly/` | 週間ランキングの自動発表（毎週月曜 0 時）と限定称号の付与（`cog.py`・`embeds.py`） |
 | `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`） |
 | `help/` | `/help`。カテゴリ別の案内（`cog.py`・`texts.py`） |
+| `stream/` | `/配信`。誰かの配信へのスパチャ（送金と同じ規則）と、配信者の勝敗への山分け賭け（`cog.py`・`views.py`） |
+| `activity/` | Discord Activity（アプリ内で開く Web 画面）のサーバー。コマンドは持たず、`config.json` に `activity` 項目があるときだけ起動（`cog.py`・`server.py`・`auth.py`）。同じチャンネルのチンチロ卓を `web/activity/` の画面と共有する |
 
 ## `services/` — アプリケーションサービス
 
@@ -96,6 +98,7 @@
 | `event.py` | `EventService`。突発イベントの告知状態と、持ち主が開く特別イベント |
 | `admin.py` | `AdminService`。運営の付与・残高の設定・還元率・パチンコの集計 |
 | `shop.py` | `ShopService`。ショップ・帝愛の競売・持ち物・称号解決の調停 |
+| `stream.py` | `StreamService`。配信（/配信）のスパチャ（送金と同じ規則）と勝敗賭けの調停 |
 
 ## `domain/` — 純粋なルール・値型・ポート契約
 
@@ -141,6 +144,8 @@
 | `options.py` | オプションの値付け・銘柄表示名 |
 | `bonds.py` | 債券の種類・利率・期間 |
 | `rates.py` | 金利の共通計算（1日あたり・連続複利。#33・#18。r_f は帝愛銀行の準備率に連動） |
+| `yield_curve.py` | 厳密無裁定 CIR 期間構造＋流動性凸ポテンシャルのイールドカーブ純粋モデル（#131）。HJB 無差別価格から限界利回りカーブと信用取引基準金利を導出 |
+| `stream.py` | 配信（/配信）の数字と計算（スパチャは送金と同じ規則、勝敗賭けは山分け） |
 | `teiai.py` | 帝愛ファイナンス（借金・身分・銀行）の数字 |
 | `teiai_market.py` | 帝愛の期間限定出品（#72）。1日の出品計画・競売の値下がり・闇市品の開封（乱数は呼び出し側から渡す） |
 | `kyosai.py` | 帝愛共済（#34）の数字と計算（固定総口数の持分・配当・超過損失の負担） |
@@ -187,6 +192,7 @@
 |---|---|
 | `conftest.py` | テスト共通の準備（`ScopedRepo.for_guild`・`RepositoryBundle.for_guild` シングルスコーピング、ミッション・イベント固定など） |
 | `support.py` | テスト共有ビルダー（`make_test_bot`・`make_*_cog`・`make_casino_deps` 等） |
+| `fakes.py` | discord の型を受け取る関数へテスト用フェイクを渡すための型検査境界（#62） |
 | `domain/` | 純粋ドメインロジック・`domain/games/` の単体テスト |
 | `infra/` | `catalogs/*.yaml` 検証・DB 永続化・v0 からの無損失マイグレーション＆冪等性検証（`test_migrations.py`）・`RepositoryBundle` ギルド分離・ポート境界＆規約ガード（`test_architecture_ports.py`）・Bridge OCP/ISP/LSP 検証（`test_bridge_ocp_lsp.py`）・外部 `.sql` 規約＆`EXPLAIN` 静的検証（`test_sql_files.py`）・銀行・証拠金・P2P 等のテスト |
 | `cogs/` | Cog・埋め込み・モーダル・承認・共通 UI 部品のテスト |
