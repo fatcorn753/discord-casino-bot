@@ -80,6 +80,7 @@ def test_cross_catalog_consistency() -> None:
     assert earnings.RELEASE_WEEKDAY == 1
     assert eco_types.DAILY_BASE > 0
     assert loans.USER_MIN_PRINCIPAL > 0
+    assert 0 < loans.LIQUID_TERM_MAX_DAYS <= loans.MAX_TERM_DAYS
     assert quizpay.BASE_REWARD > 0
     assert quizimport.MAX_CHOICE_LEN == quiz_cog.MAX_CHOICE_LEN
     assert quizimport.DEFAULT_REWARD == quiz_cog.DEFAULT_REWARD
@@ -115,7 +116,7 @@ def test_python_runtime_types_preserved() -> None:
     assert all(isinstance(kinds, tuple) for _, kinds in _shop_embeds.TABS.values())
     assert isinstance(rtplevel.GAMES, tuple)
     assert isinstance(rtplevel.LEVELS, tuple)
-    assert all(isinstance(title, str) and isinstance(lines, list) for title, lines in help_cog.PAGES.values())
+    assert all(isinstance(p.title, str) and isinstance(p.sections, tuple) for p in help_cog.PAGES.values())
 
 
 def test_strict_model_rejects_unknown_keys(tmp_path: Path) -> None:

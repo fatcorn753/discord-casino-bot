@@ -95,6 +95,31 @@ def test_junk_rate_keeps_credit_spread_and_scales_with_maturity():
     assert payout_hi > payout_base and rate_hi > rate_base
 
 
+def test_junk_issue_quote_reflects_the_realtime_credit_spread_lambda_t():
+    """#190: 超過準備 S が尽きて λ(t) が上がると、同じ購入額でも満期受取額（提示利率）が上がる。平時は従来どおり。"""
+    r_t = rates.BASE_RISK_FREE_PER_DAY
+    calm = rates.bond_issue_quote(bonds.JUNK, r_t, 100_000.0, 10_000)
+    tight = rates.bond_issue_quote(bonds.JUNK, r_t, 0.0, 10_000)
+    distress = rates.bond_issue_quote(bonds.JUNK, r_t, -50_000.0, 10_000)
+    assert calm[1] == pytest.approx(bonds.JUNK.rate, abs=0.5)  # 平時は約 +20% のまま
+    assert tight[0] > calm[0] and tight[1] > calm[1]  # 逼迫で信用スプレッド分だけ額面が上乗せされる
+    # S <= 0 では λ(t) が上限でほぼ頭打ち（無差別価格の Ψ 曲率の分だけごくわずかに差が出る）
+    assert distress[0] == pytest.approx(tight[0], rel=0.01) and distress[1] == pytest.approx(tight[1], rel=0.01)
+
+
+def test_junk_sale_payout_integrates_hjb_buyback_and_survival_discount():
+    """#190: ジャンク債の売却手取り = HJB 無差別買戻価格 × 生存確率 exp(-λ(t)τ)。逼迫で下がり、満期額は超えない。"""
+    r_t = rates.BASE_RISK_FREE_PER_DAY
+    face, _ = rates.bond_issue_quote(bonds.JUNK, r_t, 100_000.0, 10_000)
+    calm = rates.bond_sale_payout(bonds.JUNK, float(face), r_t, 100_000.0, 1.0)
+    tight = rates.bond_sale_payout(bonds.JUNK, float(face), r_t, 0.0, 1.0)
+    assert 0 < tight < calm < face
+    assert rates.bond_sale_payout(bonds.JUNK, float(face), r_t, 0.0, 0.0) == face  # 満期の瞬間は額面そのもの
+    assert rates.bond_sale_payout(bonds.NORMAL, float(face), r_t, 0.0, 1.0) == rates.bond_buyback_payout(
+        face, r_t, 0.0, 1.0
+    )  # 無リスク社債は従来どおり無差別買戻価格そのもの
+
+
 def test_indifference_buyback_reflects_yield_curve_and_liquidity():
     r_t = rates.BASE_RISK_FREE_PER_DAY
     payout, _ = rates.bond_issue_quote(bonds.NORMAL, r_t, 100_000.0, 10_000)
