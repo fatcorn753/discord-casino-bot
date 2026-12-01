@@ -284,14 +284,17 @@ def test_cds_on_someone_else_pays_only_on_forced_bankruptcy_and_capped_by_their_
     eco.wallet.balance(T)
     assert eco.bank.cds_buy(B, T, 2_000, NOW)[0]  # 掛け金2,000・15倍 → 配当の見込み 30,000
     balance_before = eco.wallet.balance(B)
-    go_into_debt(eco, T, OVER)  # 猶予の線を超える借金 → 猶予（半額配当 > 手元現金）
+    go_into_debt(eco, T, OVER)  # 猶予の線を超える借金 → 猶予
+    cash_before = eco.bank.bank_status(NOW)["cash"]
     until = eco.bank.grace_until(T)
     debt = eco.debt.debt(T)
     done = eco.bank.grace_expire(until + 1)
     result = done[0][1]
     assert result["cds_paid"] == int(teiai.CDS_PAYOUT_CAP_RATE * debt)  # 見込み 30,000 でも、借金の半分まで
     assert eco.wallet.balance(B) == balance_before + result["cds_paid"]
-    assert eco.bank.deposit_of(A) < 50_000  # 払い切れず、帝愛信託が第一損失を負う
+    assert (
+        eco.bank.bank_status(NOW)["cash"] < cash_before
+    )  # 配当は、銀行の手元現金から出る（準備率 100% なので、信託は削られない）
 
 
 def test_cds_pays_nothing_if_the_target_declares_bankruptcy_before_the_grace(eco):
@@ -441,7 +444,7 @@ def test_panel_shows_frozen_state(eco):
 
     eco.wallet.credit(A, 20_000, "テスト")
     eco.bank.bank_deposit(A, 10_000, NOW)
-    go_into_debt(eco, B, 200_000)  # 巨額の借金で、ロックが現金を超える
+    go_into_debt(eco, B, 400_000)  # 巨額の借金で、ロックが現金を超える
     assert "支払停止" in must(panel_embed(make_test_bot(repos=eco).services.teiai, G, A).description)
 
 

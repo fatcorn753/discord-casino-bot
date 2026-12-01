@@ -1890,8 +1890,8 @@ def test_manage_migrate_check_never_modifies_source_db(tmp_path, capsys):
         check.close()
 
 
-def test_stage3_additive_schema_upgrade_is_idempotent_without_taking_v8(tmp_path):
-    """#154 の v8 を予約しつつ、v7 DB および新規 DB に Stage 3 の列・表が冪等に付与される。"""
+def test_stage3_additive_schema_upgrade_is_idempotent_at_current_version(tmp_path):
+    """v0 から開いた DB に Stage 3 の列・表が付き、2 回目の起動でも冪等（現行バージョンのまま）。"""
     from infra.db.schema.migrations import stage3_schema_needs_sync
 
     path = str(tmp_path / "stage3.db")
@@ -1899,7 +1899,7 @@ def test_stage3_additive_schema_upgrade_is_idempotent_without_taking_v8(tmp_path
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "teiai_loan_tranches" in tables
         assert {"unseasoned_amount", "seasoned_ts"} <= {
@@ -1912,10 +1912,10 @@ def test_stage3_additive_schema_upgrade_is_idempotent_without_taking_v8(tmp_path
     finally:
         eco.close()
 
-    # 2 回目の起動でも v7 のまま冪等
+    # 2 回目の起動でも現行バージョンのまま冪等
     eco2 = open_repositories(path, strict=True)
     try:
         report = schema.initialize_db(eco2.db.conn, path)
-        assert report.applied == () and report.end_version == 7
+        assert report.applied == () and report.end_version == schema.CURRENT_SCHEMA_VERSION
     finally:
         eco2.close()
