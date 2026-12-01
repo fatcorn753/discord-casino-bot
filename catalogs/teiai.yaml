@@ -39,7 +39,13 @@ seize_rate: 0.50
 
 debt_rate_per_day: 0.01
 debt_interest_cap_mult: 2.0
-grace_debt: 15000
+# 破産猶予ライン（#168）。借金がこの額以上になると破産猶予（強制破産カウントダウン）に入る。
+# bankrupt_floor (10,000) の 4 倍。地下労働・競馬・デイリー等で自力返済して這い上がる余地を確保するため高めに置く
+grace_debt: 40000
+# 種銭・信用借入の借金上限（#168）。grace_debt とは独立に、新規の借入を止めるライン。
+# これを超える借金がある間は、種銭の貸付（borrow_seed/topup/_seed_if_empty）も信用借入（ダブル等）もできない
+seed_max_debt: 15000
+credit_max_debt: 15000
 grace_hours: 24
 grace_penalty_half_life_days: 14.0
 grace_min_hours: 1.0

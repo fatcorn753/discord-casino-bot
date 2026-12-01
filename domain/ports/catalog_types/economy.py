@@ -93,6 +93,8 @@ class TeiaiCatalogContract:
     debt_rate_per_day: float
     debt_interest_cap_mult: float
     grace_debt: int
+    seed_max_debt: int
+    credit_max_debt: int
     grace_hours: int
     grace_penalty_half_life_days: float
     grace_min_hours: float

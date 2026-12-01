@@ -3,7 +3,7 @@
 借金（users.debt）は、帝愛からの借金（シニア債権）。プレイヤー間の貸付（/貸付）は、そのあとに回収されるジュニア債権。
 
 - 借金に落ちたとき、現金 → 空売り → CSトークン → 通常債の順に強制執行（差し押さえ）してから、残りを借金にする
-- 借金がある人の手元が空なら、帝愛が種銭 SEED を貸し付ける（借金に加算）。デイリーでも、手元が SEED 未満なら補充する
+- 借金がある人の手元が空なら、帝愛が種銭 SEED を貸し付ける（借金に加算）。デイリーでも、手元が SEED 未満なら補充する。ただし借金が SEED_MAX_DEBT 以上の間は新たな貸付はしない（信用借入も CREDIT_MAX_DEBT で同様）
 - 入ってきた収入（ゲームの純利益・デイリー・ミッション報酬など）の REPAY_RATE を、借金の返済へ天引きする。残りは手元に残る
 - デイリーは、先に SKIM_RATE を帝愛が没収する（借金の元本は減らない）
 - 身分: カタギ（借金・延滞なし）／地下労働者（借金か延滞がある）／破産者（自己破産のあと、完済して BLACKLIST_DAYS 日たつまで）
@@ -51,6 +51,9 @@ DEBT_RATE_PER_DAY = _CFG.debt_rate_per_day  # 借金にかかる日利（10日�
 DEBT_INTEREST_CAP_MULT = _CFG.debt_interest_cap_mult  # 借金総額の上限（元本の倍率）
 # ---- 破産猶予（取り立てのカウントダウン）----
 GRACE_DEBT = _CFG.grace_debt  # 帝愛への借金がこの額以上になると、破産猶予に入る
+# ---- 種銭・信用借入の上限（#168。破産猶予ラインとは独立）----
+SEED_MAX_DEBT = _CFG.seed_max_debt  # 借金がこの額以上ある間は、新たな種銭の貸付をしない
+CREDIT_MAX_DEBT = _CFG.credit_max_debt  # 借金がこの額以上ある間は、帝愛の信用（ダブル等の不足分借入）を使えない
 GRACE_HOURS = _CFG.grace_hours  # 猶予の長さ（基本時間）
 GRACE_PENALTY_HALF_LIFE_DAYS = _CFG.grace_penalty_half_life_days  # 猶予ペナルティの指数減衰半減期（日）
 GRACE_MIN_HOURS = _CFG.grace_min_hours  # ペナルティで短縮された猶予時間の下限
