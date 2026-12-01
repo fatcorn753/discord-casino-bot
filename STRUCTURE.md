@@ -37,6 +37,8 @@
 | `LICENSE` | ライセンス |
 | `.gitignore` | Git に入れないものの一覧（設定・DB・ログ・キャッシュなど） |
 | `tests/` | 自動テスト（`domain/`・`infra/`・`cogs/`・`flows/`） |
+| `web/activity/` | Discord Activity のフロントエンド（TypeScript + Vite。チンチロ卓の UI）。くわしくは下の「`web/activity/`」 |
+| `.github/` | CI（`workflows/ci.yml`）・PR テンプレート・Issue テンプレート |
 
 ## `cogs/` — コマンドと画面
 
@@ -195,3 +197,21 @@
 - 画面・文言・Discord 操作を変えたい: `cogs/` 配下の各機能サブパッケージと `cogs/shared/`。
 - DB の表や列を足したい: `infra/db/schema/` と対応する `infra/db/*.py`。
 - 新しい機能を足す: ルールと契約を `domain/`、永続化を `infra/db/`、コマンドと UI を `cogs/`、テストを `tests/` に置く。
+
+## `web/activity/` — Discord Activity のフロントエンド
+
+Python 側とは別に、`npm` で管理する小さな Web アプリです（`npm ci` → `npm run check` で型検査、`npm run build` でビルド）。`node_modules/` と `dist/` は Git に入れません。
+
+| パス | 内容 |
+|---|---|
+| `index.html` | エントリの HTML |
+| `package.json` / `package-lock.json` | 依存（`@discord/embedded-app-sdk`・`vite`・`typescript`）と、`dev` / `build` / `check` スクリプト |
+| `tsconfig.json` / `vite.config.ts` | TypeScript と Vite の設定 |
+| `src/main.ts` | 卓の画面。サーバーから受け取った卓の様子で、絵と一覧・ボタンを描き直す |
+| `src/net.ts` | Discord 内で開いたときの認証と WebSocket（手順は `docs/activity.md`） |
+| `src/scene.ts` | 卓の絵（ドット絵）とサイコロの動き（canvas に描く） |
+| `src/sfx.ts` | 効果音（Web Audio でその場で合成） |
+| `src/types.ts` | サーバー（`cogs/activity/server.py`）とやり取りするメッセージの型 |
+| `src/mock.ts` | Discord 外での動作確認用の模擬サーバー（`npm run dev` で URL に `?mock`） |
+| `src/app.css` | 画面固有のスタイル |
+| `src/design/` | デザイントークン（`tokens.css`）・基本スタイル（`base.css`）・部品（`components.css`） |
