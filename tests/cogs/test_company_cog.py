@@ -212,5 +212,5 @@ def test_company_ui_and_help_use_teiai_bussan_pool_wording(setup, monkeypatch):
     asyncio.run(button(panel, "出荷").callback(as_interaction(it)))
     assert "帝愛物産の買取予算が足りず" in it.edited[0]["embed"].description
     assert "帝愛物産の買取予算（買取プールと、今日の買取枠）" in format_failure(fail("company_no_budget"))
-    company_help = "\n".join(help_texts.PAGES["company"][1])
+    company_help = "\n".join(line for _, lines in help_texts.PAGES["company"].sections for line in lines)
     assert "帝愛物産の買取プール" in company_help and "胴元の口座" not in company_help
