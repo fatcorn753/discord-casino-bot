@@ -100,10 +100,12 @@ class OptionsSection(OptionsSectionContract):
     payout_cap_mult: int = Field(gt=0)
     min_premium: int = Field(gt=0)
     margin_rate: float = Field(gt=0)
+    margin_vol_k: float = Field(gt=0)
+    margin_floor_rate: float = Field(gt=0, lt=1)
     kinds: Mapping[str, OptionKindConfig]
     short_names: Mapping[str, str]
     strike_by_symbol: Mapping[str, float]
-    max_target_pct: int = Field(gt=0)
+    max_target_pct: float = Field(gt=0, lt=100)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

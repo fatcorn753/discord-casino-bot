@@ -104,6 +104,8 @@ options:
   payout_cap_mult: 50
   min_premium: 100
   margin_rate: 0.20
+  margin_vol_k: 2.6
+  margin_floor_rate: 0.05
   kinds:
     call:
       name: "爆騰コール"
@@ -125,7 +127,7 @@ options:
     teio: 0.02
     numa: 0.05
     gold: 0.015
-  max_target_pct: 50
+  max_target_pct: 99.9
 
 events:
   lead_min: 15
