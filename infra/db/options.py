@@ -10,7 +10,7 @@ from typing import Any
 
 from domain import market as market_mod
 from domain import options as opt
-from domain.errors import Outcome, fail
+from domain.errors import Failure, Outcome, fail
 from domain.options import name_of as name_of
 from domain.ports.bridges import IBankCashFlow, IDebtOps, IOptionHoldings, NoOpDebtOps
 from domain.ports.contracts import HoldingBook, OptionBuyResult, OptionRow, OptionSettleRow, OptionWriteResult
@@ -82,7 +82,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             return False, fail("invalid_spec")
         if kind == opt.PAIR and (symbol2 is None or symbol2 not in market_mod.BY_KEY or symbol2 == symbol):
             return False, fail("option_pair_same_symbol")
-        if strike_pct is not None and not 0 < strike_pct <= opt.MAX_TARGET_PCT / 100:
+        if strike_pct is not None and not opt.is_valid_strike_pct(strike_pct):
             return False, fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)
         with self._db.tx():
             gid = self._g()
@@ -101,16 +101,21 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if kind == opt.PAIR:
                 assert symbol2 is not None
                 strike = spot
-                rate = opt.pair_ask_rate(symbol, symbol2, seconds, now, events)
-                units = int(amount / rate) if rate > 0 else 0  # 想定元本（ペリカ）
-                cost = math.ceil(round(units * rate, 6))
+                per_unit = opt.pair_ask_rate(symbol, symbol2, seconds, now, events)
             else:
                 strike = opt.strike_for(
                     kind, spot, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct
                 )
+                if strike <= 0:
+                    return False, fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)
                 per_unit = opt.ask_per_unit(kind, symbol, spot, strike, seconds, now, events)
-                units = int(amount / per_unit) if per_unit > 0 else 0
-                cost = math.ceil(round(units * per_unit, 6))
+            ok_units, quoted = opt.units_for_budget(amount, per_unit)
+            if not ok_units:
+                assert isinstance(quoted, Failure)
+                return False, quoted
+            assert isinstance(quoted, int)
+            units = quoted
+            cost = math.ceil(round(units * per_unit, 6))
             if units < 1:
                 return False, fail("option_buy_too_small")
             bal = self._account.raw_balance(gid, user_id)
@@ -154,7 +159,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         """帝愛に売って、プレミアムを先にもらう（オプション売り）。amount は預ける証拠金の上限。(成功か, 理由か {...}) を返す。"""
         if kind not in opt.SHORT_NAMES or symbol not in market_mod.BY_KEY:
             return False, fail("invalid_spec")
-        if strike_pct is not None and not 0 < strike_pct <= opt.MAX_TARGET_PCT / 100:
+        if strike_pct is not None and not opt.is_valid_strike_pct(strike_pct):
             return False, fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)
         with self._db.tx():
             gid = self._g()
@@ -168,14 +173,21 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if spot is None:
                 return False, fail("market_no_price")
             strike = opt.strike_for(kind, spot, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct)
-            seconds = opt.OPTION_HOURS * 3600
-            per_margin = opt.margin_per_unit(strike)
-            units = int(amount / per_margin)
+            if strike <= 0:
+                return False, fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)
+            seconds, events = opt.OPTION_HOURS * 3600, self._option_events(now)
+            per_margin = opt.margin_per_unit(kind, symbol, spot, strike, seconds, now, events)
+            ok_units, quoted = opt.units_for_budget(amount, per_margin)
+            if not ok_units:
+                assert isinstance(quoted, Failure)
+                return False, quoted
+            assert isinstance(quoted, int)
+            units = quoted
             if units < 1:
                 return False, fail("option_write_too_small")
             margin = math.ceil(round(units * per_margin, 6))
-            bid = opt.bid_per_unit(kind, symbol, spot, strike, seconds, now, self._option_events(now))
-            premium = int(bid * units)
+            bid = opt.bid_per_unit(kind, symbol, spot, strike, seconds, now, events)
+            premium = max(0, int(bid * units))
             bal = self._account.raw_balance(gid, user_id)
             if bal < margin:
                 return False, fail("margin_insufficient_collateral", need=margin, balance=bal)

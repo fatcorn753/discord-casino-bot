@@ -71,7 +71,10 @@ MARKET_FAILURES: dict[str, FailureFormatter] = {
     "margin_close_range": lambda p: f"決済できるのは 0.001〜{p['max_lots']} です（建てている分）。",
     "market_no_price": "まだ価格がありません。",
     "option_pair_same_symbol": "ペア・ワラントは、ちがう2つの銘柄を選んでください。",
-    "option_target_pct_range": lambda p: f"目標割合は、1〜{p['max_pct']}% にしてください。",
+    "option_target_pct_range": lambda p: (
+        f"目標割合は、-100%より大きく +100%未満（-{p['max_pct']:g}〜+{p['max_pct']:g}%）にしてください。"
+    ),
+    "option_price_underflow": "目標割合が現在値から遠すぎて価格が計算限界を下回るため購入できません。割合を現在値に近づけてください。",
     "option_min_premium": lambda p: f"掛け金は {p['min_premium']:,}ペリカ 以上からです。",
     "option_min_margin": lambda p: f"証拠金は {p['min_premium']:,}ペリカ 以上からです。",
     "option_buy_too_small": "その掛け金では 1口も買えません。掛け金を増やしてください。",

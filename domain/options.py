@@ -11,6 +11,7 @@
 import math
 
 from domain import market, market_events
+from domain.errors import Outcome, fail
 from domain.ports import get_catalogs
 
 _CFG = get_catalogs().market().options
@@ -24,7 +25,12 @@ SPREAD = _CFG.spread  # 買値は公正価格の +1.5%、売値は −1.5%（往
 PAYOUT_CAP_MULT = _CFG.payout_cap_mult  # 配当の上限（掛け金の何倍までか）
 MIN_PREMIUM = _CFG.min_premium  # 1回の掛け金の下限
 
-MARGIN_RATE = _CFG.margin_rate  # オプション売りの証拠金（行使価格 × 口数 の、この割合を、売るときに預ける）
+MARGIN_RATE = _CFG.margin_rate  # オプション売りの基準証拠金率（平時は現在値の20%）
+MARGIN_VOL_K = _CFG.margin_vol_k  # 変動バッファ係数 k（≈ RISK_K / √60。決算前など総分散が膨らむと証拠金を引き上げる）
+MARGIN_FLOOR_RATE = _CFG.margin_floor_rate  # OTM減免後の最低証拠金ラインの割合（min(spot, strike) 基準）
+MAX_UNITS = (
+    10**15
+)  # 1注文あたりの安全な口数上限（float64整数精度 2^53 と SQLite 64bit符号付き整数 2^63-1 の双方を余裕で下回る）
 
 CALL, PUT, PAIR = "call", "put", "pair"
 KINDS = {k: (v.name, v.emoji, v.desc) for k, v in _CFG.kinds.items()}
@@ -77,12 +83,44 @@ def fair_price(kind: str, spot: float, strike: float, variance: float) -> float:
     d1 = (math.log(spot / strike) + variance / 2) / root
     d2 = d1 - root
     if kind == CALL:
-        return spot * phi(d1) - strike * phi(d2)
-    return strike * phi(-d2) - spot * phi(-d1)
+        return max(0.0, spot * phi(d1) - strike * phi(d2))
+    return max(0.0, strike * phi(-d2) - spot * phi(-d1))
 
 
 STRIKE_BY_SYMBOL = dict(_CFG.strike_by_symbol)  # 目標割合を省略したときの、銘柄ごとのずれ（6時間の値動きの約1〜1.5倍）
-MAX_TARGET_PCT = _CFG.max_target_pct  # 目標割合（%）の上限
+MAX_TARGET_PCT = _CFG.max_target_pct  # 目標割合（%）のコマンド上の最大幅（±MAX_TARGET_PCT）
+
+
+def is_valid_strike_pct(pct: float) -> bool:
+    """目標割合（小数表記）が開区間 (-1, 1) の有限値かどうか（K <= 0 による対数・ゼロ割りエラーを防ぐ）。"""
+    return math.isfinite(pct) and -1.0 < pct < 1.0
+
+
+def units_for_budget(amount: int, per_unit: float) -> Outcome[int]:
+    """1口あたり単価の精度下限と口数の安全上限を検証し、budget で扱える口数を返す。"""
+    if not math.isfinite(per_unit) or per_unit <= 0:
+        return False, fail("option_price_underflow")
+    units = int(amount / per_unit)
+    if units > MAX_UNITS:
+        return False, fail("option_price_underflow")
+    return True, units
+
+
+def preview_moves(kind: str, strike_pct: float) -> tuple[float, float]:
+    """注文時の試算・確認表示に使う2つの価格変動幅（符号なし割合）。
+
+    - ITM（strike_pct < 0）: 0%（現在値のまま）と 10%（すでに損益が発生するため 0% から示す）
+    - 0%〜20%未満: 従来の 10% と 20%
+    - 20%以上: 行使価格を超える変動幅（プットで -100% 以上にならないよう上限 1.0 未満に収める）
+    """
+    if strike_pct < 0:
+        return (0.0, 0.10)
+    if strike_pct < 0.20:
+        return (0.10, 0.20)
+    if kind == PUT and strike_pct >= 0.85:
+        rem = 1.0 - strike_pct
+        return (round(strike_pct + rem * 0.4, 4), round(strike_pct + rem * 0.8, 4))
+    return (round(strike_pct + 0.05, 4), round(strike_pct + 0.15, 4))
 
 
 def default_strike_pct(symbol: str) -> float:
@@ -180,9 +218,46 @@ def pair_intrinsic(notional: int, a0: float, b0: float, a_t: float, b_t: float) 
     return int(notional * max(0.0, a_t / a0 - b_t / b0))
 
 
-def margin_per_unit(strike: float) -> float:
-    """オプション売りの、1口あたりの証拠金（ペリカ）。"""
-    return MARGIN_RATE * strike / market.UNIT
+def margin_rate_for(variance: float) -> float:
+    """総分散 variance に応じた変動バッファ率 max(MARGIN_RATE, MARGIN_VOL_K * √variance)。"""
+    return max(MARGIN_RATE, MARGIN_VOL_K * math.sqrt(max(0.0, variance)))
+
+
+def margin_per_share(kind: str, spot: float, strike: float, variance: float) -> float:
+    """オプション売りの、1枚あたりの必要証拠金（価格単位）:
+
+    現在の本源的価値 + max(変動バッファ率 × 現在値 − OTM距離, 非ゼロの下限フロア)
+    下限フロアは min(spot, strike) × MARGIN_FLOOR_RATE（OTMコールは spot 基準、OTMプットは strike 基準）。
+    """
+    intrinsic_val = max(0.0, spot - strike) if kind == CALL else max(0.0, strike - spot)
+    otm_dist = max(0.0, strike - spot) if kind == CALL else max(0.0, spot - strike)
+    buffer = margin_rate_for(variance) * spot
+    floor = MARGIN_FLOOR_RATE * min(spot, strike)
+    return intrinsic_val + max(buffer - otm_dist, floor)
+
+
+def margin_per_unit(
+    kind: str, symbol: str, spot: float, strike: float, seconds: float, now: float = 0.0, events=()
+) -> float:
+    """オプション売りの、1口あたりの必要証拠金（ペリカ）。"""
+    variance = total_variance(symbol, seconds, now, events)
+    return margin_per_share(kind, spot, strike, variance) / market.UNIT
+
+
+def margin_elevation_kind(
+    kind: str, symbol: str, spot: float, strike: float, seconds: float, now: float = 0.0, events=()
+) -> str | None:
+    """平時より高い証拠金率が実際に効いているなら要因キー（'earnings' / 'volatility'）、そうでなければ None。"""
+    variance = total_variance(symbol, seconds, now, events)
+    rate = margin_rate_for(variance)
+    if rate <= MARGIN_RATE:
+        return None
+    otm_dist = max(0.0, strike - spot) if kind == CALL else max(0.0, spot - strike)
+    if rate * spot - otm_dist <= MARGIN_FLOOR_RATE * min(spot, strike):
+        return None
+    if any("jump_var" in ev and ev["symbol"] == symbol and now < ev["jump_at"] <= now + seconds for ev in events):
+        return "earnings"
+    return "volatility"
 
 
 def name_of(row) -> str:

@@ -432,16 +432,16 @@ def option_target_text(
             )
         return "\n".join(lines)
     sign = 1 if kind == opt.CALL else -1
+    pct_text = "0.0%" if strike_pct == 0 else f"{sign * strike_pct * 100:+.1f}%"
     lines = [
         f"勝利条件: **{opt.OPTION_HOURS}時間後**の価格が **{market.fmt(strike)}**（現在 {market.fmt(price)} の "
-        f"{sign * strike_pct * 100:+.1f}%）を{'超える' if kind == opt.CALL else '下回る'}こと"
+        f"{pct_text}）を{'超える' if kind == opt.CALL else '下回る'}こと"
     ]
-    # 目標割合が 20% 以上のときは、行使価格を超える変動幅で試算する（±10%/±20% だとリターンが 0 になるため）
-    moves = (0.10, 0.20) if strike_pct < 0.20 else (round(strike_pct + 0.05, 2), round(strike_pct + 0.15, 2))
-    for move in moves:
+    for move in opt.preview_moves(kind, strike_pct):
         final = price * (1 + sign * move)
         pay = min(opt.intrinsic(kind, units, final, strike), cost * opt.PAYOUT_CAP_MULT)
-        lines.append(f"想定リターン: 価格が {sign * move * 100:+.0f}% で **約 {pay:,}ペリカ（{pay / cost:.1f}倍）**")
+        move_text = "0%" if move == 0 else f"{round(sign * move * 100, 2):+g}%"
+        lines.append(f"想定リターン: 価格が {move_text} で **約 {pay:,}ペリカ（{pay / cost:.1f}倍）**")
     return "\n".join(lines)
 
 

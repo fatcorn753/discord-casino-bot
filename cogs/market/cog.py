@@ -293,10 +293,10 @@ class MarketCog(commands.Cog):
         kind="コール（上がると当たり／売りは上がると損）かプット（下がると当たり／売りは下がると損）",
         amount=(
             f"買いは払う掛け金（{opt.MIN_PREMIUM:,}ペリカ以上。最大の損失はこの額だけ）、"
-            f"売りは預ける証拠金（{opt.MIN_PREMIUM:,}ペリカ以上。行使価格 × 口数の20%）"
+            f"売りは預ける証拠金（{opt.MIN_PREMIUM:,}ペリカ以上）"
         ),
         side="買いか売り（省略で買い）。売りは帝愛に売って、プレミアムを先にもらう（コール売り・プット売り）",
-        target="当たりの基準（現在値から何%離すか。1〜50。省略すると銘柄ごとの既定値。大きいほど当たりにくく、当たると大きい）",
+        target="当たりの基準（-99.9〜+99.9%。0%=現在値、負=達成済みの基準。省略時は銘柄ごとの既定値）",
     )
     @app_commands.choices(symbol=SYMBOL_CHOICES, kind=OPTION_KIND_CHOICES, side=OPTION_SIDE_CHOICES)
     @app_commands.autocomplete(amount=_option_amount_autocomplete)
@@ -307,7 +307,7 @@ class MarketCog(commands.Cog):
         kind: app_commands.Choice[str],
         amount: app_commands.Range[int, opt.MIN_PREMIUM],
         side: app_commands.Choice[str] | None = None,
-        target: app_commands.Range[int, 1, opt.MAX_TARGET_PCT] | None = None,
+        target: app_commands.Range[float, -opt.MAX_TARGET_PCT, opt.MAX_TARGET_PCT] | None = None,
     ):
         if side is not None and side.value == "sell":  # 売り＝オプション売り（旧「裸売り」）
             return await orders.option_write(self, interaction, kind.value, symbol.value, amount, target=target)

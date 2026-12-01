@@ -80,10 +80,12 @@ class OptionsSectionContract:
     payout_cap_mult: int
     min_premium: int
     margin_rate: float
+    margin_vol_k: float
+    margin_floor_rate: float
     kinds: Mapping[str, OptionKindContract]
     short_names: Mapping[str, str]
     strike_by_symbol: Mapping[str, float]
-    max_target_pct: int
+    max_target_pct: float
 
 
 @dataclass(frozen=True)
