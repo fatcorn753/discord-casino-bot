@@ -963,3 +963,130 @@ def test_pachinko_buttons_again_double_and_extra_sets(bot, monkeypatch):
         "連続" in c.label for c in _last_view(big).children if c.label
     )  # 10セットなら、これ以上の連続ボタンはない
     assert ledger_matches_balance(bot)
+
+
+# ------------------------------ 演出スキンが既定の演出に負けない ------------------------------ #
+def chinchiro_result(bot, skin_id, dealer_dice, player_dice):
+    """スキンを付けた1人用チンチロの結果の本文と、損益。"""
+    from domain import skins
+
+    before = bot.repos.wallet.balance(1)
+    ctx, view = make_chinchiro_view(bot, 1000, dealer_dice, [player_dice])
+    ctx.skin = skins.SKINS.get(skin_id) if skin_id else None
+    embed = view.final_embed()
+    return must(embed.description), bot.repos.wallet.balance(1) - before
+
+
+def test_chinchiro_skin_wins_over_the_default_line_when_the_dealer_rolls_hifumi(bot):
+    from domain import skins
+
+    kuro = skins.SKINS["skin_kuro"]
+    plain, plain_net = chinchiro_result(bot, None, (1, 2, 3), (2, 2, 5))  # 親ヒフミ、子は目で勝ち
+    skinned, net = chinchiro_result(bot, "skin_kuro", (1, 2, 3), (2, 2, 5))
+    assert "親がヒフミ…！ 倍もらう" in plain
+    assert must(kuro.role_win)["hifumi"] in skinned and "親がヒフミ…！ 倍もらう" not in skinned
+    assert net == plain_net  # 配当は同じ
+
+
+def test_chinchiro_does_not_say_the_skin_win_or_lose_line_on_top_of_the_role_line(bot):
+    from domain import skins
+
+    gold = skins.SKINS["skin_gold_dice"]
+    body, _ = chinchiro_result(bot, "skin_gold_dice", (1, 1, 3), (1, 1, 1))  # 子がピンゾロで勝ち
+    assert must(gold.role_win)["pinzoro"] in body and gold.win_line not in body  # 役の文があれば、一言は重ねない
+    body, _ = chinchiro_result(bot, "skin_gold_dice", (1, 1, 1), (2, 2, 3))  # 親がピンゾロで負け
+    assert must(gold.role_lose)["pinzoro"] in body and gold.lose_line not in body
+    body, net = chinchiro_result(bot, "skin_gold_dice", (2, 2, 4), (4, 2, 2))  # 引き分け: これまでどおり、一言なし
+    assert net == 0 and gold.win_line not in body and gold.lose_line not in body
+
+
+def test_chinchiro_falls_back_to_the_win_line_when_the_skin_has_no_line_for_the_role(bot, monkeypatch):
+    from dataclasses import replace
+
+    from domain import skins
+
+    monkeypatch.setitem(skins.SKINS, "skin_gold_dice", replace(skins.SKINS["skin_gold_dice"], role_win={}))
+    body, _ = chinchiro_result(bot, "skin_gold_dice", (1, 1, 3), (1, 1, 1))
+    assert skins.SKINS["skin_gold_dice"].win_line in body  # 役の文がなければ、いつもの文のあとに一言を出す
+    assert "ピンゾロ…ッ！ 5倍" in body
+
+
+def test_pachinko_skin_replaces_the_default_flavor_text_and_keeps_the_frame_count(bot, monkeypatch):
+    from dataclasses import replace
+
+    from domain import skins
+
+    vip = skins.SKINS["skin_vip"]
+    results = {}
+    for equipped in (False, True):
+        monkeypatch.setattr(play_pa, "RNG", random.Random(3))
+        monkeypatch.setattr(play_pa, "STEP", 0)
+        ctx = must(run(common.start_game(as_interaction(FakeInteraction()), make_casino_deps(bot), 100, "パチンコ")))
+        ctx.skin = vip if equipped else None
+        sets = [play_pa.pachinko.roll_set(random.Random(7))]  # 同じ結果を、スキンあり・なしで見比べる
+        rng = random.Random(11)
+        frames = play_pa.single_frames(rng, sets[0], ctx.skin)
+        net = ctx.settle(0 if not sets[0].mult else 100 * sets[0].mult, keep_session=True, rtp_done=True)
+        results[equipped] = (len(frames), play_pa.result_body(ctx, sets, 100 * sets[0].mult, net), sets[0])
+        ctx.release()
+    assert results[False][0] == results[True][0]  # コマの数は変わらない
+    default = play_pa.flavor_text(play_pa.top_round([results[True][2]]))
+    assert default in results[False][1] and default not in results[True][1]
+    skinned_body = results[True][1]
+    assert vip.win_line in skinned_body or vip.lose_line in skinned_body
+    # 回転の演出に、変更品の飾りと一言が入る
+    hit = play_pa.pachinko.SpinInfo("", "", True, (10,), 0.1)
+    miss = play_pa.pachinko.SpinInfo("", "normal", False, (), 0.1)
+    plain_hit = play_pa.spin_frames(random.Random(1), hit, "1回転目")
+    skin_hit = play_pa.spin_frames(random.Random(1), hit, "1回転目", skin=vip)
+    assert len(plain_hit) == len(skin_hit)  # 同じ乱数なら、コマの数も同じ
+    assert vip.win_line in skin_hit[-1].text and vip.title_prefix + "1回転目" in skin_hit[-1].text
+    assert vip.win_line not in plain_hit[-1].text
+    skin_miss = play_pa.spin_frames(random.Random(1), miss, "1回転目", skin=replace(vip))
+    assert vip.lose_line in skin_miss[-1].text and "ハズレ" in skin_miss[-1].text
+
+
+def test_blackjack_skin_shows_start_line_first_and_banner_only_on_a_win(bot):
+    from dataclasses import replace
+
+    from domain import skins
+
+    vip = skins.SKINS["skin_vip"]
+    ctx, view = make_bj(bot, 1000, ("10", "9"), ("10", "7"))
+    ctx.skin = vip
+    assert vip.start_line in must(view.embed().description)  # 最初の表示の地の文
+    view.game.player.append(("2", "♠"))  # 3枚目以降は、始まりの文を繰り返さない
+    assert vip.start_line not in must(view.embed().description)
+    view.game.player.pop()
+    view.game.stand()
+    assert must(view.final_embed().description).startswith(vip.banner)  # 勝ち: 見出し
+    ctx2, view2 = make_bj(bot, 1000, ("10", "7"), ("10", "9"))
+    ctx2.skin = vip
+    view2.game.stand()
+    lose = must(view2.final_embed().description)
+    assert vip.banner not in lose and vip.lose_line in lose  # 負けには見出しを付けない
+    ctx3, view3 = make_bj(bot, 1000, ("10", "9"), ("10", "9"))
+    ctx3.skin = replace(vip, banner="")
+    view3.game.stand()
+    assert "黒薔薇の祝福" not in must(view3.final_embed().description)  # 見出しのない変更品は、いつもどおり
+
+
+@pytest.mark.parametrize("play", ["slot", "roulette"])
+def test_slot_and_roulette_show_the_skin_start_line_first(bot, monkeypatch, play):
+    import datetime
+
+    from domain import skins
+
+    skin = skins.Skin(
+        "t", (("スロット" if play == "slot" else "ルーレット"),), "🎄 ", "雪の降る盤を見つめる…", "勝", "負"
+    )
+    far = (datetime.datetime(2000, 1, 1, tzinfo=datetime.UTC), datetime.datetime(2100, 1, 1, tzinfo=datetime.UTC))
+    monkeypatch.setattr(skins, "SEASONS", (skins.Season("t", "t", far[0], far[1], (skin,)),))
+    it = FakeInteraction()
+    if play == "slot":
+        run(simple.play_slot(as_interaction(it), make_casino_deps(bot), 100))
+    else:
+        run(simple.play_roulette(as_interaction(it), make_casino_deps(bot), 100, "red"))
+    assert skin.start_line in must(it.sent[0]["embed"].description)
+    assert not any(skin.start_line in must(e["embed"].description) for e in it.edits[:-1])  # 最初の表示だけ
+    assert_clean(bot)

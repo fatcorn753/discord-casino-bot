@@ -89,6 +89,7 @@ class SkinConfig(SkinContract):
     roll_speaker: str = ""
     roll_mark: str = ""
     banner: str = ""
+    banner_big: str = ""
 
 
 def _aware(text: str) -> datetime.datetime:

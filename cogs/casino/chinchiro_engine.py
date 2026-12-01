@@ -14,6 +14,7 @@ import logging
 import random
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 from cogs.casino.common import BeginFailure, CasinoDeps, GameContext, begin_context
 from domain.games import chinchiro as rules
@@ -61,6 +62,7 @@ class ChinchiroTable:
         self.host_id = host_id
         self.closes_at = closes_at  # 締切の UNIX 秒（表示用）
         self.channel_id = 0  # 卓のあるチャンネル（register で決まる。Activity はこのチャンネルの卓を見せる）
+        self.skin: Any = None  # 卓の見た目: 卓を立てた人の、装備中の変更品（卓の全員に見える。席を立っても変わらない）
         self.seats: dict[int, GameContext] = {}
         self.rolls: dict[int, Rolls] = {}
         self.phase = LOBBY
@@ -105,6 +107,7 @@ class ChinchiroTable:
     def seat_host(self, ctx: GameContext) -> None:
         """卓を立てた人を、最初の席に座らせる（賭け金は預かり済み）。"""
         self.seats[ctx.user_id] = ctx
+        self.skin = ctx.skin
 
     async def sit(self, user_id: int, name: str) -> str | BeginFailure | None:
         """座る。座れなかった理由を返す（残高不足などは BeginFailure）。座れたら None。"""

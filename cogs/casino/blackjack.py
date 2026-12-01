@@ -72,8 +72,10 @@ class BlackjackView(GameOwnerView):
     def embed(self) -> discord.Embed:
         g = self.game
         hole = f"{rules.hand_text(g.dealer[:1])} `？`"
+        start = [self.ctx.skin.start_line] if self.ctx.skin and len(g.player) == 2 else []  # 最初の表示の地の文
         body = "\n".join(
             [
+                *start,
                 f"賭け金: **{ui.pelica(self.ctx.bet)}**",
                 f"\n**ディーラー**  {hole}",
                 f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）",
@@ -107,8 +109,11 @@ class BlackjackView(GameOwnerView):
         text, color = RESULT_TEXT[res]
         if res == "win" and rules.value(g.dealer) > 21:
             text = "ディーラーがバースト！ 勝ち🎉"
+        skin = self.ctx.skin
+        banner = [skin.banner] if skin and skin.banner and won else []  # 勝ち結果の見出し（変更品が持っていれば）
         body = "\n".join(
             [
+                *banner,
                 f"**ディーラー**  {rules.hand_text(g.dealer)}（**{rules.value(g.dealer)}**）",
                 f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）"
                 + ("　ダブルダウン" if g.doubled else ""),

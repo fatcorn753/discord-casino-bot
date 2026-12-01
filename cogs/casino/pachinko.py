@@ -99,8 +99,11 @@ class Frame:
 
 
 def banner_for(top: int, skin=None) -> str:
-    """当たりの見出し。演出の変更品が見出しを持っていれば、大当たり以上（10倍〜）で、そちらを使う。"""
+    """当たりの見出し。演出の変更品が見出しを持っていれば、大当たり以上（10倍〜）で、そちらを使う。
+    激アツ確変（30倍〜）は、変更品の激アツ用の見出し（banner_big）を使う。なければ、10倍と同じ見出しに、いつもの激アツ見出しを添えて、格差を残す。"""
     if skin is not None and skin.banner and top >= 10:
+        if top >= 30:
+            return skin.banner_big or f"{skin.banner}\n{BANNER[30]}"
         return skin.banner
     return BANNER.get(top, "")
 
@@ -203,7 +206,9 @@ def _revive_frames(rng: random.Random, sym: str, full: bool = False) -> list:
     ]
 
 
-def spin_frames(rng: random.Random, spin: pachinko.SpinInfo, label: str = "", staging: Staging | None = None) -> list:
+def spin_frames(
+    rng: random.Random, spin: pachinko.SpinInfo, label: str = "", staging: Staging | None = None, skin=None
+) -> list:
     """1回転の演出のコマ。予告 → 回転 →（擬似連）→ 左右が止まってリーチ → 発展 → 出目 の順。
     当たりなら3つ揃い、外れるリーチなら最後に3つ目がずれて止まる。どちらも、出目のコマまでは同じ流れで見せる。"""
     staging = staging or staging_for(rng, spin)
@@ -211,7 +216,7 @@ def spin_frames(rng: random.Random, spin: pachinko.SpinInfo, label: str = "", st
     omen, tier = staging.omen, staging.tier
     reels = pachinko.pick_reels(first, tier, rng)
     sym = reels[0]
-    head = f"**{label}**\n" if label else ""
+    head = f"**{skin.title_prefix if skin else ''}{label}**\n" if label else ""
     frames = []
     for k in range(STEPS_OF.get(omen, 0)):  # ① 予告のステップアップ: 色が高いほど、段が多い
         mood = ("blue", "red", "gold")[k]
@@ -221,7 +226,7 @@ def spin_frames(rng: random.Random, spin: pachinko.SpinInfo, label: str = "", st
     # リーチなしで、突然3つ揃う「サプライズ当たり」（出玉の小さい当たりだけ）。揃う直前まで、3つとも回っている
     if not tier:
         frames.append(_text_frame("", (SPINNING,) * 3, "…！？ **まさか…**", omen or "normal"))
-        frames.append(_text_frame(head, reels))
+        frames.append(_text_frame(head, reels, skin.win_line if skin else ""))
         return frames
     mood = {pachinko.NORMAL: "blue", pachinko.SUPER: "red", pachinko.PREMIUM: "gold"}[tier]
     pseudo = rng.choice(pachinko.PSEUDO_COUNTS.get(tier, [0]))
@@ -255,9 +260,11 @@ def spin_frames(rng: random.Random, spin: pachinko.SpinInfo, label: str = "", st
         else:
             frames.append(_text_frame("⚡ スローになった… ⚡\n", (sym, sym, SPINNING), "…ここで決まる…！", mood))
     if not spin.hit:  # ⑤ 外れ: 3つ目がずれて止まる
-        frames.append(_text_frame(head, reels, "…**ハズレ**…"))
+        frames.append(_text_frame(head, reels, "…**ハズレ**…" + (f"\n{skin.lose_line}" if skin else "")))
         return frames
-    frames.append(_text_frame(head, reels))  # ⑤ 出目（3つ揃い）。揃ったら、演出はここで終わる
+    frames.append(
+        _text_frame(head, reels, skin.win_line if skin else "")
+    )  # ⑤ 出目（3つ揃い）。揃ったら、演出はここで終わる
     return frames
 
 
@@ -300,7 +307,7 @@ def reveal_frames(
 
 def hit_scene(rng: random.Random, spin: pachinko.SpinInfo, label: str, skin=None) -> list:
     """当たりの1場面: 演出をじっくり → そのあとに当たりを宣言。"""
-    return spin_frames(rng, spin, label) + reveal_frames(spin, skin=skin, rng=rng)
+    return spin_frames(rng, spin, label, skin=skin) + reveal_frames(spin, skin=skin, rng=rng)
 
 
 def reach_misses(rng: random.Random, spins, limit: int) -> list[tuple[int, pachinko.SpinInfo]]:
@@ -334,7 +341,7 @@ def single_frames(rng: random.Random, result: pachinko.SetResult, skin=None) -> 
     # 省いた当たりより後ろのガセは、順番が崩れるので見せない
     last_hit = max(scenes) if shown_hits < len(hits) else result.starts
     for index, spin in reach_misses(rng, result.spins, SHOWN_MISSES):  # 残りのコマで、ガセを混ぜる
-        scene = spin_frames(rng, spin, f"{index}回転目")
+        scene = spin_frames(rng, spin, f"{index}回転目", skin=skin)
         if index > last_hit or used + len(scene) > FRAME_BUDGET:
             continue
         scenes[index] = scene
@@ -390,7 +397,7 @@ def multi_frames(rng: random.Random, results: list, skin=None) -> list:
         used += len(scene)
     candidates = [(i, m) for i, r in enumerate(results) if not r.mult for m in reach_misses(rng, r.spins, 1)]
     for i, (index, spin) in sorted(rng.sample(candidates, min(MULTI_SHOWN_MISSES, len(candidates)))):
-        scene = spin_frames(rng, spin, _set_label(i, index))
+        scene = spin_frames(rng, spin, _set_label(i, index), skin=skin)
         if used + len(scene) > FRAME_BUDGET:
             continue
         scenes[i] = scene
@@ -430,8 +437,11 @@ def result_body(ctx, results: list, payout: int, net: int) -> str:
             banner_for(top, ctx.skin),
             f"スタート入賞 **{r.starts} / {pachinko.BALLS_PER_SET}発**",
             hit_line,
-            flavor_text(top),
         ]
+        if (
+            ctx.skin is None
+        ):  # 変更品の装備中は、いつもの一言を出さない（変更品の勝ち負けの一言が、結果の数字の前に出る）
+            lines.append(flavor_text(top))
     else:
         lines += [banner_for(top, ctx.skin)]
         lines += [set_line(i, r) for i, r in enumerate(results)]

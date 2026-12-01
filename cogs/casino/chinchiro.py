@@ -40,7 +40,7 @@ from domain.games import chinchiro as rules
 RNG = random.SystemRandom()
 
 
-def _roll_comment(skin, hand_name: str) -> str:
+def roll_comment(skin, hand_name: str) -> str:
     if skin is None:
         return ""
     if skin.roll_speaker:
@@ -55,7 +55,7 @@ def _rolls_text(rolls: list, who: str, skin=None) -> str:
     lines = []
     for i, (dice, hand) in enumerate(rolls, 1):
         again = "　→ 振り直し" if hand.kind == rules.MENASHI and i < rules.MAX_ROLLS else ""
-        comment = _roll_comment(skin, hand.name)  # 演出の変更品の実況
+        comment = roll_comment(skin, hand.name)  # 演出の変更品の実況
         lines.append(f"{i}回目: {dice_text(dice, mark)} **{hand.name}**{again}{comment}")
     return f"**{who}**\n" + "\n".join(lines)
 
@@ -64,9 +64,12 @@ def _rolling_text(skin=None) -> str:
     return dice_text([RNG.randint(1, 6) for _ in range(3)], skin.dice_mark if skin else "") + "　カラカラカラ…"
 
 
-def _role_line(table: dict, skin_table: dict | None, key: str) -> str:
-    """役ごとの地の文。演出の変更品が、その役の文を持っていれば、そちらを使う。"""
-    return (skin_table or {}).get(key) or table.get(key, table[rules.ME])
+def _first_role_line(skin_table: dict | None, keys: tuple[str, ...]) -> tuple[str, bool]:
+    """演出の変更品の、役ごとの地の文（keys の先のものから探す）と、見つかったか。"""
+    for key in keys:
+        if text := (skin_table or {}).get(key):
+            return text, True
+    return "", False
 
 
 async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet: int):
@@ -161,14 +164,25 @@ class ChinchiroView(GameOwnerView):
         payout, extra = rules.payout(self.ctx.bet, outcome)
         # 負けの倍払い（預かり金で足りない分）は、精算と同じ1回の処理で、残高の範囲まで引く
         net = self.ctx.settle(payout, penalty=extra)
+        skin_text = False  # 役の文が変更品のものなら、変更品の勝ち負けの一言は重ねない（セリフが2回になる）
         match outcome.result:
             case "win":
-                line, color = _role_line(WIN_LINE, skin.role_win if skin else None, player.kind), ui.OK
-                if dealer.kind == rules.HIFUMI:
-                    line = "親がヒフミ…！ 倍もらう…！"
+                # 親のヒフミで勝つときも、変更品の文（ヒフミ用 → 自分の役の文の順）を、いつもの文より優先する
+                keys = (rules.HIFUMI, player.kind) if dealer.kind == rules.HIFUMI else (player.kind,)
+                line, skin_text = _first_role_line(skin.role_win if skin else None, keys)
+                if not skin_text:
+                    line = (
+                        "親がヒフミ…！ 倍もらう…！"
+                        if dealer.kind == rules.HIFUMI
+                        else WIN_LINE.get(player.kind, WIN_LINE[rules.ME])
+                    )
+                color = ui.OK
             case "lose":
                 key = rules.HIFUMI if player.kind == rules.HIFUMI else dealer.kind
-                line, color = _role_line(LOSE_LINE, skin.role_lose if skin else None, key), ui.ERROR
+                line, skin_text = _first_role_line(skin.role_lose if skin else None, (key,))
+                if not skin_text:
+                    line = LOSE_LINE.get(key, LOSE_LINE[rules.ME])
+                color = ui.ERROR
                 if extra and self.ctx.deps.teiai.debt_of(self.ctx.guild_id, self.ctx.user_id) > 0:
                     line += "\n払い切れない…！ 残りは借金になった…"
             case _:
@@ -181,7 +195,7 @@ class ChinchiroView(GameOwnerView):
                 if self.player_rolls
                 else "**あなた**\n時間切れ…（目なし扱い）",
                 f"**{line}**{mult}",
-                result_lines(self.ctx, payout, net),
+                result_lines(self.ctx, payout, net, skin_line=not skin_text),
             ]
         )
         self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {signed(net)}ペリカ", body, color)

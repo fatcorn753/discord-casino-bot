@@ -25,11 +25,18 @@ class Skin:
     win_line: str  # 勝ったときの一言
     lose_line: str  # 負けたときの一言
     dice_mark: str = ""  # チンチロ: サイコロ1つごとに付ける飾り
-    role_win: dict | None = None  # チンチロ: 自分の役ごとの、勝ったときの地の文（なければ、いつもの文）
+    role_win: dict | None = (
+        None  # チンチロ: 自分の役ごとの、勝ったときの地の文（なければ、いつもの文）。hifumi は親のヒフミで勝ったときの文
+    )
     role_lose: dict | None = None  # チンチロ: 負けたときの地の文（親の役、または自分のヒフミで引く）
     roll_speaker: str = ""  # チンチロ: 1回振るごとに役名を囁く話者名（例: 黒服）
     roll_mark: str = ""  # チンチロ: 1回振るごとに末尾へ添える飾り記号
-    banner: str = ""  # パチンコ: 大当たり以上のときの見出し（なければ、いつもの見出し）
+    banner: str = (
+        ""  # パチンコ・ブラックジャック: 大当たり以上（ブラックジャックは勝ち）の見出し（なければ、いつもの見出し）
+    )
+    banner_big: str = (
+        ""  # パチンコ: 激アツ確変（30倍〜）の見出し（なければ、banner のあとにいつもの激アツ見出しを添える）
+    )
 
 
 @dataclass(frozen=True)
@@ -61,6 +68,7 @@ def _skin(s: SkinContract) -> Skin:
         roll_speaker=s.roll_speaker,
         roll_mark=s.roll_mark,
         banner=s.banner,
+        banner_big=s.banner_big,
     )
 
 

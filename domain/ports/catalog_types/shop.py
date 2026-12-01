@@ -49,6 +49,7 @@ class SkinContract:
     roll_speaker: str
     roll_mark: str
     banner: str
+    banner_big: str
 
 
 @dataclass(frozen=True)

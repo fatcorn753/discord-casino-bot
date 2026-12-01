@@ -54,6 +54,11 @@ async def show(
         log_display_failure(game or "?", step, exc)
 
 
+def _start(ctx) -> str:
+    """最初の表示に添える、演出の変更品（季節演出を含む）の始まりの地の文。"""
+    return f"\n{ctx.skin.start_line}" if ctx.skin else ""
+
+
 # ---------------------------- スロット ---------------------------- #
 async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int):
     ctx = await start_game(interaction, deps, bet, "スロット")
@@ -72,7 +77,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         )
         await show(
             interaction,
-            ui.embed(title, f"┃ {spin} ┃ {spin} ┃ {spin} ┃", ui.GOLD),
+            ui.embed(title, f"┃ {spin} ┃ {spin} ┃ {spin} ┃" + _start(ctx), ui.GOLD),
             [
                 ui.embed(title, f"┃ {reels[0]} ┃ {spin} ┃ {spin} ┃", ui.GOLD),
                 ui.embed(title, f"┃ {reels[0]} ┃ {reels[1]} ┃ {spin} ┃", ui.GOLD),
@@ -123,7 +128,7 @@ async def play_roulette(
         )
         await show(
             interaction,
-            ui.embed(title, head + "ボールが回り出した…", ui.GOLD),
+            ui.embed(title, head + "ボールが回り出した…" + _start(ctx), ui.GOLD),
             [
                 ui.embed(title, head + f"ボールが跳ねている… `{RNG.randint(0, 36)}`", ui.GOLD),
                 ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD),

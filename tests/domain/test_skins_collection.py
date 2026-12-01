@@ -240,11 +240,12 @@ def test_pachinko_banner_comes_from_the_skin_only_for_big_hits():
     small = pachinko_spin((2,))
     vip, numa = skins.SKINS["skin_vip"], skins.SKINS["skin_numa"]
     assert play_pa.banner_for(10, None) == play_pa.BANNER[10] and play_pa.banner_for(30, None) == play_pa.BANNER[30]
-    assert play_pa.banner_for(10, vip) == vip.banner and play_pa.banner_for(30, numa) == numa.banner
+    assert play_pa.banner_for(10, vip) == vip.banner and play_pa.banner_for(30, numa) == numa.banner_big
+    assert play_pa.banner_for(30, numa) != play_pa.banner_for(10, numa)  # 30倍と10倍の格差を潰さない
     assert play_pa.banner_for(2, vip) == ""  # 小当たりには、見出しを付けない
     assert (
         vip.banner in play_pa.reveal_frames(big, skin=vip)[0].text
-        and numa.banner in play_pa.reveal_frames(huge, skin=numa)[0].text
+        and numa.banner_big in play_pa.reveal_frames(huge, skin=numa)[0].text
     )
     assert "黒薔薇" not in play_pa.reveal_frames(big)[0].text  # 装備していなければ、いつもの見出し
     assert "当たり" in play_pa.reveal_frames(small, skin=vip)[0].text  # 小当たりは、いつもの見出し
@@ -254,3 +255,35 @@ def pachinko_spin(rounds):
     from domain.games import pachinko
 
     return pachinko.SpinInfo("", "", True, rounds, 0.1)
+
+
+def test_pachinko_banner_keeps_the_gap_between_10x_and_30x_even_without_banner_big():
+    from dataclasses import replace
+
+    from cogs.casino import pachinko as play_pa
+
+    plain = replace(skins.SKINS["skin_numa"], banner_big="")
+    big = play_pa.banner_for(30, plain)
+    assert plain.banner in big and play_pa.BANNER[30] in big  # 変更品の見出しに、いつもの激アツ見出しを添える
+    assert play_pa.banner_for(10, plain) == plain.banner
+
+
+CHINCHIRO_KEYS = {"pinzoro", "arashi", "shigoro", "me", "menashi", "hifumi"}
+
+
+def test_every_chinchiro_skin_has_a_line_for_every_role():
+    chinchiro_skins = [
+        s
+        for s in (*skins.SKINS.values(), *(x for season in skins.SEASONS for x in season.skins))
+        if skins.CHINCHIRO in s.games
+    ]
+    assert chinchiro_skins
+    for skin in chinchiro_skins:
+        assert set(skin.role_win or {}) == CHINCHIRO_KEYS, skin.item_id
+        assert set(skin.role_lose or {}) == CHINCHIRO_KEYS, skin.item_id
+
+
+def test_big_banner_is_set_on_every_pachinko_skin_that_has_a_banner():
+    for skin in skins.SKINS.values():
+        if skin.banner and skins.PACHINKO in skin.games:
+            assert skin.banner_big and skin.banner_big != skin.banner, skin.item_id

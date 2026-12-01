@@ -8,6 +8,7 @@ import logging
 import discord
 
 from cogs.casino import chinchiro_engine as engine
+from cogs.casino.chinchiro import roll_comment
 from cogs.casino.chinchiro_engine import ChinchiroTable
 from cogs.casino.common import BeginFailure, CasinoDeps, signed, start_game
 from cogs.casino.texts import CHINCHIRO_TITLE, dice_text
@@ -19,9 +20,27 @@ _log = logging.getLogger(__name__)
 TITLE = f"{CHINCHIRO_TITLE}の卓"
 
 
-def _hand_line(rolls: engine.Rolls) -> str:
-    """振った目を1行で（目なしの振り直しも並べる）。"""
-    return " → ".join(f"{dice_text(dice)} **{hand.name}**" for dice, hand in rolls)
+def _title(table: ChinchiroTable, suffix: str = "") -> str:
+    """卓の見出し。卓を立てた人の演出の変更品があれば、飾りが先頭に付く。"""
+    return (table.skin.title_prefix if table.skin else "") + TITLE + suffix
+
+
+def _hand_line(rolls: engine.Rolls, skin=None) -> str:
+    """振った目を1行で（目なしの振り直しも並べる）。変更品があれば、サイコロの飾りと実況が付く。"""
+    mark = skin.dice_mark if skin else ""
+    return " → ".join(f"{dice_text(dice, mark)} **{hand.name}**{roll_comment(skin, hand.name)}" for dice, hand in rolls)
+
+
+def _skin_line(table: ChinchiroTable, r: engine.SeatResult, best_kind: str) -> str:
+    """精算した席への、変更品の一言（役の文があればそれ、なければ勝ち負けの一言）。引き分け（損益なし）は、なし。"""
+    skin = table.skin
+    if skin is None or r.net == 0:
+        return ""
+    kind = r.rolls[-1][1].kind
+    if r.net > 0:
+        return (skin.role_win or {}).get(kind) or skin.win_line
+    key = rules.HIFUMI if kind == rules.HIFUMI else best_kind  # 負けは、自分のヒフミか、勝った人の役
+    return (skin.role_lose or {}).get(key) or skin.lose_line
 
 
 def _pot_text(table: ChinchiroTable) -> str:
@@ -31,9 +50,10 @@ def _pot_text(table: ChinchiroTable) -> str:
 # --------------------------- 表示 --------------------------- #
 def lobby_embed(table: ChinchiroTable) -> discord.Embed:
     names = "\n".join(f"🪑 {table.name_of(uid)}" for uid in table.seats) or "（まだ誰もいません）"
+    start = f"{table.skin.start_line}\n\n" if table.skin else ""
     return ui.embed(
-        TITLE,
-        f"{_pot_text(table)}　席: **{len(table.seats)}/{engine.MAX_SEATS}**\n"
+        _title(table),
+        f"{start}{_pot_text(table)}　席: **{len(table.seats)}/{engine.MAX_SEATS}**\n"
         f"締切: <t:{int(table.closes_at)}:R>（卓を立てた人は「▶️ 始める」で早く始められます）\n\n"
         f"{names}\n\n全員が振って、**いちばん強い役の人が総取り**します（並んだら山分け）。"
         f"{engine.MIN_SEATS}人から遊べます。",
@@ -45,9 +65,9 @@ def rolling_embed(table: ChinchiroTable) -> discord.Embed:
     lines = []
     for uid in table.seats:
         rolls = table.rolls.get(uid)
-        lines.append(f"**{table.name_of(uid)}**　{_hand_line(rolls) if rolls else '…まだ振っていません'}")
+        lines.append(f"**{table.name_of(uid)}**　{_hand_line(rolls, table.skin) if rolls else '…まだ振っていません'}")
     return ui.embed(
-        TITLE,
+        _title(table),
         f"{_pot_text(table)}　{len(table.seats)}人\n\n"
         + "\n".join(lines)
         + f"\n\n座っている人は「🎲 振る」を押してください（{engine.ROLL_SECONDS}秒で、まだの人は自動で振ります）。",
@@ -57,10 +77,12 @@ def rolling_embed(table: ChinchiroTable) -> discord.Embed:
 
 def result_embed(table: ChinchiroTable) -> discord.Embed:
     lines = []
+    best_kind = next((r.rolls[-1][1].kind for r in table.results if r.best), rules.MENASHI)
     for r in table.results:
         mark = "👑" if r.best else "　"
-        extra = "".join(f"\n　{n}" for n in r.notices)
-        lines.append(f"{mark} **{r.name}**　**{signed(r.net)}ペリカ**\n　{_hand_line(r.rolls)}{extra}")
+        said = _skin_line(table, r, best_kind)
+        extra = (f"\n　{said}" if said else "") + "".join(f"\n　{n}" for n in r.notices)
+        lines.append(f"{mark} **{r.name}**　**{signed(r.net)}ペリカ**\n　{_hand_line(r.rolls, table.skin)}{extra}")
     winners = [r.name for r in table.results if r.best]
     if len(winners) == len(table.results):
         head = "全員が同じ強さで、引き分け。賭け金は全額戻りました。"
@@ -70,7 +92,7 @@ def result_embed(table: ChinchiroTable) -> discord.Embed:
         head = f"👑 {'・'.join(f'**{w}**' for w in winners)} の山分け！"
     tail = "\n".join(_jackpot_lines(table.seats.values()))
     body = f"{_pot_text(table)}　{len(table.results)}人\n\n{head}\n\n" + "\n\n".join(lines)
-    return ui.embed(f"{TITLE} — 決着", (body + "\n\n" + tail).rstrip(), ui.GOLD)
+    return ui.embed(_title(table, " — 決着"), (body + "\n\n" + tail).rstrip(), ui.GOLD)
 
 
 def table_embed(table: ChinchiroTable) -> discord.Embed:
@@ -83,7 +105,7 @@ def table_embed(table: ChinchiroTable) -> discord.Embed:
         return result_embed(table)
     if table.phase == engine.FOLDED:
         text = f"{engine.MIN_SEATS}人そろわなかったので、卓をたたみました（賭け金は全額返しました）。"
-        return ui.embed(TITLE, text, ui.INFO)
+        return ui.embed(_title(table), text, ui.INFO)
     return ui.error_embed("卓の精算に失敗しました", "精算前の賭け金は、全額返しました。")
 
 

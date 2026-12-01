@@ -209,11 +209,12 @@ def signed(n: int) -> str:
     return f"+{n:,}" if n > 0 else f"{n:,}"
 
 
-def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "") -> str:
-    """結果の共通表示。出目や役（extra）が先頭、そのあとに大勝ち・連勝の演出、賭け金・払い戻し・損益・残高、最後にミッション達成。"""
+def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_line: bool = True) -> str:
+    """結果の共通表示。出目や役（extra）が先頭、そのあとに大勝ち・連勝の演出、賭け金・払い戻し・損益・残高、最後にミッション達成。
+    skin_line=False なら、変更品の勝ち負けの一言を出さない（extra がすでに変更品の文で、セリフが重なるとき）。"""
     balance = ctx.casino.balance_of(ctx.guild_id, ctx.user_id)
     top = [extra] if extra else []
-    if ctx.skin and net != 0:  # 演出の変更品の一言（勝ったとき・負けたとき）
+    if ctx.skin and skin_line and net != 0:  # 演出の変更品の一言（勝ったとき・負けたとき）
         top.append(ctx.skin.win_line if net > 0 else ctx.skin.lose_line)
     if ctx.insured_refund:
         top.append(f"🎟️ 保険券を使った！ 賭け金の半分（{ui.pelica(ctx.insured_refund)}）が戻った")

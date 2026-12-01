@@ -376,3 +376,95 @@ def test_buttons_defer_then_edit_the_post(bot, monkeypatch):
     assert table.phase == chinchiro_engine.DONE and lobby.is_finished() and rolling.is_finished()
     assert "u1** の総取り" in must(msg.edits[-1]["embed"].description) and msg.edits[-1]["view"] is None
     assert chinchiro_engine.table_at(G, 20) is table  # 投稿から立てた卓も、チャンネルの台帳に載る
+
+
+# --------------------- 卓の演出スキン（卓を立てた人の装備を、卓の全員に見せる） --------------------- #
+def skinned_table(deps, skin_id):
+    """卓を立てた人（1）の変更品を決めて、卓を立てる（Discord の投稿なし）。"""
+    from domain import skins
+
+    table = chinchiro_engine.ChinchiroTable(deps, G, 1_000, 1, 0)
+    ctx = common.begin_context(deps, G, 1, "u1", 1_000, chinchiro_engine.GAME)
+    assert isinstance(ctx, common.GameContext)
+    ctx.skin = skins.SKINS.get(skin_id) if skin_id else None
+    table.seat_host(ctx)
+    return table
+
+
+def play_out(deps, monkeypatch, skin_id, hands):
+    patch_table(monkeypatch, hands)
+
+    async def scenario():
+        table = skinned_table(deps, skin_id)
+        lobby = chinchiro_table.table_embed(table)
+        assert await table.sit(2, "u2") is None
+        await table.play()
+        assert await table.roll(1) is None
+        rolling = chinchiro_table.table_embed(table)
+        assert await table.roll(2) is None
+        table.close()
+        return table, lobby, rolling, chinchiro_table.table_embed(table)
+
+    return run(scenario())
+
+
+def test_table_skin_of_the_host_changes_title_dice_lines_but_not_the_payout(bot, monkeypatch):
+    from domain import skins
+
+    kuro = skins.SKINS["skin_kuro"]
+    deps = make_casino_deps(bot)
+    eco = bot.repos.for_guild(G)
+    # 1 が嵐（勝ち）、2 が目（負け。勝った人の役は嵐）
+    plain, plain_lobby, _, plain_final = play_out(deps, monkeypatch, None, [hand(rules.ARASHI, 4), hand(rules.ME, 6)])
+    win = int(1_000 * (1 - rules.TABLE_RAKE))
+    assert eco.wallet.balance(1) == INITIAL_BALANCE + win
+    plain_body = must(plain_final.description)
+    assert "⚫" not in plain_body and kuro.win_line not in plain_body and not must(plain_final.title).startswith("🕴️")
+
+    bot.repos.for_guild(G).wallet.credit(1, 100_000, "テスト")
+    bot.repos.for_guild(G).wallet.credit(2, 100_000, "テスト")
+    before = {u: eco.wallet.balance(u) for u in (1, 2)}
+    table, lobby, rolling, final = play_out(deps, monkeypatch, "skin_kuro", [hand(rules.ARASHI, 4), hand(rules.ME, 6)])
+    assert eco.wallet.balance(1) - before[1] == win and eco.wallet.balance(2) - before[2] == -1_000  # 配当は同じ
+    assert must(lobby.title).startswith(kuro.title_prefix) and kuro.start_line in must(lobby.description)
+    assert must(rolling.title).startswith(kuro.title_prefix) and "⚫⚀" in must(rolling.description)
+    assert "黒服「…" in must(rolling.description)  # 1回振るごとの実況
+    body = must(final.description)
+    assert must(final.title).startswith(kuro.title_prefix) and "決着" in must(final.title)
+    assert must(kuro.role_win)["arashi"] in body  # 勝った人: 自分の役の文
+    assert must(kuro.role_lose)["arashi"] in body  # 負けた人: 勝った人の役の文
+    assert kuro.win_line not in body and kuro.lose_line not in body  # 役の文があるので、一言は重ねない
+    assert table.skin is kuro
+
+
+def test_table_skin_says_nothing_extra_on_a_draw_and_uses_win_lose_lines_without_role_lines(bot, monkeypatch):
+    from dataclasses import replace
+
+    from domain import skins
+
+    deps = make_casino_deps(bot)
+    _, _, _, draw = play_out(deps, monkeypatch, "skin_kuro", [hand(rules.ME, 2), hand(rules.ME, 2)])
+    kuro = skins.SKINS["skin_kuro"]
+    assert "引き分け" in must(draw.description) and kuro.win_line not in must(draw.description)
+    assert kuro.lose_line not in must(draw.description)
+    # 役の文がない変更品は、勝ち負けの一言になる
+    monkeypatch.setitem(
+        skins.SKINS, "skin_gold_dice", replace(skins.SKINS["skin_gold_dice"], role_win={}, role_lose={})
+    )
+    gold = skins.SKINS["skin_gold_dice"]
+    _, _, _, final = play_out(deps, monkeypatch, "skin_gold_dice", [hand(rules.SHIGORO), hand(rules.ME, 3)])
+    assert gold.win_line in must(final.description) and gold.lose_line in must(final.description)
+
+
+def test_table_skin_stays_even_if_the_host_leaves_the_table(bot, monkeypatch):
+    from domain import skins
+
+    patch_table(monkeypatch, [])
+    table = skinned_table(make_casino_deps(bot), "skin_gold_dice")
+
+    async def scenario():
+        assert await table.stand(1)
+        table.close()
+
+    run(scenario())
+    assert table.skin is skins.SKINS["skin_gold_dice"]
