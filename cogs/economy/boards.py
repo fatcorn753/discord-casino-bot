@@ -12,7 +12,27 @@ from services.ranking import RankingService
 
 
 class RankingView(ui.OwnerView):
-    """ランキングの切り替え（純資産 / 正味流動資産）と、自分の資産の内訳。押せるのは、開いた本人だけ。"""
+    """ランキングの切り替え（純資産 / 総資産 / 流動資産 / 運転資本 の 4 タブ）と、自分の資産の内訳。押せるのは、開いた本人だけ。"""
+
+    # measure -> (タイトル, フッター)。ボタンと同じ順に 1 行のタブとして並ぶ
+    TABS: dict[str, tuple[str, str]] = {
+        "net": (
+            "🏆 このサーバーのランキング（純資産）",
+            "純資産 = 総資産 − 負債（帝愛への借金・個人からの借入） ｜ ペリカはサーバーごとに別々です",
+        ),
+        "gross": (
+            "🏆 このサーバーのランキング（総資産）",
+            "総資産 = 流動資産 ＋ 固定資産（負債を引く前） ｜ ペリカはサーバーごとに別々です",
+        ),
+        "liquid": (
+            "🏆 このサーバーのランキング（流動資産）",
+            "流動資産 = 現金・預金・株式・債券など、すぐペリカにできる資産（固定資産・負債は含まない）",
+        ),
+        "liquid_net": (
+            "🏆 このサーバーのランキング（運転資本）",
+            "運転資本 = 流動資産 − 負債（固定資産は含まない） ｜ 内訳は「自分の内訳」で",
+        ),
+    }
 
     def __init__(self, ranking_repos: RankingService, user_id: int, guild_id: int):
         super().__init__(
@@ -24,27 +44,18 @@ class RankingView(ui.OwnerView):
         self.user_id = user_id
 
     def embed(self, mode: str) -> discord.Embed:
-        if mode == "liquid":
-            return ranking.build_embed(
-                self.repos,
-                None,
-                "🏆 このサーバーのランキング（正味流動資産）",
-                self.user_id,
-                footer="正味流動資産 = 流動資産（現金・預金・株式・債券など、すぐペリカにできる資産）− 負債（固定資産は含まない） ｜ 内訳は「自分の内訳」で",
-                measure="liquid_net",
-            )
-        return ranking.build_embed(
-            self.repos,
-            None,
-            "🏆 このサーバーのランキング（純資産）",
-            self.user_id,
-            footer="純資産 = 総資産 − 負債（帝愛への借金・個人からの借入） ｜ ペリカはサーバーごとに別々です",
-        )
+        if mode not in self.TABS:
+            mode = "net"
+        title, footer = self.TABS[mode]
+        return ranking.build_embed(self.repos, None, title, self.user_id, footer=footer, measure=mode)
+
+    def _tab_buttons(self) -> dict[str, discord.ui.Button]:
+        return {"net": self.net, "gross": self.gross, "liquid": self.liquid, "liquid_net": self.liquid_net}
 
     async def _switch(self, interaction: discord.Interaction, mode: str) -> None:
         await interaction.response.defer()
-        self.net.style = discord.ButtonStyle.primary if mode == "net" else discord.ButtonStyle.secondary
-        self.liquid.style = discord.ButtonStyle.primary if mode == "liquid" else discord.ButtonStyle.secondary
+        for key, button in self._tab_buttons().items():
+            button.style = discord.ButtonStyle.primary if key == mode else discord.ButtonStyle.secondary
         embed = self.embed(mode)
         await interaction.edit_original_response(embed=embed, view=self)
 
@@ -55,9 +66,17 @@ class RankingView(ui.OwnerView):
     async def net(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await self._switch(interaction, "net")
 
-    @discord.ui.button(label="正味流動資産", emoji="💧", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="総資産", emoji="📊", style=discord.ButtonStyle.secondary)
+    async def gross(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        await self._switch(interaction, "gross")
+
+    @discord.ui.button(label="流動資産", emoji="💧", style=discord.ButtonStyle.secondary)
     async def liquid(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await self._switch(interaction, "liquid")
+
+    @discord.ui.button(label="運転資本", emoji="⚖️", style=discord.ButtonStyle.secondary)
+    async def liquid_net(self, interaction: discord.Interaction, _button: discord.ui.Button):
+        await self._switch(interaction, "liquid_net")
 
     @discord.ui.button(label="自分の内訳", emoji="🧾", style=discord.ButtonStyle.secondary)
     async def mine(self, interaction: discord.Interaction, _button: discord.ui.Button):
