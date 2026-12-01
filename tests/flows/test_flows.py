@@ -231,9 +231,9 @@ def test_chinchiro_loss_beyond_balance_becomes_debt(bot):
     # 全財産を賭けて、親のピンゾロ（5倍払い）で負ける: 残高は0、払い切れない分は借金になる
     ctx, view = make_chinchiro_view(bot, INITIAL_BALANCE, (1, 1, 1), [(2, 2, 3)])
     embed = view.final_embed()
-    assert (
-        bot.repos.wallet.balance(1) == teiai.SEED and bot.repos.debt.debt(1) == INITIAL_BALANCE * 4 + teiai.SEED
-    )  # 手元が空なので、種銭
+    # 手元が空なので種銭が貸されるが、借金が破産猶予ライン（GRACE_DEBT）を超えない範囲に制限される（#167）
+    seed = teiai.GRACE_DEBT - 1 - INITIAL_BALANCE * 4
+    assert bot.repos.wallet.balance(1) == seed and bot.repos.debt.debt(1) == INITIAL_BALANCE * 4 + seed
     assert "借金" in must(embed.description) and "種銭" in must(embed.description)
     assert_clean(bot)
     assert ledger_matches_balance(bot)
@@ -501,14 +501,13 @@ def test_chinchiro_all_in_is_allowed_and_debt_is_collected_from_next_income(bot)
     it.edits[-1]["view"].ctx.abort()
     ctx, view = make_chinchiro_view(bot, INITIAL_BALANCE, (1, 1, 1), [(2, 2, 3)])
     view.final_embed()
-    debt = INITIAL_BALANCE * 4 + teiai.SEED
-    assert bot.repos.debt.debt(1) == debt and bot.repos.wallet.balance(1) == teiai.SEED
+    seed = teiai.GRACE_DEBT - 1 - INITIAL_BALANCE * 4  # 種銭は猶予ラインを超えない範囲まで（#167）
+    debt = INITIAL_BALANCE * 4 + seed
+    assert bot.repos.debt.debt(1) == debt and bot.repos.wallet.balance(1) == seed
     bot.repos.wallet.credit(1, 5000, "テスト")  # 付与などの入金は、天引きされない
-    assert bot.repos.wallet.balance(1) == teiai.SEED + 5000 and bot.repos.debt.debt(1) == debt
+    assert bot.repos.wallet.balance(1) == seed + 5000 and bot.repos.debt.debt(1) == debt
     ok, paid = bot.repos.debt.repay_debt(1)  # 自分から返す
-    assert (
-        ok and paid == teiai.SEED + 5000 and bot.repos.wallet.balance(1) == 0 and bot.repos.debt.debt(1) == debt - paid
-    )
+    assert ok and paid == seed + 5000 and bot.repos.wallet.balance(1) == 0 and bot.repos.debt.debt(1) == debt - paid
     bot.repos.wallet.credit(1, 20_000, "テスト")
     ok, paid2 = bot.repos.debt.repay_debt(1)  # 完済して、残りが残高になる
     assert ok and bot.repos.debt.debt(1) == 0 and bot.repos.wallet.balance(1) == 20_000 - (debt - paid)

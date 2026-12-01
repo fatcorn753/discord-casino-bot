@@ -19,6 +19,7 @@ from tests.support import (
     set_test_balance,
     set_test_bankrupt,
     set_test_debt,
+    set_test_games_played,
 )
 
 NOW = 1_000_000.0
@@ -29,6 +30,14 @@ A, B, C, OWNER = 11, 22, 33, 99
 @pytest.fixture
 def eco(tmp_path):
     return open_repositories(str(tmp_path / "t.db"))
+
+
+@pytest.fixture(autouse=True)
+def eligible_lenders(eco):
+    """テストのユーザーは、貸し手の実績条件（ゲーム3回以上）を満たしていることにする。"""
+    with eco.db.tx():
+        for uid in [A, B, C, OWNER, *range(100, 210)]:
+            set_test_games_played(eco, uid, 10)
 
 
 def offer(eco, lender=A, borrower=B, principal=1000, rate=20, days=10, now=NOW):
@@ -508,6 +517,50 @@ def test_request_cancel_expire_and_borrower_block(eco):
         eco.db.conn.execute("UPDATE loans SET status='overdue' WHERE borrower_id=?", (C,))
     ok, reason = eco.loans.loan_request(C, 1000, 20, 10, 777, NOW)
     assert not ok and reason.code == "loan_has_overdue"
+
+
+# ----------------------------- 貸し手ガード（#167: 送金抜け道対策） ----------------------------- #
+def test_lender_must_be_a_katagi_outside_the_blacklist_with_enough_games(eco):
+    lid = request(eco)
+    with eco.db.tx():
+        set_test_debt(eco, A, 500)  # 帝愛への借金がある（地下労働者）
+    assert eco.loans.loan_lend(lid, A, NOW)[1].code == "loan_lender_katagi_only"
+    assert eco.loans.loan_offer(A, B, 1000, 20, 10, 777, NOW)[1].code == "loan_lender_katagi_only"
+    with eco.db.tx():
+        set_test_debt(eco, A, 0)
+        set_test_bankrupt(eco, A, NOW, NOW + 7 * DAY)  # 破産・逃亡のブラックリスト中
+    assert eco.loans.loan_offer(A, B, 1000, 20, 10, 777, NOW)[1].code == "loan_lender_blacklisted"
+    with eco.db.tx():
+        set_test_bankrupt(eco, A, None)
+        set_test_games_played(eco, A, loans.LENDER_MIN_GAMES - 1)
+    assert eco.loans.loan_offer(A, B, 1000, 20, 10, 777, NOW)[1].code == "loan_lender_min_games"
+    with eco.db.tx():
+        set_test_games_played(eco, A, loans.LENDER_MIN_GAMES)
+    assert eco.loans.loan_offer(A, B, 1000, 20, 10, 777, NOW)[0]
+
+
+def test_accept_rechecks_the_lender_so_a_new_debtor_cannot_lend(eco):
+    lid = offer(eco)  # 提案時点ではカタギ
+    with eco.db.tx():
+        set_test_debt(eco, A, 500)  # 承諾の直前に借金ができた
+    ok, reason = eco.loans.loan_accept(lid, B, NOW + 1)
+    assert not ok and reason.code == "loan_lender_blocked"
+    assert reason.params["inner"].code == "loan_lender_katagi_only"
+    assert eco.loans.loan_get(lid)["status"] == "offer" and eco.wallet.balance(A) == INITIAL_BALANCE
+
+
+def test_lending_has_the_same_daily_cap_as_transfers(eco):
+    eco.wallet.credit(A, 1_000_000, "テスト")
+    lid = request(eco, principal=loans.LENDER_DAILY_LIMIT)
+    assert eco.loans.loan_lend(lid, A, NOW) == (True, "")
+    lid2 = request(eco, borrower=C, principal=100)
+    assert eco.loans.loan_lend(lid2, A, NOW)[1].code == "loan_lender_daily_limit"  # 募集への応諾で止まる
+    lid3 = offer(eco, lender=A, borrower=C, principal=100)
+    ok, reason = eco.loans.loan_accept(lid3, C, NOW + 1)  # 提案は出せるが、承諾（お金が動く瞬間）で止まる
+    assert not ok and reason.code == "loan_lender_blocked"
+    assert reason.params["inner"].code == "loan_lender_daily_limit"
+    assert eco.wallet.balance(A) == INITIAL_BALANCE + 1_000_000 - loans.LENDER_DAILY_LIMIT
+    assert eco.wallet.balance(B) == INITIAL_BALANCE + loans.LENDER_DAILY_LIMIT
 
 
 def test_credit_info_counts_history_and_hides_assets(eco):

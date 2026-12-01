@@ -149,6 +149,83 @@ def test_a_debtor_with_an_empty_hand_gets_the_seed_money(eco):
     assert any(n.code == "seed_loan" for n in eco.notices.take_notices(U))
 
 
+# ----------------------------- 種銭の抜け道対策（#167） ----------------------------- #
+def test_borrow_seed_is_blocked_in_grace_or_at_the_grace_line(eco):
+    eco.wallet.balance(U)
+    with eco.db.tx():
+        set_test_balance(eco, U, 0)
+        set_test_debt(eco, U, 5_000)
+        set_test_grace(eco, U, time.time() + DAY)  # 破産猶予中
+    ok, reason = eco.debt.borrow_seed_for(0, U)
+    assert not ok and reason.code == "seed_grace_blocked"
+    with eco.db.tx():
+        set_test_grace(eco, U, None)
+        set_test_debt(eco, U, teiai.GRACE_DEBT)  # 猶予ライン以上の大借金
+    ok, reason = eco.debt.borrow_seed_for(0, U)
+    assert not ok and reason.code == "seed_grace_blocked"
+
+
+def test_borrow_seed_never_crosses_the_grace_line(eco):
+    eco.wallet.balance(U)
+    with eco.db.tx():
+        set_test_balance(eco, U, 0)
+        set_test_debt(eco, U, teiai.GRACE_DEBT - 100)  # あと100で猶予ライン
+    ok, amount = eco.debt.borrow_seed_for(0, U)
+    assert ok and amount == 99  # 猶予ラインの手前までしか借りられない
+    assert eco.debt.debt(U) == teiai.GRACE_DEBT - 1 and eco.wallet.balance(U) == 99
+    ok, reason = eco.debt.borrow_seed_for(0, U)
+    assert not ok and reason.code == "seed_debt_limit"
+
+
+def test_borrow_seed_is_blocked_while_holding_non_cash_assets(eco):
+    eco.wallet.balance(U)
+    eco.wallet.balance(A)
+    with eco.db.tx():
+        set_test_balance(eco, U, 0)
+        set_test_debt(eco, U, 5_000)
+        insert_test_loan(eco, U, A, 1_000, status="active", accepted_at=time.time(), due=time.time() + DAY)
+    ok, reason = eco.debt.borrow_seed_for(0, U)
+    assert not ok and reason.code == "seed_assets_held"  # 貸付債権を持っている
+    with eco.db.tx():
+        eco.db.conn.execute("UPDATE loans SET status='repaid' WHERE lender_id=?", (U,))
+        eco.db.conn.execute(
+            "INSERT INTO escrow (guild_id, user_id, amount, game, created_at) VALUES (0, ?, 500, 'テスト', 0.0)", (U,)
+        )
+    ok, reason = eco.debt.borrow_seed_for(0, U)
+    assert not ok and reason.code == "seed_assets_held"  # カジノの預かり金を持っている
+    with eco.db.tx():
+        eco.db.conn.execute("DELETE FROM escrow WHERE user_id=?", (U,))
+    ok, amount = eco.debt.borrow_seed_for(0, U)
+    assert ok and amount == teiai.SEED  # 現金以外の資産がなければ借りられる
+
+
+def test_topup_seed_is_blocked_in_grace_and_capped_below_the_grace_line(eco):
+    indebt(eco, debt=5_000, balance=0)
+    with eco.db.tx():
+        set_test_grace(eco, U, time.time() + DAY)  # 破産猶予中
+    assert eco.debt.topup_seed_for(0, U) == 0  # 猶予中はデイリー補充もされない
+    assert eco.wallet.balance(U) == 0
+    with eco.db.tx():
+        set_test_grace(eco, U, None)
+        set_test_debt(eco, U, teiai.GRACE_DEBT - 100)
+    seeded = eco.debt.topup_seed_for(0, U)
+    assert seeded == 99  # 猶予ラインを超える分は補充されない
+    assert eco.debt.debt(U) == teiai.GRACE_DEBT - 1 and eco.wallet.balance(U) == 99
+    assert eco.debt.topup_seed_for(0, U) == 0
+
+
+def test_owe_for_does_not_seed_when_the_shortfall_enters_grace(eco):
+    """大借金へ転落した瞬間（猶予入りと同じ owe_for 内）には、種銭が上乗せされない（#167）。"""
+    eco.wallet.balance(U)
+    with eco.db.tx():
+        set_test_balance(eco, U, 0)
+        owed = eco.debt.owe_for(0, U, teiai.GRACE_DEBT + 5_000, "テスト")
+    assert owed == teiai.GRACE_DEBT + 5_000
+    assert eco.bank.grace_until(U) is not None  # 猶予に入っている
+    assert eco.wallet.balance(U) == 0 and eco.debt.debt(U) == owed  # 種銭は貸さない
+    assert not any(n.code == "seed_loan" for n in eco.notices.take_notices(U))
+
+
 def test_a_shortfall_keeps_the_daily_streak(eco):
     eco.wallet.claim_daily(U, datetime.date(2026, 11, 1))
     eco.wallet.claim_daily(U, datetime.date(2026, 11, 2))
@@ -309,6 +386,35 @@ def test_a_bankrupt_person_with_debt_left_is_still_blacklisted_for_loans_however
 def test_no_bankruptcy_without_any_debt(eco):
     eco.wallet.balance(U)
     assert eco.debt.bankrupt(U)[0] is False
+
+
+def test_bankruptcy_moves_the_lenders_loans_to_teiai_and_cancels_open_offers(eco):
+    """貸し手が自己破産すると、他者への成立済み貸付債権は帝愛へ移管され、承諾待ちの提案は取り消される（#167）。"""
+    eco.wallet.balance(U)
+    eco.wallet.balance(A)
+    with eco.db.tx():
+        set_test_balance(eco, U, 0)
+        set_test_debt(eco, U, 20_000)
+        active_id = insert_test_loan(
+            eco, U, A, 5_000, status="active", rate_tenths=20, accepted_at=time.time(), due=time.time() + DAY
+        )
+        insert_test_loan(eco, U, B, 3_000, status="offer", offer_expires=time.time() + DAY)
+    ok, _result = eco.debt.bankrupt(U)
+    assert ok
+    assert eco.db.conn.execute("SELECT lender_id FROM loans WHERE id=?", (active_id,)).fetchone()[0] is None
+    assert (
+        eco.db.conn.execute("SELECT status FROM loans WHERE borrower_id=? AND principal=3000", (B,)).fetchone()[0]
+        == "cancelled"
+    )
+    # 移管された貸付の返済は、貸した人ではなく帝愛銀行の収入になる
+    eco.wallet.credit(A, 10_000, "テスト")
+    bank_before = eco.bank.bank_status(time.time())["cash"]
+    ok, paid = eco.loans.loan_repay(active_id, A, None, time.time() + 1)
+    assert ok and paid == 5_100  # 元本5,000 + 1日分の利息100
+    assert eco.bank.bank_status(time.time())["cash"] > bank_before  # 帝愛銀行へ入った
+    assert eco.wallet.balance(A) == INITIAL_BALANCE + 10_000 - paid
+    assert eco.wallet.balance(U) == 0  # 破産した貸した人の手元には戻らない
+    assert eco.loans.loan_get(active_id)["lender_id"] == 0  # 表示上は帝愛（差し押さえ）
 
 
 # ----------------------------- ニックネーム ----------------------------- #
@@ -697,6 +803,16 @@ def test_escape_is_one_percent_and_only_two_tries_in_total(eco):
     assert eco.debt.escape_left(U) == 0
     ok, reason = eco.debt.escape_attempt(U, now=NOW_E + 3 * day, rng=_Roll(0.0))
     assert not ok and reason.code == "escape_max_tries" and reason.params["max_tries"] == 2
+
+
+def test_escape_success_also_moves_the_lenders_loans_to_teiai(eco):
+    """海外逃亡（成功時の破産処理）でも、貸し手の貸付債権は帝愛へ移管される（#167）。"""
+    _in_debt(eco, 20_000)
+    with eco.db.tx():
+        active_id = insert_test_loan(eco, U, A, 1_000, status="active", accepted_at=NOW_E, due=NOW_E + DAY)
+    ok, r = eco.debt.escape_attempt(U, now=NOW_E, rng=_Roll(0.0))
+    assert ok and r["escaped"] and eco.debt.debt(U) == 0
+    assert eco.db.conn.execute("SELECT lender_id FROM loans WHERE id=?", (active_id,)).fetchone()[0] is None
 
 
 def test_escape_is_not_available_to_bankrupts(eco):
