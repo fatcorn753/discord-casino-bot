@@ -29,6 +29,9 @@ class DebtRepo(Base):
                 return False, fail("seed_blacklisted")
             if self._bank.grace_until_for(guild_id, user_id) is not None:
                 return False, fail("seed_grace_blocked")
+            debt = self._account.debt(guild_id, user_id)
+            if debt >= teiai.SEED_MAX_DEBT:
+                return False, fail("seed_max_debt_exceeded", max_debt=teiai.SEED_MAX_DEBT, debt=debt)
             short = teiai.SEED - self._account.raw_balance(guild_id, user_id)
             if short <= 0:
                 return False, fail("seed_not_needed", seed=teiai.SEED)
@@ -50,6 +53,9 @@ class DebtRepo(Base):
                 return False, fail("credit_blacklisted")
             if self._bank.grace_until_for(guild_id, user_id) is not None:
                 return False, fail("credit_grace_blocked")
+            debt = self._account.debt(guild_id, user_id)
+            if debt >= teiai.CREDIT_MAX_DEBT:
+                return False, fail("credit_max_debt_exceeded", max_debt=teiai.CREDIT_MAX_DEBT, debt=debt)
             if need > teiai.SEED:
                 return False, fail("credit_limit_exceeded", seed=teiai.SEED, need=need)
             return True, ""
@@ -60,7 +66,8 @@ class DebtRepo(Base):
     def _seed_if_empty_for(self, guild_id: int, user_id: int) -> int:
         if self.loan_blacklisted_for(guild_id, user_id, self._now()):
             return 0
-        if self._account.debt(guild_id, user_id) > 0 and self._account.raw_balance(guild_id, user_id) == 0:
+        debt = self._account.debt(guild_id, user_id)
+        if 0 < debt < teiai.SEED_MAX_DEBT and self._account.raw_balance(guild_id, user_id) == 0:
             self.seed_for(guild_id, user_id, teiai.SEED)
             return teiai.SEED
         return 0
@@ -69,7 +76,8 @@ class DebtRepo(Base):
         if self.loan_blacklisted_for(guild_id, user_id, self._now()):
             return 0
         short = teiai.SEED - self._account.raw_balance(guild_id, user_id)
-        if self._account.debt(guild_id, user_id) > 0 and short > 0:
+        debt = self._account.debt(guild_id, user_id)
+        if 0 < debt < teiai.SEED_MAX_DEBT and short > 0:
             self.seed_for(guild_id, user_id, short)
             return short
         return 0
