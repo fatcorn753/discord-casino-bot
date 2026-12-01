@@ -261,8 +261,8 @@ KYOSAI_OFFERS_V1_DDL = """
         done_at  REAL    NOT NULL DEFAULT 0
     )"""
 
-KYOSAI_OFFER_FRAMES_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193）
+KYOSAI_OFFER_FRAMES_V10_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（v10 互換: v11 で auction 列を追加）
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id       INTEGER NOT NULL,
         seller         INTEGER NOT NULL CHECK (seller > 0),
@@ -274,6 +274,27 @@ KYOSAI_OFFER_FRAMES_DDL = """
         expiration     REAL    NOT NULL,
         status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
         created_at     REAL    NOT NULL DEFAULT 0,
+        CHECK (
+            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
+            OR (target_kind IN ('public', 'private') AND target_user_id IS NULL)
+        ),
+        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
+    )"""
+
+KYOSAI_OFFER_FRAMES_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        seller         INTEGER NOT NULL CHECK (seller > 0),
+        parent_id      INTEGER,
+        units          INTEGER NOT NULL CHECK (units >= 0),
+        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
+        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'private', 'user')),
+        target_user_id INTEGER,
+        expiration     REAL    NOT NULL,
+        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
+        created_at     REAL    NOT NULL DEFAULT 0,
+        auction        INTEGER NOT NULL DEFAULT 0 CHECK (auction IN (0, 1)),
         CHECK (
             (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
             OR (target_kind IN ('public', 'private') AND target_user_id IS NULL)
@@ -307,6 +328,33 @@ KYOSAI_OFFER_TRADES_DDL = """
 KYOSAI_OFFER_TRADES_PAIR_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_trades_pair
     ON kyosai_offer_trades (guild_id, traded_at, seller, buyer)"""
+
+KYOSAI_OFFER_BIDS_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（単価×希望口数のマルチユニット方式。#194）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        board_frame_id INTEGER NOT NULL,
+        entry_frame_id INTEGER NOT NULL,
+        bidder         INTEGER NOT NULL CHECK (bidder > 0),
+        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
+        units          INTEGER NOT NULL CHECK (units > 0),
+        escrow         INTEGER NOT NULL CHECK (escrow >= 0),
+        won_units      INTEGER NOT NULL DEFAULT 0 CHECK (won_units >= 0),
+        status         TEXT    NOT NULL DEFAULT 'active'
+                               CHECK (status IN ('active', 'won', 'partial', 'lost', 'outbid', 'cancelled')),
+        created_at     REAL    NOT NULL DEFAULT 0,
+        settled_at     REAL,
+        FOREIGN KEY (board_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE,
+        FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
+    )"""
+
+KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_board
+    ON kyosai_offer_bids (guild_id, board_frame_id, unit_price DESC, id ASC) WHERE status = 'active'"""
+
+KYOSAI_OFFER_BIDS_BIDDER_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_bidder
+    ON kyosai_offer_bids (guild_id, bidder) WHERE status = 'active'"""
 
 KYOSAI_MOTIONS_V1_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_motions (    -- 動議（v1 互換: v6 で UI 列を discord_posts へ分離）
@@ -456,6 +504,9 @@ STATEMENTS: tuple[str, ...] = (
     KYOSAI_OFFER_FRAMES_PARENT_INDEX_DDL,
     KYOSAI_OFFER_TRADES_DDL,
     KYOSAI_OFFER_TRADES_PAIR_INDEX_DDL,
+    KYOSAI_OFFER_BIDS_DDL,
+    KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL,
+    KYOSAI_OFFER_BIDS_BIDDER_INDEX_DDL,
     KYOSAI_MOTIONS_DDL,
     KYOSAI_VOTES_DDL,
     SEIZED_ITEMS_DDL,
