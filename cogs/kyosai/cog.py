@@ -1,13 +1,14 @@
-"""帝愛共済（#34）— `/共済`。帝愛銀行の最後の損を負う代わりに、余剰から配当を受け取る持分。
+"""帝愛共済（#34・#193）— `/共済`。帝愛銀行の最後の損を負う代わりに、余剰から配当を受け取る持分。
 
-- 総口数はサーバーごとに 10,000口で固定（#93）。新しい人は、譲渡か帝愛の競り（`/共済 状況` パネルの「入札する」）で手に入れる
+- 総口数はサーバーごとに 10,000口で固定（#93）。新しい人は、オファー枠からの購入か帝愛の競り（`/共済 状況` パネルの「入札する」）で手に入れる
 - 破産・休眠で帝愛が回収した口は、入札の競りに出す（値段は入札で決まる）
-- 口は、値段をつけてほかの人へ譲れる（`譲渡` → 相手が `/共済 状況` パネルの「受諾する」で成立。手数料と、同じ相手との1日の上限は P2P と同じ）。
+- 口は、`/共済 オファー` の Composite オファー枠ツリー（相手・口数・単価・有効期限・子枠）で提示でき、
+  買い手は `/共済 状況` パネルの「購入する」から分割購入できる（手数料とペア日次上限は P2P と合算）。
   準備率が低いとき・破産猶予中の人がいるときは止まる
 - 動議（`提案`）で、帝愛信託の上乗せ金利を変えられる。いくつも並行でき、告知チャンネルにボタンつきで出る（#94）。
   賛成が反対より多く、かつ流通口数の一定割合以上なら可決し、締めた順に後勝ちで決まる
-- `/共済 状況` のパネルから、帝愛の競りへの入札・動議への投票・申し出の受諾/取消をその場で操作できる（個別コマンドは #191 で削除）
-- 配当・動議の締め・競りは、1分ごとの見回りで行う
+- `/共済 状況` のパネルから、帝愛の競りへの入札・動議への投票・買えるオファー枠の購入をその場で操作できる
+- 配当・動議の締め・競り・オファー枠の失効は、1分ごとの見回りで行う
 """
 
 import logging
@@ -17,6 +18,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from cogs.kyosai.offer_panel import OfferFramePanel, offer_panel_embed
 from cogs.kyosai.panel import (
     KyosaiPanel,
     MotionButton,
@@ -33,7 +35,7 @@ from cogs.shared.announce import announce_channel
 from cogs.shared.bridges import BotBridges, IKyosaiVoteBridge
 from cogs.shared.messages import format_failure
 from cogs.shared.tasks import run_for_allowed_guilds
-from domain import kyosai, p2p
+from domain import kyosai
 from domain.errors import Failure
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
@@ -62,7 +64,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
             bridges.unregister(IKyosaiVoteBridge, self)
 
     group = app_commands.Group(
-        name="共済", description="🏛️ 帝愛共済（配当と、最後の損の負担・口の競りと譲渡・動議）", guild_only=True
+        name="共済", description="🏛️ 帝愛共済（配当と、最後の損の負担・口の競りとオファー・動議）", guild_only=True
     )
 
     async def _fail(self, interaction: discord.Interaction, reason: Any) -> None:
@@ -70,7 +72,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
 
     @group.command(
         name="状況",
-        description="自分の口・配当・帝愛の競り・動議・申し出を見る（下のパネルから入札・投票・受諾/取消もできる）",
+        description="自分の口・配当・帝愛の競り・動議・買えるオファーを見る（パネルから入札・投票・購入できる）",
     )
     async def status(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
@@ -82,35 +84,16 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
         )
 
     @group.command(
-        name="譲渡", description="自分の口を、値段をつけて相手へ譲る申し出をする（相手がパネルの「受諾する」で成立）"
+        name="オファー",
+        description="共済の口の売却オファー枠をツリーで管理する（追加・編集・削除・継承・枠別期限）",
     )
-    @app_commands.rename(member="相手", units="口数", price="値段")
-    @app_commands.describe(
-        member="譲る相手",
-        units="譲る口数（1以上）",
-        price=f"全部でいくら（ペリカ。0なら無償。同じ相手とは1日 {p2p.PAIR_DAILY_LIMIT:,} まで）",
-    )
-    async def offer(
-        self,
-        interaction: discord.Interaction,
-        member: discord.Member,
-        units: app_commands.Range[int, 1, kyosai.TOTAL_UNITS],
-        price: app_commands.Range[int, 0, p2p.PAIR_DAILY_LIMIT],
-    ):
-        if member.bot:
-            return await ui.reply_error(interaction, "Bot には譲れません。", title="できません")
-        ok, result = self._kyosai.offer(ui.guild_id_of(interaction), interaction.user.id, member.id, units, price)
-        if not ok:
-            return await self._fail(interaction, result)
+    async def offer_frames(self, interaction: discord.Interaction):
+        gid = ui.guild_id_of(interaction)
+        uid = interaction.user.id
         await interaction.response.send_message(
-            content=member.mention,
-            embed=ui.embed(
-                "🏛️ 共済の口の譲渡の申し出",
-                f"{interaction.user.mention} が {member.mention} に、共済の口 **{units:,}口** を **{ui.pelica(price)}** で譲ると申し出ました。\n"
-                f"受けるなら `/共済 状況` のパネルの「受諾する」から（申し出 #{result}・{kyosai.OFFER_HOURS}時間以内）。"
-                f"成立すると、売り手の受け取りから手数料 {p2p.FEE_RATE:.0%} を引きます。",
-            ),
-            allowed_mentions=discord.AllowedMentions(users=[member], roles=False, everyone=False),
+            embed=offer_panel_embed(self._kyosai, gid, uid),
+            view=OfferFramePanel(self._kyosai, self._guild_repo, uid, gid),
+            ephemeral=True,
         )
 
     @group.command(
