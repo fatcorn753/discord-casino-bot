@@ -1,6 +1,7 @@
 """証券の現物保有・売買。"""
 
 from domain import market as market_mod
+from domain import rumor as rumor_mod
 from domain.errors import fail
 from domain.market import DEFAULT
 from domain.ports.bridges import GainsTaxCollector, IMarginCollateralGuard, NoOpMarginCollateralGuard
@@ -10,6 +11,7 @@ from domain.types import CryptoResult
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
 from infra.db.market import MarketDataRepo
+from infra.db.market_events import MarketEventRepo
 
 
 class CryptoRepo(ScopedRepo, ICryptoRepo):
@@ -22,6 +24,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         market: MarketDataRepo,
         tax: GainsTaxCollector,
         collateral_guard: IMarginCollateralGuard | None = None,
+        market_events: MarketEventRepo | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -30,6 +33,14 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         self._market = market
         self._tax = tax
         self._collateral_guard: IMarginCollateralGuard = collateral_guard or NoOpMarginCollateralGuard()
+        self._market_events = market_events
+
+    def _spread_for(self, symbol: str) -> float:
+        """いまの情報漏洩度（#155 の PIN）に応じた動的売買スプレッド（取引額にかかる割合）。時計が回っていなければ 0。"""
+        if self._market_events is None:
+            return 0.0
+        pin = self._market_events.pin_map(self._now()).get(symbol, 0.0)
+        return rumor_mod.trade_spread_rate(pin)
 
     def _crypto_holding_for(self, guild_id: int, user_id: int, symbol: str = DEFAULT) -> SpotHolding:
         r = self._one(
@@ -108,7 +119,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
                     fail("crypto_insufficient_balance", balance=bal),
                     balance=bal,
                 )
-            units, total, fee = market_mod.buy_quote(amount, price)
+            units, total, fee = market_mod.buy_quote(amount, price, self._spread_for(symbol))
             if units < 1:
                 return CryptoResult(False, fail("crypto_amount_too_small"), balance=bal)
             self._account.apply(
@@ -156,7 +167,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         units = have if units is None else units
         if units < 1 or units > have:
             return CryptoResult(False, fail("crypto_sell_range", max_lots=market_mod.lots(have)))
-        proceeds, fee = market_mod.sell_quote(units, price)
+        proceeds, fee = market_mod.sell_quote(units, price, self._spread_for(symbol))
         if proceeds < 1 and units != have:
             return CryptoResult(False, fail("crypto_proceeds_too_small"))
         removed = (

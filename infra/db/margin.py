@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from domain import market as market_mod
+from domain import rumor as rumor_mod
 from domain.errors import Failure, fail
 from domain.market import DEFAULT
 from domain.ports.bridges import (
@@ -23,7 +24,9 @@ from domain.ports.repos import IMarginRepo
 from domain.types import CryptoResult
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo, validate_guild_id
+from infra.db.earnings import EarningsRepo
 from infra.db.market import MarketDataRepo
+from infra.db.market_events import MarketEventRepo
 
 _log = logging.getLogger(__name__)
 
@@ -45,6 +48,8 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         notices: INoticeSink | None = None,
         crypto: ISpotCollateralReader | None = None,
         debt: IDebtOps | None = None,
+        market_events: MarketEventRepo | None = None,
+        earnings: EarningsRepo | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -56,6 +61,21 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         self._notices: INoticeSink = notices or NoOpNoticeSink()
         self._crypto: ISpotCollateralReader = crypto or NoOpSpotCollateralReader()
         self._debt: IDebtOps = debt or NoOpDebtOps()
+        self._market_events = market_events
+        self._earnings = earnings
+
+    def _spread_for(self, symbol: str) -> float:
+        """いまの情報漏洩度（#155 の PIN）に応じた動的売買スプレッド。建てる/閉じるときの取引額にかかる（スナイプ防止）。"""
+        if self._market_events is None:
+            return 0.0
+        pin = self._market_events.pin_map(self._now()).get(symbol, 0.0)
+        return rumor_mod.trade_spread_rate(pin)
+
+    def _jump_map(self) -> dict[str, float]:
+        """クロスマージン Σ に織り込む決算ジャンプ分散（告知後の対象銘柄・#155）。"""
+        if self._earnings is None:
+            return {}
+        return self._earnings.earnings_margin_jump(self._now())
 
     def _margin_position_for(self, guild_id: int, user_id: int, symbol: str, side: str) -> MarginPosition:
         r = self._one(
@@ -169,8 +189,12 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         prices: Mapping[str, float],
         add: tuple[str, str, float, float] | None = None,
         drop_collateral: float = 0.0,
+        jump: Mapping[str, float] | None = None,
     ) -> MarginStatus:
-        """口座の維持率。add=(side, 銘柄, 建玉額, 預ける担保) を足した場合、drop_collateral を担保から引いた場合の仮の値も出せる。"""
+        """口座の維持率。add=(side, 銘柄, 建玉額, 預ける担保) を足した場合、drop_collateral を担保から引いた場合の仮の値も出せる。
+
+        jump は {銘柄: Σ に上乗せする決算ジャンプ分散}（#155: 告知後の決算対象銘柄。発表前の必要証拠金を引き上げる）。
+        """
         exposure: dict[str, float] = {}
         equity = 0.0
         for side, symbol, units, entry, margin in self.margin_positions_for(guild_id, user_id):
@@ -185,7 +209,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             equity += margin
         collateral = max(0.0, self._collateral_value_for(guild_id, user_id, prices) - drop_collateral)
         equity += collateral
-        required = market_mod.required_margin(exposure)
+        required = market_mod.required_margin(exposure, jump)
         return {
             "equity": equity,
             "required": required,
@@ -196,11 +220,15 @@ class MarginRepo(ScopedRepo, IMarginRepo):
     def margin_status(self, user_id: int, prices: Mapping[str, float] | None = None) -> MarginStatus:
         """口座の維持率 {equity, required, collateral, ratio}。建玉がなければ ratio は None。読み取り専用。"""
         with self._lock:
-            return self._margin_status_locked_for(self._g(), user_id, prices or self._market.latest_prices())
+            return self._margin_status_locked_for(
+                self._g(), user_id, prices or self._market.latest_prices(), jump=self._jump_map()
+            )
 
     def margin_ratio_for(self, guild_id: int, user_id: int) -> float | None:
         with self._lock:
-            return self._margin_status_locked_for(guild_id, user_id, self._market.latest_prices())["ratio"]
+            return self._margin_status_locked_for(
+                guild_id, user_id, self._market.latest_prices(), jump=self._jump_map()
+            )["ratio"]
 
     # --- IMarginCollateralGuard --- #
     def check_spot_sell(
@@ -211,7 +239,11 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         sold = have if units is None else min(units, have)
         drop = market_mod.sell_quote(sold, price)[0] * market_mod.COLLATERAL_HAIRCUT["spot"]
         after = self._margin_status_locked_for(
-            guild_id, user_id, {**self._market.latest_prices(), symbol: price}, drop_collateral=drop
+            guild_id,
+            user_id,
+            {**self._market.latest_prices(), symbol: price},
+            drop_collateral=drop,
+            jump=self._jump_map(),
         )
         if after["ratio"] is not None and after["ratio"] < market_mod.OPEN_RATIO:
             return fail("crypto_collateral_locked", ratio=after["ratio"], open_ratio=market_mod.OPEN_RATIO)
@@ -221,7 +253,9 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         if not self.margin_positions_for(guild_id, user_id):
             return None
         drop = principal * market_mod.COLLATERAL_HAIRCUT.get(kind, 0.0)
-        after = self._margin_status_locked_for(guild_id, user_id, self._market.latest_prices(), drop_collateral=drop)
+        after = self._margin_status_locked_for(
+            guild_id, user_id, self._market.latest_prices(), drop_collateral=drop, jump=self._jump_map()
+        )
         if after["ratio"] is not None and after["ratio"] < market_mod.OPEN_RATIO:
             return fail("crypto_collateral_locked", ratio=after["ratio"], open_ratio=market_mod.OPEN_RATIO)
         return None
@@ -258,6 +292,9 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 )
             notional = units * price / market_mod.UNIT
             margin = math.ceil(round(notional / leverage, 6))
+            fee = math.ceil(
+                round(notional * self._spread_for(symbol), 6)
+            )  # 動的売買スプレッド（#155: PIN 連動。スナイプ防止）
             bal = self._account.raw_balance(gid, user_id)
             if margin < market_mod.SHORT_MIN_MARGIN:
                 return CryptoResult(
@@ -271,14 +308,16 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                     ),
                     balance=bal,
                 )
-            if bal < margin:
+            if bal < margin + fee:
                 return CryptoResult(
                     False,
-                    fail("margin_insufficient_collateral", need=margin, balance=bal),
+                    fail("margin_insufficient_collateral", need=margin + fee, balance=bal),
                     balance=bal,
                 )
             prices = {**self._market.latest_prices(), symbol: price}
-            after = self._margin_status_locked_for(gid, user_id, prices, add=(side, symbol, notional, margin))
+            after = self._margin_status_locked_for(
+                gid, user_id, prices, add=(side, symbol, notional, margin), jump=self._jump_map()
+            )
             if after["ratio"] is not None and after["ratio"] < market_mod.OPEN_RATIO:
                 return CryptoResult(
                     False,
@@ -292,6 +331,9 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 -margin,
                 f"{name}{label}担保:{market_mod.lots(units)}@{market_mod.fmt(price)}（{leverage}倍）",
             )
+            if fee > 0:  # 動的スプレッドは帝愛銀行の収入（往復で取られるので、発表直前のスナイプは回避できない・#155）
+                self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド")
+                self._bank.bank_income_for(gid, fee, self._now())
             self._conn.execute(
                 "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(guild_id, user_id, symbol, side) DO UPDATE SET "
@@ -331,9 +373,12 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         part_margin = margin if whole else round(margin * units / have)
         part_entry = entry_value if whole else entry_value * units / have
         pnl = market_mod.margin_pnl(side, units, part_entry, price)
-        payout = max(0, part_margin + pnl)
+        fee = math.ceil(round(units * price / market_mod.UNIT * self._spread_for(symbol), 6))  # 動的スプレッド（#155）
+        payout = max(0, part_margin + pnl - fee)
         tax = self._tax(guild_id, user_id, pnl, taxable, self.SIDE_NAME[side] + "決済")
-        payout -= tax
+        payout = max(0, payout - tax)
+        if fee > 0:
+            self._bank.bank_income_for(guild_id, fee, self._now())
         if payout:
             self._account.apply(guild_id, user_id, payout, f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}")
         if whole:
@@ -382,7 +427,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         """維持率が LOSSCUT_RATIO を下回る間、含み損の大きい建玉から順に、全部決済する（連鎖ロスカット）。[(銘柄, 向き, 損失)]。"""
         cut = []
         while True:
-            status = self._margin_status_locked_for(guild_id, user_id, prices)
+            status = self._margin_status_locked_for(guild_id, user_id, prices, jump=self._jump_map())
             if status["ratio"] is None or status["ratio"] >= market_mod.LOSSCUT_RATIO:
                 break
             rows = [r for r in self.margin_positions_for(guild_id, user_id) if r[1] in prices]
@@ -432,7 +477,9 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 def broken(
                     move: float, uid: int = uid, symbol: str = symbol, spot: float = spot, sign: int = sign
                 ) -> bool:
-                    status = self._margin_status_locked_for(gid, uid, {**prices, symbol: spot * (1 + sign * move)})
+                    status = self._margin_status_locked_for(
+                        gid, uid, {**prices, symbol: spot * (1 + sign * move)}, jump=self._jump_map()
+                    )
                     return status["ratio"] is not None and status["ratio"] < market_mod.LOSSCUT_RATIO
 
                 if not broken(0.5):
@@ -445,15 +492,20 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         return out
 
     def margin_interest(self, now: float) -> list[tuple[int, int, str, str, int]]:
-        """全サーバーの建玉に、信用金利（信用買いは借入金利、空売りは貸株料）を数えて、貯まった分を担保から引く。[(サーバー, ユーザー, 銘柄, 向き, 引いた額)]。"""
+        """全サーバーの建玉に、信用金利（信用買いは借入金利、空売りは貸株料）を数えて、貯まった分を担保から引く。[(サーバー, ユーザー, 銘柄, 向き, 引いた額)]。
+
+        金利は基底の貸株料/借入金利に、その銘柄の情報漏洩度 π の逆選択分 π·λ·I を上乗せする（#155）。噂リーク中・決算告知中は
+        貸株料が r_t を超えて逆日歩が立つ。上乗せは非負なので short < long の無裁定の並びは保たれる。
+        """
         done: list[tuple[int, int, str, str, int]] = []
+        pin_map = self._market_events.pin_map(now) if self._market_events is not None else {}
         with self._db.tx():
             rows = self._all(
                 "SELECT guild_id, user_id, symbol, side, entry_value, margin, interest_at, accrued FROM margin_positions"
             )
             for r in rows:
                 side = r["side"]
-                rate = market_mod.BORROW_RATE_PER_DAY[side]
+                rate = market_mod.borrow_rate_per_day(side, pin_map.get(r["symbol"], 0.0))
                 key = (r["guild_id"], r["user_id"], r["symbol"], side)
                 if r["interest_at"] <= 0:
                     self._conn.execute(
