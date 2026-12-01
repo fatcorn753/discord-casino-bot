@@ -81,7 +81,9 @@ market:
   losscut_ratio: 1.0
   collateral_haircut:
     spot: 0.8
+    normal_1d: 0.95
     normal: 0.95
+    normal_7d: 0.95
     junk: 0.5
   levels: " ▁▂▃▄▅▆▇█"
   periods:

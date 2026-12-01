@@ -61,7 +61,7 @@ class BondRow(TypedDict):
     id: int
     guild_id: int
     user_id: int
-    kind: str  # normal / junk
+    kind: str  # catalogs/bonds.yaml の key（normal_1d / normal / normal_7d / junk）
     principal: int
     due: float
     status: str  # active / paid / defaulted / cancelled

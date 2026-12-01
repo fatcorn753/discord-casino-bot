@@ -171,7 +171,7 @@ BONDS_V1_DDL = """
         id        INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id  INTEGER NOT NULL,
         user_id   INTEGER NOT NULL,
-        kind      TEXT    NOT NULL,           -- normal / junk
+        kind      TEXT    NOT NULL,           -- catalogs/bonds.yaml の key（normal_1d / normal / normal_7d / junk）
         principal INTEGER NOT NULL,
         due       REAL    NOT NULL,           -- 満期（epoch秒）
         status    TEXT    NOT NULL DEFAULT 'active',   -- active / paid / defaulted / cancelled

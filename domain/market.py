@@ -213,7 +213,7 @@ def next_prices(
 RISK_K = _CFG.risk_k  # 必要証拠金 = RISK_K × √(wᵀΣw)。1分の値動きの約2.6σ を、約60分ぶん（2.6×√60≒20）見込んだ額
 OPEN_RATIO = _CFG.open_ratio  # 新しく建てる（または担保を手放す）とき、この維持率を下回るなら受け付けない
 LOSSCUT_RATIO = _CFG.losscut_ratio  # 維持率がこれを下回ったら、損失の大きい建玉から順に強制決済する
-COLLATERAL_HAIRCUT = dict(_CFG.collateral_haircut)  # 現物・通常債・ジャンク債を、担保として数える掛目
+COLLATERAL_HAIRCUT = dict(_CFG.collateral_haircut)  # 現物・各種社債を担保に数える掛目（bonds.yaml の kind ごと）
 
 
 def required_margin(exposure: dict[str, float]) -> float:
