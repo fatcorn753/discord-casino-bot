@@ -113,7 +113,7 @@ def test_dividend_is_paid_once_a_day_by_units_without_going_through_the_thermost
     give(eco, B, TOTAL // 2)
     with eco.db.tx():
         eco.bank.bank_income_for(G, 10_000, NOW)
-        eco.bank.bank_set_for(G, 2_000_000, 0)  # 負債なし・余剰がたっぷり（サーモスタットの熱量も残した状態で試す）
+        eco.bank.bank_set_for(G, 10_000_000, 0)  # 余剰融資後も現金が DIVIDEND_CAP 原資を上回る規模
     assert eco.kyosai.kyosai_daily(NOW) is None  # 初回は時計を合わせるだけ
     a0, b0 = eco.wallet.balance(A), eco.wallet.balance(B)
     load0 = bank_row(eco, "thermo_load")
@@ -123,6 +123,30 @@ def test_dividend_is_paid_once_a_day_by_units_without_going_through_the_thermost
     assert eco.wallet.balance(A) - a0 == kyosai.DIVIDEND_CAP // 2 == eco.wallet.balance(B) - b0
     assert bank_row(eco, "kyosai_paid") == kyosai.DIVIDEND_CAP
     assert bank_row(eco, "thermo_load") == pytest.approx(load0)  # 配当は余剰の分配で、損失ではない
+
+
+def test_unseasoned_deposit_cannot_inflate_kyosai_dividend(eco):
+    """直前の新規預金（未熟成枠）を積み増しても共済配当を水増しできない（#142）。"""
+    give(eco, A, TOTAL)
+    eco.wallet.credit(A, 1_000_000, "テスト")
+    eco.bank.bank_deposit(A, 500_000, NOW)
+    assert eco.kyosai.kyosai_daily(NOW) is None
+    # 直後に入れたばかりの大口預金を追加しても、未熟成枠は core_available から控除される
+    eco.bank.bank_deposit(A, 500_000, NOW + DAY - 10)
+    res = eco.kyosai.kyosai_daily(NOW + DAY)
+    assert res is not None and res["paid"] == 0  # 新規預金でコア現金余剰は増えず、配当は出ない
+
+
+def test_negative_net_worth_caps_kyosai_dividend_at_zero(eco):
+    """手元現金があっても社債満期債務等で純資産 NW<=0 なら配当を出さない（#142）。"""
+    give(eco, A, TOTAL)
+    eco.wallet.credit(A, 200_000, "テスト")
+    eco.bank.bank_deposit(A, 100_000, NOW - 10 * DAY)  # コア預金化させる
+    with eco.db.tx():
+        eco.bank.bank_set_for(G, 60_000, 0)  # 現金 60k < コア預金 100k → NW = -40k < 0
+    assert eco.kyosai.kyosai_daily(NOW) is None
+    res = eco.kyosai.kyosai_daily(NOW + DAY)
+    assert res is not None and res["paid"] == 0
 
 
 def test_dividend_pool_comes_only_from_cash_above_the_target_reserve():
@@ -315,10 +339,12 @@ def test_trading_is_locked_when_the_reserve_is_low(eco):
     give(eco, A, 1)
     eco.wallet.credit(A, 300_000, "テスト")
     eco.wallet.balance(B)
-    eco.bank.bank_deposit(A, 200_000, NOW)  # θ = 0.20
+    eco.bank.bank_deposit(A, 200_000, NOW)
+    later = NOW + 10 * DAY  # コア預金へ熟成させる
+    eco.bank.bank_sync_for(G, later)
     with eco.db.tx():
-        eco.bank.bank_pay_for(G, 10_000, NOW)  # 手元が減って θ < 0.20
-    ok, why = eco.kyosai.kyosai_offer(A, B, 1, 0, NOW)
+        eco.bank.bank_set_for(G, 30_000, 170_000)  # コア準備率 15% < 20%
+    ok, why = eco.kyosai.kyosai_offer(A, B, 1, 0, later)
     assert not ok and why.code == "kyosai_gate_locked"
 
 

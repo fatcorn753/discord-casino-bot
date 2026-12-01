@@ -21,7 +21,9 @@ class DebtRepo(Base):
                 return False, fail("repay_exceeds_debt", debt=debt)
             if pay > balance:
                 return False, fail("insufficient_balance", balance=balance)
-            self._account.pay_debt_from_balance(gid, user_id, pay)
+            to_bank = self._account.pay_debt_from_balance(gid, user_id, pay)
+            if to_bank > 0:
+                self._debt_recovery(gid, to_bank, self._now())
             self._account.ledger(gid, user_id, -pay, self._account.raw_balance(gid, user_id), "帝愛への返済")
             self.after_debt_change(gid, user_id)
             return True, pay

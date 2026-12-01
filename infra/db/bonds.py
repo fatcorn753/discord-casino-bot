@@ -8,10 +8,11 @@
 """
 
 import random
+from collections.abc import Mapping
 from typing import Any, cast
 
 from domain import bonds as bonds_mod
-from domain import rates
+from domain import rates, yield_curve
 from domain.errors import Outcome, fail
 from domain.ports.bridges import (
     DebtRepayHook,
@@ -28,10 +29,17 @@ from infra.db.base import EcoDb, ScopedRepo
 
 _SELECT_BOND = (
     "SELECT b.id, b.guild_id, b.user_id, b.kind, b.principal, b.due, b.status, "
-    "b.paid, b.ts, c.checked_at AS checked, b.rate "
+    "b.paid, b.ts, c.checked_at AS checked, b.rate, b.face_value "
     "FROM bonds b "
     "LEFT JOIN bond_default_checks c ON c.bond_id = b.id"
 )
+
+
+def _bond_maturity_payout(row: Mapping[str, Any] | BondRow, kind: bonds_mod.Kind) -> int:
+    face = row.get("face_value")
+    if face is not None:
+        return int(face)
+    return bonds_mod.maturity_payout(kind, int(row["principal"]), row["rate"])
 
 
 class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
@@ -69,14 +77,15 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
             bal = self._account.raw_balance(gid, user_id)
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
-            rate = rates.bond_rate_pct(
-                kind, self._bank.risk_free_per_day_for(gid, now)
-            )  # 買ったときの金利で固定（#18）
+            rf = self._bank.risk_free_per_day_for(gid, now)
+            surplus = self._bank.excess_reserve_for(gid, now)
+            face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount)
             self._account.apply(gid, user_id, -amount, f"債券購入:{kind.name}")
             self._bank.bank_income_for(gid, amount, now, thermo=False)
             self._conn.execute(
-                "INSERT INTO bonds (guild_id, user_id, kind, principal, due, ts, rate) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (gid, user_id, kind_key, amount, now + kind.hours * 3600, now, rate),
+                "INSERT INTO bonds (guild_id, user_id, kind, principal, due, ts, rate, face_value) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (gid, user_id, kind_key, amount, now + kind.hours * 3600, now, rate, face_value),
             )
             return True, ""
 
@@ -139,7 +148,8 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                     )
                 if row["due"] > now:
                     continue
-                interest = max(0, bonds_mod.interest(kind, row["principal"], row["rate"]))
+                payout = _bond_maturity_payout(row, kind)
+                interest = max(0, payout - row["principal"])
                 # 元本の返済は負債が減るだけなので、サーモスタットには利息だけが流出として残る
                 offset += row["principal"]
                 matured.append((row, kind, interest))
@@ -159,26 +169,35 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
     def bond_price(self, row: BondRow, now: float) -> int:
         """その債券を、いま売ったときの手取り（売れない債券は 0）。表示用。"""
         kind = bonds_mod.KINDS[row["kind"]]
-        return self._sale_value_for(self._g(), row, now) if kind.sellable else 0
+        if not kind.sellable:
+            return 0
+        with self._db.tx():
+            return self._sale_value_for(self._g(), row, now)
 
     def bond_quote(self, kind_key: str, amount: int, now: float) -> BondQuote:
-        """いま買うときの利率・満期の受取額・すぐ売ったときの手取り（表示用。#18）。"""
+        """いま買うときの利率・満期の受取額・すぐ売ったときの手取り（無差別価格。#131）。"""
         kind = bonds_mod.KINDS[kind_key]
-        with self._lock:
+        with self._db.tx():
             gid = self._g()
             rf = self._bank.risk_free_per_day_for(gid, now)
-        rate = rates.bond_rate_pct(kind, rf)
-        due = now + kind.hours * 3600
-        sale = (
-            bonds_mod.sale_value(kind, amount, now, due, rate, rates.sale_discount_per_hour(rf)) if kind.sellable else 0
-        )
-        return BondQuote(rate=rate, payout=bonds_mod.maturity_payout(kind, amount, rate), sale=sale)
+            surplus = self._bank.excess_reserve_for(gid, now)
+        face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount)
+        tau_days = kind.hours / 24.0
+        if kind.sellable:
+            surplus_after = surplus + amount - yield_curve.maturity_weight(rates.LIQ_PARAMS, tau_days) * face_value
+            sale = rates.bond_buyback_payout(float(face_value), rf, surplus_after, tau_days)
+        else:
+            sale = 0
+        return BondQuote(rate=rate, payout=face_value, sale=sale)
 
     def _sale_value_for(self, guild_id: int, row: Any, now: float) -> int:
-        """DCF の売値。割引率は、いまの r_f + 売却スプレッド（金利が上がると下がる。#18）。"""
+        """厳密無差別買戻価格（#131）。"""
         kind = bonds_mod.KINDS[row["kind"]]
-        discount = rates.sale_discount_per_hour(self._bank.risk_free_per_day_for(guild_id, now))
-        return bonds_mod.sale_value(kind, row["principal"], now, row["due"], row["rate"], discount)
+        face = _bond_maturity_payout(row, kind)
+        rf = self._bank.risk_free_per_day_for(guild_id, now)
+        surplus = self._bank.excess_reserve_for(guild_id, now)
+        remaining_days = max(0.0, (float(row["due"]) - now) / 86400.0)
+        return rates.bond_buyback_payout(float(face), rf, surplus, remaining_days)
 
     def bond_cancel(self, user_id: int, bond_id: int, now: float | None = None) -> Outcome[int]:
         """満期前に、DCF の値段で売る（通常債だけ）。(成功か, 理由か受け取った額) を返す。"""

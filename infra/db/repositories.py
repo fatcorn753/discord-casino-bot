@@ -235,6 +235,7 @@ def open_repositories(
         notices,
         bank,
         loans=LazyOverdueLoanCollector(lambda: loans),
+        debt_recovery=bank.bank_income_for,
         seizure_step=lazy_asset_seizure_step(lambda: seizure_step),
         liquidation_step=lazy_liquidation_step(lambda: liquidation_step),
         seizure_value_step=lazy_seizure_value_step(lambda: seizure_value_step),

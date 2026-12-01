@@ -112,8 +112,8 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             self._conn.execute("UPDATE kyosai_state SET house_units=? WHERE guild_id=?", (kyosai.TOTAL_UNITS, guild_id))
 
     def _gate_locked_for(self, guild_id: int, now: float) -> bool:
-        theta = self._bank.bank_reserve_for(guild_id, now)[2]
+        _, _, _, _, core_ratio = self._bank.kyosai_reserve_snapshot_for(guild_id, now)
         debtors = self._scalar(
             "SELECT COUNT(*) FROM teiai_grace WHERE guild_id=? AND grace_until IS NOT NULL", (guild_id,)
         )
-        return kyosai.gate_locked(theta, debtors)
+        return kyosai.gate_locked(core_ratio, debtors)

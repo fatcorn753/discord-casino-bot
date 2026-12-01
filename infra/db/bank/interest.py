@@ -13,23 +13,22 @@ class BankRepo(Base):
     # 帝愛信託の利息（#33。確定した流出として、毎時払う）
 
     def risk_free_per_day_for(self, guild_id: int, now: float) -> float:
-        """無リスク金利 r_f（1日あたり。連続複利）。準備率に連動して毎分動く（#18。bank_rf_tick）。未開始なら基準の金利。"""
+        """外生短期無リスク金利 r_t（1日あたり。連続複利。CIR で毎分動く。#131）。未開始なら基準の平均金利。"""
         v = self._scalar("SELECT rf FROM teiai_trust WHERE guild_id=?", (guild_id,))
         return v if v is not None and v > 0 else rates.BASE_RISK_FREE_PER_DAY
 
     def bank_rf_tick(self, now: float, rng: random.Random | None = None) -> float:
-        """r_f を、いまの準備率 θ の目標へ向けて進める（CIR 風。式は domain/rates.py）。新しい r_f を返す。"""
+        """外生 CIR 短期金利 r_t を非心カイ二乗厳密遷移で進める（プレイヤー操作から隔離。#131）。"""
         rng = rng if rng is not None else cast("random.Random", random)
         with self._db.tx():
             gid = self._g()
-            state = self.bank_sync_for(gid, now)
+            self.bank_sync_for(gid, now)
             row = self._one("SELECT rf, rf_ts FROM teiai_trust WHERE guild_id=?", (gid,))
             rf_cur = row["rf"] if row is not None else 0.0
             rf_ts = row["rf_ts"] if row is not None else 0.0
             r = rf_cur if rf_cur > 0 else rates.BASE_RISK_FREE_PER_DAY
-            if rf_ts > 0:
-                ratio = self._reserve_for(gid, state["cash"], now)[4]
-                r = rates.rf_step(r, ratio, (now - rf_ts) / 86400, rng.gauss(0.0, 1.0))
+            if rf_ts > 0 and now > rf_ts:
+                r = rates.cir_step(r, (now - rf_ts) / 86400.0, rng)
             self._conn.execute(
                 "INSERT INTO teiai_trust (guild_id, rf, rf_ts) VALUES (?, ?, ?) "
                 "ON CONFLICT(guild_id) DO UPDATE SET rf=excluded.rf, rf_ts=excluded.rf_ts",

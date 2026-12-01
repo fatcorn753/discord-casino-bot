@@ -15,14 +15,24 @@ class DebtRepo(Base):
         seized = self._seize_assets_for(guild_id, user_id, new_debt, "強制回収:帝愛の利息超過", now=now)
         if seized > 0:
             cur = self._one(
-                "SELECT debt, principal FROM teiai_debts WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+                "SELECT debt, principal, bank_claim FROM teiai_debts WHERE guild_id=? AND user_id=?",
+                (guild_id, user_id),
             )
             if cur is not None:
                 remaining = max(0, cur["debt"] - seized)
                 new_principal = min(cur["principal"], remaining)
+                to_bank = min(seized, cur["bank_claim"])
+                new_claim = max(0, min(remaining, cur["bank_claim"] - to_bank))
                 self._account.set_debt(
-                    guild_id, user_id, remaining, new_principal, 0.0 if remaining == 0 else new_since
+                    guild_id,
+                    user_id,
+                    remaining,
+                    new_principal,
+                    0.0 if remaining == 0 else new_since,
+                    bank_claim=new_claim,
                 )
+                if to_bank > 0:
+                    self._debt_recovery(guild_id, to_bank, now)
                 self._account.ledger(
                     guild_id,
                     user_id,
@@ -36,7 +46,7 @@ class DebtRepo(Base):
     def accrue_debt_interest_for(self, guild_id: int, user_id: int, now: float) -> int:
         """帝愛の利息（トイチ）を、借金に加える。加えた額を返す。呼び出し側のトランザクションの中で使う。"""
         row = self._one(
-            "SELECT d.debt, d.principal, d.interest_at, g.grace_until "
+            "SELECT d.debt, d.principal, d.interest_at, d.bank_claim, g.grace_until "
             "FROM teiai_debts d LEFT JOIN teiai_grace g ON g.guild_id=d.guild_id AND g.user_id=d.user_id "
             "WHERE d.guild_id=? AND d.user_id=?",
             (guild_id, user_id),
@@ -59,7 +69,14 @@ class DebtRepo(Base):
         new_since = since + days * 86400.0
         new_debt = debt + add
         # 差し押さえフック内で debt() が再帰的に呼ばれても days == 0 に収束するよう先に更新する
-        self._account.set_debt(guild_id, user_id, new_debt, principal, new_since)
+        self._account.set_debt(
+            guild_id,
+            user_id,
+            new_debt,
+            principal,
+            new_since,
+            bank_claim=row["bank_claim"] + add,
+        )
         if add <= 0:
             return 0
         balance = self._account.raw_balance(guild_id, user_id)
@@ -112,7 +129,9 @@ class DebtRepo(Base):
             return 0
         pay = min(self._account.debt(guild_id, user_id), amount, self._account.raw_balance(guild_id, user_id))
         if pay > 0:
-            self._account.pay_debt_from_balance(guild_id, user_id, pay)
+            to_bank = self._account.pay_debt_from_balance(guild_id, user_id, pay)
+            if to_bank > 0:
+                self._debt_recovery(guild_id, to_bank, self._now())
             self._account.ledger(
                 guild_id, user_id, -pay, self._account.raw_balance(guild_id, user_id), "帝愛への返済（収入から天引き）"
             )
@@ -123,7 +142,9 @@ class DebtRepo(Base):
         """入ってきた amount（元本など、収入ではないお金）を、借金があれば全額、返済に充てる。返済した合計を返す。"""
         pay = min(self._account.debt(guild_id, user_id), amount, self._account.raw_balance(guild_id, user_id))
         if pay > 0:
-            self._account.pay_debt_from_balance(guild_id, user_id, pay)
+            to_bank = self._account.pay_debt_from_balance(guild_id, user_id, pay)
+            if to_bank > 0:
+                self._debt_recovery(guild_id, to_bank, self._now())
             self._account.ledger(guild_id, user_id, -pay, self._account.raw_balance(guild_id, user_id), label)
             self.after_debt_change(guild_id, user_id)
         return pay + self._loans.collect_overdue_for(

@@ -25,9 +25,14 @@ class KyosaiRepo(Base):
                 return None
             self._conn.execute("UPDATE kyosai_state SET div_ts=? WHERE guild_id=?", (now, gid))
             recovered = self._recover_dormant_for(gid, now)
-            available, liabilities, _ = self._bank.bank_reserve_for(gid, now)
+            available, core_liabilities, net_worth, unseasoned, _ = self._bank.kyosai_reserve_snapshot_for(gid, now)
             holdings = self._holdings_for(gid)
-            pool = kyosai.dividend_pool(available, liabilities)
+            pool = kyosai.solvency_dividend_pool(
+                available,
+                core_liabilities,
+                net_worth,
+                unseasoned_deposits=unseasoned,
+            )
             shares = kyosai.split(pool, holdings)
             paid = 0
             to_users = sum(s for uid, s in shares.items() if uid != kyosai.HOUSE)  # 帝愛の持ち口の分は、銀行に残す

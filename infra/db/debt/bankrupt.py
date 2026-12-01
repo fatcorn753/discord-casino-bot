@@ -43,7 +43,9 @@ class DebtRepo(Base):
             total_pool = pool
             to_senior = min(pool, self._account.debt(guild_id, user_id))
             if to_senior > 0:
-                self._account.reduce_debt(guild_id, user_id, to_senior)
+                to_bank = self._account.reduce_debt(guild_id, user_id, to_senior)
+                if to_bank > 0:
+                    self._debt_recovery(guild_id, to_bank, now)
             pool -= to_senior
             junior_paid, forgiven = 0, 0
             for loan in loans:
