@@ -23,6 +23,7 @@ STREAK_GUARD = "streak_guard"
 HORSE_VOUCHER = "horse_voucher"
 CARROT = "carrot"
 INSIDER_MEMO = "insider_memo"
+RUMOR_MEMO = "rumor_memo"  # 平時の噂メモ（#155）。値段はサーバーの規模と残り在庫で動く
 GOLD_CARROT = "gold_carrot"
 LABOR_DRINK = "labor_drink"
 AUTO_USED = _CFG.auto_used  # 「使う」を押さなくてよい（持っているだけ・別の画面で使う）消耗品

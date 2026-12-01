@@ -19,6 +19,7 @@ from domain.ports.contracts import (
 )
 from domain.ports.repos import (
     IAuctionRepo,
+    IBankRepo,
     IDebtRepo,
     IEarningsRepo,
     IGuildRepo,
@@ -53,6 +54,7 @@ class ShopService:
         wallet: IWalletRepo,
         guild: IGuildRepo,
         clock: IClock,
+        bank: IBankRepo | None = None,
     ) -> None:
         self._clock = clock
         self._shop = shop_repo
@@ -63,6 +65,7 @@ class ShopService:
         self._p2p = p2p
         self._wallet = wallet
         self._guild = guild
+        self._bank = bank
 
     def peek_balance(self, guild_id: int, user_id: int) -> int:
         me = self._wallet.for_guild(guild_id).peek_stats(user_id)
@@ -202,5 +205,25 @@ class ShopService:
     def insider_stock(self, guild_id: int) -> InsiderStock | None:
         return self._earnings.for_guild(guild_id).insider_stock(self._clock.now_ts())
 
+    def insider_price(self, guild_id: int) -> int | None:
+        """週1決算メモの、次の1枚のオークション価格（サーバーで売れた枚数で逓増・#155）。"""
+        return self._earnings.for_guild(guild_id).insider_price(self._clock.now_ts())
+
     def insider_buy(self, guild_id: int, user_id: int) -> Outcome[MemoInfo]:
         return self._earnings.for_guild(guild_id).insider_buy(user_id, self._clock.now_ts())
+
+    def rumor_stock(self, guild_id: int) -> InsiderStock | None:
+        """平時の噂メモの在庫（漏れている噂があるときだけ・#155）。"""
+        return self._earnings.for_guild(guild_id).rumor_stock(self._clock.now_ts())
+
+    def rumor_price(self, guild_id: int) -> int | None:
+        """平時の噂メモのいまの値段。サーモスタットの長期規模 E に比例する基準額 × 残り在庫の逓増（#155）。"""
+        capacity = (
+            self._bank.for_guild(guild_id).bank_status(self._clock.now_ts())["thermostat"]["capacity"]
+            if self._bank
+            else 0.0
+        )
+        return self._earnings.for_guild(guild_id).rumor_price(self._clock.now_ts(), capacity)
+
+    def rumor_buy(self, guild_id: int, user_id: int, price: int) -> Outcome[MemoInfo]:
+        return self._earnings.for_guild(guild_id).rumor_buy(user_id, self._clock.now_ts(), price)

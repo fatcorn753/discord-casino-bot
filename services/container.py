@@ -111,6 +111,7 @@ def build_services(
             wallet=repos.wallet,
             guild=repos.guild,
             clock=clock,
+            bank=repos.bank,
         ),
         teiai=TeiaiService(
             bank=repos.bank,
