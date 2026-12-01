@@ -3,6 +3,7 @@
 import asyncio
 from types import SimpleNamespace
 
+import discord
 import pytest
 
 from cogs.teiai import escape as esc
@@ -28,6 +29,7 @@ class It:
         self.guild_id = 0
         self.sent = []
         self.msg = Msg()
+        self.channel: object = None
         self.followup = SimpleNamespace(send=self._send)
 
     async def _send(self, *a, embed=None, wait=False, **kw):
@@ -89,3 +91,24 @@ def test_not_allowed_shows_an_ephemeral_error(eco):
         set_test_debt(eco, U, 100)
     it, _ = play(eco, True)
     assert "逃亡できません" in it.sent[0].title and teiai.ESCAPE_MIN_DEBT > 100
+
+
+def test_animation_goes_to_the_channel_so_everyone_sees_it(eco):
+    it = It()
+    posted = []
+
+    class Chan(discord.abc.Messageable):
+        async def _get_channel(self):  # pyright: ignore[reportIncompatibleMethodOverride]
+            return self
+
+        async def send(self, embed=None, **kw):  # pyright: ignore[reportIncompatibleMethodOverride]
+            posted.append(embed)
+            return it.msg
+
+    it.channel = Chan()
+
+    async def after(inter):
+        pass
+
+    asyncio.run(esc.run_escape(as_interaction(it), make_test_bot(repos=eco).services.teiai, after))
+    assert posted and not it.sent  # followup（本人にだけ見える）は使わない

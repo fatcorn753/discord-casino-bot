@@ -43,6 +43,22 @@ def block(text: str) -> str:
     return f"```\n{text.strip(chr(10))}\n```"
 
 
+async def post_public(
+    interaction: discord.Interaction, embed: discord.Embed
+) -> discord.Message | discord.WebhookMessage:
+    """チャンネルに公開で投稿する。パネルは本人にだけ見える（ephemeral）ので、その followup は本人にしか見えない。
+
+    そのため followup ではなくチャンネルへ直接送る。送れない（権限なし・DM）ときだけ followup に落とす。
+    """
+    channel = interaction.channel
+    if isinstance(channel, discord.abc.Messageable):
+        try:
+            return await channel.send(embed=embed)
+        except discord.HTTPException:
+            pass
+    return await interaction.followup.send(embed=embed, wait=True)
+
+
 async def run_escape(
     interaction: discord.Interaction,
     teiai_svc: TeiaiService,
@@ -71,9 +87,8 @@ async def run_escape(
     assert not isinstance(result, Failure)
     name = interaction.user.display_name
     title = f"🚢 {name} が、海外逃亡を試みる！！"
-    message = await interaction.followup.send(
-        embed=ui.embed(title, f"{PROGRESS[0]}\n{block(ship_frame(0))}", ui.INFO), wait=True
-    )
+    first = ui.embed(title, f"{PROGRESS[0]}\n{block(ship_frame(0))}", ui.INFO)
+    message = await post_public(interaction, first)
     for step in range(1, len(PROGRESS)):
         await asyncio.sleep(FRAME_SECONDS)
         await message.edit(embed=ui.embed(title, f"{PROGRESS[step]}\n{block(ship_frame(step))}", ui.INFO))
