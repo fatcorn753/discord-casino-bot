@@ -27,6 +27,7 @@ from cogs.kyosai.panel import (
     motion_embed,
     motion_result,
     motion_view,
+    offer_auction_post,
     panel_embed,
 )
 from cogs.kyosai.panel import status_embed as status_embed  # tests からの再エクスポート
@@ -72,7 +73,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
 
     @group.command(
         name="状況",
-        description="自分の口・配当・帝愛の競り・動議・買えるオファーを見る（パネルから入札・投票・購入できる）",
+        description="自分の口・配当・帝愛の競り・動議・買える/入札できるオファーを見る（パネルから操作）",
     )
     async def status(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
@@ -85,7 +86,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
 
     @group.command(
         name="オファー",
-        description="共済の口の売却オファー枠をツリーで管理する（追加・編集・削除・継承・枠別期限）",
+        description="共済の口の売却オファー枠をツリーで管理する（定価/競り・追加・編集・削除・継承・枠別期限）",
     )
     async def offer_frames(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
@@ -173,12 +174,16 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
         await self.bot.wait_until_ready()
 
     async def _tick_guild(self, guild: discord.Guild) -> None:
-        dividend, motions, auctions = self._kyosai.tick(guild.id)
+        dividend, motions, auctions, offer_auctions = self._kyosai.tick(guild.id)
         if dividend:
             _log.info(f"共済の配当: guild={guild.id} {dividend}")
         for m in motions:
             await edit_closed_post(guild, m)
-        posts = [motion_result(m) for m in motions] + [p for p in map(auction_post, auctions) if p is not None]
+        posts = (
+            [motion_result(m) for m in motions]
+            + [p for p in map(auction_post, auctions) if p is not None]
+            + [p for p in map(offer_auction_post, offer_auctions) if p is not None]
+        )
         if not posts:
             return
         channel = announce_channel(guild, self._guild_repo)

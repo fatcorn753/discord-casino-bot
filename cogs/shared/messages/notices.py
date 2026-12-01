@@ -35,6 +35,28 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
         f"🏛️ 帝愛共済の競り（{p['units']:,}口）で、ほかの人が {p['amount']:,}ペリカ で入札しました。"
         "預けていた入札額は、手元に戻しました。"
     ),
+    "kyosai_offer_bid_outbid": lambda p: (
+        f"📉 共済オファー競り #{p['frame_id']} で単価 {p['unit_price']:,}ペリカ の入札に抜かれました"
+        f"（預かっていた {p['refund']:,}ペリカ を返金しました）。"
+    ),
+    "kyosai_offer_bid_won": lambda p: (
+        f"🔨 共済オファー競り #{p['frame_id']} で **{p['units']:,}口** を合計 {p['total']:,}ペリカ で落札しました。"
+    ),
+    "kyosai_offer_bid_partial": lambda p: (
+        f"🔨 共済オファー競り #{p['frame_id']} で希望 {p['requested_units']:,}口 のうち "
+        f"**{p['won_units']:,}口** を {p['total']:,}ペリカ で落札しました"
+        f"（残額 {p['refund']:,}ペリカ を返金しました）。"
+    ),
+    "kyosai_offer_bid_lost": lambda p: (
+        f"🏛️ 共済オファー競り #{p['frame_id']} は落選となりました（預かっていた {p['refund']:,}ペリカ を返金しました）。"
+    ),
+    "kyosai_offer_auction_sold": lambda p: (
+        f"🔨 共済オファー競り #{p['frame_id']} が締切となり、**{p['units']:,}口** が合計 {p['total']:,}ペリカ で約定しました"
+        f"（手数料 {p['fee']:,}ペリカ・受け取り {p['net']:,}ペリカ）。"
+    ),
+    "kyosai_offer_auction_cancelled": lambda p: (
+        f"⚠️ 共済オファー競り #{p['frame_id']} が取り消されたため、預かっていた {p['refund']:,}ペリカ を返金しました。"
+    ),
     "kyosai_charged": lambda p: (
         f"🏛️ 帝愛共済の超過損失の負担として {p['amount']:,}ペリカ を払いました"
         + (f"（手元で足りない {p['debt']:,}ペリカ は借金になりました）。" if p["debt"] else "。")
