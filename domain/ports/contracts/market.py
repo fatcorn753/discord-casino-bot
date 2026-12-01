@@ -97,6 +97,21 @@ class EarningsRow(TypedDict):
     size: float
     announced: int
     released: int
+    leak_hint: int | None  # 流出している噂の向き（共通シグナル・#155。NULL ならまだ決めていない）
+
+
+class RumorRow(TypedDict):
+    """平時の噂イベント（market_rumors 表の行・#155）。市場は全サーバー共通。"""
+
+    id: int
+    symbol: str
+    leak_ts: float  # 噂が漏れ始めた時刻（公開されるのはここまで）
+    jump_at: float  # 発動時刻（非公開）
+    direction: int  # 本物のときの向き
+    size: float
+    real: int  # 1 本物 / 0 空騒ぎ
+    hint: int  # 流出している噂の向き（共通シグナル）
+    resolved: int
 
 
 class ChartPostRow(TypedDict):

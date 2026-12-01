@@ -69,6 +69,7 @@ from .market import (
     OptionRow,
     OptionSettleRow,
     OptionWriteResult,
+    RumorRow,
 )
 from .social import (
     AuctionListing,
@@ -225,6 +226,7 @@ __all__ = [
     "StreamSettleResult",
     "StreamView",
     "PricePoint",
+    "RumorRow",
     "ProfileRow",
     "ProfileView",
     "QuizAdminView",

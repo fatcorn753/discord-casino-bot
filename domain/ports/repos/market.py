@@ -29,6 +29,7 @@ from domain.ports.contracts import (
     OptionSettleRow,
     OptionWriteResult,
     PricePoint,
+    RumorRow,
     SpotHolding,
 )
 from domain.ports.repos.base import IGuildScopedRepo
@@ -102,6 +103,26 @@ class IMarketEventRepo(IGuildScopedRepo):
     ) -> MarketEventRow | None:
         raise NotImplementedError
 
+    def rumor_step(self, now: float, rng: random.Random | None = None) -> RumorRow | None:
+        """1分ごとに呼ぶ。基底の漏洩強度 x を進め、確率で新しい噂（非公開材料）を始める。始めたらその行を返す（#155）。"""
+        raise NotImplementedError
+
+    def rumors(self, now: float) -> list[RumorRow]:
+        """漏れている（未発動の）噂と、直近に終わった噂。表示用（jump_at は画面に出さない）。"""
+        raise NotImplementedError
+
+    def rumor_jumps_due(self, now: float) -> list[RumorRow]:
+        """発動時刻を過ぎた未発動の噂を、発動ずみにして返す。本物なら理論価格にジャンプを反映するのは呼び出し側。"""
+        raise NotImplementedError
+
+    def active_rumor(self, now: float) -> RumorRow | None:
+        """いま漏れている噂を1つ（噂メモの対象）。なければ None。"""
+        raise NotImplementedError
+
+    def pin_map(self, now: float) -> dict[str, float]:
+        """銘柄ごとの情報漏洩度 π = x/(1+x)（基底 x + 噂リーク + 告知後の決算対象）。なければ π=0（#155）。"""
+        raise NotImplementedError
+
 
 class IEarningsRepo(IGuildScopedRepo):
     def earnings_ensure(self, now: float, tz_hours: float, rng: random.Random | None = None) -> EarningsRow | None:
@@ -122,10 +143,29 @@ class IEarningsRepo(IGuildScopedRepo):
     def earnings_memo(self, user_id: int, now: float, rng: random.Random | None = None) -> Optional["MemoInfo"]:
         raise NotImplementedError
 
+    def earnings_margin_jump(self, now: float) -> dict[str, float]:
+        """{銘柄: クロスマージン Σ に織り込む決算ジャンプ分散（jump_variance()/60）}。告知後・未発表の決算の対象銘柄（#155）。"""
+        raise NotImplementedError
+
     def insider_stock(self, now: float) -> InsiderStock | None:
         raise NotImplementedError
 
+    def insider_price(self, now: float) -> int | None:
+        """週1決算メモの、次の1枚のオークション価格（サーバーで売れた枚数で逓増・#155）。売っていなければ None。"""
+        raise NotImplementedError
+
     def insider_buy(self, user_id: int, now: float, rng: random.Random | None = None) -> "Outcome[MemoInfo]":
+        raise NotImplementedError
+
+    def rumor_stock(self, now: float) -> InsiderStock | None:
+        """平時の噂メモの在庫（漏れている噂があるときだけ）。{残り, 全部の数}。"""
+        raise NotImplementedError
+
+    def rumor_price(self, now: float, capacity: float) -> int | None:
+        """平時の噂メモのいまの値段。サーモスタットの長期規模 E（capacity）に比例する基準額 × 残り在庫の逓増（#155）。"""
+        raise NotImplementedError
+
+    def rumor_buy(self, user_id: int, now: float, price: int, rng: random.Random | None = None) -> "Outcome[MemoInfo]":
         raise NotImplementedError
 
 
