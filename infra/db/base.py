@@ -8,7 +8,7 @@ import copy
 import os
 import sqlite3
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager, nullcontext
 from typing import TYPE_CHECKING, Any, Self
 
@@ -17,6 +17,8 @@ from infra.clock import ConfigClock
 
 if TYPE_CHECKING:
     from domain.errors import Notice
+
+SqlParams = Sequence[Any] | Mapping[str, Any]
 
 
 class EcoDb:
@@ -67,18 +69,18 @@ def validate_guild_id(guild_id: int) -> int:
     return gid
 
 
-def fetch_one(conn: sqlite3.Connection, sql: str, params: Sequence[Any] = ()) -> dict[str, Any] | None:
+def fetch_one(conn: sqlite3.Connection, sql: str, params: SqlParams = ()) -> dict[str, Any] | None:
     """1行だけ取得して辞書で返す（無ければ None）。sqlite3.Row は dict に変換する。"""
     row = conn.execute(sql, params).fetchone()
     return dict(row) if row else None
 
 
-def fetch_all(conn: sqlite3.Connection, sql: str, params: Sequence[Any] = ()) -> list[dict[str, Any]]:
+def fetch_all(conn: sqlite3.Connection, sql: str, params: SqlParams = ()) -> list[dict[str, Any]]:
     """全行を辞書のリストで返す。"""
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
-def fetch_scalar(conn: sqlite3.Connection, sql: str, params: Sequence[Any] = ()) -> Any:
+def fetch_scalar(conn: sqlite3.Connection, sql: str, params: SqlParams = ()) -> Any:
     """1行1列だけ取得してその値を返す（行が無ければ None）。"""
     row = conn.execute(sql, params).fetchone()
     return row[0] if row else None
@@ -107,15 +109,15 @@ class ScopedRepo:
         """注入された IClock の現在時刻（UNIX 秒）。"""
         return self._db.now_ts()
 
-    def _one(self, sql: str, params: Sequence[Any] = ()) -> Any | None:
+    def _one(self, sql: str, params: SqlParams = ()) -> Any | None:
         """1行だけ取得して返す（無ければ None）。SQLite 行をリポジトリ境界の TypedDict 契約へ渡す内部ヘルパのため戻り値は Any とし、契約は呼び出し側の注釈で付く。"""
         return fetch_one(self._conn, sql, params)
 
-    def _all(self, sql: str, params: Sequence[Any] = ()) -> list[Any]:
+    def _all(self, sql: str, params: SqlParams = ()) -> list[Any]:
         """全行をリストで返す。SQLite 行をリポジトリ境界の TypedDict 契約へ渡す内部ヘルパのため戻り値は Any とし、契約は呼び出し側の注釈で付く。"""
         return fetch_all(self._conn, sql, params)
 
-    def _scalar(self, sql: str, params: Sequence[Any] = ()) -> Any:
+    def _scalar(self, sql: str, params: SqlParams = ()) -> Any:
         """1行1列だけ取得してその値を返す（行が無ければ None）。"""
         return fetch_scalar(self._conn, sql, params)
 

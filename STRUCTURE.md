@@ -168,6 +168,7 @@
 | パス | 内容 |
 |---|---|
 | `base.py` | `EcoDb`（共有 DB 接続・ロック・`tx()`・`close()`）、`ScopedRepo`（ギルドスコープ共通基底。`_one()`/`_all()` は行→辞書の定型取得）、`validate_guild_id()` |
+| `sql_loader.py` / `sql/` | 外部 `.sql` ファイル（`-- name: <query>` 規約）の軽量ローダー・キャッシュと SQLFluff 管理対象クエリ群 |
 | `schema/` | ドメイン別 DDL（`ddl/__init__.py`・`core.py`・`teiai.py`・`market.py`・`horse.py`・`labor.py`・`company.py`・`shop.py`・`social.py`・`discord_ui.py`・`telemetry.py`）と互換ファサード（`tables.py`）、`PRAGMA user_version` ベースの連番マイグレーションランナー（`runner.py`）、移行前後の会計・資産不変条件検証（`invariants.py`）、v0 補助移行（`migrations.py`）、および v0→v7 段階移行（`migrations_v1.py`〜`migrations_v7.py`） |
 | `repositories.py` | `RepositoryBundle` と `open_repositories()`（全リポジトリの構築・ブリッジ接続・`for_guild(gid)` スコープ切り替え・`db` 管理） |
 | `lazy_bridges.py` | 初期化時の循環参照を 1 パスの Constructor DI へ解決する遅延デリゲート。複数メソッドの名目的契約（`IDebtLifecycleHook`・`IStatusReader`・`IMarginCollateralGuard`・`IOverdueLoanCollector`）は `LazyBridgeBase[T]` 多重継承の `Lazy*` クラス（全メソッド明示で Pyright の完全な型検証を維持）、単一メソッドの `Callable` 契約は `lazy_*` ファクトリ関数（解決した束縛メソッドを呼ぶクロージャを返す。例: `lazy_excess_sink(lambda: kyosai.charge_excess_for)`） |
@@ -187,7 +188,7 @@
 | `conftest.py` | テスト共通の準備（`ScopedRepo.for_guild`・`RepositoryBundle.for_guild` シングルスコーピング、ミッション・イベント固定など） |
 | `support.py` | テスト共有ビルダー（`make_test_bot`・`make_*_cog`・`make_casino_deps` 等） |
 | `domain/` | 純粋ドメインロジック・`domain/games/` の単体テスト |
-| `infra/` | `catalogs/*.yaml` 検証・DB 永続化・v0 からの無損失マイグレーション＆冪等性検証（`test_migrations.py`）・`RepositoryBundle` ギルド分離・ポート境界＆規約ガード（`test_architecture_ports.py`）・Bridge OCP/ISP/LSP 検証（`test_bridge_ocp_lsp.py`）・銀行・証拠金・P2P 等のテスト |
+| `infra/` | `catalogs/*.yaml` 検証・DB 永続化・v0 からの無損失マイグレーション＆冪等性検証（`test_migrations.py`）・`RepositoryBundle` ギルド分離・ポート境界＆規約ガード（`test_architecture_ports.py`）・Bridge OCP/ISP/LSP 検証（`test_bridge_ocp_lsp.py`）・外部 `.sql` 規約＆`EXPLAIN` 静的検証（`test_sql_files.py`）・銀行・証拠金・P2P 等のテスト |
 | `cogs/` | Cog・埋め込み・モーダル・承認・共通 UI 部品のテスト |
 | `flows/` | コマンド一覧・画面フロー全体の統合検証（`test_flows.py`） |
 

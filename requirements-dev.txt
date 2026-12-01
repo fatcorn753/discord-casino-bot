@@ -2,3 +2,4 @@
 pyright>=1.1.414
 pytest>=8.0.0
 ruff>=0.8
+sqlfluff>=4.5.0

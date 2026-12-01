@@ -551,6 +551,7 @@ def test_production_if_for_while_nesting_at_most_3():
 
 
 _DB_DIR = ROOT / "infra" / "db"
+_SQL_DIR = _DB_DIR / "sql"
 _WRITE_TABLE_RE = re.compile(
     r"(?:INSERT\s+(?:OR\s+\w+\s+)?INTO|UPDATE|DELETE\s+FROM)\s+([a-z_][a-z0-9_]*)", re.IGNORECASE
 )
@@ -564,6 +565,13 @@ def _db_source_files() -> list[Path]:
     return [p for p in sorted(_DB_DIR.rglob("*.py")) if "schema" not in p.relative_to(_DB_DIR).parts]
 
 
+def _sql_source_files() -> list[Path]:
+    """infra/db/sql/ 配下の全 .sql ファイル。"""
+    if not _SQL_DIR.exists():
+        return []
+    return sorted(_SQL_DIR.rglob("*.sql"))
+
+
 def _repo_owner_name(path: Path) -> str:
     """テーブル所有者名。サブパッケージのファイルは f"{親ディレクトリ名}/"、直下のファイルはファイル名。"""
     if len(path.relative_to(_DB_DIR).parts) == 1:
@@ -571,11 +579,26 @@ def _repo_owner_name(path: Path) -> str:
     return f"{path.parent.name}/"
 
 
+def _sql_owner_name(path: Path) -> str:
+    """外部 .sql ファイルに対応するリポジトリ所有者名。"""
+    rel = path.relative_to(_SQL_DIR)
+    if len(rel.parts) == 1:
+        return f"{path.stem}.py"
+    return f"{rel.parts[0]}/"
+
+
+def _db_and_sql_sources() -> list[tuple[Path, str]]:
+    """(ソースパス, 所有者名) の組を .py と .sql の両方から集める。"""
+    return [
+        *[(p, _repo_owner_name(p)) for p in _db_source_files()],
+        *[(p, _sql_owner_name(p)) for p in _sql_source_files()],
+    ]
+
+
 def _write_table_owners() -> dict[str, set[str]]:
     """書き込み先テーブル -> {所有者名} の対応表（ON CONFLICT ... DO UPDATE SET の set は除外）。"""
     owners: dict[str, set[str]] = {}
-    for path in _db_source_files():
-        owner = _repo_owner_name(path)
+    for path, owner in _db_and_sql_sources():
         for m in _WRITE_TABLE_RE.finditer(path.read_text(encoding="utf-8")):
             table = m.group(1).lower()
             if table != "set":
@@ -584,7 +607,7 @@ def _write_table_owners() -> dict[str, set[str]]:
 
 
 def test_all_repositories_enforce_single_table_write_ownership():
-    """infra/db/ 全リポジトリのテーブル書き込み単一所有権ガードレール。
+    """infra/db/ 全リポジトリ（外部 .sql を含む）のテーブル書き込み単一所有権ガードレール。
 
     共有プリミティブが所有するテーブルは単一ファイルのみが書き込み、競馬ドメインの明示ペア
     （horse.py / race.py）を除く全書き込み対象テーブルで所有者が 1 つだけであることを検証する。
@@ -632,8 +655,8 @@ def test_all_repositories_enforce_single_table_write_ownership():
         "assets.py": {"inventory"},  # inventory の読み取り専用参照のみ許可
     }
     violations = []
-    for path in _db_source_files():
-        allowed = allowed_refs.get(_repo_owner_name(path), set())
+    for path, owner in _db_and_sql_sources():
+        allowed = allowed_refs.get(owner, set())
         for m in _SHARED_TABLE_REF_RE.finditer(path.read_text(encoding="utf-8")):
             if m.group(1).lower() not in allowed:
                 violations.append(f"{path.relative_to(ROOT)}: {m.group(0)}")
