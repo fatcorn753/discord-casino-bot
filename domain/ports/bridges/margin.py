@@ -59,7 +59,7 @@ class IMarginCollateralGuard:
     ) -> Optional["Failure"]:
         raise NotImplementedError
 
-    def check_bond_cancel(self, guild_id: int, user_id: int, kind: str, principal: int) -> Optional["Failure"]:
+    def check_bond_cancel(self, guild_id: int, user_id: int, bond_id: int) -> Optional["Failure"]:
         raise NotImplementedError
 
 
@@ -71,5 +71,5 @@ class NoOpMarginCollateralGuard(IMarginCollateralGuard):
     ) -> Optional["Failure"]:
         return None
 
-    def check_bond_cancel(self, guild_id: int, user_id: int, kind: str, principal: int) -> Optional["Failure"]:
+    def check_bond_cancel(self, guild_id: int, user_id: int, bond_id: int) -> Optional["Failure"]:
         return None
