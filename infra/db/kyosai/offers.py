@@ -426,9 +426,6 @@ class KyosaiRepo(Base):
                 return False, fail("kyosai_frame_buy_limit", max_units=eff)
             return self._execute_offer_purchase(gid, buyer, chain, eff, units, now)
 
-    def _after_offer_purchase_for(self, gid: int, chain: list[OfferFrame], now: float) -> None:
-        """定価購入（バイアウト含む）の後に、親競り盤の上限縮小に伴う下位入札整理を行うフック。"""
-
     def _execute_offer_purchase(
         self,
         gid: int,
@@ -462,7 +459,6 @@ class KyosaiRepo(Base):
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (gid, frame.id, frame.seller, buyer, units, frame.unit_price, total, fee, now),
         )
-        self._after_offer_purchase_for(gid, chain, now)
         return True, {
             "frame_id": frame.id,
             "seller": frame.seller,

@@ -227,8 +227,8 @@ class KyosaiRepo(Base):
         self,
         gid: int,
         board_id: int,
-        new_bidder: int | None,
-        new_unit_price: int | None,
+        new_bidder: int,
+        new_unit_price: int,
         pruned_rows: Sequence[KyosaiOfferBidRow],
         now: float,
     ) -> None:
@@ -237,7 +237,7 @@ class KyosaiRepo(Base):
             if r["escrow"] > 0:
                 self._account.ensure(gid, r["bidder"])
                 self._account.apply(gid, r["bidder"], r["escrow"], "共済:オファー競りの入札の返金（上回られ）")
-            if new_bidder is not None and new_unit_price is not None and r["bidder"] != new_bidder:
+            if r["bidder"] != new_bidder:
                 self._note.note_for(
                     gid,
                     r["bidder"],
@@ -246,23 +246,6 @@ class KyosaiRepo(Base):
                     unit_price=new_unit_price,
                     refund=r["escrow"],
                 )
-
-    def _prune_outbid_for_board(self, gid: int, board_id: int, seller: int, now: float) -> int:
-        active_rows = self._active_bids_for_board(gid, board_id)
-        if not active_rows:
-            return 0
-        parent_map, node_caps = self._seller_frame_lookup(gid, seller)
-        outbid_ids = set(kyosai.find_outbid_ids(node_caps, _to_bid_inputs(active_rows, parent_map)))
-        if not outbid_ids:
-            return 0
-        pruned = [r for r in active_rows if r["id"] in outbid_ids]
-        self._refund_outbid_rows(gid, board_id, None, None, pruned, now)
-        return len(pruned)
-
-    def _after_offer_purchase_for(self, gid: int, chain: list[OfferFrame], now: float) -> None:
-        for idx, node in enumerate(chain[:-1]):
-            if node.auction and (idx == 0 or not chain[idx - 1].auction):
-                self._prune_outbid_for_board(gid, node.id, node.seller, now)
 
     def _seller_pair_active_escrow(self, gid: int, seller: int, bidder: int) -> int:
         return self._scalar(
