@@ -213,6 +213,7 @@ def make_economy_cog(bot: Any):
         economy_svc=bot.services.economy,
         teiai_svc=bot.services.teiai,
         ranking_svc=bot.services.ranking,
+        financials_svc=bot.services.financials,
         guild_repo=bot.repos.guild,
         sessions=bot.sessions,
         clock=bot.services.clock,

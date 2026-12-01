@@ -30,7 +30,7 @@
 | `data/` | 実行時のデータ。`casino.db`（SQLite 本体）と `bot.lock`（二重起動の防止）。**Git に入れない** |
 | `README.md` | 概要・コマンド一覧・導入手順・運用・docs への案内 |
 | `CONTRIBUTING.md` | 開発環境の構築・検証コマンド・4 層アーキテクチャ規約・PR の出し方 |
-| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表・#185）） |
+| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表の集計 #185 ＋財務 3 表の画面 #186）） |
 | `STRUCTURE.md` | このファイル |
 | `pyproject.toml` / `uv.lock` | Python のプロジェクト設定・ruff・pyright・pytest 設定と、依存の固定（uv） |
 | `requirements.txt` / `requirements-dev.txt` | 実行に必要な依存 / 開発（テスト・lint・型検査）に必要な依存 |
@@ -49,7 +49,7 @@
 | `loader.py` | 読み込む Cog モジュール一覧（`COG_MODULES`）と `load_all_cogs()`（`main.py` とテストで共有） |
 | `shared/` | 共通 Discord 基盤（`bot.py` / `bridges.py` / `ui.py` / `texts.py` / `tasks.py` / `confirm.py` / `messages/` / `approval_guard.py` / `ranking.py` / `announce.py` / `amount.py` / `horse_display.py` / `logthrottle.py`）。`CasinoBot` と Cog 間ブリッジ（`bridges.py`: `BotBridges`・`resolve_bridge` / `require_bridge`・名目的基底クラス群。運営パネル操作は各機能ブリッジが自分の操作だけを宣言（ISP）し `(成功か, 説明)` 返却の契約を明示）し Service Locator なしで疎結合に連携、`tasks.py` で承認済みギルド走査を共通化、`logthrottle.py` で同じ原因の警告ログを間引く。`ui.py` の応答ヘルパ（`reply_embed` / `reply_error` / `reply_warn` / `reply_ok`）が `interaction.response.is_done()` を見て `response.send_message` / `followup.send` を振り分けるので、全 Cog のエラー応答はそれらへ統一されている。`cogs/` は `infra/` を import しない（ログは標準 `logging`） |
 | `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿にも Activity の画面にも依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
-| `economy/` | `/ペリカ`。`cog.py`・`embeds.py`（残高・デイリー・返済・破産・ミッション・履歴の画面）・`boards.py`（ランキング・掲示板自動更新） |
+| `economy/` | `/ペリカ`。`cog.py`・`embeds.py`（残高・デイリー・返済・破産・ミッション・履歴の画面）・`boards.py`（ランキング・掲示板自動更新）・`financials.py`（財務 3 表ビュー：B/S・P/L・C/F タブと期間切替・残高の 📊財務3表 ボタン・`/ペリカ 財務`。#186） |
 | `teiai/` | `/ペリカ 帝愛` のパネル（`panel.py`）と海外逃亡の演出（`escape.py`）、静的 AA・状態文言（`texts.py`） |
 | `kyosai/` | `/共済`。帝愛共済（#34）の持ち口の譲渡・競り・動議と配当。`cog.py`（`状況`・`譲渡`・`動議` のコマンド・毎分の見回り・動議ボタンのブリッジ）・`panel.py`（`/共済 状況` の操作パネル（入札モーダル・投票と受諾/取消のボタン/選択肢）と動議の告知投稿の Embed・ボタン） |
 | `poll/` | `/投票`。誰でも作れる賛成・反対の二択投票（`cog.py`・`views.py`） |

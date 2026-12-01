@@ -2,7 +2,7 @@
 
 [← README に戻る](../README.md)　／　[ドキュメントの一覧](../README.md#詳しい仕様docs)
 
-ペリカの増減はすべて `ledger` テーブルの 1 行ずつに記録されます（`infra/db/account.py` の `AccountCore` が唯一の書き込み口）。各行は `kind`（取引の種別）・`reason`（人間向けの文言）・`delta`（残高の増減）・`ts`（時刻）を持ちます。このドキュメントは、`kind` の語彙と、そこから期間集計する **P/L（損益計算書）** と **C/F（キャッシュフロー計算書）** の定義をまとめたものです（#185。画面への表示は別 Issue #186）。
+ペリカの増減はすべて `ledger` テーブルの 1 行ずつに記録されます（`infra/db/account.py` の `AccountCore` が唯一の書き込み口）。各行は `kind`（取引の種別）・`reason`（人間向けの文言）・`delta`（残高の増減）・`ts`（時刻）を持ちます。このドキュメントは、`kind` の語彙と、そこから期間集計する **P/L（損益計算書）** と **C/F（キャッシュフロー計算書）** の定義（#185）、およびそれを表示する財務 3 表の画面（#186）をまとめたものです。
 
 ## ledger.kind の語彙
 
@@ -39,9 +39,22 @@ v7 移行（`infra/db/schema/migrations_v7.py`）で既知の reason は backfil
 
 `domain/financials.py` の `period_bounds(period, now)` が、`today`（今日 0 時〜）・`week`（今週の月曜 0 時〜）・`all`（最初から）の `[since, until)` を返します（サーバーのタイムゾーン基準。`until` は半開区間の上端で、現在時刻の行も含めるため `now+1`）。任意期間は呼び出し側が `since`/`until` を直接渡します。
 
+## 画面への表示（#186）
+
+財務 3 表は **本人にだけ見える形（ephemeral）** で開きます。公開チャンネルのログを汚さず、他人の残高から個人の収支履歴が漏れないための方針です。
+
+- **メイン導線**: `/ペリカ 残高` で**自分**を表示したときだけ、メッセージに 📊`財務3表` ボタン（`BalanceMenuView`）が付きます。押すと `ephemeral=True` で財務 3 表ビューが開きます。`対象` に他人を指定したときはボタンを出しません（B/S の内訳だけなら `/ペリカ ランキング 内訳:@人` で見られます）。
+- **直行コマンド**: `/ペリカ 財務` は最初から `ephemeral=True` で財務 3 表ビューを開きます（公開の `/ペリカ 残高` を流さずに確認できる）。
+- **ビュー（`cogs/economy/financials.py` の `FinancialStatementsView`）**:
+  - タブで **B/S（貸借対照表）・P/L（損益計算書）・C/F（キャッシュフロー計算書）** を切り替えます。押せるのは開いた本人だけ（`OwnerView`）です。
+  - P/L・C/F のタブでは期間ボタンも使え、**今日／今週／通算** を切り替えられます（B/S は時点の数字なので期間ボタンは無効）。
+  - **B/S** はランキングと同じ資産区分（流動資産・固定資産・総資産・運転資本・負債・純資産）で、個人への貸付金は 3 日基準の短期（流動）／長期・延滞（固定）に分かれて表示されます（#184 の区分）。
+  - **P/L・C/F** は `FinancialsService` の期間集計（上の定義どおり）をそのまま表示し、C/F には期首・期末残高も併記します（恒等式が目で確かめられます）。
+
 ## コードの場所
 
 - 語彙・分類・フォールバック・集計の純粋ロジック: `domain/financials.py`
 - 期間の台帳行の読み出し: `IWalletRepo.ledger_rows_between` / `balance_at`（`infra/db/wallet.py`）
 - ユースケース調整（期間指定の C/F・P/L 集計）: `services/financials.py`（`FinancialsService`）
-- テスト: `tests/domain/test_financials.py`（純粋ロジック）・`tests/infra/test_ledger_financials.py`（網羅性・恒等式・フォールバック・P/L 除外）
+- 画面・導線（財務 3 表ビュー・残高の 📊 ボタン・`/ペリカ 財務`）: `cogs/economy/financials.py`・`cogs/economy/cog.py`（#186）
+- テスト: `tests/domain/test_financials.py`（純粋ロジック）・`tests/infra/test_ledger_financials.py`（網羅性・恒等式・フォールバック・P/L 除外）・`tests/cogs/test_financial_statements.py`（タブ/期間切替・プライバシー・導線。#186）
