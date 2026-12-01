@@ -4,7 +4,7 @@
 - 破産・休眠で帝愛が回収した口は、入札の競りに出す（値段は入札で決まる）
 - 口は、値段をつけてほかの人へ譲れる（`譲渡` → 相手が `受諾`。手数料と、同じ相手との1日の上限は P2P と同じ）。
   準備率が低いとき・破産猶予中の人がいるときは止まる
-- 動議（`提案`）で、帝愛信託の上乗せ金利を変えられる。いくつも並行でき、告知チャンネルにボタンつきで出る（#94）。
+- `/共済 動議` で、帝愛信託の上乗せ金利を変えられる。いくつも並行でき、告知チャンネルにボタンつきで出る（#94）。
   賛成が反対より多く、かつ流通口数の一定割合以上なら可決し、締めた順に後勝ちで決まる
 - 配当・動議の締め・競りは、1分ごとの見回りで行う
 """
@@ -80,7 +80,7 @@ def status_embed(s: KyosaiStatus, offers: Sequence[KyosaiOfferRow], user_id: int
 
 
 def motion_embed(m: Mapping[str, Any]) -> discord.Embed:
-    """動議の投稿（提案のときに告知チャンネルへ出す。ボタンで投票すると書き換わり、締めると結果になる）。"""
+    """動議の投稿（動議を出したときに告知チャンネルへ出す。ボタンで投票すると書き換わり、締めると結果になる）。"""
     closed = m.get("status", "open") != "open"
     lines = [
         f"<@{m['proposer']}> が、帝愛信託の上乗せ金利を **1日 {m['premium']:.2%}** にする動議を出しました。",
@@ -233,7 +233,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
         await ui.reply_ok(interaction, f"申し出 #{offer_id}", title="取り消しました")
 
     @group.command(
-        name="提案", description="帝愛信託の上乗せ金利を変える動議を出す（告知チャンネルに出て、口数で決まる）"
+        name="動議", description="帝愛信託の上乗せ金利を変える動議を出す（告知チャンネルに出て、口数で決まる）"
     )
     @app_commands.rename(premium="上乗せ金利")
     @app_commands.describe(

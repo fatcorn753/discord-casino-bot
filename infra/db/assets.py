@@ -10,6 +10,7 @@ from collections.abc import Callable
 
 from domain import horse as horse_mod
 from domain import labor as labor_mod
+from domain import loans as loans_mod
 from domain import shop
 from domain.ports.bridges import (
     AddAssetPart,
@@ -167,7 +168,9 @@ def loan_asset_collector(db: EcoDb, loans: IOverdueLoanCollector) -> AssetCollec
             (guild_id,),
         ):
             left = loans.loan_remaining(dict(r), now)
-            add(r["lender_id"], "loans_lent", left)
+            # 期間3日以下の正常な貸付だけ流動資産（短期貸付金）。3日超や延滞中は固定資産（長期貸付金・延滞債権）。評価額は区分に関係なく回収見込額のまま
+            key = "loans_lent_short" if loans_mod.is_short_term_loan(r["term_days"], r["status"]) else "loans_lent_long"
+            add(r["lender_id"], key, left)
             add(r["borrower_id"], "loans_owed", -left)
 
     return collect

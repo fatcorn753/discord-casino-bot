@@ -260,9 +260,11 @@ def test_ranking_total_and_display_include_the_bond_principal(eco):
         (2, 2, INITIAL_BALANCE),
     ]  # 債券を買っても総資産は変わらない
     e = ranking.build_embed(make_ranking_repos(eco), None, "ランキング")
-    assert f"**{INITIAL_BALANCE:,}ペリカ**（流動 {INITIAL_BALANCE:,}）" in must(
-        e.description
+    text = must(e.description)
+    assert (
+        f"**{INITIAL_BALANCE:,}ペリカ**" in text
     )  # 現金は減っても、預けた債券の元本が流動資産に入り、純資産は変わらない
+    assert "（流動" not in text  # 主数値と同額の小計は重複なので括弧に出さない
     eco.bonds.bond_settle(NOW + 3 * DAY, Always(0.99))  # 満期で残高に戻っても、純資産は同じ
     assert f"**{INITIAL_BALANCE:,}ペリカ**" in must(
         ranking.build_embed(make_ranking_repos(eco), None, "ランキング").description

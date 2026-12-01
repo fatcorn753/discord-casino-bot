@@ -159,6 +159,7 @@ class LoansSectionContract:
     user_min_principal: int
     min_term_days: int
     max_term_days: int
+    liquid_term_max_days: int
     offer_hours: int
     max_borrower_open: int
     max_lender_open: int
