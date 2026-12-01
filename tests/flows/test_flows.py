@@ -720,6 +720,10 @@ def test_help_is_short_and_has_a_page_per_category():
         text += must(page.title) + must(page.description)
         assert len(must(page.description)) <= 1000 and len(page) <= 6000  # Discord の上限
     assert "7️⃣" in text and "還元率" not in text and "期待値" not in text and "借金" in text and "空売り" in text
+    assert "共有ジャックポット" in text and "チンチロ卓" in text and "発掘品" in text and "闘技場" in text
+    from cogs.help.texts import PAGES
+
+    assert set(PAGES) == {key for key, _ in BUTTONS} - {HOME}  # ボタンのないページ（開けない説明）を作らない
     assert "サーバー許可" not in text and "ランキング掲示" in must(page_embed("admin").description)
     assert "ランキング掲示" not in must(page_embed(HOME).description) and "ランキング掲示" not in must(
         page_embed("pelica").description
