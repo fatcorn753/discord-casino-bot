@@ -15,6 +15,7 @@ from domain.ports.bridges import (
     AddAssetPart,
     AssetCollector,
     IOverdueLoanCollector,
+    SeedAssetCheck,
     ValuationSource,
 )
 from domain.ports.contracts import RankEntry
@@ -171,6 +172,42 @@ def loan_asset_collector(db: EcoDb, loans: IOverdueLoanCollector) -> AssetCollec
             add(r["borrower_id"], "loans_owed", -left)
 
     return collect
+
+
+_SEED_ASSET_QUERIES: tuple[str, ...] = (
+    "SELECT 1 FROM teiai_deposits WHERE guild_id=? AND user_id=? AND amount>0 LIMIT 1",
+    "SELECT 1 FROM crypto WHERE guild_id=? AND user_id=? AND units>0 LIMIT 1",
+    "SELECT 1 FROM margin_positions WHERE guild_id=? AND user_id=? AND (units>0 OR margin>0) LIMIT 1",
+    "SELECT 1 FROM bonds WHERE guild_id=? AND user_id=? AND status='active' LIMIT 1",
+    "SELECT 1 FROM options WHERE guild_id=? AND user_id=? AND status='active' LIMIT 1",
+    "SELECT 1 FROM companies c WHERE c.guild_id=? AND c.user_id=? "
+    "AND c.funds > COALESCE((SELECT SUM(s.amount) FROM company_stakes s "
+    "WHERE s.guild_id=c.guild_id AND s.owner_id=c.user_id), 0) LIMIT 1",
+    "SELECT 1 FROM escrow WHERE guild_id=? AND user_id=? AND amount>0 LIMIT 1",
+    "SELECT 1 FROM loans WHERE guild_id=? AND lender_id=? AND status IN ('active','overdue') LIMIT 1",
+    "SELECT 1 FROM horse_bets WHERE guild_id=? AND user_id=? AND settled=0 LIMIT 1",
+    "SELECT 1 FROM arena_bets b JOIN arena_tournaments t ON t.id=b.tournament_id "
+    "WHERE t.guild_id=? AND b.user_id=? AND b.settled=0 LIMIT 1",
+    "SELECT 1 FROM stream_bets b JOIN stream_rounds r ON r.id=b.round_id "
+    "WHERE r.guild_id=? AND r.status IN ('open','locked') AND b.user_id=? LIMIT 1",
+    "SELECT 1 FROM market_auction_bids b JOIN market_listings l ON l.id=b.listing_id "
+    "WHERE l.guild_id=? AND l.status='active' AND b.bidder_id=? LIMIT 1",
+    "SELECT 1 FROM kyosai_auctions WHERE guild_id=? AND status='open' AND top_bidder=? AND top_bid>0 LIMIT 1",
+    "SELECT 1 FROM raffle_entries e JOIN raffle r ON r.id=e.raffle_id "
+    "WHERE r.guild_id=? AND r.status='open' AND e.user_id=? LIMIT 1",
+    "SELECT 1 FROM labor_pot WHERE guild_id=? AND user_id=? AND pot>0 LIMIT 1",
+)
+
+
+def seed_asset_checker(db: EcoDb) -> SeedAssetCheck:
+    """現金以外の流動資産・預かり金・貸付債権・未決着の賭け・未受取の地下稼ぎを保有しているか判定する。"""
+    conn = db.conn
+
+    def has_assets(guild_id: int, user_id: int) -> bool:
+        params = (guild_id, user_id)
+        return any(fetch_one(conn, sql, params) is not None for sql in _SEED_ASSET_QUERIES)
+
+    return has_assets
 
 
 class AssetRepo(ScopedRepo, IAssetRepo):

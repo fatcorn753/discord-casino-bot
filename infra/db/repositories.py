@@ -29,6 +29,7 @@ from infra.db.assets import (
     labor_asset_collector,
     loan_asset_collector,
     p2p_asset_collector,
+    seed_asset_checker,
     valuation_source_collector,
 )
 from infra.db.auction import AuctionRepo
@@ -239,12 +240,13 @@ def open_repositories(
         liquidation_step=lazy_liquidation_step(lambda: liquidation_step),
         seizure_value_step=lazy_seizure_value_step(lambda: seizure_value_step),
         bankrupt_prep_hook=lazy_bankrupt_prep_hook(lambda: bankrupt_prep_hook),
+        seed_asset_check=seed_asset_checker(db),
         strict=strict,
     )
     polls = PollRepo(db, account, bank, strict=strict)
     streams = StreamRepo(db, account, bank, strict=strict)
 
-    loans = LoanRepo(db, account, debt, bank.grace_until_for, strict=strict)
+    loans = LoanRepo(db, account, debt, bank.grace_until_for, strict=strict, bank_income=bank.bank_income_for)
     shop = ShopRepo(db, account, debt, strict=strict, inventory=inventory, profile=profile)
     auction = AuctionRepo(db, account, debt, bank, strict=strict, inventory=inventory)
     escrow = EscrowRepo(db, account, bank, debt, strict=strict, profile=profile)

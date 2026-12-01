@@ -143,6 +143,10 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "seed_bankrupt_blocked": "破産者は、完済するまで、帝愛から借りられません。",
     "seed_blacklisted": "破産・海外逃亡のブラックリスト期間中（完済から7日）は、種銭を借りられません。",
     "seed_grace_blocked": "破産猶予の間は、新しく借りられません。",
+    "seed_assets_held": "現金以外の流動資産・預かり金・貸付債権・賭け中のペリカ・未受取の地下稼ぎが残っているため、種銭を借りられません。",
+    "seed_debt_limit": lambda p: (
+        f"借金が破産猶予ライン（{p['limit']:,}ペリカ）に達するため、これ以上種銭を借りられません。"
+    ),
     "seed_not_needed": lambda p: (
         f"手元が {p['seed']:,}ペリカ 以上あるので、借りられません（借りられるのは、枠の {p['seed']:,}ペリカ に足りない分まで）。"
     ),
