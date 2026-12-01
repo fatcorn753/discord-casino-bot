@@ -166,6 +166,15 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "bankrupt_already": "すでに破産者です。",
     "bankrupt_no_debt": "借金も貸付の借り入れもないので、破産できません。",
     # 貸付
+    "loan_lender_katagi_only": "貸し出せるのは、借金も延滞もないカタギだけです。",
+    "loan_lender_blacklisted": "破産・海外逃亡のブラックリスト期間中（完済から7日）は、貸し出せません。",
+    "loan_lender_min_games": lambda p: (
+        f"貸し出しは、{p['min_games']}回以上ゲームで遊んでからできます（複数アカウントでの稼ぎ対策です）。"
+    ),
+    "loan_lender_daily_limit": lambda p: (
+        f"今日はすでに {p['lent_today']:,}ペリカ貸しているので、これ以上は貸せません"
+        f"（1日に貸せる元本の合計は {p['daily_limit']:,}ペリカまでです）。"
+    ),
     "loan_blacklisted": "破産のブラックリストの間は、貸付を借りられません（完済して7日たつと解除されます）。",
     "loan_has_overdue": "延滞中の貸付があるので、借りられません。先に返してください。",
     "loan_min_principal": lambda p: f"金額は {p['min_principal']:,}ペリカ 以上にしてください。",
@@ -224,4 +233,7 @@ class MessageFormatter(BaseMessageFormatter):
         self.failures.update(ECONOMY_FAILURES)
         self.failures["loan_borrower_blocked"] = lambda p: (
             "借りる人が、いまは借りられない状態です。" + self.format_failure(p["inner"])
+        )
+        self.failures["loan_lender_blocked"] = lambda p: (
+            "貸す側が、いまは貸し出せない状態です。" + self.format_failure(p["inner"])
         )

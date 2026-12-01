@@ -2,13 +2,27 @@
 
 from domain import teiai
 from domain.errors import Outcome, fail
-from domain.ports.contracts import BankruptResult
+from domain.ports.contracts import BankruptResult, LoanRow
 
 from .base import _take_cash
 from .escape import DebtRepo as Base
 
 
 class DebtRepo(Base):
+    def _pay_junior_loan_dividend(self, guild_id: int, user_id: int, loan: LoanRow, pay: int, now: float) -> None:
+        if loan["lender_id"] > 0:
+            self._account.ensure(guild_id, loan["lender_id"])
+            self._account.apply(
+                guild_id,
+                loan["lender_id"],
+                pay,
+                f"貸付の配当（借り手の自己破産）←{user_id}（#{loan['id']}）",
+            )
+        else:
+            self._bank.bank_income_for(guild_id, pay, now)
+        loan["paid"] += pay
+        self._loans.record_bankrupt_payment_for(loan["id"], loan["paid"])
+
     def _liquidate_everything_for(self, guild_id: int, user_id: int, now: float) -> int:
         self._liquidation_step(guild_id, user_id, now)
         return _take_cash(
@@ -49,15 +63,7 @@ class DebtRepo(Base):
             for loan in loans:
                 pay = min(pool, self._loans.loan_remaining(loan, now))
                 if pay > 0:
-                    self._account.ensure(guild_id, loan["lender_id"])
-                    self._account.apply(
-                        guild_id,
-                        loan["lender_id"],
-                        pay,
-                        f"貸付の配当（借り手の自己破産）←{user_id}（#{loan['id']}）",
-                    )
-                    loan["paid"] += pay
-                    self._loans.record_bankrupt_payment_for(loan["id"], loan["paid"])
+                    self._pay_junior_loan_dividend(guild_id, user_id, loan, pay, now)
                     pool -= pay
                     junior_paid += pay
                 left = self._loans.loan_remaining(loan, now)

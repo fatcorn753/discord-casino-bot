@@ -11,7 +11,8 @@ import math
 
 from domain.ports import get_catalogs
 
-_CFG = get_catalogs().economy().loans
+_ECON = get_catalogs().economy()
+_CFG = _ECON.loans
 USER_MIN_PRINCIPAL = _CFG.user_min_principal
 MIN_TERM_DAYS = _CFG.min_term_days
 MAX_TERM_DAYS = _CFG.max_term_days
@@ -24,6 +25,10 @@ LATE_MIN_RATE_TENTHS = (
     _CFG.late_min_rate_tenths
 )  # 遅延日利の下限（2.0%/日）。約定日利の1.5倍がこれより小さいときは、これを使う
 LATE_CAP = _CFG.late_cap  # 遅延損害金の合計の上限（元本の何倍まで）
+LENDER_MIN_GAMES = _ECON.transfer.min_games  # 貸し手も送金と同じく、一定回数以上ゲームで遊んでいること
+LENDER_DAILY_LIMIT = (
+    _ECON.transfer.daily_limit
+)  # 貸付も送金と同じく、1日に貸せる元本の合計に上限がある（送金抜け道対策）
 
 
 def rate_text(rate_tenths: int) -> str:

@@ -47,6 +47,7 @@ from infra.db.debt import (
     deposit_liquidation_step,
     deposit_seizure_step,
     kyosai_liquidation_step,
+    loan_liquidation_step,
     margin_liquidation_step,
     margin_seizure_step,
     option_liquidation_step,
@@ -303,6 +304,7 @@ def open_repositories(
             deposit_liquidation_step(account, bank),
             company_liquidation_step(account, company),
             kyosai_liquidation_step(kyosai),
+            loan_liquidation_step(loans),
         )
     )
     seizure_value_step = compose_seizure_value_steps(

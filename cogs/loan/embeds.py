@@ -16,7 +16,12 @@ def who(user_id: int) -> str:
 
 def terms_lines(loan: Mapping[str, Any]) -> list[str]:
     p, r, t = loan["principal"], loan["rate_tenths"], loan["term_days"]
-    lender = who(loan["lender_id"]) if loan["lender_id"] else "（募集中）"
+    if loan["lender_id"]:
+        lender = who(loan["lender_id"])
+    elif loan["status"] == "request":
+        lender = "（募集中）"
+    else:
+        lender = "🕴️ 帝愛（債権差し押さえ）"
     return [
         f"貸す人: {lender}　借りる人: {who(loan['borrower_id'])}",
         f"金額: **{ui.pelica(p)}**　日利: **{loans.rate_text(r)}**　期間: **{t}日**",

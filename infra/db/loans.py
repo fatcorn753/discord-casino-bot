@@ -10,8 +10,17 @@ from collections.abc import Mapping
 from typing import Any
 
 from domain import loans as loans_mod
+from domain import teiai
+from domain import teiai_market as tm
 from domain.errors import Failure, Outcome, fail
-from domain.ports.bridges import GraceReader, IStatusReader, NoOpStatusReader, noop_grace_reader
+from domain.ports.bridges import (
+    BankIncomeSink,
+    GraceReader,
+    IStatusReader,
+    NoOpStatusReader,
+    noop_bank_income_sink,
+    noop_grace_reader,
+)
 from domain.ports.contracts import LoanBook, LoanCollectRow, LoanCredit, LoanRow
 from domain.ports.repos import ILoanRepo
 from infra.db.account import AccountCore
@@ -40,11 +49,14 @@ class LoanRepo(ScopedRepo, ILoanRepo):
         bank: GraceReader | None = None,
         guild_id: int = 0,
         strict: bool = False,
+        *,
+        bank_income: BankIncomeSink | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
         self._status_reader: IStatusReader = status_reader or NoOpStatusReader()
         self._bank: GraceReader = bank or noop_grace_reader
+        self._bank_income: BankIncomeSink = bank_income or noop_bank_income_sink
 
     def _loan_owed(self, loan: Mapping[str, Any], now: float) -> int:
         """いまの返済総額（利息つき）。承諾前は 0。"""
@@ -76,27 +88,44 @@ class LoanRepo(ScopedRepo, ILoanRepo):
     def finalize_bankrupt_loan_for(self, loan_id: int, repaid: bool) -> None:
         self._conn.execute("UPDATE loans SET status=? WHERE id=?", ("repaid" if repaid else "discharged", loan_id))
 
+    def seize_lender_loans_for(self, guild_id: int, user_id: int) -> int:
+        """破産・逃亡する貸し手の承諾待ち提案を取り消し、成立済み貸付債権を帝愛へ移管する。移管件数を返す。"""
+        self._conn.execute(
+            "UPDATE loans SET status='cancelled' WHERE guild_id=? AND lender_id=? AND status='offer'",
+            (guild_id, user_id),
+        )
+        cur = self._conn.execute(
+            "UPDATE loans SET lender_id=NULL WHERE guild_id=? AND lender_id=? AND status IN ('active','overdue')",
+            (guild_id, user_id),
+        )
+        return cur.rowcount
+
     def _loan_pay_for(self, guild_id: int, loan: LoanRow, amount: int) -> None:
-        """借りた人 → 貸した人へ amount を動かす（借りた人の残高は、呼び出し側が確かめておく）。"""
+        """借りた人 → 貸した人（帝愛へ移管済みなら帝愛銀行）へ amount を動かす（残高は呼び出し側が確かめておく）。"""
+        seized = loan["lender_id"] <= 0
+        target_label = "帝愛" if seized else str(loan["lender_id"])
         self._account.apply(
             guild_id,
             loan["borrower_id"],
             -amount,
-            f"貸付の返済→{loan['lender_id']}（#{loan['id']}）",
+            f"貸付の返済→{target_label}（#{loan['id']}）",
             kind="loan_repay",
-            counterparty_id=loan["lender_id"],
+            counterparty_id=None if seized else loan["lender_id"],
             ref_id=loan["id"],
         )
-        self._account.ensure(guild_id, loan["lender_id"])
-        self._account.apply(
-            guild_id,
-            loan["lender_id"],
-            amount,
-            f"貸付の回収←{loan['borrower_id']}（#{loan['id']}）",
-            kind="loan_collect",
-            counterparty_id=loan["borrower_id"],
-            ref_id=loan["id"],
-        )
+        if seized:
+            self._bank_income(guild_id, amount, self._now())
+        else:
+            self._account.ensure(guild_id, loan["lender_id"])
+            self._account.apply(
+                guild_id,
+                loan["lender_id"],
+                amount,
+                f"貸付の回収←{loan['borrower_id']}（#{loan['id']}）",
+                kind="loan_collect",
+                counterparty_id=loan["borrower_id"],
+                ref_id=loan["id"],
+            )
         loan["paid"] += amount
         self._conn.execute("UPDATE loan_terms SET paid=? WHERE loan_id=?", (loan["paid"], loan["id"]))
 
@@ -163,6 +192,32 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             return fail("loan_has_overdue")
         return None
 
+    def _loan_lend_block(self, guild_id: int, lender_id: int, now: float) -> Failure | None:
+        """いま、この人が貸し出せない理由（貸せるなら None）。提案・募集に応じる・承諾時に同じ条件で確かめる。"""
+        if self._status_reader.status_for(guild_id, lender_id, now) != teiai.KATAGI:
+            return fail("loan_lender_katagi_only")
+        if self._status_reader.loan_blacklisted_for(guild_id, lender_id, now):
+            return fail("loan_lender_blacklisted")
+        played = self._scalar(
+            "SELECT games_played FROM user_play_stats WHERE guild_id=? AND user_id=?", (guild_id, lender_id)
+        )
+        if (played if played is not None else 0) < loans_mod.LENDER_MIN_GAMES:
+            return fail("loan_lender_min_games", min_games=loans_mod.LENDER_MIN_GAMES)
+        return None
+
+    def _loan_lend_cap_block(self, guild_id: int, lender_id: int, principal: int, now: float) -> Failure | None:
+        """お金が動く瞬間（募集への応諾・承諾）に、1日の貸付上限を超えないか確かめる（送金抜け道対策）。"""
+        lent_today = -int(
+            self._scalar(
+                "SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE guild_id=? AND user_id=? AND kind='loan_lend' AND ts>=?",
+                (guild_id, lender_id, tm.day_start(now)),
+            )
+            or 0
+        )
+        if lent_today + principal > loans_mod.LENDER_DAILY_LIMIT:
+            return fail("loan_lender_daily_limit", daily_limit=loans_mod.LENDER_DAILY_LIMIT, lent_today=lent_today)
+        return None
+
     def loan_request(
         self, borrower_id: int, principal: int, rate_tenths: int, term_days: int, channel_id: int, now: float
     ) -> Outcome[int]:
@@ -214,6 +269,10 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             if reason:
                 return False, fail("loan_borrower_blocked", inner=reason)
             self._account.ensure(gid, lender_id)
+            if lend_reason := self._loan_lend_block(gid, lender_id, now):
+                return False, lend_reason
+            if cap_reason := self._loan_lend_cap_block(gid, lender_id, loan["principal"], now):
+                return False, cap_reason
             bal = self._account.raw_balance(gid, lender_id)
             if bal < loan["principal"]:
                 return False, fail("insufficient_balance", balance=bal)
@@ -271,6 +330,8 @@ class LoanRepo(ScopedRepo, ILoanRepo):
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, lender_id)
+            if lend_reason := self._loan_lend_block(gid, lender_id, now):
+                return False, lend_reason
             bal = self._account.raw_balance(gid, lender_id)
             if bal < principal:
                 return False, fail("insufficient_balance", balance=bal)
@@ -330,6 +391,10 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             if reason:
                 return False, reason
             self._account.ensure(gid, loan["lender_id"])
+            if lend_reason := self._loan_lend_block(gid, loan["lender_id"], now):
+                return False, fail("loan_lender_blocked", inner=lend_reason)
+            if cap_reason := self._loan_lend_cap_block(gid, loan["lender_id"], loan["principal"], now):
+                return False, fail("loan_lender_blocked", inner=cap_reason)
             if self._account.raw_balance(gid, loan["lender_id"]) < loan["principal"]:
                 return False, fail("loan_lender_insufficient_balance")
             self._account.apply(

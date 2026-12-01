@@ -7,6 +7,7 @@ from domain import teiai
 from domain.ports.bridges import (
     IBondHoldings,
     IOptionHoldings,
+    IOverdueLoanCollector,
     LiquidationStep,
     MarketPriceReader,
 )
@@ -72,5 +73,14 @@ def kyosai_liquidation_step(kyosai: IKyosaiRepo) -> LiquidationStep:
 
     def liquidate(guild_id: int, user_id: int, now: float) -> None:
         kyosai.recover_units_for(guild_id, user_id, now)
+
+    return liquidate
+
+
+def loan_liquidation_step(loans: IOverdueLoanCollector) -> LiquidationStep:
+    """自己破産・逃亡で、他者への貸付債権を帝愛へ移管し、承諾待ち提案を取り消す（#167）。"""
+
+    def liquidate(guild_id: int, user_id: int, now: float) -> None:
+        loans.seize_lender_loans_for(guild_id, user_id)
 
     return liquidate

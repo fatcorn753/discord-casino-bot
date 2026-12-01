@@ -187,10 +187,11 @@ class LoanCog(commands.Cog, ILoanButtonBridge):
             if loan["status"] == "repaid"
             else f"残り {ui.pelica(left)}（期限は <t:{int(loan['due'] or 0)}:R>）。"
         )
+        lender_label = who(loan["lender_id"]) if loan["lender_id"] else "🕴️ 帝愛"
         await interaction.response.send_message(
             embed=ui.ok_embed(
                 f"#{loan_id} を {ui.pelica(result)} 返しました",
-                f"借りた人: <@{loan['borrower_id']}>　貸した人: {who(loan['lender_id'])}\n{note}",
+                f"借りた人: <@{loan['borrower_id']}>　貸した人: {lender_label}\n{note}",
             ),
             allowed_mentions=discord.AllowedMentions.none(),
         )
@@ -218,11 +219,14 @@ class LoanCog(commands.Cog, ILoanButtonBridge):
         data = self._loans.list_for(guild_id, interaction.user.id)
 
         def line(loan: LoanRow, mine_is_borrower: bool) -> str:
-            other = (
-                who(loan["lender_id"] if mine_is_borrower else loan["borrower_id"])
-                if loan["lender_id"]
-                else "（募集中）"
-            )
+            if not mine_is_borrower:
+                other = who(loan["borrower_id"])
+            elif loan["lender_id"]:
+                other = who(loan["lender_id"])
+            elif loan["status"] == "request":
+                other = "（募集中）"
+            else:
+                other = "🕴️ 帝愛"
             if loan["status"] == "request":
                 return f"`#{loan['id']}` {ui.pelica(loan['principal'])}　日利{loans.rate_text(loan['rate_tenths'])}・{loan['term_days']}日　**貸し手を募集中**"
             if loan["status"] == "offer":
