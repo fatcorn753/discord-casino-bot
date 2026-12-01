@@ -216,16 +216,17 @@ def make_bankrupt_case(eco, debt=40_000):
 SHOP_VALUE = int((20_000 + 100_000 + 13_500) * teiai.SEIZE_RATE)  # ショップの全品の換金（購入額の50%）
 
 
-def test_bankruptcy_writes_off_unsellable_bonds_at_the_seize_rate(eco):
-    """売れない債券（ジャンク債）は、元本の SEIZE_RATE で換金して、解約済みにする。"""
+def test_bankruptcy_liquidates_junk_bonds_at_the_market_price(eco):
+    """#190: 売れるジャンク債は、破産の換金でも一律の SEIZE_RATE ではなく時価（売却手取り）で換金する。"""
     eco.wallet.credit(U, 50_000, "テスト")
     assert eco.bonds.bond_buy(U, "junk", 1_000, time.time())[0]
     indebt(eco, debt=40_000, balance=0)
     ok, result = eco.debt.bankrupt(U)
-    assert ok and result["seized"] == int(1_000 * teiai.SEIZE_RATE)
-    assert eco.db.conn.execute("SELECT status FROM bonds WHERE user_id=?", (U,)).fetchone()[0] == "cancelled"
+    row = eco.db.conn.execute("SELECT status, paid FROM bonds WHERE user_id=?", (U,)).fetchone()
+    assert ok and row[0] == "cancelled" and result["seized"] == row[1]
+    assert row[1] > int(1_000 * teiai.SEIZE_RATE)  # 元本の50%固定より高い時価で換金される
     reasons = [r[0] for r in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))]
-    assert "破産:債券の差し押さえ" in reasons
+    assert "返金:債券売却" in reasons
 
 
 def test_bankruptcy_seizes_everything_and_pays_the_senior_then_the_junior_creditors(eco):

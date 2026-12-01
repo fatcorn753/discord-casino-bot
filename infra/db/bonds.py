@@ -120,13 +120,17 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         return {"active": active, "done": done}
 
     def bond_settle(self, now: float, rng: random.Random | None = None) -> list[BondRow]:
-        """ジャンク債の倒産抽選と、満期を過ぎた債券の決着（このサーバー全員分）。決着した行（status と paid つき）を返す。"""
+        """ジャンク債の倒産抽選と、満期を過ぎた債券の決着（このサーバー全員分）。決着した行（status と paid つき）を返す。
+
+        倒産抽選は、その時点の銀行の超過準備 S に連動したリアルタイムの信用スプレッド λ(t)（#190）で引く。
+        """
         rng = rng if rng is not None else cast("random.Random", random)
         out: list[BondRow] = []
         offset = 0  # このバッチの流入（倒産で返さなくてよくなった元本と、満期で返す元本）
         matured: list[tuple[BondRow, Any, int]] = []
         with self._db.tx():
             gid = self._g()
+            surplus = self._bank.excess_reserve_for(gid, now)  # いまの超過準備 S（λ(t) の参照元。#190）
             bond_rows: list[BondRow] = self._all(
                 f"{_SELECT_BOND} WHERE b.guild_id=? AND b.status='active' ORDER BY b.id", (gid,)
             )
@@ -135,7 +139,9 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 until = min(now, row["due"])
                 since = row["checked"] if row["checked"] is not None else row["ts"]
                 roll = bool(kind.default_pct) and until > since  # ジャンク債の倒産抽選の対象か
-                if roll and rng.random() < bonds_mod.default_probability(kind, (until - since) / 3600):
+                if roll and rng.random() < bonds_mod.default_probability_at(
+                    kind, (until - since) / 3600, surplus, rates.LIQ_PARAMS
+                ):
                     self._conn.execute("UPDATE bonds SET status='defaulted', paid=0 WHERE id=?", (row["id"],))
                     offset += row["principal"]  # 返さなくてよくなった元本は、銀行の儲け（流入）になる
                     out.append({**row, "status": "defaulted", "paid": 0})
@@ -185,30 +191,30 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         tau_days = kind.hours / 24.0
         if kind.sellable:
             surplus_after = surplus + amount - yield_curve.maturity_weight(rates.LIQ_PARAMS, tau_days) * face_value
-            sale = rates.bond_buyback_payout(float(face_value), rf, surplus_after, tau_days)
+            sale = rates.bond_sale_payout(kind, float(face_value), rf, surplus_after, tau_days)
         else:
             sale = 0
         return BondQuote(rate=rate, payout=face_value, sale=sale)
 
     def _sale_value_for(self, guild_id: int, row: Any, now: float) -> int:
-        """厳密無差別買戻価格（#131）。"""
+        """満期前の売却手取り。無リスク社債は厳密無差別買戻価格（#131）、ジャンク債はさらに生存確率 exp(-λ(t)τ) を掛けた時価（#190）。"""
         kind = bonds_mod.KINDS[row["kind"]]
         face = _bond_maturity_payout(row, kind)
         rf = self._bank.risk_free_per_day_for(guild_id, now)
         surplus = self._bank.excess_reserve_for(guild_id, now)
         remaining_days = max(0.0, (float(row["due"]) - now) / 86400.0)
-        return rates.bond_buyback_payout(float(face), rf, surplus, remaining_days)
+        return rates.bond_sale_payout(kind, float(face), rf, surplus, remaining_days)
 
     def bond_cancel(self, user_id: int, bond_id: int, now: float | None = None) -> Outcome[int]:
-        """満期前に、DCF の値段で売る（通常債だけ）。(成功か, 理由か受け取った額) を返す。"""
+        """満期前に、いまの時価（無差別買戻価格。ジャンク債はさらに生存確率つき。#190）で売る。(成功か, 理由か受け取った額) を返す。"""
         with self._db.tx():
             gid = self._g()
             row = self._one(
-                "SELECT kind, principal FROM bonds WHERE id=? AND guild_id=? AND user_id=? AND status='active'",
+                "SELECT id FROM bonds WHERE id=? AND guild_id=? AND user_id=? AND status='active'",
                 (bond_id, gid, user_id),
             )
             if row is not None:
-                reason = self._collateral_guard.check_bond_cancel(gid, user_id, row["kind"], row["principal"])
+                reason = self._collateral_guard.check_bond_cancel(gid, user_id, bond_id)
                 if reason is not None:
                     return False, reason
             return self.bond_cancel_locked_for(gid, user_id, bond_id, now)

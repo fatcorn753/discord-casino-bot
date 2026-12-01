@@ -112,8 +112,11 @@ def test_spot_and_bonds_count_as_collateral_with_haircuts(eco, monkeypatch):
     assert a.crypto.crypto_buy(U, 1_000, START["cs"], "cs").ok  # 現物 1,000ペリカ分 → 担保評価 800
     for key in ("normal_1d", "normal", "normal_7d", "junk"):
         assert a.bonds.bond_buy(U, key, 1_000, time.time())[0]
-    # 無リスク社債は3満期とも元本の95%、ジャンク債は50%
-    assert a.margin.margin_status(U)["collateral"] == pytest.approx(800 + 950 * 3 + 500, abs=2)
+    # 無リスク社債は3満期とも元本の95%、ジャンク債はいまの時価（売却手取り）の50%（#190）
+    junk_row = next(r for r in a.bonds.bond_list(U)["active"] if r["kind"] == "junk")
+    junk_value = a.bonds.bond_price(junk_row, time.time()) * market.COLLATERAL_HAIRCUT["junk"]
+    assert junk_value < 500  # 倒産リスクを織り込んだ時価は元本の50%を下回る
+    assert a.margin.margin_status(U)["collateral"] == pytest.approx(800 + 950 * 3 + junk_value, abs=2)
     assert a.margin.long_open(U, 10_000, price, 5, "numa").ok  # 代用有価証券が加わって通る
 
 
