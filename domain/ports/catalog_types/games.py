@@ -238,14 +238,12 @@ class GamesCommonContract:
 class SlotSymbolContract:
     symbol: str
     weight: int
-    three_mult: int
+    line_mult: float  # 1ラインで3つ揃ったときの配当（賭け金に対する倍率）
 
 
 @dataclass(frozen=True)
 class SlotSectionContract:
     symbols: tuple[SlotSymbolContract, ...]
-    cherry_two: float
-    cherry_one: float
 
 
 @dataclass(frozen=True)
@@ -316,6 +314,7 @@ class RtplevelSectionContract:
     levels: tuple[int, ...]
     default_level: int
     step: float
+    slot_w: float
     chinchiro_rtp: float
     chinchiro_w: float
     blackjack_rtp: float

@@ -2,7 +2,10 @@
 
 import asyncio
 import datetime
+import functools
+import itertools
 import random
+from collections import defaultdict
 from types import SimpleNamespace
 
 import pytest
@@ -40,19 +43,11 @@ def test_higher_level_pays_more_and_lower_level_pays_less_on_a_win():
 @pytest.mark.parametrize("game", ["スロット", "パチンコ"])
 def test_exact_games_move_exactly_four_points_per_level(game):
     if game == "スロット":
-        import itertools
-
-        total = sum(slot.WEIGHTS.values())
+        dist = slot_distribution()
 
         def slot_rtp_at(level):
-            r = 0.0
-            for reels in itertools.product(slot.SYMBOLS, repeat=3):
-                p = 1.0
-                for s in reels:
-                    p *= slot.WEIGHTS[s] / total
-                m = slot.multiplier(reels)
-                r += p * (1 + rtplevel.factor(game, level) * (m - 1) if m > 1 else m)
-            return r
+            f = rtplevel.factor(game, level)
+            return sum(p * (1 + f * (m - 1) if m > 1 else m) for m, p in dist.items())
 
         rtp_at = slot_rtp_at
     else:
@@ -297,3 +292,55 @@ def test_pachinko_sets_apply_the_level_to_each_set_not_to_the_sum(tmp_path, monk
     assert expected > 10_000
     assert bot.repos.wallet.balance(1) == before - 3000 + expected
     assert f"払い戻し: **{expected:,}ペリカ**" in edits[-1]["embed"].description
+
+
+@functools.lru_cache(maxsize=1)
+def slot_distribution() -> dict[float, float]:
+    """3×3 スロットの払い戻し倍率の厳密な分布 {倍率: 確率}（全 6⁹ 通り）。
+
+    上段 × 中段 の組ごとに、下段で揃いうるライン（縦 3・斜め 2）の条件が決まるので、条件が同じ組は下段の集計を使い回す。
+    """
+    syms = slot.SYMBOLS
+    total = sum(slot.WEIGHTS.values())
+    prob = {s: slot.WEIGHTS[s] / total for s in syms}
+    rows = list(itertools.product(syms, repeat=3))
+    row_p = {r: prob[r[0]] * prob[r[1]] * prob[r[2]] for r in rows}
+
+    def row_line(r: tuple[str, ...]) -> float:
+        return slot.LINE[r[0]] if r[0] == r[1] == r[2] else 0.0
+
+    dist: dict[float, float] = defaultdict(float)
+    cache: dict[tuple, dict[float, float]] = {}
+    for top in rows:
+        for mid in rows:
+            cols = tuple(top[c] if top[c] == mid[c] else None for c in range(3))
+            down = top[0] if top[0] == mid[1] else None  # 斜め ↘（左上・中央・右下）
+            up = top[2] if top[2] == mid[1] else None  # 斜め ↗（左下・中央・右上）
+            base = row_line(top) + row_line(mid)
+            key = (base, cols, down, up)
+            sub = cache.get(key)
+            if sub is None:
+                sub = defaultdict(float)
+                for b in rows:
+                    m = base + row_line(b)
+                    m += sum(slot.LINE[b[c]] for c in range(3) if cols[c] == b[c])
+                    m += slot.LINE[b[2]] if down == b[2] else 0.0
+                    m += slot.LINE[b[0]] if up == b[0] else 0.0
+                    sub[round(m, 6)] += row_p[b]
+                cache[key] = sub
+            w = row_p[top] * row_p[mid]
+            for m, p in sub.items():
+                dist[m] += w * p
+    return dict(dist)
+
+
+def test_slot_distribution_matches_the_line_rules_and_the_catalog_w():
+    """厳密な分布が、slot.rtp()（線形性）と slot.multiplier（ライン判定）に一致し、カタログの W とも合う（#180）。"""
+    dist = slot_distribution()
+    assert abs(sum(dist.values()) - 1) < 1e-9
+    assert abs(sum(m * p for m, p in dist.items()) - slot.rtp()) < 1e-9
+    w = sum(p * max(0.0, m - 1) for m, p in dist.items())
+    assert abs(w - rtplevel.SLOT_W) < 1e-3
+    rng = random.Random(9)
+    for _ in range(2000):  # 分布に出てくる倍率は、ライン判定で実際に出る値
+        assert round(slot.multiplier(slot.spin(rng)), 6) in dist

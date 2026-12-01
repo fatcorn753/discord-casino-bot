@@ -60,28 +60,34 @@ def _start(ctx) -> str:
 
 
 # ---------------------------- スロット ---------------------------- #
+def _slot_board(grid: tuple[str, ...], stopped: int) -> str:
+    """3×3 の盤面。左から stopped 列までが止まっていて、残りは回転中（🌀）。"""
+    return "\n".join(
+        "┃ " + " ┃ ".join(cell if col < stopped else "🌀" for col, cell in enumerate(row)) + " ┃"
+        for row in slot.rows(grid)
+    )
+
+
 async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int):
     ctx = await start_game(interaction, deps, bet, "スロット")
     if ctx is None:
         return
     try:
-        reels = slot.spin(RNG)
-        payout = int(bet * slot.multiplier(reels))  # 端数は切り捨て
+        grid = slot.spin(RNG)
+        payout = int(bet * slot.multiplier(grid))  # 端数は切り捨て
         net = ctx.settle(payout, keep_session=True)
-        spin, title = "🌀", game_title("🎰 スロット", ctx)
-        line = f"┃ {reels[0]} ┃ {reels[1]} ┃ {reels[2]} ┃\n**{slot.label(reels)}**"
+        title = game_title("🎰 スロット", ctx)
+        lines = slot.hit_lines(grid)
+        body = _slot_board(grid, slot.SIZE) + f"\n**{slot.label(grid)}**" + ("\n" + "\n".join(lines) if lines else "")
         final = ui.embed(
             f"{title} — {signed(net)}ペリカ",
-            result_lines(ctx, payout, net, line),
+            result_lines(ctx, payout, net, body),
             result_color(bet, net, ui.OK if net > 0 else (ui.INFO if net == 0 else ui.ERROR)),
         )
         await show(
             interaction,
-            ui.embed(title, f"┃ {spin} ┃ {spin} ┃ {spin} ┃" + _start(ctx), ui.GOLD),
-            [
-                ui.embed(title, f"┃ {reels[0]} ┃ {spin} ┃ {spin} ┃", ui.GOLD),
-                ui.embed(title, f"┃ {reels[0]} ┃ {reels[1]} ┃ {spin} ┃", ui.GOLD),
-            ],
+            ui.embed(title, _slot_board(grid, 0) + _start(ctx), ui.GOLD),
+            [ui.embed(title, _slot_board(grid, stopped), ui.GOLD) for stopped in range(1, slot.SIZE)],
             final,
             ReplayView(deps, ctx.user_id, bet, lambda it, b: play_slot(it, deps, b)),
             game="スロット",
