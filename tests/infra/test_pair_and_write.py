@@ -267,8 +267,8 @@ def test_settle_does_not_seize_another_maturing_short_in_the_same_batch(eco):
     loss2 = opt.intrinsic(opt.CALL, s2["units"], final_price, s2["strike"])
     done = eco.options.option_settle(t0 + opt.OPTION_HOURS * HOURS + 1)
     assert [d["status"] for d in done] == ["exercised", "exercised"]
-    # 1本目の不足分で自動種銭貸付(SEED)が1回入り、2本目の不足分でその現金が回収されるため +teiai.SEED になる（二重精算されない）
-    assert eco.debt.debt(U) == (loss1 - s1["margin"]) + (loss2 - s2["margin"]) + teiai.SEED
+    # 1本目の不足分で借金が SEED_MAX_DEBT 以上になるので、種銭は貸し付けられず、2本目も二重精算されない
+    assert eco.debt.debt(U) == (loss1 - s1["margin"]) + (loss2 - s2["margin"])
 
 
 def test_the_loss_flows_to_the_bank(eco):

@@ -93,6 +93,7 @@ class TeiaiCatalogContract:
     debt_rate_per_day: float
     debt_interest_cap_mult: float
     grace_debt: int
+    seed_max_debt: int
     grace_hours: int
     grace_penalty_half_life_days: float
     grace_min_hours: float
@@ -153,6 +154,7 @@ class LoansSectionContract:
     remind_hours: int
     late_min_rate_tenths: int
     late_cap: int
+    lender_min_games: int
 
 
 @dataclass(frozen=True)

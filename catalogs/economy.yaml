@@ -28,6 +28,7 @@ loans:
   remind_hours: 24
   late_min_rate_tenths: 20
   late_cap: 2
+  lender_min_games: 3   # 貸し手になれるのは、ゲームをこの回数以上遊んだ人（送金と同じ。複垢の種銭転送を防ぐ）
 
 quizpay:
   user_min_minutes: 1

@@ -19,6 +19,7 @@ from tests.support import (
     set_test_balance,
     set_test_bankrupt,
     set_test_debt,
+    set_test_games_played,
 )
 
 NOW = 1_000_000.0
@@ -28,7 +29,10 @@ A, B, C, OWNER = 11, 22, 33, 99
 
 @pytest.fixture
 def eco(tmp_path):
-    return open_repositories(str(tmp_path / "t.db"))
+    repos = open_repositories(str(tmp_path / "t.db"))
+    for uid in (A, B, C, OWNER, *range(100, 105), 200, 201):  # 貸し手の実績条件（LENDER_MIN_GAMES）を満たしておく
+        set_test_games_played(repos, uid, loans.LENDER_MIN_GAMES)
+    return repos
 
 
 def offer(eco, lender=A, borrower=B, principal=1000, rate=20, days=10, now=NOW):
@@ -550,3 +554,24 @@ def test_overdue_loan_keeps_growing_so_waiting_is_never_cheaper(eco, monkeypatch
     freeze_time(monkeypatch, eco.db.clock, due + 2 * DAY)
     ok, paid = eco.loans.loan_repay(lid, B, None, due + 2 * DAY)  # 返済は、遅延損害金を含めた額
     assert ok and paid == 1260 and eco.loans.loan_get(lid)["status"] == "repaid"
+
+
+# ----------------------------- 貸し手のガード（#167） ----------------------------- #
+def test_lender_with_debt_cannot_offer_or_accept(eco):
+    set_test_debt(eco, A, 500)
+    ok, reason = eco.loans.loan_offer(A, B, 1000, 0, 10, 777, NOW)
+    assert not ok and reason.code == "debt_blocks"
+    lid = offer(eco, lender=C, borrower=B)  # 提案後に借金を負った貸し手は、承諾の時点で貸せなくなる
+    set_test_debt(eco, C, 500)
+    ok, reason = eco.loans.loan_accept(lid, B, NOW + 1)
+    assert not ok and reason.code == "loan_lender_blocked"
+
+
+def test_lender_needs_min_games_and_no_blacklist(eco):
+    set_test_games_played(eco, A, loans.LENDER_MIN_GAMES - 1)
+    ok, reason = eco.loans.loan_offer(A, B, 1000, 0, 10, 777, NOW)
+    assert not ok and reason.code == "loan_lender_min_games"
+    set_test_games_played(eco, A, loans.LENDER_MIN_GAMES)
+    set_test_bankrupt(eco, A, NOW)
+    ok, reason = eco.loans.loan_offer(A, B, 1000, 0, 10, 777, NOW)
+    assert not ok

@@ -142,12 +142,14 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     ),
     "seed_bankrupt_blocked": "破産者は、完済するまで、帝愛から借りられません。",
     "seed_blacklisted": "破産・海外逃亡のブラックリスト期間中（完済から7日）は、種銭を借りられません。",
+    "seed_debt_limit": lambda p: f"借金が {p['limit']:,}ペリカ 以上あるので、新しく借りられません。",
     "seed_grace_blocked": "破産猶予の間は、新しく借りられません。",
     "seed_not_needed": lambda p: (
         f"手元が {p['seed']:,}ペリカ 以上あるので、借りられません（借りられるのは、枠の {p['seed']:,}ペリカ に足りない分まで）。"
     ),
     "credit_bankrupt_blocked": "破産者は、帝愛の信用を使えません。",
     "credit_blacklisted": "破産・海外逃亡のブラックリスト期間中（完済から7日）は、帝愛の信用を使えません。",
+    "credit_debt_limit": lambda p: f"借金が {p['limit']:,}ペリカ 以上あるので、帝愛の信用を使えません。",
     "credit_grace_blocked": "破産猶予の間は、帝愛の信用を使えません。",
     "credit_limit_exceeded": lambda p: (
         f"帝愛の信用で借りられるのは、1回 {p['seed']:,}ペリカ までです（足りない額: {p['need']:,}ペリカ）。"
@@ -162,6 +164,8 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "bankrupt_already": "すでに破産者です。",
     "bankrupt_no_debt": "借金も貸付の借り入れもないので、破産できません。",
     # 貸付
+    "loan_lender_blacklisted": "破産のブラックリストの間は、貸付の貸し手になれません。",
+    "loan_lender_min_games": lambda p: f"貸し手になれるのは、ゲームを {p['min_games']} 回以上遊んだ人だけです。",
     "loan_blacklisted": "破産のブラックリストの間は、貸付を借りられません（完済して7日たつと解除されます）。",
     "loan_has_overdue": "延滞中の貸付があるので、借りられません。先に返してください。",
     "loan_min_principal": lambda p: f"金額は {p['min_principal']:,}ペリカ 以上にしてください。",
@@ -218,6 +222,9 @@ class MessageFormatter(BaseMessageFormatter):
     def _register_entries(self) -> None:
         super()._register_entries()
         self.failures.update(ECONOMY_FAILURES)
+        self.failures["loan_lender_blocked"] = lambda p: (
+            "貸す人が、いまは貸せない状態です。" + self.format_failure(p["inner"])
+        )
         self.failures["loan_borrower_blocked"] = lambda p: (
             "借りる人が、いまは借りられない状態です。" + self.format_failure(p["inner"])
         )

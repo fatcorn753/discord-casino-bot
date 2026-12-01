@@ -39,7 +39,11 @@ seize_rate: 0.50
 
 debt_rate_per_day: 0.01
 debt_interest_cap_mult: 2.0
-grace_debt: 15000
+# 種銭・信用借入を貸す借金の上限（これ以上の借金がある人には、帝愛は新たに貸さない）。
+# 破産猶予に入る grace_debt とは別（#168）。種銭の無限増殖を防ぐ線なので、grace_debt を上げても上げない
+seed_max_debt: 15000
+# 破産猶予に入る借金。自己破産後の残債 bankrupt_floor の 4 倍で、自力返済の余地を持たせる
+grace_debt: 40000
 grace_hours: 24
 grace_penalty_half_life_days: 14.0
 grace_min_hours: 1.0

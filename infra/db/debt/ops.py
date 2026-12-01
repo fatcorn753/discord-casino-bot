@@ -9,6 +9,18 @@ from .lifecycle import DebtRepo as Base
 class DebtRepo(Base):
     # 強制執行と、借金の発生（IDebtOps）
 
+    def _seed_blocked_for(self, guild_id: int, user_id: int, now: float) -> str | None:
+        """帝愛が種銭を貸さない理由のコード（貸せるなら None）。借りるボタン・デイリー補充・借金発生時の自動貸付で共通。"""
+        if self.status_for(guild_id, user_id, now) == teiai.BANKRUPT:
+            return "seed_bankrupt_blocked"
+        if self.loan_blacklisted_for(guild_id, user_id, now):
+            return "seed_blacklisted"
+        if self._bank.grace_until_for(guild_id, user_id) is not None:
+            return "seed_grace_blocked"
+        if self._account.debt(guild_id, user_id) >= teiai.SEED_MAX_DEBT:
+            return "seed_debt_limit"  # 猶予（GRACE_DEBT）より手前で止める。種銭の反復借入による増殖を防ぐ
+        return None
+
     def seed_for(self, guild_id: int, user_id: int, amount: int) -> None:
         """帝愛が種銭を貸し付ける。手元に入り、同じ額が借金に加わる（天引きの対象にはならない）。"""
         if self.loan_blacklisted_for(guild_id, user_id, self._now()):
@@ -23,12 +35,9 @@ class DebtRepo(Base):
         with self._db.tx():
             self._account.ensure(guild_id, user_id)
             now = self._now()
-            if self.status_for(guild_id, user_id, now) == teiai.BANKRUPT:
-                return False, fail("seed_bankrupt_blocked")
-            if self.loan_blacklisted_for(guild_id, user_id, now):
-                return False, fail("seed_blacklisted")
-            if self._bank.grace_until_for(guild_id, user_id) is not None:
-                return False, fail("seed_grace_blocked")
+            blocked = self._seed_blocked_for(guild_id, user_id, now)
+            if blocked:
+                return False, fail(blocked, limit=teiai.SEED_MAX_DEBT)
             short = teiai.SEED - self._account.raw_balance(guild_id, user_id)
             if short <= 0:
                 return False, fail("seed_not_needed", seed=teiai.SEED)
@@ -50,6 +59,8 @@ class DebtRepo(Base):
                 return False, fail("credit_blacklisted")
             if self._bank.grace_until_for(guild_id, user_id) is not None:
                 return False, fail("credit_grace_blocked")
+            if self._account.debt(guild_id, user_id) >= teiai.SEED_MAX_DEBT:
+                return False, fail("credit_debt_limit", limit=teiai.SEED_MAX_DEBT)
             if need > teiai.SEED:
                 return False, fail("credit_limit_exceeded", seed=teiai.SEED, need=need)
             return True, ""
@@ -58,7 +69,7 @@ class DebtRepo(Base):
         return self.can_borrow_for_bet_for(self._g(), user_id, need)
 
     def _seed_if_empty_for(self, guild_id: int, user_id: int) -> int:
-        if self.loan_blacklisted_for(guild_id, user_id, self._now()):
+        if self._seed_blocked_for(guild_id, user_id, self._now()):
             return 0
         if self._account.debt(guild_id, user_id) > 0 and self._account.raw_balance(guild_id, user_id) == 0:
             self.seed_for(guild_id, user_id, teiai.SEED)
@@ -66,7 +77,7 @@ class DebtRepo(Base):
         return 0
 
     def topup_seed_for(self, guild_id: int, user_id: int) -> int:
-        if self.loan_blacklisted_for(guild_id, user_id, self._now()):
+        if self._seed_blocked_for(guild_id, user_id, self._now()):
             return 0
         short = teiai.SEED - self._account.raw_balance(guild_id, user_id)
         if self._account.debt(guild_id, user_id) > 0 and short > 0:
@@ -88,6 +99,8 @@ class DebtRepo(Base):
         self._account.ledger(
             guild_id, user_id, 0, self._account.raw_balance(guild_id, user_id), f"借金:{reason}（{need:,}ペリカ）"
         )
+        self._bank.grace_update_for(
+            guild_id, user_id, self._now()
+        )  # 猶予入りの判定を先に。猶予中・大借金には種銭を貸さない
         self._seed_if_empty_for(guild_id, user_id)
-        self._bank.grace_update_for(guild_id, user_id, self._now())
         return need

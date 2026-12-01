@@ -23,6 +23,7 @@ REMIND_HOURS = _CFG.remind_hours  # 期限のこの時間前に知らせる
 LATE_MIN_RATE_TENTHS = (
     _CFG.late_min_rate_tenths
 )  # 遅延日利の下限（2.0%/日）。約定日利の1.5倍がこれより小さいときは、これを使う
+LENDER_MIN_GAMES = _CFG.lender_min_games  # 貸し手になれる最低プレイ回数
 LATE_CAP = _CFG.late_cap  # 遅延損害金の合計の上限（元本の何倍まで）
 
 

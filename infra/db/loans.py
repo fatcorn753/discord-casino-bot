@@ -163,6 +163,26 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             return fail("loan_has_overdue")
         return None
 
+    def _loan_lend_block(self, guild_id: int, user_id: int) -> Failure | None:
+        """いま、この人が貸し手になれない理由（なれるなら None）。提案・貸す・承諾の受け取りで、同じ条件で確かめる。
+        帝愛の種銭を借りて個人貸付で他人へ流す抜け道を塞ぐため、送金と同じ条件（借金なし・実績）を求める。"""
+        now = self._now()
+        if self._status_reader.loan_blacklisted_for(guild_id, user_id, now):
+            return fail("loan_lender_blacklisted")
+        debt = self._account.debt(guild_id, user_id)
+        if debt > 0:
+            return fail("debt_blocks", debt=debt, verb="貸付はできません")
+        if self._scalar(
+            "SELECT COUNT(*) FROM loans WHERE guild_id=? AND borrower_id=? AND status='overdue'", (guild_id, user_id)
+        ):
+            return fail("loan_has_overdue")
+        played = self._scalar(
+            "SELECT games_played FROM user_play_stats WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+        )
+        if (played if played is not None else 0) < loans_mod.LENDER_MIN_GAMES:
+            return fail("loan_lender_min_games", min_games=loans_mod.LENDER_MIN_GAMES)
+        return None
+
     def loan_request(
         self, borrower_id: int, principal: int, rate_tenths: int, term_days: int, channel_id: int, now: float
     ) -> Outcome[int]:
@@ -214,6 +234,9 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             if reason:
                 return False, fail("loan_borrower_blocked", inner=reason)
             self._account.ensure(gid, lender_id)
+            lend_block = self._loan_lend_block(gid, lender_id)
+            if lend_block:
+                return False, lend_block
             bal = self._account.raw_balance(gid, lender_id)
             if bal < loan["principal"]:
                 return False, fail("insufficient_balance", balance=bal)
@@ -271,6 +294,9 @@ class LoanRepo(ScopedRepo, ILoanRepo):
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, lender_id)
+            lend_block = self._loan_lend_block(gid, lender_id)
+            if lend_block:
+                return False, lend_block
             bal = self._account.raw_balance(gid, lender_id)
             if bal < principal:
                 return False, fail("insufficient_balance", balance=bal)
@@ -330,6 +356,9 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             if reason:
                 return False, reason
             self._account.ensure(gid, loan["lender_id"])
+            lend_block = self._loan_lend_block(gid, loan["lender_id"])
+            if lend_block:
+                return False, fail("loan_lender_blocked", inner=lend_block)
             if self._account.raw_balance(gid, loan["lender_id"]) < loan["principal"]:
                 return False, fail("loan_lender_insufficient_balance")
             self._account.apply(

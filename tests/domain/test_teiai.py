@@ -808,6 +808,7 @@ def test_accrue_all_debt_interest_and_bond_cog_tick_update_idle_debtors(tmp_path
 
 
 def test_interest_auto_seizure_protects_company_shop_and_kyosai(eco, monkeypatch):
+    start = teiai.GRACE_DEBT - 100
     now = [1_800_000_000.0]
     _interest_clock(monkeypatch, eco, now)
     eco.wallet.credit(U, 5_000_000, "テスト")
@@ -820,12 +821,12 @@ def test_interest_auto_seizure_protects_company_shop_and_kyosai(eco, monkeypatch
     assert eco.bank.bank_deposit(U, 3_000, now[0])[0]
     with eco.db.tx():
         set_test_balance(eco, U, 2_000)
-        set_test_debt(eco, U, 14_900, principal=14_900, interest_at=now[0])
-    now[0] += DAY + 1  # 利息 +149 → 15,049 (>= GRACE_DEBT) → 猶予入り前に A-1 発動
+        set_test_debt(eco, U, start, principal=start, interest_at=now[0])
+    now[0] += DAY + 1  # 利息で GRACE_DEBT 以上になる → 猶予入り前に A-1 発動
     added = eco.debt.accrue_all_debt_interest(now[0])
-    assert added == 149
-    # 現金 2,000 + 信託 3,000 = 5,000 が強制回収され、借金は 10,049 (< GRACE_DEBT) となって猶予回避
-    assert eco.debt.debt(U) == 10_049
+    assert added == int(start * teiai.DEBT_RATE_PER_DAY)
+    # 現金 2,000 + 信託 3,000 = 5,000 が強制回収され、借金は GRACE_DEBT 未満になって猶予回避
+    assert eco.debt.debt(U) == start + added - 5_000
     assert eco.wallet.balance(U) == 0 and eco.bank.deposit_of(U) == 0
     assert eco.bank.grace_until(U) is None and eco.debt.status(U) == teiai.UNDERGROUND
     # 会社・ショップ・共済口は守られる
@@ -833,7 +834,9 @@ def test_interest_auto_seizure_protects_company_shop_and_kyosai(eco, monkeypatch
     assert eco.shop.inventory(U).get("title_regular") == 1
     assert eco.kyosai.units_of_for(0, U) == 100
     notes = eco.notices.take_notices(U)
-    assert any(n.code == "debt_auto_seized" and n.params == {"seized": 5_000, "debt": 10_049} for n in notes)
+    assert any(
+        n.code == "debt_auto_seized" and n.params == {"seized": 5_000, "debt": start + added - 5_000} for n in notes
+    )
     assert any(
         "強制回収:帝愛の利息超過（5,000ペリカ）" in r["reason"]
         for r in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))
@@ -841,6 +844,7 @@ def test_interest_auto_seizure_protects_company_shop_and_kyosai(eco, monkeypatch
 
 
 def test_interest_auto_seizure_enters_grace_when_exhausted_and_skips_when_already_in_grace(eco, monkeypatch):
+    start = teiai.GRACE_DEBT - 100
     now = [1_800_000_000.0]
     _interest_clock(monkeypatch, eco, now)
     eco.wallet.credit(A, 10_000, "テスト")
@@ -848,10 +852,10 @@ def test_interest_auto_seizure_enters_grace_when_exhausted_and_skips_when_alread
     assert eco.bank.cds_buy(A, U, 1_000, now[0])[0]
     with eco.db.tx():
         set_test_balance(eco, U, 100)
-        set_test_debt(eco, U, 14_900, principal=14_900, interest_at=now[0])
-    now[0] += 2 * DAY + 1  # 利息 +298 → 15,198。手元 100 全額差し押さえでも 15,098 >= GRACE_DEBT → 猶予入り
+        set_test_debt(eco, U, start, principal=start, interest_at=now[0])
+    now[0] += 2 * DAY + 1  # 利息 2日分。手元 100 全額差し押さえても GRACE_DEBT 以上 → 猶予入り
     eco.debt.accrue_all_debt_interest(now[0])
-    assert eco.wallet.balance(U) == 0 and eco.debt.debt(U) == 15_098
+    assert eco.wallet.balance(U) == 0 and eco.debt.debt(U) == start + int(start * teiai.DEBT_RATE_PER_DAY * 2) - 100
     assert eco.bank.grace_until(U) is not None
     # すでに猶予中の場合、手元に現金があっても A-1 は不発で、CDS 発火と干渉しない
     eco.wallet.credit(U, 5_000, "付与")
@@ -875,7 +879,7 @@ def test_grace_penalty_accumulates_halves_duration_and_recovers_with_decay(eco, 
     durations: list[float] = []
     for _ in range(6):
         with eco.db.tx():
-            set_test_debt(eco, U, 20_000, principal=20_000)
+            set_test_debt(eco, U, teiai.GRACE_DEBT + 5_000, principal=teiai.GRACE_DEBT + 5_000)
             eco.debt.after_debt_change(0, U)
         until = must(eco.bank.grace_until(U))
         durations.append((until - now[0]) / 3600.0)
@@ -895,7 +899,7 @@ def test_grace_penalty_accumulates_halves_duration_and_recovers_with_decay(eco, 
         set_test_grace(eco, U, None, penalty=2.0, penalty_at=now[0])
     now[0] += teiai.GRACE_PENALTY_HALF_LIFE_DAYS * DAY
     with eco.db.tx():
-        set_test_debt(eco, U, 20_000, principal=20_000)
+        set_test_debt(eco, U, teiai.GRACE_DEBT + 5_000, principal=teiai.GRACE_DEBT + 5_000)
         eco.debt.after_debt_change(0, U)
     recovered_hours = (must(eco.bank.grace_until(U)) - now[0]) / 3600.0
     assert recovered_hours == pytest.approx(12.0, abs=0.01)

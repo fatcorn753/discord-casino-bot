@@ -22,6 +22,9 @@ def eco(tmp_path):
     return open_repositories(str(tmp_path / "t.db"), strict=True).for_guild(G)
 
 
+OVER = teiai.GRACE_DEBT + 5_000  # 破産猶予に入る借金
+
+
 def go_into_debt(eco, uid, amount):
     """uid を、帝愛への借金が amount ほどの状態にする（現金は差し押さえられ、種銭が貸し付けられる）。"""
     eco.wallet.balance(uid)
@@ -168,7 +171,7 @@ def test_deposit_counts_in_ranking(eco):
 def test_grace_starts_at_the_threshold_and_ends_when_debt_falls(eco):
     go_into_debt(eco, A, 5_000)
     assert eco.bank.grace_until(A) is None
-    go_into_debt(eco, A, 20_000)
+    go_into_debt(eco, A, OVER)
     assert eco.bank.grace_until(A) is not None and [u for u, *_ in eco.bank.grace_list()] == [A]
     with eco.db.tx():
         set_test_debt(eco, A, 100, guild_id=G)
@@ -177,7 +180,7 @@ def test_grace_starts_at_the_threshold_and_ends_when_debt_falls(eco):
 
 
 def test_expired_grace_forces_bankruptcy_and_not_before(eco):
-    go_into_debt(eco, A, 20_000)
+    go_into_debt(eco, A, OVER)
     until = eco.bank.grace_until(A)
     assert eco.bank.grace_expire(until - 1) == []
     done = eco.bank.grace_expire(until + 1)
@@ -186,24 +189,25 @@ def test_expired_grace_forces_bankruptcy_and_not_before(eco):
 
 
 def test_no_new_borrowing_during_grace(eco):
-    go_into_debt(eco, A, 20_000)
+    go_into_debt(eco, A, OVER)
     assert not eco.debt.borrow_seed(A)[0]
     assert not eco.debt.can_borrow_for_bet(A, 100)[0]
 
 
 def test_grace_penalty_and_a1_work_together_in_strict_guild_scope(eco):
+    start = teiai.GRACE_DEBT - 100
     eco.wallet.credit(A, 10_000, "テスト")
     eco.bank.bank_deposit(A, 4_000, NOW)
     with eco.db.tx():
         set_test_balance(eco, A, 1_000, guild_id=G)
-        set_test_debt(eco, A, 14_900, principal=14_900, interest_at=NOW, guild_id=G)
-    # 2日後の定期更新: 利息 +298 (15,198) → A-1 で現金 1,000 + 預金 4,000 を回収し 10,198 → 猶予回避
+        set_test_debt(eco, A, start, principal=start, interest_at=NOW, guild_id=G)
+    # 2日後の定期更新: 利息で猶予ラインを超える → A-1 で現金 1,000 + 預金 4,000 を回収し、猶予回避
     eco.debt.accrue_all_debt_interest(NOW + 2 * 86400 + 1)
-    assert eco.debt.debt_for(G, A) == 10_198
+    assert eco.debt.debt_for(G, A) == start + int(start * teiai.DEBT_RATE_PER_DAY * 2) - 5_000
     assert eco.bank.grace_until(A) is None
     # 再び借金して猶予へ入ると初回 24時間、抜けてすぐ再突入すると 12時間に短縮
     with eco.db.tx():
-        eco.debt.owe_for(G, A, 6_000, "追加")
+        eco.debt.owe_for(G, A, teiai.GRACE_DEBT, "追加")
     until1 = must(eco.bank.grace_until(A))
     assert until1 > NOW + 23 * HOUR
     with eco.db.tx():
@@ -211,9 +215,33 @@ def test_grace_penalty_and_a1_work_together_in_strict_guild_scope(eco):
         eco.debt.after_debt_change(G, A)
     assert eco.bank.grace_until(A) is None
     with eco.db.tx():
-        eco.debt.owe_for(G, A, 16_000, "再突入")
+        eco.debt.owe_for(G, A, teiai.GRACE_DEBT + 1_000, "再突入")
     until2 = must(eco.bank.grace_until(A))
     assert until2 - time.time() < 13 * HOUR
+
+
+def test_seed_is_refused_at_the_seed_debt_limit_before_grace_starts(eco):
+    """種銭・信用借入の上限（SEED_MAX_DEBT）は、猶予ライン（GRACE_DEBT）より手前（#167・#168）。"""
+    assert teiai.SEED_MAX_DEBT < teiai.GRACE_DEBT
+    go_into_debt(eco, A, teiai.SEED_MAX_DEBT)
+    assert eco.bank.grace_until(A) is None  # まだ猶予ではない
+    with eco.db.tx():
+        set_test_balance(eco, A, 0, guild_id=G)
+    assert eco.debt.borrow_seed(A)[1].code == "seed_debt_limit"
+    assert eco.debt.can_borrow_for_bet(A, 100)[1].code == "credit_debt_limit"
+    with eco.db.tx():
+        assert eco.debt.topup_seed_for(G, A) == 0  # デイリーの補充も貸さない
+        assert eco.debt.owe_for(G, A, 500, "テスト") == 500
+    assert eco.wallet.balance(A) == 0  # 借金が増えても、手元が空でも自動貸付はしない
+
+
+def test_no_automatic_seed_or_topup_during_grace(eco):
+    go_into_debt(eco, A, OVER)
+    assert eco.bank.grace_until(A) is not None
+    with eco.db.tx():
+        set_test_balance(eco, A, 0, guild_id=G)
+        assert eco.debt.topup_seed_for(G, A) == 0
+    assert eco.wallet.balance(A) == 0
 
 
 # ----------------------------- CDS ----------------------------- #
@@ -232,25 +260,25 @@ def test_cds_buy_rules(eco):
     assert not eco.bank.cds_buy(A, 12345, 500, time.time())[0]  # 遊んだことのない人
     ok, odds = eco.bank.cds_buy(A, T, 500, time.time())
     assert ok and odds == teiai.CDS_MAX_ODDS
-    go_into_debt(eco, T, 20_000)
+    go_into_debt(eco, T, OVER)
     assert eco.bank.cds_buy(A, T, 500, time.time())[1].code == "cds_target_in_grace"  # 猶予に入ってからは掛けられない
 
 
 def test_cds_on_someone_else_pays_only_on_forced_bankruptcy_and_capped_by_their_debt(eco):
-    eco.wallet.credit(A, 20_000, "テスト")  # 預金者
-    eco.bank.bank_deposit(A, 10_000, NOW)
+    eco.wallet.credit(A, 60_000, "テスト")  # 預金者（払い戻しの原資が、猶予ラインの借金の半分を超える額）
+    eco.bank.bank_deposit(A, 50_000, NOW)
     eco.wallet.credit(B, 5_000, "テスト")  # CDS の買い手
     eco.wallet.balance(T)
     assert eco.bank.cds_buy(B, T, 2_000, NOW)[0]  # 掛け金2,000・15倍 → 配当の見込み 30,000
     balance_before = eco.wallet.balance(B)
-    go_into_debt(eco, T, 20_000)  # 借金 20,000 前後 → 猶予
+    go_into_debt(eco, T, OVER)  # 借金 20,000 前後 → 猶予
     until = eco.bank.grace_until(T)
     debt = eco.debt.debt(T)
     done = eco.bank.grace_expire(until + 1)
     result = done[0][1]
     assert result["cds_paid"] == int(teiai.CDS_PAYOUT_CAP_RATE * debt)  # 見込み 30,000 でも、借金の半分まで
     assert eco.wallet.balance(B) == balance_before + result["cds_paid"]
-    assert eco.bank.deposit_of(A) < 10_000  # 払い切れず、帝愛信託が第一損失を負う
+    assert eco.bank.deposit_of(A) < 50_000  # 払い切れず、帝愛信託が第一損失を負う
 
 
 def test_cds_pays_nothing_if_the_target_declares_bankruptcy_before_the_grace(eco):
@@ -266,12 +294,12 @@ def test_cds_pays_nothing_if_the_target_declares_bankruptcy_before_the_grace(eco
 
 
 def test_cds_pays_even_if_the_target_declares_bankruptcy_himself_during_the_grace(eco):
-    eco.wallet.credit(A, 20_000, "テスト")  # 預金者
-    eco.bank.bank_deposit(A, 10_000, NOW)
+    eco.wallet.credit(A, 60_000, "テスト")  # 預金者（払い戻しの原資が、猶予ラインの借金の半分を超える額）
+    eco.bank.bank_deposit(A, 50_000, NOW)
     eco.wallet.credit(B, 5_000, "テスト")
     eco.wallet.balance(T)
     assert eco.bank.cds_buy(B, T, 1_000, NOW)[0]
-    go_into_debt(eco, T, 20_000)
+    go_into_debt(eco, T, OVER)
     assert eco.bank.grace_until(T) is not None
     debt = eco.debt.debt(T)
     before = eco.wallet.balance(B)
@@ -387,7 +415,7 @@ def test_panel_shows_meter_grace_list_and_my_cds(eco):
         and "準備率" in must(text)
         and "余裕あり" in must(text)
     )
-    go_into_debt(eco, T, 20_000)
+    go_into_debt(eco, T, OVER)
     e = panel_embed(make_test_bot(repos=eco).services.teiai, G, B)
     names = [f.name for f in e.fields]
     assert any("破産猶予" in must(n) for n in names) and any("CDS" in must(n) for n in names)
