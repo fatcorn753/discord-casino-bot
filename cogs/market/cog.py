@@ -190,7 +190,11 @@ class MarketCog(commands.Cog):
         }
         cut_rows = self._market_svc.margin_cut_map(guild_id, latest) if guild_id else []
         margin_rates = self._market_svc.margin_rates_info(guild_id, now) if guild_id else None
-        return summary_embed(hist_24h, latest, upcoming, ev_rows, alert_histories, cut_rows, now, margin_rates)
+        rumor_rows = self._market_svc.rumors(now)  # #155: 流れている噂
+        pin_map = self._market_svc.pin_map(now)
+        return summary_embed(
+            hist_24h, latest, upcoming, ev_rows, alert_histories, cut_rows, now, margin_rates, rumor_rows, pin_map
+        )
 
     @group.command(
         name="市況", description=f"価格・連動・チャート。銘柄を選ぶと、{LIVE_MINUTES}分間、自動で更新するチャートを出す"

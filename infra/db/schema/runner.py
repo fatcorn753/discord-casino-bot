@@ -22,8 +22,9 @@ from infra.db.schema.migrations_v5 import migrate_v4_to_v5
 from infra.db.schema.migrations_v6 import migrate_v5_to_v6
 from infra.db.schema.migrations_v7 import migrate_v6_to_v7
 from infra.db.schema.migrations_v8 import migrate_v7_to_v8
+from infra.db.schema.migrations_v9 import migrate_v8_to_v9
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 
 
 @dataclass(frozen=True)
@@ -96,6 +97,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=8,
         name="v7_to_v8_natural_composite_keys",
         fn=migrate_v7_to_v8,
+    ),
+    MigrationStep(
+        version=9,
+        name="v8_to_v9_rumors_pin_and_memo_common_signal",
+        fn=migrate_v8_to_v9,
     ),
 )
 

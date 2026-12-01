@@ -2,6 +2,7 @@
 
 import math
 import random
+from typing import TYPE_CHECKING
 
 import discord
 
@@ -9,6 +10,9 @@ from cogs.shared.confirm import confirm_action, confirmed_reply, user_session
 from domain import market
 from domain.ports import get_catalogs
 from domain.ports.session import ISessionGuard
+
+if TYPE_CHECKING:
+    from cogs.market.cog import MarketCog
 
 RNG = random.SystemRandom()
 CONFIRM_FROM = get_catalogs().market().market.confirm_from  # この額以上の売買は確認ボタンを挟む
@@ -36,6 +40,22 @@ def units_from(have: int, percent: int | None) -> int | None:
 def worth(have: int, units: int | None, price: float) -> float:
     """売買する分（units が None なら全部）の、いまの価格での金額。確認を挟むかの判定に使う。"""
     return (have if units is None else min(units, have)) * price // market.UNIT
+
+
+def spread_note(cog: "MarketCog", symbol: str) -> str:
+    """#155: 情報漏洩度（噂・決算告知）が高い銘柄の、スプレッド注意書き。ほぼ0なら空文字（専門用語は出さない）。"""
+    pct = cog._market_svc.trade_spread_pct(symbol)
+    if pct < 0.05:
+        return ""
+    return f"\n⚠️ 不穏な噂（または決算の告知）により、この銘柄は売買のスプレッドが約 **{pct:.1f}%** 上乗せされています。"
+
+
+def margin_jump_note(cog: "MarketCog", symbol: str) -> str:
+    """#155: 告知後の決算対象銘柄は、発表前の急変動に備えて必要証拠金が上がっていることの注意書き。"""
+    now = cog._market_svc.clock.now_ts()
+    if symbol in cog._market_svc.earnings_margin_jump(now):
+        return "\n⚠️ 決算前の急変動に備え、この銘柄を建てるときの必要証拠金が上がっています。"
+    return ""
 
 
 async def run_trade(sessions: ISessionGuard, interaction: discord.Interaction, action) -> None:

@@ -55,8 +55,11 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         self._debt: IDebtOps = debt or NoOpDebtOps()
 
     def _option_events(self, now: float) -> list[Any]:
-        """オプションの値付けに入れる出来事: ボラティリティ予告 + 満期までにある決算の発表（OPTION_HOURS の間）。"""
-        return self._market_events.market_events(now) + self._earnings.earnings_jumps(now, opt.OPTION_HOURS * 3600)
+        """オプションの値付けに入れる出来事: ボラティリティ予告 + 満期までにある決算の発表（OPTION_HOURS の間）+ 各銘柄の情報漏洩度 π（#155）。"""
+        pins = [{"symbol": k, "pin": v} for k, v in self._market_events.pin_map(now).items()]
+        return (
+            self._market_events.market_events(now) + self._earnings.earnings_jumps(now, opt.OPTION_HOURS * 3600) + pins
+        )
 
     def _price_at(self, symbol: str, ts: float) -> float | None:
         """ts 以前の、最後の価格（満期の価格）。その前の記録がなければ、いまの価格。"""

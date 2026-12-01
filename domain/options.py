@@ -4,13 +4,18 @@
 - 値付けは Black-Scholes（ヨーロピアン）。この市場は、どの銘柄も期待値が変わらない（マルチンゲール）ので、金利は 0 で、ちょうど公正な値段になる。
   C = S·Φ(d1) − K·Φ(d2)、P = K·Φ(−d2) − S·Φ(−d1)、d1 = (ln(S/K) + v/2) / √v、d2 = d1 − √v（v は満期までの分散の合計）。
 - 分散 v は、1分ごとの揺れ Σ_ii の合計に、有事（急騰・急落）の分（EVENT_PROB と大きさ）を足したもの。有事を入れないと、安く売りすぎる。
+- #155: events に {"symbol": 銘柄, "pin": π} が入っていれば、情報漏洩度 π の分だけ条件付き期待ジャンプ分散
+  π·λ·T·E[(ln Z)²] を加算し、買値/売値の SPREAD にも逆選択分を上乗せする。噂・決算告知で逆日歩が上がる銘柄ほど
+  オプションの IV も上がるので、「方向不明のままコール＋プットを両買いする裁定」は封鎖される。
 - 買値は公正価格より SPREAD 高く、売値は SPREAD 安い（この差が銀行の収入）。
 - 配当は、買った掛け金の PAYOUT_CAP_MULT 倍までに抑える（銀行が、1件の大当たりで崩れないように）。
 """
 
 import math
+from collections.abc import Mapping, Sequence
+from typing import Any
 
-from domain import market, market_events
+from domain import market, market_events, rumor
 from domain.errors import Outcome, fail
 from domain.ports import get_catalogs
 
@@ -50,25 +55,39 @@ def jump_variance_per_tick(symbol: str) -> float:
     return market.EVENT_PROB * mean_sq * scale * scale
 
 
+def pin_of(events: Sequence[Mapping[str, Any]], symbol: str) -> float:
+    """events の中の {"symbol":…, "pin": π} から、その銘柄の情報漏洩度 π（#155）。なければ 0。"""
+    return max((float(ev["pin"]) for ev in events if ev.get("symbol") == symbol and "pin" in ev), default=0.0)
+
+
+def effective_spread(pin: float) -> float:
+    """買値/売値にかけるスプレッド。基底の SPREAD に、情報漏洩度 π の逆選択分を上乗せする（#155）。"""
+    return SPREAD + rumor.option_pin_spread(pin)
+
+
 def total_variance(symbol: str, seconds: float, now: float = 0.0, events=()) -> float:
-    """いまから seconds 秒後までの、対数価格の分散の合計（1分ごとの揺れ + 有事 + 市場イベント + 決算）。
+    """いまから seconds 秒後までの、対数価格の分散の合計（1分ごとの揺れ + 有事 + 市場イベント + 決算 + PIN 逆選択分散）。
 
     events（domain/market_events.py のボラティリティ予告）と時間が重なる分は、揺れが factor² 倍になる。
     予告が出た瞬間に、全部が値段に織り込まれる（公知の情報で儲けられない）。予告のない平時（events に予告がない）は、
     「これから予告が出る」期待の分（平均で EVENT_FACTOR²−1 倍の揺れを、expected_event_ticks 刻みぶん）を、最初から足す。
+    events に {"symbol":…, "pin": π} があれば、その銘柄の π·λ·T·E[(ln Z)²]（噂ジャンプの条件付き期待分散・#155）も足す。
     """
     ticks = max(0.0, seconds) / TICK_SECONDS
     index = [s.key for s in market.SYMBOLS].index(symbol)
     base = market.COVARIANCE[index][index]
     total = ticks * (base + jump_variance_per_tick(symbol))
+    total += pin_of(events, symbol) * rumor.pin_variance_per_tick(len(market.SYMBOLS)) * ticks  # #155: PIN 逆選択分散
     if not any(
-        "jump_var" not in ev and ev["symbol"] == symbol for ev in events
+        "jump_var" not in ev and "pin" not in ev and ev["symbol"] == symbol for ev in events
     ):  # この銘柄に予告がない間は、将来の予告の期待を、最初から織り込む
         total += market_events.expected_event_ticks(seconds, TICK_SECONDS) * base * (market_events.FACTOR**2 - 1)
     for ev in events:
         if "jump_var" in ev:  # 決算の発表（満期までに発表があれば、その分の分散が丸ごと足される）
             if ev["symbol"] == symbol and now < ev["jump_at"] <= now + seconds:
                 total += ev["jump_var"]
+            continue
+        if "pin" in ev:  # PIN の通知（分散は上で一括で足した）
             continue
         if ev["symbol"] == symbol:
             total += market_events.extra_variance_ticks(ev, now, seconds, TICK_SECONDS) * base * (ev["factor"] ** 2 - 1)
@@ -137,17 +156,17 @@ def strike_for(kind: str, spot: float, pct: float | None = None) -> float:
 def ask_per_unit(
     kind: str, symbol: str, spot: float, strike: float, seconds: float, now: float = 0.0, events=()
 ) -> float:
-    """買うときの、1口あたりの値段（ペリカ）。公正価格 +SPREAD。1口 = 1枚の 1/UNIT。"""
+    """買うときの、1口あたりの値段（ペリカ）。公正価格 +SPREAD（情報漏洩度が高い銘柄はさらに上乗せ・#155）。1口 = 1枚の 1/UNIT。"""
     fair = fair_price(kind, spot, strike, total_variance(symbol, seconds, now, events))
-    return fair * (1 + SPREAD) / market.UNIT
+    return fair * (1 + effective_spread(pin_of(events, symbol))) / market.UNIT
 
 
 def bid_per_unit(
     kind: str, symbol: str, spot: float, strike: float, seconds: float, now: float = 0.0, events=()
 ) -> float:
-    """売るときの、1口あたりの値段（ペリカ）。公正価格 −SPREAD。"""
+    """売るときの、1口あたりの値段（ペリカ）。公正価格 −SPREAD（#155 の上乗せあり）。"""
     fair = fair_price(kind, spot, strike, total_variance(symbol, seconds, now, events))
-    return fair * (1 - SPREAD) / market.UNIT
+    return fair * (1 - effective_spread(pin_of(events, symbol))) / market.UNIT
 
 
 def intrinsic(kind: str, units: int, spot: float, strike: float) -> int:
@@ -176,8 +195,10 @@ def pair_variance(a: str, b: str, seconds: float, now: float = 0.0, events=()) -
 
     jump = market.EVENT_PROB * mean_sq * (scale(a) - scale(b)) ** 2
     total = ticks * (saa + sbb - 2 * sab + jump)
+    # #155: PIN 逆選択分散（A・B どちらかの噂ジャンプも相対ボラティリティに効く）
+    total += ticks * rumor.pin_variance_per_tick(len(symbols)) * (pin_of(events, a) + pin_of(events, b))
     if a != b and not any(
-        "jump_var" not in ev and ev["symbol"] in (a, b) for ev in events
+        "jump_var" not in ev and "pin" not in ev and ev["symbol"] in (a, b) for ev in events
     ):  # A・B に予告がない間は、将来の予告の期待を織り込む（同じ銘柄どうしは、差が 0）
         weight = market_events.expected_event_ticks(seconds, TICK_SECONDS)
         m = market_events.FACTOR
@@ -186,6 +207,8 @@ def pair_variance(a: str, b: str, seconds: float, now: float = 0.0, events=()) -
         if "jump_var" in ev:  # 決算の発表（A と B は独立に動くので、どちらの分も差の分散に足される）
             if ev["symbol"] in (a, b) and now < ev["jump_at"] <= now + seconds:
                 total += ev["jump_var"]
+            continue
+        if "pin" in ev:  # PIN の通知（分散は上で一括で足した）
             continue
         m, weight = ev["factor"], market_events.extra_variance_ticks(ev, now, seconds, TICK_SECONDS)
         if ev["symbol"] == a:
@@ -204,13 +227,15 @@ def pair_fair_rate(rel_a: float, rel_b: float, variance: float) -> float:
 
 
 def pair_ask_rate(a: str, b: str, seconds: float, now: float = 0.0, events=()) -> float:
-    """買うときの、想定元本 1 ペリカあたりの値段（買った直後。A も B も 1）。公正価格 +SPREAD。"""
-    return pair_fair_rate(1.0, 1.0, pair_variance(a, b, seconds, now, events)) * (1 + SPREAD)
+    """買うときの、想定元本 1 ペリカあたりの値段（買った直後。A も B も 1）。公正価格 +SPREAD（#155 の上乗せあり）。"""
+    spread = effective_spread(max(pin_of(events, a), pin_of(events, b)))
+    return pair_fair_rate(1.0, 1.0, pair_variance(a, b, seconds, now, events)) * (1 + spread)
 
 
 def pair_bid_rate(a: str, b: str, rel_a: float, rel_b: float, seconds: float, now: float = 0.0, events=()) -> float:
-    """売るときの、想定元本 1 ペリカあたりの値段（いまの相対価格で）。公正価格 −SPREAD。"""
-    return pair_fair_rate(rel_a, rel_b, pair_variance(a, b, seconds, now, events)) * (1 - SPREAD)
+    """売るときの、想定元本 1 ペリカあたりの値段（いまの相対価格で）。公正価格 −SPREAD（#155 の上乗せあり）。"""
+    spread = effective_spread(max(pin_of(events, a), pin_of(events, b)))
+    return pair_fair_rate(rel_a, rel_b, pair_variance(a, b, seconds, now, events)) * (1 - spread)
 
 
 def pair_intrinsic(notional: int, a0: float, b0: float, a_t: float, b_t: float) -> int:

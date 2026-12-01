@@ -79,10 +79,16 @@ class MessageFormatter(IMessageFormatter):
         return [self.format_notice(n) for n in items]
 
     def format_memo(self, info: MemoInfo) -> str:
-        word = "大幅な上方修正の噂" if info.hint > 0 else "大幅な下方修正の噂"
+        word = "大きく上がる" if info.hint > 0 else "大きく下がる"
+        if info.kind == "rumor":  # 平時の噂メモ（#155）。発動時刻は非公開で、空騒ぎの可能性もある
+            return (
+                f"【噂メモ】{info.symbol_name} が **{word}** …？\n"
+                f"（確度は約 {info.truth:.0%}。ただし空騒ぎで、結局なにも起きない可能性もあります。"
+                "いつ動くかは、だれにも分かりません）"
+            )
         return (
-            f"【極秘メモ】<t:{int(info.release_at)}:F> の {info.symbol_name} の決算、**{word}**あり…？\n"
-            f"（確度 {info.truth:.0%} ／ ガセの確率 {1 - info.truth:.0%}。信じるかは、あなた次第。周りには黙っておくか、煽るか…）"
+            f"【極秘メモ】<t:{int(info.release_at)}:F> の {info.symbol_name} の決算、**{word}**…？\n"
+            f"（確度は約 {info.truth:.0%} ／ ガセの確率 {1 - info.truth:.0%}。信じるかは、あなた次第。周りには黙っておくか、煽るか…）"
         )
 
     def format_history(self, rows_newest_first: list[Any], limit: int = 12) -> list[str]:

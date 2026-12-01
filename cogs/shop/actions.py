@@ -165,7 +165,7 @@ async def buy_teiai_market(
 async def buy_insider_memo(
     cog: "ShopCog", interaction: discord.Interaction, it, *, confirm_fn: Callable | None = None
 ) -> None:
-    """帝愛市の、裏情報メモ。持ち物には増えず、買うとその場で、本人にだけメモが見える。"""
+    """帝愛市の、週1の決算メモ（#155: オークション価格・告知後のみ）。持ち物には増えず、買うとその場で、本人にだけメモが見える。"""
     fn = confirm_action if confirm_fn is None else confirm_fn
     async with user_session(cog._sessions, interaction, "いまは買えません") as ok:
         if not ok:
@@ -173,10 +173,11 @@ async def buy_insider_memo(
         gid = ui.guild_id_of(interaction)
         uid = interaction.user.id
         stock = cog.service.insider_stock(gid)
-        if stock is None or stock["left"] <= 0:
+        price = cog.service.insider_price(gid)
+        if stock is None or price is None or stock["left"] <= 0:
             why = (
                 "いま、売れる情報はありません（次の決算が決まるまで、お待ちください）。"
-                if stock is None
+                if stock is None or price is None
                 else "この決算の裏情報メモは、売り切れです（サーバーで5枚まで）。"
             )
             await ui.reply_error(interaction, why, title="買えません")
@@ -185,8 +186,9 @@ async def buy_insider_memo(
             interaction,
             True,
             "購入しますか？",
-            f"**{it.name}**\n{ui.pelica(it.price)} かかります（残り {stock['left']}/{stock['total']} 枚）。\n"
-            "確度は 80% で、2割はガセです。",
+            f"**{it.name}**\n{ui.pelica(price)} かかります（残り {stock['left']}/{stock['total']} 枚）。\n"
+            "買われるほど値上がりするオークション形式です。確度は約65%で、ガセもあります。\n"
+            "月曜9:00の告知のあとにだけ売り出されます。",
             "買う",
             confirm_fn=fn,
         )
@@ -197,7 +199,46 @@ async def buy_insider_memo(
             await ui.reply_error(interaction, format_failure(result), title="買えませんでした")
             return
         assert not isinstance(result, Failure)
-        await reply(embed=ui.embed("🕵️ 裏情報メモ（帝愛市）", format_memo(result), ui.DARK), ephemeral=True)
+        await reply(embed=ui.embed("🕵️ 裏情報メモ（決算・帝愛市）", format_memo(result), ui.DARK), ephemeral=True)
+
+
+async def buy_rumor_memo(
+    cog: "ShopCog", interaction: discord.Interaction, it, *, confirm_fn: Callable | None = None
+) -> None:
+    """帝愛市の、平時の噂メモ（#155: 噂がある間だけ・規模連動の基準額×残り逓増で即買い）。本人にだけ見える。"""
+    fn = confirm_action if confirm_fn is None else confirm_fn
+    async with user_session(cog._sessions, interaction, "いまは買えません") as ok:
+        if not ok:
+            return
+        gid = ui.guild_id_of(interaction)
+        uid = interaction.user.id
+        stock = cog.service.rumor_stock(gid)
+        price = cog.service.rumor_price(gid)
+        if stock is None or price is None or stock["left"] <= 0:
+            why = (
+                "いまは流れている噂がありません（噂が出るまで、お待ちください）。"
+                if stock is None or price is None
+                else "この噂のメモは、売り切れです（サーバーで3枚まで）。"
+            )
+            await ui.reply_error(interaction, why, title="買えません")
+            return
+        reply = await confirmed_reply(
+            interaction,
+            price >= it.price,
+            "購入しますか？",
+            f"**{it.name}**\n{ui.pelica(price)} かかります（残り {stock['left']}/{stock['total']} 枚）。\n"
+            "確度は約62%ですが、空騒ぎ（発動しても何も起きない）の可能性もあります。残りが少ないほど高くなります。",
+            "買う",
+            confirm_fn=fn,
+        )
+        if reply is None:
+            return
+        done, result = cog.service.rumor_buy(gid, uid, price)
+        if not done:
+            await ui.reply_error(interaction, format_failure(result), title="買えませんでした")
+            return
+        assert not isinstance(result, Failure)
+        await reply(embed=ui.embed("📢 噂メモ（帝愛市）", format_memo(result), ui.DARK), ephemeral=True)
 
 
 async def buy_item(
@@ -218,6 +259,9 @@ async def buy_item(
         return
     if it.id == shop.INSIDER_MEMO:
         await buy_insider_memo(cog, interaction, it, confirm_fn=fn)
+        return
+    if it.id == shop.RUMOR_MEMO:
+        await buy_rumor_memo(cog, interaction, it, confirm_fn=fn)
         return
     async with user_session(cog._sessions, interaction, "いまは買えません") as ok:
         if not ok:

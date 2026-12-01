@@ -13,13 +13,15 @@ INSERT INTO earnings (
     announce_at,
     release_at,
     direction,
-    size
+    size,
+    leak_hint
 ) VALUES (
     :symbol,
     :announce_at,
     :release_at,
     :direction,
-    :size
+    :size,
+    :leak_hint
 );
 
 -- name: prune_released
@@ -77,7 +79,9 @@ WHERE symbol = :symbol AND release_at = :release_at;
 SELECT
     symbol,
     direction,
-    release_at
+    announce_at,
+    release_at,
+    leak_hint
 FROM earnings
 WHERE released = 0 AND release_at > :now
 ORDER BY release_at

@@ -11,7 +11,7 @@ from cogs.shared import ui
 from cogs.shared.messages import format_failure
 from domain import market
 
-from .common import CONFIRM_FROM, run_trade, units_from, worth
+from .common import CONFIRM_FROM, run_trade, spread_note, units_from, worth
 
 if TYPE_CHECKING:
     from cogs.market.cog import MarketCog
@@ -45,7 +45,7 @@ async def buy_spot(
             interaction,
             amount >= CONFIRM_FROM,
             "買いますか？",
-            f"**{sym.name}** を、いまの価格 **{market.pel(price)}** で、約 **{market.lots(units)}** 買います。\n{ui.pelica(amount)} 以内。価格は動くので、実際の価格で買います。",
+            f"**{sym.name}** を、いまの価格 **{market.pel(price)}** で、約 **{market.lots(units)}** 買います。\n{ui.pelica(amount)} 以内。価格は動くので、実際の価格で買います。{spread_note(cog, sym.key)}",
             "買う",
         )
         if reply is None:
@@ -93,7 +93,7 @@ async def sell_spot(
             interaction,
             worth(have, units, price) >= CONFIRM_FROM,
             "売りますか？",
-            f"**{shown}** を売ります。\n\n{spot_position_text(have, cost, price)}",
+            f"**{shown}** を売ります。\n\n{spot_position_text(have, cost, price)}{spread_note(cog, sym.key)}",
             "売る",
         )
         if reply is None:

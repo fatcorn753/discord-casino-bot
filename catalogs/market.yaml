@@ -156,6 +156,33 @@ earnings:
   surprise_range: [0.35, 0.60]
   memo_prob: 0.10
   memo_lead_hours: 48
-  memo_truth: 0.70
-  shop_truth: 0.80
+  memo_truth: 0.65
+  shop_truth: 0.65
   shop_stock: 5
+  shop_step_pct: 0.5   # 週1決算メモのオークション価格: k枚売れるごとに (1+step) 倍へ逓増
+  shop_price_cap: 100000
+
+# 平時の噂（非公開材料）イベントと情報漏洩度（PIN）の確率過程（#155）
+rumor:
+  announce_interval_minutes: 840  # 噂の抽選間隔（1日1〜2回）
+  cooldown_min: 120                # 噂が漏れ始めてから次の噂までの最短
+  mean_leak_hours: 5.0             # 噂が漏れている時間の平均（指数分布）
+  leak_hours_min: 2.0              # 発動までの待ち時間の下限（これより短くはならない）
+  leak_hours_max: 8.0              # 上限
+  real_prob: 0.70                  # 本物（ジャンプする）確率。残りは空騒ぎ（変動ゼロで終息）
+  size_range: [0.04, 0.12]         # 本物のときの対数ジャンプの大きさ s（±s）
+  keep_days: 7
+  base_x_mean: 0.0101              # 基底の漏洩強度 x の平均（π0 = x/(1+x) ≈ 0.01）
+  base_x_kappa_per_day: 0.5        # 基底 x の平均回帰（CIR風・1日あたり）
+  base_x_sigma_per_day: 0.02       # 基底 x の揺れ（CIR風・1日あたり）
+  leak_x: 0.35                     # 噂が漏れている間の x 追加分
+  earnings_x: 0.60                 # 告知後の決算対象銘柄への x 追加分
+  hazard_per_day: 4.8              # 材料到着のハザード率 λ（1日あたり。平均待ち5時間≒4.8/日）
+  info_delta: 0.12                 # インサイダーの情報優位幅 Δ（ジャンプの大きさの目安）
+  spread_eta: 1.0                  # 動的売買スプレッド係数 η（fee = η·π·I）
+  option_pin_spread_k: 0.5         # オプションのスプレッドへの逆選択上乗せ係数
+  memo_prob: 0.10                  # デイリー1回あたりの噂メモの確率
+  memo_truth: 0.62                 # 噂メモの確度（60〜65%帯。空騒ぎの可能性は別途ある）
+  shop_stock: 3                    # 噂メモの1サーバーあたりの在庫
+  shop_base_pct: 0.001             # 噂メモの基準額 = サーモスタットの長期規模 E × この割合
+  shop_step_pct: 0.25              # 噂メモの逓増: 残り在庫が減るほど (1+step) 倍ずつ上がる

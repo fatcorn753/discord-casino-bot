@@ -3,9 +3,11 @@
 import logging
 import random
 from collections.abc import Mapping
+from typing import Any
 
-from domain import bonds, earnings, market, market_events
+from domain import bonds, earnings, market, market_events, rumor
 from domain import options as opt
+from domain.earnings import MemoInfo
 from domain.errors import Outcome
 from domain.options import name_of
 from domain.ports.clock import IClock
@@ -15,9 +17,9 @@ from domain.ports.contracts import (
     ChartPostRow,
     EarningsAnnouncement,
     EarningsAnnounceRow,
-    EarningsJump,
     EarningsRow,
     HoldingsSnapshot,
+    InsiderStock,
     MarginPosition,
     MarginRateQuote,
     MarginStatus,
@@ -86,7 +88,7 @@ class MarketService:
         return out
 
     def step_prices(self, earnings_results: list[EarningsRow], rng: random.Random) -> tuple[dict[str, float], int]:
-        """全銘柄の価格を1ステップ進め、(新価格辞書, 有事フラグ) を返す。"""
+        """全銘柄の価格を1ステップ進め、(新価格辞書, 有事フラグ) を返す。平時の噂（#155）の抽選・発動もここで行う。"""
         current = self.latest_prices()
         fair = {k: self._market.market_fair_get(k) or p for k, p in current.items()}
         last_ts = max((self._market.market_latest(k) or (0,))[0] for k in current)
@@ -96,8 +98,16 @@ class MarketService:
             _log.info(
                 f"ボラティリティ予告: {announced['symbol']} {market_events.LEAD_MIN}分後から{market_events.DURATION_MIN}分"
             )
+        rumor_new = self._market_events.rumor_step(now, rng)
+        if rumor_new is not None:
+            _log.info(f"噂が漏れ始めた: {rumor_new['symbol']}（発動時刻は非公開・#155）")
         self._earnings.earnings_ensure(now, self.clock.offset_hours())
         new_fair, event = market.next_prices(fair, rng, self._market_events.vol_multipliers(now))
+        for r in self._market_events.rumor_jumps_due(now):  # 噂の発動（#155）。本物ならジャンプ、空騒ぎなら動かない
+            if r["real"]:
+                hit = new_fair[r["symbol"]] * rumor.jump_factor(r["direction"], r["size"])
+                new_fair[r["symbol"]] = min(market.MAX_PRICE, max(market.MIN_PRICE, round(hit, 2)))
+                _log.info(f"噂が本物だった: {r['symbol']} がジャンプ（向き {r['direction']}・大きさ {r['size']}）")
         for r in self._earnings.earnings_release_due(now):
             hit = new_fair[r["symbol"]] * earnings.factor(r["direction"], r["size"])
             new_fair[r["symbol"]] = min(market.MAX_PRICE, max(market.MIN_PRICE, round(hit, 2)))
@@ -207,17 +217,58 @@ class MarketService:
     def market_events(self, now: float) -> list[MarketEventRow]:
         return self._market_events.market_events(now)
 
-    def option_events(self, now: float) -> list[MarketEventRow | EarningsJump]:
-        """オプションの値付けに含める出来事（ボラティリティ予告 + 満期までの決算ジャンプ）。"""
-        return list(self._market_events.market_events(now)) + list(
-            self._earnings.earnings_jumps(now, opt.OPTION_HOURS * 3600)
+    def option_events(self, now: float) -> list[Any]:
+        """オプションの値付けに含める出来事（ボラティリティ予告 + 満期までの決算ジャンプ + 各銘柄の情報漏洩度 π・#155）。"""
+        pins = [{"symbol": k, "pin": v} for k, v in self._market_events.pin_map(now).items()]
+        return (
+            list(self._market_events.market_events(now))
+            + list(self._earnings.earnings_jumps(now, opt.OPTION_HOURS * 3600))
+            + pins
         )
+
+    def rumors(self, now: float) -> list:
+        """漏れている噂と直近の噂（#155）。表示用（発動時刻は出さない）。"""
+        return self._market_events.rumors(now)
+
+    def pin_map(self, now: float) -> dict[str, float]:
+        """銘柄ごとの情報漏洩度 π（#155）。"""
+        return self._market_events.pin_map(now)
+
+    def trade_spread_pct(self, symbol: str) -> float:
+        """その銘柄のいまの動的売買スプレッド（％表示用。0なら出さない）。"""
+        now = self.clock.now_ts()
+        return rumor.trade_spread_rate(self._market_events.pin_map(now).get(symbol, 0.0)) * 100
+
+    def earnings_margin_jump(self, now: float) -> dict[str, float]:
+        """クロスマージンに織り込まれている決算ジャンプ分散 {銘柄: jump}（告知後の対象銘柄・#155）。"""
+        return self._earnings.earnings_margin_jump(now)
 
     def earnings_upcoming(self, now: float) -> EarningsAnnouncement | None:
         return self._earnings.earnings_upcoming(now)
 
     def earnings_to_announce(self, now: float) -> list[EarningsAnnounceRow]:
         return self._earnings.earnings_to_announce(now)
+
+    # ------------------------------ 裏情報メモ（#155） ------------------------------ #
+    def insider_stock(self, guild_id: int) -> InsiderStock | None:
+        return self._earnings.for_guild(guild_id).insider_stock(self.clock.now_ts())
+
+    def insider_price(self, guild_id: int) -> int | None:
+        """週1決算メモの、次の1枚のオークション価格（売れた枚数で逓増）。"""
+        return self._earnings.for_guild(guild_id).insider_price(self.clock.now_ts())
+
+    def insider_buy(self, guild_id: int, user_id: int) -> Outcome[MemoInfo]:
+        return self._earnings.for_guild(guild_id).insider_buy(user_id, self.clock.now_ts())
+
+    def rumor_stock(self, guild_id: int) -> InsiderStock | None:
+        return self._earnings.for_guild(guild_id).rumor_stock(self.clock.now_ts())
+
+    def rumor_price(self, guild_id: int, capacity: float) -> int | None:
+        """平時の噂メモのいまの値段（サーモスタットの長期規模 E × 基準割合 × 残り在庫の逓増）。"""
+        return self._earnings.for_guild(guild_id).rumor_price(self.clock.now_ts(), capacity)
+
+    def rumor_buy(self, guild_id: int, user_id: int, price: int) -> Outcome[MemoInfo]:
+        return self._earnings.for_guild(guild_id).rumor_buy(user_id, self.clock.now_ts(), price)
 
     def crypto_holders(self, guild_id: int, rows: int, symbol: str) -> list[tuple[int, int, int]]:
         return self._crypto.for_guild(guild_id).crypto_holders(rows, symbol)

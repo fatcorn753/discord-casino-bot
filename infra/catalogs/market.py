@@ -15,6 +15,7 @@ from domain.ports.catalog_types.market import (
     OptionKindContract,
     OptionsSectionContract,
     PeriodContract,
+    RumorSectionContract,
     SymbolContract,
     TaxBracketContract,
 )
@@ -139,6 +140,34 @@ class EarningsSection(EarningsSectionContract):
     memo_truth: float = Field(gt=0.5, le=1)
     shop_truth: float = Field(gt=0.5, le=1)
     shop_stock: int = Field(gt=0)
+    shop_step_pct: float = Field(ge=0)
+    shop_price_cap: int = Field(gt=0)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class RumorSection(RumorSectionContract):
+    announce_interval_minutes: int = Field(gt=0)
+    cooldown_min: int = Field(ge=0)
+    mean_leak_hours: float = Field(gt=0)
+    leak_hours_min: float = Field(gt=0)
+    leak_hours_max: float = Field(gt=0)
+    real_prob: float = Field(ge=0, le=1)
+    size_range: tuple[float, float]
+    keep_days: int = Field(gt=0)
+    base_x_mean: float = Field(ge=0)
+    base_x_kappa_per_day: float = Field(ge=0)
+    base_x_sigma_per_day: float = Field(ge=0)
+    leak_x: float = Field(ge=0)
+    earnings_x: float = Field(ge=0)
+    hazard_per_day: float = Field(gt=0)
+    info_delta: float = Field(gt=0)
+    spread_eta: float = Field(ge=0)
+    option_pin_spread_k: float = Field(ge=0)
+    memo_prob: float = Field(ge=0, le=1)
+    memo_truth: float = Field(gt=0.5, le=1)
+    shop_stock: int = Field(gt=0)
+    shop_base_pct: float = Field(gt=0)
+    shop_step_pct: float = Field(ge=0)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
@@ -147,6 +176,7 @@ class MarketCatalog(MarketCatalogContract):
     options: OptionsSection
     events: MarketEventsSection
     earnings: EarningsSection
+    rumor: RumorSection
 
 
 @lru_cache(maxsize=1)

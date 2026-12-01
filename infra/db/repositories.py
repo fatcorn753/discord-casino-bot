@@ -263,9 +263,22 @@ def open_repositories(
         market,
         tax=bank.charge_gains_tax_for,
         collateral_guard=LazyMarginCollateralGuard(lambda: margin),
+        market_events=market_events,
         strict=strict,
     )
-    margin = MarginRepo(db, account, market, bank, bank.charge_gains_tax_for, notices, crypto, debt, strict=strict)
+    margin = MarginRepo(
+        db,
+        account,
+        market,
+        bank,
+        bank.charge_gains_tax_for,
+        notices,
+        crypto,
+        debt,
+        market_events=market_events,
+        earnings=earnings,
+        strict=strict,
+    )
 
     bonds = BondRepo(db, account, bank, debt_repay=debt.repay_all_of_for, collateral_guard=margin, strict=strict)
     options = OptionRepo(db, account, market, market_events, earnings, bank, debt, strict=strict)
