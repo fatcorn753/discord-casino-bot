@@ -1,6 +1,10 @@
-"""超過損失の請求（ExcessLossSink）: 口数に応じた負担を手元と借金で徴収する。"""
+"""超過損失の請求（ExcessLossSink）: 口数に応じた負担を手元と借金で徴収する。
+
+クエリ定義は infra/db/sql/kyosai/excess.sql にある。
+"""
 
 from domain import kyosai
+from infra.db.sql_loader import sql
 
 from .base import KyosaiRepo as Base
 
@@ -33,8 +37,7 @@ class KyosaiRepo(Base):
             collected += share
         if collected:
             self._conn.execute(
-                "INSERT INTO kyosai_state (guild_id, charged) VALUES (?, ?) "
-                "ON CONFLICT(guild_id) DO UPDATE SET charged=charged+excluded.charged",
+                sql("kyosai/excess", "add_charged"),
                 (guild_id, collected),
             )
         return collected

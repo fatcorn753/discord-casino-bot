@@ -1,7 +1,11 @@
-"""共済の状態の表示用まとめ（kyosai_status）。"""
+"""共済の状態の表示用まとめ（kyosai_status）。
+
+クエリ定義は infra/db/sql/kyosai/status.sql にある。
+"""
 
 from domain import kyosai
 from domain.ports.contracts import KyosaiStatus
+from infra.db.sql_loader import sql
 
 from .base import DAY
 from .motions import KyosaiRepo as Base
@@ -14,7 +18,7 @@ class KyosaiRepo(Base):
             self.bank_sync(gid, now)
             holdings = self._holdings_for(gid)
             total = sum(u for _, u in holdings)
-            row = self._one("SELECT paid, charged, div_ts FROM kyosai_state WHERE guild_id=?", (gid,))
+            row = self._one(sql("kyosai/status", "get_state_summary"), (gid,))
             assert row is not None  # bank_sync で共済状態の行を作っている
             available, core_liabilities, net_worth, unseasoned, core_ratio = self._bank.kyosai_reserve_snapshot_for(
                 gid, now
