@@ -1,4 +1,4 @@
-"""債券: 購入、満期の入金、ポアソン倒産、DCF売却、上限、ランキング、再起動。"""
+"""債券: 購入、満期の入金、ポアソン倒産、無差別価格での売却、ランキング、再起動。ラインナップは無リスク社債3満期（1日・3日・7日）＋ジャンク債。"""
 
 import asyncio
 import random
@@ -48,6 +48,40 @@ def test_normal_bond_pays_principal_plus_interest_at_maturity(eco):
     assert [(d["status"], d["paid"]) for d in done] == [("paid", quote["payout"])]
     assert eco.wallet.balance(1) == INITIAL_BALANCE - 2000 + quote["payout"]
     assert eco.bonds.bond_settle(NOW + 9 * DAY) == []  # 二重に払わない
+
+
+def test_risk_free_lineup_matures_at_each_term_and_longer_pays_more(eco):
+    """短期債(1日)・通常債(3日)・長期債(7日)はそれぞれの満期で決着し、平時は長期ほど利率が高い(#169)。"""
+    eco.wallet.credit(1, 50_000, "テスト")
+    q1 = eco.bonds.bond_quote("normal_1d", 2000, NOW)
+    q3 = eco.bonds.bond_quote("normal", 2000, NOW)
+    q7 = eco.bonds.bond_quote("normal_7d", 5000, NOW)
+    assert q1["rate"] < q3["rate"] < q7["rate"]
+    assert eco.bonds.bond_buy(1, "normal_1d", 2000, NOW) == (True, "")
+    assert eco.bonds.bond_buy(1, "normal", 2000, NOW) == (True, "")
+    assert eco.bonds.bond_buy(1, "normal_7d", 5000, NOW) == (True, "")
+    done_1d = eco.bonds.bond_settle(NOW + DAY)
+    assert [(d["kind"], d["paid"]) for d in done_1d] == [("normal_1d", q1["payout"])]
+    done_3d = eco.bonds.bond_settle(NOW + 3 * DAY)
+    assert [(d["kind"], d["paid"]) for d in done_3d] == [("normal", q3["payout"])]
+    assert eco.bonds.bond_settle(NOW + 7 * DAY - 1) == []  # 長期債はまだ満期ではない
+    done_7d = eco.bonds.bond_settle(NOW + 7 * DAY)
+    assert [(d["kind"], d["paid"]) for d in done_7d] == [("normal_7d", q7["payout"])]
+
+
+def test_every_risk_free_kind_is_sellable_and_only_junk_is_not(eco):
+    eco.wallet.credit(1, 50_000, "テスト")
+    for key in ("normal_1d", "normal", "normal_7d"):
+        assert bonds.KINDS[key].sellable and bonds.KINDS[key].default_pct == 0
+        assert eco.bonds.bond_buy(1, key, 1000, NOW) == (True, "")
+    assert not bonds.KINDS["junk"].sellable
+    assert eco.bonds.bond_buy(1, "junk", 1000, NOW) == (True, "")
+    for row in eco.bonds.bond_list(1)["active"]:
+        ok, result = eco.bonds.bond_cancel(1, row["id"], NOW)
+        if row["kind"] == "junk":
+            assert not ok and result.code == "bond_not_sellable"
+        else:
+            assert ok and 900 < result < 1000  # 買った直後は手数料分だけ元本割れ
 
 
 def test_junk_bond_pays_high_interest_or_defaults(eco):

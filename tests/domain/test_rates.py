@@ -35,13 +35,56 @@ def test_effective_short_rate_rises_when_surplus_falls():
 def test_bond_issue_quote_is_split_invariant_and_roundtrip_is_non_positive():
     r_t = rates.BASE_RISK_FREE_PER_DAY
     surplus = 100_000.0
-    face_full, pct_full = rates.bond_issue_quote(bonds.NORMAL, r_t, surplus, 10_000)
-    face_half, _ = rates.bond_issue_quote(bonds.NORMAL, r_t, surplus, 5_000)
-    assert face_full > 10_000 and pct_full > 0.0
-    # 線形領域（充足余剰下）では分割発行の額面が一致する
-    assert abs(face_full - 2 * face_half) <= 1
-    sale_now = rates.bond_buyback_payout(face_full, r_t, surplus, bonds.NORMAL.hours / 24.0)
-    assert sale_now < 10_000  # 売買手数料により即時往復裁定は不可
+    for kind in (bonds.KINDS["normal_1d"], bonds.NORMAL, bonds.KINDS["normal_7d"]):
+        face_full, pct_full = rates.bond_issue_quote(kind, r_t, surplus, 10_000)
+        face_half, _ = rates.bond_issue_quote(kind, r_t, surplus, 5_000)
+        assert face_full > 10_000 and pct_full > 0.0
+        # 線形領域（充足余剰下）では分割発行の額面が一致する
+        assert abs(face_full - 2 * face_half) <= 1
+        sale_now = rates.bond_buyback_payout(face_full, r_t, surplus, kind.hours / 24.0)
+        assert sale_now < 10_000  # 売買手数料により即時往復裁定は不可
+
+
+RISK_FREE_LINEUP = ("normal_1d", "normal", "normal_7d")
+
+
+def _per_day_pct(kind_key: str, r_t: float, surplus: float, amount: int = 10_000) -> float:
+    """見積もり利率（％）を満期の日数で割って、1日あたりの利率（％）に直す。"""
+    kind = bonds.KINDS[kind_key]
+    _, pct = rates.bond_issue_quote(kind, r_t, surplus, amount)
+    return pct / (kind.hours / 24.0)
+
+
+def test_lineup_slope_is_normal_in_calm_and_inverted_when_the_bank_is_tight():
+    """#169: 平時は長期ほど高利回り（順イールド）、銀行逼迫時は短期ほど高利回り（逆イールド）になる。"""
+    for r_t in (rates.BASE_RISK_FREE_PER_DAY * f for f in (0.5, 1.0, 1.5)):  # CIR 低位水準帯
+        calm = [_per_day_pct(k, r_t, 100_000.0) for k in RISK_FREE_LINEUP]
+        assert calm[0] < calm[1] < calm[2]  # 1日 < 3日 < 7日（1日あたり）
+        for tight_surplus in (0.0, -50_000.0):
+            tight = [_per_day_pct(k, r_t, tight_surplus) for k in RISK_FREE_LINEUP]
+            assert tight[0] > tight[1] > tight[2]  # 逆イールドに反転
+            assert all(t > c for t, c in zip(tight, calm, strict=True))  # 逼迫時は全満期で利率が上がる
+
+
+def test_short_bond_yield_rises_with_bank_stress_above_the_trust_rate():
+    """CIR 低位水準では、1日債の日利は潤沢時でも r_t を下回らず、逼迫すると信託の r_t+上乗せ を上回るまで上がる。"""
+    r_t = rates.BASE_RISK_FREE_PER_DAY
+    trust_pct = (r_t + teiai.TRUST_PREMIUM_PER_DAY) * 100.0  # 信託の日利は逼迫に連動しない
+    calm = _per_day_pct("normal_1d", r_t, 100_000.0)
+    tight = _per_day_pct("normal_1d", r_t, 0.0)
+    assert calm >= r_t * 100.0 and calm >= trust_pct
+    assert tight > calm and tight > trust_pct
+
+
+def test_longer_maturity_eases_the_reserve_weight():
+    """満期が長い社債ほど準備重み θ(τ) が軽く、同じ額面でも必要準備への負荷が小さい。"""
+    liq = rates.LIQ_PARAMS
+    weights = [yield_curve.maturity_weight(liq, tau) for tau in (1.0, 3.0, 7.0)]
+    assert weights[0] > weights[1] > weights[2]
+    assert all(liq.reserve_ratio <= w <= 1.0 for w in weights)
+    short = yield_curve.required_reserve(0.0, 0.0, [(1000.0, 1.0)], liq)
+    long = yield_curve.required_reserve(0.0, 0.0, [(1000.0, 7.0)], liq)
+    assert long < short
 
 
 def test_junk_rate_keeps_credit_spread_and_scales_with_maturity():
