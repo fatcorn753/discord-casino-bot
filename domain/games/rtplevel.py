@@ -8,7 +8,6 @@
 W は「賭けた額あたり、勝ち分が平均いくらか」。各ゲームの RTP プロファイル（Strategy）で計算する。
 """
 
-import itertools
 from collections.abc import Callable, Mapping
 
 from domain.games import pachinko, roulette, slot
@@ -28,20 +27,8 @@ BLACKJACK_RTP, BLACKJACK_W = _CFG.blackjack_rtp, _CFG.blackjack_w  # 「17まで
 ROULETTE_DEFAULT_KIND = _CFG.roulette_default_kind
 
 
-def _slot_stats() -> tuple[float, float]:
-    total = sum(slot.WEIGHTS.values())
-    rtp = share = 0.0
-    for reels in itertools.product(slot.SYMBOLS, repeat=3):
-        p = 1.0
-        for s in reels:
-            p *= slot.WEIGHTS[s] / total
-        m = slot.multiplier(reels)
-        rtp += p * m
-        share += p * max(0.0, m - 1)
-    return rtp, share
-
-
-SLOT_RTP, SLOT_W = _slot_stats()
+# スロットの還元率は線形性で正確に出す。勝ち分の平均 W は 6⁹ 通りの計算が重いので、カタログの値を使う（#180）
+SLOT_RTP, SLOT_W = slot.rtp(), _CFG.slot_w
 
 
 # ゲームごとの基準還元率・平均勝ち分を計算する純粋戦略（静的型だけで LSP が保証できるので Callable エイリアス）

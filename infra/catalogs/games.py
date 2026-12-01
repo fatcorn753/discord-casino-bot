@@ -305,14 +305,12 @@ class JackpotSection(JackpotContract):
 class SlotSymbolConfig(SlotSymbolContract):
     symbol: str = Field(min_length=1)
     weight: int = Field(gt=0)
-    three_mult: int = Field(gt=0)
+    line_mult: float = Field(gt=0)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class SlotSection(SlotSectionContract):
     symbols: tuple[SlotSymbolConfig, ...] = Field(min_length=1)
-    cherry_two: float = Field(ge=0)
-    cherry_one: float = Field(ge=0)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
@@ -393,6 +391,7 @@ class RtplevelSection(RtplevelSectionContract):
     levels: tuple[int, ...] = Field(min_length=1)
     default_level: int = Field(gt=0)
     step: float = Field(gt=0)
+    slot_w: float = Field(gt=0)
     chinchiro_rtp: float = Field(gt=0)
     chinchiro_w: float = Field(gt=0)
     blackjack_rtp: float = Field(gt=0)

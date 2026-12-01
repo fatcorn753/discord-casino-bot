@@ -10,28 +10,28 @@ jackpot:
   max_chance: 0.02             # 1回で当たる確率の上限（大きく賭けても、これ以上は上がらない）
   min_pool: 10000              # 積み立てがこの額に満たないうちは、当たらない
 
+# スロット（3×3 の盤面・#180）。9マスを重みで独立に抽選し、横3・縦3・斜め2 の 8 ラインで、
+# 同じ絵柄が3つ並んだラインの line_mult（賭け金に対する倍率）を合算して払う。還元率は約 97.3%
 slot:
   symbols:
     - symbol: "🍒"
       weight: 10
-      three_mult: 5
+      line_mult: 1.2
     - symbol: "🍋"
       weight: 8
-      three_mult: 8
+      line_mult: 2
     - symbol: "🍇"
       weight: 6
-      three_mult: 15
+      line_mult: 3.5
     - symbol: "🔔"
       weight: 4
-      three_mult: 30
+      line_mult: 6
     - symbol: "💎"
       weight: 2
-      three_mult: 100
+      line_mult: 20
     - symbol: "7️⃣"
       weight: 1
-      three_mult: 500
-  cherry_two: 1.5
-  cherry_one: 0.3
+      line_mult: 100
 
 roulette:
   red: [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]
@@ -153,6 +153,7 @@ rtplevel:
   levels: [1, 2, 3, 4, 5, 6]
   default_level: 3
   step: 0.04
+  slot_w: 0.5903405441  # スロットの勝ち分の平均。全 6⁹ 通りの厳密計算（tests/domain/games/test_rtplevel.py で確かめる）
   chinchiro_rtp: 0.985
   chinchiro_w: 0.653
   blackjack_rtp: 0.918

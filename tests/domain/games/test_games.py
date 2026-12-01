@@ -65,10 +65,38 @@ def test_chinchiro_house_has_small_edge():
     assert -0.06 < ev < 0.0  # プレイヤーはわずかに不利（極端に有利・不利ではない）
 
 
+def _grid(*rows: str) -> tuple[str, ...]:
+    """「🍒🍋🍇」のような 3 行から、3×3 の盤面を作る（絵文字の区切りはスペース）。"""
+    return tuple(cell for row in rows for cell in row.split())
+
+
 def test_slot_rtp_is_reasonable():
-    assert 0.93 <= slot.rtp() <= 0.98
-    assert slot.multiplier(("7️⃣",) * 3) == 500 and slot.multiplier(("🍒", "🍒", "🍋")) == 1.5
-    assert slot.multiplier(("🍒", "🍋", "🍇")) == 0.3 and slot.multiplier(("🍋", "🍇", "🔔")) == 0
+    assert 0.95 <= slot.rtp() <= 0.98
+
+
+def test_slot_pays_every_line_of_three_and_adds_them_up():
+    # 横・中段の 🔔 だけ
+    g = _grid("🍒 🍋 🍇", "🔔 🔔 🔔", "🍋 🍇 🍒")
+    assert [h.name for h in slot.hits(g)] == ["横・中段"] and slot.multiplier(g) == 6
+    # 縦・左列と斜め ↘ の 🍒 が同時（合算）
+    g = _grid("🍒 🍇 🔔", "🍒 🍒 🔔", "🍒 🔔 🍒")
+    assert [h.name for h in slot.hits(g)] == ["縦・左列", "斜め ↘"]
+    assert slot.multiplier(g) == 2.4 and "2ライン同時" in slot.label(g)
+    # 斜め ↗ は左下 → 中央 → 右上
+    g = _grid("🍋 🍇 💎", "🍒 💎 🔔", "💎 🔔 🍒")
+    assert [h.name for h in slot.hits(g)] == ["斜め ↗"] and slot.multiplier(g) == 20
+    # 9 マス全部 7️⃣ は 8 ライン × 100 倍
+    assert slot.multiplier(("7️⃣",) * 9) == 800 and "大当たり" in slot.label(("7️⃣",) * 9)
+    # ハズレ
+    g = _grid("🍒 🍋 🍇", "🍋 🍒 🔔", "🔔 🍇 🍋")
+    assert slot.multiplier(g) == 0 and slot.label(g) == "ハズレ" and slot.hit_lines(g) == []
+
+
+def test_slot_spin_fills_nine_cells_from_the_symbols():
+    import random
+
+    g = slot.spin(random.Random(3))
+    assert len(g) == 9 and set(g) <= set(slot.SYMBOLS)
 
 
 def test_roulette_payouts():
