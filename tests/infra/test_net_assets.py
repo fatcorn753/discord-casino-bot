@@ -94,9 +94,11 @@ def test_net_ranking_and_breakdown_embeds(eco):
     assert "発掘品" in must(d) and "総資産" in must(d)
 
 
-def test_ranking_view_can_switch_back_and_forth(eco):
+def test_ranking_view_switches_through_the_4_tabs(eco):
     import asyncio
     from types import SimpleNamespace
+
+    import discord
 
     from cogs.economy.cog import RankingView
 
@@ -113,14 +115,18 @@ def test_ranking_view_can_switch_back_and_forth(eco):
     view = RankingView(make_ranking_repos(eco), A, G)
 
     async def go():
+        await invoke(view.gross, it)
         await invoke(view.liquid, it)
+        await invoke(view.liquid_net, it)
         await invoke(view.net, it)
 
     asyncio.run(go())
-    import discord
-
-    assert view.net.style == discord.ButtonStyle.primary and view.liquid.style == discord.ButtonStyle.secondary
-    assert "正味流動資産" in seen[0] and "純資産" in seen[1]
+    assert "総資産" in seen[0] and "流動資産" in seen[1] and "運転資本" in seen[2] and "純資産" in seen[3]
+    assert view.net.style == discord.ButtonStyle.primary  # 最後に押した純資産タブだけが primary
+    assert view.gross.style == discord.ButtonStyle.secondary
+    assert view.liquid.style == discord.ButtonStyle.secondary
+    assert view.liquid_net.style == discord.ButtonStyle.secondary
+    assert "純資産" in must(view.embed("net").title)  # 既定タブは純資産
 
 
 def test_labor_tool_upgrades_count_toward_assets(eco):
@@ -248,7 +254,7 @@ def test_wealthy_follows_the_balance_sheet_net_assets(eco):
 
 
 def test_liquid_net_ranking_puts_debtors_below_and_hides_duplicates(eco):
-    # A は現金 1,900・借金 900（グロス流動 1,900）、B は借金なしで現金 1,500。正味流動資産では B が上
+    # A は現金 1,900・借金 900（グロス流動 1,900）、B は借金なしで現金 1,500。運転資本では B が上
     set_test_balance(eco, A, 1900, guild_id=G)
     set_test_debt(eco, A, 900, guild_id=G)
     set_test_balance(eco, B, 1500, guild_id=G)
@@ -257,7 +263,7 @@ def test_liquid_net_ranking_puts_debtors_below_and_hides_duplicates(eco):
     assert [(u, t) for u, t, _g in repos.ranked_assets("liquid_net")] == [(B, 1500), (A, 1000)]
     text = must(ranking.build_embed(repos, None, "t", measure="liquid_net").description)
     assert text.index(f"<@{B}>") < text.index(f"<@{A}>")
-    assert "**1,000ペリカ**（流動 1,900・負債 900）" in text  # 主数値は正味。括弧は固定を省く
+    assert "**1,000ペリカ**（流動 1,900・負債 900）" in text  # 主数値は運転資本。括弧は固定を省く
     assert "固定" not in text
     assert (
         "**1,500ペリカ**\n" in text + "\n" and "**1,500ペリカ**（" not in text
@@ -270,3 +276,35 @@ def test_liquid_net_can_be_negative_when_debt_exceeds_liquid(eco):
     eco.db.conn.commit()
     ranked = make_ranking_repos(eco).ranked_assets("liquid_net")
     assert ranked[-1][0] == A and ranked[-1][1] == -300
+
+
+def test_liquid_tab_ranks_by_liquid_and_hides_the_liquid_subtotal(eco):
+    # A は現金 1,900・借金 900・発掘品（固定資産）あり、B は現金 1,500 のみ。流動資産タブでは A が上
+    relic, value = next(iter(shop.RELIC_VALUE.items()))
+    give(eco, A, relic)
+    set_test_balance(eco, A, 1900, guild_id=G)
+    set_test_debt(eco, A, 900, guild_id=G)
+    set_test_balance(eco, B, 1500, guild_id=G)
+    eco.db.conn.commit()
+    repos = make_ranking_repos(eco)
+    assert [(u, t) for u, t, _g in repos.ranked_assets("liquid")] == [(A, 1900), (B, 1500)]
+    text = must(ranking.build_embed(repos, None, "t", measure="liquid").description)
+    assert text.index(f"<@{A}>") < text.index(f"<@{B}>")
+    assert f"**1,900ペリカ**（固定 {value:,}・負債 900）" in text  # 流動は主数値と重複するので括弧に出さない
+    assert "流動" not in text
+    assert "**1,500ペリカ**\n" in text + "\n"  # B は固定も負債もないので括弧ごと出ない
+
+
+def test_groups_text_suppresses_subtotals_that_duplicate_the_main_value():
+    from cogs.shared.ranking import _groups_text
+
+    g = {"liquid": 1900, "fixed": 0, "gross": 1900, "liabilities": 900, "liquid_net": 1000, "net": 1000}
+    assert _groups_text(g, "net") == "（流動 1,900・負債 900）"
+    assert _groups_text(g, "gross") == ""  # 流動だけで総資産と同額なので重複
+    assert _groups_text(g, "liquid") == "（負債 900）"  # 流動は主数値なので出さず、固定・負債だけ出す
+    assert _groups_text(g, "liquid_net") == "（流動 1,900・負債 900）"
+    only_liquid = {"liquid": 1500, "fixed": 0, "gross": 1500, "liabilities": 0, "liquid_net": 1500, "net": 1500}
+    assert _groups_text(only_liquid, "net") == ""  # 流動だけで純資産と同額なので重複
+    assert _groups_text(only_liquid, "gross") == ""
+    assert _groups_text(only_liquid, "liquid") == ""
+    assert _groups_text(only_liquid, "liquid_net") == ""
