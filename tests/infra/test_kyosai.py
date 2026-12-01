@@ -337,11 +337,12 @@ def test_grace_enter_cancels_the_open_auction_bid_and_refunds_the_escrow(eco):
     ok, _ = eco.kyosai.kyosai_bid(A, 1_000, NOW)
     assert ok and eco.wallet.balance(A) == a0 - 1_000
     with eco.db.tx():
-        eco.debt.owe_for(G, A, a0 + 20_000, "テスト")  # 手元を全額差し押さえたうえで借金 → 破産猶予へ
+        eco.debt.owe_for(G, A, a0 + teiai.GRACE_DEBT + 5_000, "テスト")  # 手元を全額差し押さえたうえで借金 → 破産猶予へ
     assert eco.bank.grace_until(A) is not None
     row = _open_auction_row(eco)
     assert row["top_bid"] == 0 and row["top_bidder"] is None
-    assert eco.wallet.balance(A) == teiai.SEED + 1_000  # 種銭 + 入札の返金
+    # 借金が種銭の上限 (SEED_MAX_DEBT) 以上のため自動種銭は出ず、入札の返金のみが手元に残る
+    assert eco.wallet.balance(A) == 1_000
     reasons = [r[0] for r in eco.db.conn.execute("SELECT reason FROM ledger WHERE guild_id=? AND user_id=?", (G, A))]
     assert "共済:競りの入札の返金（取引停止）" in reasons
 
