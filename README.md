@@ -138,6 +138,8 @@ casino-bot/
 ├── requirements.txt / requirements-dev.txt  # pip 環境向け依存一覧
 └── data/                # 実行時データ（自動生成・gitignore済）
 ```
+## 謝辞
+[iotaish](https://github.com/iotaish)
 
 ## ライセンス
 [MIT License](LICENSE)。自由に使えて、改変・再配布もできます（著作権表示を残してください）。
