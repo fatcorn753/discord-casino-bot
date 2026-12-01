@@ -412,6 +412,40 @@ def test_order_write_confirmation_scales_loss_examples_for_far_targets(cog):
     assert "+10%で損失 約" in asked[-1] and "+20%で約" in asked[-1]
 
 
+def test_write_itm_atm_deep_otm_and_pre_earnings_margin_in_repo(eco):
+    """負 (ITM)・0% (ATM)・深い OTM・決算前それぞれの option_write が正しい必要証拠金と決済挙動を持つ。"""
+    fund_bank(eco, 500_000)
+    eco.wallet.credit(U, 100_000, "テスト")
+    t0 = time.time()
+
+    # ITM 売り (-50% コール): 本源的価値が証拠金に加算され、プレミアム >= 証拠金の持ち逃げができない
+    ok_itm, res_itm = eco.options.option_write(U, opt.CALL, "cs", 10_000, t0, strike_pct=-0.50)
+    assert ok_itm and res_itm["strike"] == 500.0
+    assert res_itm["premium"] < res_itm["margin"]
+    # 値動きなし (spot のまま) で満期を迎えると本源的価値ぶんの損失が差し引かれる
+    set_price(eco, "cs", START["cs"], res_itm["expiry"] - 10)
+    done_itm = eco.options.option_settle(res_itm["expiry"] + 1)
+    expected_loss = opt.intrinsic(opt.CALL, res_itm["units"], START["cs"], res_itm["strike"])
+    assert done_itm[0]["status"] == "exercised" and done_itm[0]["paid"] == res_itm["margin"] - expected_loss
+
+    # ATM 売り (0.0) と深い OTM 売り (+90% プット): 非ゼロフロアでゼロ割りせず売れる
+    ok_atm, res_atm = eco.options.option_write(U, opt.PUT, "cs", 2_000, t0 + 1, strike_pct=0.0)
+    assert ok_atm and res_atm["strike"] == START["cs"]
+    ok_deep, res_deep = eco.options.option_write(U, opt.PUT, "cs", 2_000, t0 + 2, strike_pct=0.90)
+    assert ok_deep and res_deep["strike"] == 100.0 and res_deep["margin"] > 0
+
+    # 決算前 (満期内に jump_at): 同じ証拠金上限では平時より口数が大幅に減り（必要証拠金率が約52%へ上昇）、平時の2倍以上の証拠金を要する
+    ok_norm, res_norm = eco.options.option_write(U, opt.CALL, "teio", 5_000, t0 + 3, strike_pct=0.02)
+    assert ok_norm
+    with eco.db.tx():
+        eco.db.conn.execute(
+            "INSERT INTO earnings (symbol, announce_at, release_at, direction, size, released) VALUES (?, ?, ?, 1, 0.20, 0)",
+            ("teio", t0 - 60, t0 + 3600),
+        )
+    ok_earn, res_earn = eco.options.option_write(U, opt.CALL, "teio", 5_000, t0 + 4, strike_pct=0.02)
+    assert ok_earn and res_earn["units"] < res_norm["units"] * 0.45
+
+
 def test_holdings_and_settle_for_a_naked_sell_and_a_pair(cog, monkeypatch):
     from cogs.market import orders
     from tests.domain.test_market import It

@@ -286,14 +286,25 @@ def test_a_chosen_target_sets_the_strike_and_a_farther_one_is_cheaper_per_unit(e
 
 def test_target_validation_and_writing_with_a_target(eco):
     eco.wallet.credit(U, 100_000, "テスト")
-    for bad in (0.0, -0.01, 0.51, 1.0):
+    for bad in (-1.0, 1.0, -1.5, 1.5, float("nan"), float("inf")):
         ok, why = eco.options.option_buy(U, opt.CALL, "cs", 1_000, 1.0, strike_pct=bad)
         assert not ok and why.code == "option_target_pct_range"
+    # 小数・0% (ATM)・負 (ITM) を買い注文で指定できる
+    atm = eco.options.option_buy(U, opt.CALL, "cs", 1_000, 1.0, strike_pct=0.0)
+    assert atm[0] and atm[1]["strike"] == START["cs"]
+    itm = eco.options.option_buy(U, opt.PUT, "cs", 1_000, 1.0, strike_pct=-0.10)
+    assert itm[0] and itm[1]["strike"] == round(START["cs"] * 1.10, 2)
+    dec = eco.options.option_buy(U, opt.CALL, "gold", 1_000, 1.0, strike_pct=0.015)
+    assert dec[0] and dec[1]["strike"] == round(START["gold"] * 1.015, 2)
+
     eco.wallet.credit(A, 50_000, "テスト")
     eco.bank.bank_deposit(A, 50_000, 1.0)
     ok, res = eco.options.option_write(U, opt.CALL, "cs", 5_000, 1.0, strike_pct=0.08)
     assert ok and res["strike"] == round(START["cs"] * 1.08, 2)
-    assert not eco.options.option_write(U, opt.CALL, "cs", 5_000, 1.0, strike_pct=0.9)[0]
+    ok_far, res_far = eco.options.option_write(U, opt.CALL, "cs", 5_000, 1.0, strike_pct=0.9)
+    assert ok_far and res_far["strike"] == round(START["cs"] * 1.9, 2)
+    ok_bad_w, why_w = eco.options.option_write(U, opt.CALL, "cs", 5_000, 1.0, strike_pct=-1.0)
+    assert not ok_bad_w and why_w.code == "option_target_pct_range"
 
 
 def test_buy_amount_suggests_shares_of_the_balance_only_before_typing(eco):
@@ -325,13 +336,69 @@ def _target_text(kind, strike_pct, price=1000.0, cost=1000):
 
 def test_target_text_shows_positive_returns_with_strike_sized_moves_when_target_is_at_least_20pct():
     for kind, s in ((opt.CALL, 1), (opt.PUT, -1)):
-        for strike_pct in (0.20, 0.25, opt.MAX_TARGET_PCT / 100):
+        for strike_pct in (0.20, 0.25, 0.50, 0.95):
             lines = [ln for ln in _target_text(kind, strike_pct).splitlines() if "想定リターン" in ln]
-            moves = (round(strike_pct + 0.05, 2), round(strike_pct + 0.15, 2))
+            moves = opt.preview_moves(kind, strike_pct)
             assert len(lines) == 2
             for line, move in zip(lines, moves, strict=True):
-                assert f"{s * move * 100:+.0f}%" in line  # 目標割合を上回る変動幅が表示される
+                if kind == opt.PUT:
+                    assert move < 1.0  # プットで -100% 以下にならない
+                assert f"{round(s * move * 100, 2):+g}%" in line  # 目標割合を上回る変動幅が表示される
                 assert "約 0ペリカ" not in line  # 行使価格を超えるので、想定リターンは 0 より大きい
+    # 上限境界（±99.9%）でもプットの試算変動幅は -100% 未満にはならない
+    put_edge_moves = opt.preview_moves(opt.PUT, opt.MAX_TARGET_PCT / 100)
+    assert all(opt.MAX_TARGET_PCT / 100 < m < 1.0 for m in put_edge_moves)
+    assert "約 0ペリカ" not in _target_text(opt.CALL, opt.MAX_TARGET_PCT / 100)
+
+
+def test_target_text_supports_zero_and_negative_itm_targets():
+    for kind in (opt.CALL, opt.PUT):
+        atm = _target_text(kind, 0.0)
+        assert " 0.0%）" in atm and "-0.0%" not in atm
+        itm = _target_text(kind, -0.10)
+        assert "価格が 0% で" in itm and "約 0ペリカ" not in itm
+
+
+def test_fair_price_never_negative_and_buyer_guards_reject_underflow_and_overflow(eco):
+    assert opt.fair_price(opt.CALL, 400.0, 600.0, opt.total_variance("numa", 6 * HOURS)) >= 0.0
+    eco.wallet.credit(U, 100_000, "テスト")
+    # ask <= 0（完全アンダーフロー）
+    ok_zero, why_zero = eco.options.option_buy(U, opt.CALL, "cs", 1_000, 1.0, strike_pct=0.50)
+    assert not ok_zero and why_zero.code == "option_price_underflow"
+    # ask が極小正値で units が安全上限 MAX_UNITS を超える境界（numa +30% プット）
+    ok_over, why_over = eco.options.option_buy(U, opt.PUT, "numa", 20_000, 1.0, strike_pct=0.30)
+    assert not ok_over and why_over.code == "option_price_underflow"
+
+
+def test_writer_margin_covers_intrinsic_relieves_otm_and_scales_before_earnings():
+    from domain import earnings
+
+    secs = 6 * HOURS
+    spot = 1000.0
+    # 1. ITM（負の目標割合）でも bid <= margin となり現金持ち逃げできない
+    for kind in (opt.CALL, opt.PUT):
+        for pct in (-0.90, -0.50, -0.10, 0.0, 0.03, 0.20, 0.50, 0.999):
+            k = opt.strike_for(kind, spot, pct)
+            bid = opt.bid_per_unit(kind, "cs", spot, k, secs)
+            margin = opt.margin_per_unit(kind, "cs", spot, k, secs)
+            assert margin > 0
+            assert bid <= margin
+    # 2. OTM が遠くなるほど証拠金は単調非増加（ねじれ解消）＋非ゼロのフロアを維持
+    call_margins = [
+        opt.margin_per_unit(opt.CALL, "cs", spot, opt.strike_for(opt.CALL, spot, p), secs)
+        for p in (0.0, 0.05, 0.10, 0.20, 0.50, 0.90)
+    ]
+    assert all(a >= b for a, b in zip(call_margins, call_margins[1:], strict=False))
+    assert call_margins[-1] == pytest.approx(opt.MARGIN_FLOOR_RATE * spot / market.UNIT)
+    # 3. 決算前は変動バッファが ~52% に引き上がる
+    ev = [{"symbol": "cs", "jump_at": 100.0, "jump_var": earnings.jump_variance()}]
+    normal_m = opt.margin_per_unit(opt.CALL, "cs", spot, 1030.0, secs)
+    earn_m = opt.margin_per_unit(opt.CALL, "cs", spot, 1030.0, secs, 0.0, ev)
+    assert earn_m > normal_m * 2.5
+    assert opt.margin_elevation_kind(opt.CALL, "cs", spot, 1030.0, secs) is None
+    assert opt.margin_elevation_kind(opt.CALL, "cs", spot, 1030.0, secs, 0.0, ev) == "earnings"
+    # フロアに達する極端な OTM では証拠金が上がっていないため None
+    assert opt.margin_elevation_kind(opt.CALL, "cs", spot, 1800.0, secs, 0.0, ev) is None
 
 
 def test_target_text_keeps_the_traditional_10_and_20_pct_moves_below_20pct():
@@ -386,3 +453,4 @@ def test_option_confirm_quote_includes_upcoming_earnings_jump(tmp_path):
     write_embed = it_write.sent[-1]["embed"].description
     paid_token = write_embed.splitlines()[0].split("**")[1]
     assert f"プレミアム {paid_token}" in prompts[-1]
+    assert "決算前の急変動に備え、必要証拠金が上がっています" in prompts[-1]
