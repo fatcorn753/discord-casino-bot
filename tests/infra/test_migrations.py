@@ -756,7 +756,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
         assert parts["horses"] == 30_000
         assert parts["tools"] == 2_300
         assert parts["company"] > 40_000
-        assert parts["loans_lent"] == 5_050
+        assert parts["loans_lent_long"] == 5_050  # 期間7日・activeなので固定資産（長期貸付金）
         assert parts["debt"] == -2_000
         assert all_parts[U2]["escrow"] == 600
         assert all_parts[U2]["loans_owed"] == -5_050
