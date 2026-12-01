@@ -165,7 +165,51 @@ EARNINGS_DDL = """
         direction   INTEGER NOT NULL CHECK (direction IN (-1, 1)),             -- 1 好決算 / -1 悪決算（発表まで、だれにも分からない）
         size        REAL NOT NULL,                -- 理論価格の動きの大きさ
         announced   INTEGER NOT NULL DEFAULT 0 CHECK (announced IN (0, 1)),
-        released    INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1))
+        released    INTEGER NOT NULL DEFAULT 0 CHECK (released IN (0, 1)),
+        leak_hint   INTEGER CHECK (leak_hint IN (-1, 1))                    -- 流出している噂の向き（この決算で1回だけ決まる共通シグナル・#155）
+    )"""
+
+MARKET_RUMORS_DDL = """
+    CREATE TABLE IF NOT EXISTS market_rumors (      -- 平時の噂（非公開材料）イベント（#155）。市場は全サーバー共通なので、サーバーに属さない
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        symbol      TEXT NOT NULL,
+        leak_ts     REAL NOT NULL,                -- 噂が漏れ始めた時刻（公開されるのはここまで）
+        jump_at     REAL NOT NULL,                -- 発動時刻（非公開。スナイプ防止）
+        direction   INTEGER NOT NULL CHECK (direction IN (-1, 1)),
+        size        REAL NOT NULL,                -- 本物のときの対数ジャンプの大きさ s
+        real        INTEGER NOT NULL CHECK (real IN (0, 1)),         -- 1 本物 / 0 空騒ぎ（変動ゼロで終息）
+        hint        INTEGER NOT NULL CHECK (hint IN (-1, 1)),        -- 流出している噂の向き（この噂で1回だけ決まる共通シグナル・#155）
+        resolved    INTEGER NOT NULL DEFAULT 0 CHECK (resolved IN (0, 1))
+    )"""
+
+MARKET_PIN_DDL = """
+    CREATE TABLE IF NOT EXISTS market_pin (         -- 銘柄ごとの基底の漏洩強度 x（情報漏洩度 π = x/(1+x)・#155）。全サーバー共通
+        symbol      TEXT PRIMARY KEY,
+        x           REAL NOT NULL DEFAULT 0,
+        updated_at  REAL NOT NULL DEFAULT 0
+    )"""
+
+RUMOR_MEMOS_DDL = """
+    CREATE TABLE IF NOT EXISTS rumor_memos (        -- デイリーで届けた平時の噂メモ（1つの噂に、1人1回まで）
+        rumor_id INTEGER NOT NULL,
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        hint     INTEGER NOT NULL CHECK (hint IN (-1, 1)),                -- 噂の向き（共通シグナルと同じ）
+        ts       REAL NOT NULL,
+        PRIMARY KEY (rumor_id, guild_id, user_id),
+        FOREIGN KEY (rumor_id) REFERENCES market_rumors (id) ON DELETE CASCADE
+    )"""
+
+RUMOR_SHOP_DDL = """
+    CREATE TABLE IF NOT EXISTS rumor_shop (         -- 帝愛市で売った平時の噂メモ（1つの噂に、1人1枚・サーバーごとに在庫あり）
+        rumor_id INTEGER NOT NULL,
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        hint     INTEGER NOT NULL CHECK (hint IN (-1, 1)),
+        price    INTEGER NOT NULL CHECK (price >= 0),
+        ts       REAL NOT NULL,
+        PRIMARY KEY (rumor_id, guild_id, user_id),
+        FOREIGN KEY (rumor_id) REFERENCES market_rumors (id) ON DELETE CASCADE
     )"""
 
 EARNINGS_MEMOS_DDL = """
@@ -203,4 +247,8 @@ STATEMENTS: tuple[str, ...] = (
     EARNINGS_DDL,
     EARNINGS_MEMOS_DDL,
     EARNINGS_SHOP_DDL,
+    MARKET_RUMORS_DDL,
+    MARKET_PIN_DDL,
+    RUMOR_MEMOS_DDL,
+    RUMOR_SHOP_DDL,
 )

@@ -15,8 +15,9 @@ from infra.db.schema.migrations_v4 import migrate_v3_to_v4
 from infra.db.schema.migrations_v5 import migrate_v4_to_v5
 from infra.db.schema.migrations_v6 import migrate_v5_to_v6
 from infra.db.schema.migrations_v7 import migrate_v6_to_v7
+from infra.db.schema.migrations_v8 import migrate_v7_to_v8
 
-CURRENT_SCHEMA_VERSION = 7
+CURRENT_SCHEMA_VERSION = 8
 
 
 @dataclass(frozen=True)
@@ -84,6 +85,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=7,
         name="v6_to_v7_ledger_structured_and_integrity_fks",
         fn=migrate_v6_to_v7,
+    ),
+    MigrationStep(
+        version=8,
+        name="v7_to_v8_rumors_pin_and_memo_common_signal",
+        fn=migrate_v7_to_v8,
     ),
 )
 
