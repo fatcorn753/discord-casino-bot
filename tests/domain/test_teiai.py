@@ -249,6 +249,20 @@ def test_bankruptcy_seizes_everything_and_pays_the_senior_then_the_junior_credit
     )  # 完済済みなので、7日が始まる
 
 
+def test_bankruptcy_seizes_loans_the_bankrupt_lent_at_the_seize_rate(eco):
+    """貸している債権は温存されず、残りの SEIZE_RATE で差し押さえられる。借り手の『踏み倒し』には数えない（#167）。"""
+    eco.wallet.balance(U)
+    eco.wallet.balance(A)
+    with eco.db.tx():
+        insert_test_loan(eco, U, A, 10_000, accepted_at=time.time(), due=time.time() + DAY)
+    indebt(eco, debt=40_000, balance=0)
+    ok, result = eco.debt.bankrupt(U)
+    assert ok and result["seized"] == int(10_000 * teiai.SEIZE_RATE)
+    row = eco.db.conn.execute("SELECT status FROM loans WHERE lender_id=?", (U,)).fetchone()
+    assert row[0] == "cancelled"
+    assert not eco.loans.active_loans_for(0, A)  # 借り手の返済義務は終わる
+
+
 def test_what_the_seized_assets_cannot_cover_is_compressed_or_forgiven(eco):
     make_bankrupt_case(eco, debt=400_000)
     ok, result = eco.debt.bankrupt(U)

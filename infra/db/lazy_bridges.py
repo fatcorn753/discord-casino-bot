@@ -93,6 +93,12 @@ class LazyOverdueLoanCollector(LazyBridgeBase[IOverdueLoanCollector], IOverdueLo
     def active_loans_for(self, guild_id: int, user_id: int) -> list[LoanRow]:
         return self._resolve().active_loans_for(guild_id, user_id)
 
+    def lent_loans_for(self, guild_id: int, user_id: int) -> list[LoanRow]:
+        return self._resolve().lent_loans_for(guild_id, user_id)
+
+    def seize_lent_loan_for(self, loan_id: int) -> None:
+        self._resolve().seize_lent_loan_for(loan_id)
+
     def record_bankrupt_payment_for(self, loan_id: int, paid: int) -> None:
         self._resolve().record_bankrupt_payment_for(loan_id, paid)
 

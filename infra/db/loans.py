@@ -70,6 +70,16 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             (guild_id, user_id),
         )
 
+    def lent_loans_for(self, guild_id: int, user_id: int) -> list[LoanRow]:
+        return self._all(
+            f"{_SELECT_LOAN} WHERE l.guild_id=? AND l.lender_id=? AND l.status IN ('active','overdue') ORDER BY l.id",
+            (guild_id, user_id),
+        )
+
+    def seize_lent_loan_for(self, loan_id: int) -> None:
+        # 借り手の「踏み倒し」には数えない（discharged にしない）。cancelled で債権を閉じる
+        self._conn.execute("UPDATE loans SET status='cancelled' WHERE id=?", (loan_id,))
+
     def record_bankrupt_payment_for(self, loan_id: int, paid: int) -> None:
         self._conn.execute("UPDATE loan_terms SET paid=? WHERE loan_id=?", (paid, loan_id))
 

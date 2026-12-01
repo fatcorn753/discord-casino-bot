@@ -24,6 +24,14 @@ class IOverdueLoanCollector:
     def active_loans_for(self, guild_id: int, user_id: int) -> list[LoanRow]:
         raise NotImplementedError
 
+    def lent_loans_for(self, guild_id: int, user_id: int) -> list[LoanRow]:
+        """この人が貸し手になっている、回収中（active・overdue）の貸付。"""
+        raise NotImplementedError
+
+    def seize_lent_loan_for(self, loan_id: int) -> None:
+        """貸し手の破産で、貸付債権を差し押さえた（借り手には返済の義務が残らない）。"""
+        raise NotImplementedError
+
     def record_bankrupt_payment_for(self, loan_id: int, paid: int) -> None:
         raise NotImplementedError
 
@@ -45,6 +53,12 @@ class NoOpOverdueLoanCollector(IOverdueLoanCollector):
 
     def active_loans_for(self, guild_id: int, user_id: int) -> list[LoanRow]:
         return []
+
+    def lent_loans_for(self, guild_id: int, user_id: int) -> list[LoanRow]:
+        return []
+
+    def seize_lent_loan_for(self, loan_id: int) -> None:
+        return None
 
     def record_bankrupt_payment_for(self, loan_id: int, paid: int) -> None:
         return None

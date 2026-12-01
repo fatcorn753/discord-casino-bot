@@ -22,6 +22,14 @@ class DebtRepo(Base):
     def _seize_valuables_for(self, guild_id: int, user_id: int, now: float) -> int:
         return self._seizure_value_step(guild_id, user_id, now)
 
+    def _seize_lent_claims_for(self, guild_id: int, user_id: int, now: float) -> int:
+        """貸している債権を、残りの SEIZE_RATE で換金して差し押さえる。借り手の返済は終わる（債権の温存を防ぐ）。"""
+        value = 0
+        for loan in self._loans.lent_loans_for(guild_id, user_id):
+            value += int(self._loans.loan_remaining(loan, now) * teiai.SEIZE_RATE)
+            self._loans.seize_lent_loan_for(loan["id"])
+        return value
+
     def bankrupt_for(
         self, guild_id: int, user_id: int, forced: bool = False, escape: bool = False
     ) -> Outcome[BankruptResult]:
@@ -40,6 +48,7 @@ class DebtRepo(Base):
             pool = self._liquidate_everything_for(guild_id, user_id, now)
             shop_value = self._seize_valuables_for(guild_id, user_id, now)
             pool += shop_value
+            pool += self._seize_lent_claims_for(guild_id, user_id, now)
             total_pool = pool
             to_senior = min(pool, self._account.debt(guild_id, user_id))
             if to_senior > 0:
