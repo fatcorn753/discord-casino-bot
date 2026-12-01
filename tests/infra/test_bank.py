@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from domain import rates, teiai
+from domain import bonds, rates, teiai
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import must
@@ -45,8 +45,9 @@ def test_deposit_keeps_only_the_reserve_ratio_as_cash(eco):
     ok, have = eco.bank.bank_deposit(A, 10_000, NOW)
     assert ok and have == 10_000 and eco.wallet.balance(A) == INITIAL_BALANCE + 20_000 - 10_000
     s = eco.bank.bank_status(NOW)
-    assert s["deposits"] == 10_000 and s["cash"] == pytest.approx(2_000) and s["loaned"] == pytest.approx(8_000)
-    assert s["ratio"] == pytest.approx(0.20) and s["level"] == "safe"
+    assert s["deposits"] == 10_000 and s["cash"] == pytest.approx(10_000) and s["loaned"] == pytest.approx(0.0)
+    assert s["unseasoned_deposits"] == pytest.approx(10_000) and s["core_deposits"] == pytest.approx(0.0)
+    assert s["ratio"] == pytest.approx(1.0) and s["level"] == "safe"
 
 
 def test_only_katagi_can_deposit_and_minimum_applies(eco):
@@ -58,23 +59,35 @@ def test_only_katagi_can_deposit_and_minimum_applies(eco):
 
 
 def test_loaned_money_returns_to_cash_over_time(eco):
-    eco.wallet.credit(A, 20_000, "テスト")
-    eco.bank.bank_deposit(A, 10_000, NOW)
-    later = eco.bank.bank_status(NOW + 24 * HOUR)
-    assert later["cash"] > 2_000 and later["cash"] + later["loaned"] == pytest.approx(10_000)
-    assert later["cash"] == pytest.approx(2_000 + 8_000 * (1 - (1 - teiai.LOAN_RECOVERY_PER_HOUR) ** 24))
+    eco.wallet.credit(A, 300_000, "テスト")
+    eco.bank.bank_deposit(A, 200_000, NOW)  # 100%現金（熟成に伴い必要準備が減り余剰がトランシェへ貸出）
+    day1 = eco.bank.bank_status(NOW + 24 * HOUR)
+    assert day1["core_deposits"] > 0 and day1["unseasoned_deposits"] < 200_000
+    assert day1["cash"] + day1["loaned"] >= 200_000
+    day5 = eco.bank.bank_status(NOW + 120 * HOUR)
+    assert eco.bank.bank_status(NOW + 48 * HOUR)["loaned"] > 0
+    tranche = eco.db.conn.execute(
+        "SELECT due_at - issued_at AS term FROM teiai_loan_tranches WHERE guild_id=? ORDER BY id LIMIT 1",
+        (G,),
+    ).fetchone()
+    assert tranche is not None and tranche["term"] == pytest.approx(3 * 24 * HOUR)
+    assert day5["cash"] + day5["loaned"] > 200_000  # 3日トランシェのクーポン収益が現金へ還流
 
 
 def test_withdraw_is_limited_by_available_cash_first_come_first_served(eco):
     eco.wallet.credit(A, 20_000, "テスト")
     eco.wallet.credit(B, 20_000, "テスト")
     eco.bank.bank_deposit(A, 10_000, NOW)
-    eco.bank.bank_deposit(B, 10_000, NOW)  # 預金 20,000・現金 4,000
-    ok, got = eco.bank.bank_withdraw(A, None, NOW)  # 全額 10,000 は、現金 4,000 を超える
-    assert not ok and got.code == "bank_available_limit" and got.params["available"] == 4_000
-    assert eco.bank.bank_withdraw(A, 4_000, NOW) == (True, 4_000)  # 早い者勝ち
-    ok, why = eco.bank.bank_withdraw(B, 1_000, NOW)  # 現金が尽きた
-    assert not ok and why.code == "bank_frozen" and eco.bank.bank_status(NOW)["level"] == "frozen"
+    eco.bank.bank_deposit(B, 10_000, NOW)  # 未熟成枠は 100% 現金対応・解約手数料なしで即時引出可
+    assert eco.bank.bank_withdraw(A, None, NOW) == (True, 10_000)
+    # 熟成済みコア預金かつ手元現金が引当金ロックで尽きた場合は銀行凍結になる
+    eco.bank.bank_deposit(B, 10_000, NOW)
+    later = NOW + 10 * 24 * HOUR
+    eco.bank.bank_sync_for(G, later)
+    with eco.db.tx():
+        eco.bank.bank_set_for(G, 0.0, 20_000.0)
+    ok, why = eco.bank.bank_withdraw(B, 1_000, later)
+    assert not ok and why.code == "bank_frozen" and eco.bank.bank_status(later)["level"] == "frozen"
 
 
 def test_grace_locks_reserve_and_triggers_a_run(eco):
@@ -271,7 +284,7 @@ def test_cds_on_someone_else_pays_only_on_forced_bankruptcy_and_capped_by_their_
     eco.wallet.balance(T)
     assert eco.bank.cds_buy(B, T, 2_000, NOW)[0]  # 掛け金2,000・15倍 → 配当の見込み 30,000
     balance_before = eco.wallet.balance(B)
-    go_into_debt(eco, T, OVER)  # 借金 20,000 前後 → 猶予
+    go_into_debt(eco, T, OVER)  # 猶予の線を超える借金 → 猶予（半額配当 > 手元現金）
     until = eco.bank.grace_until(T)
     debt = eco.debt.debt(T)
     done = eco.bank.grace_expire(until + 1)
@@ -479,29 +492,29 @@ def test_thermostat_enforced_bails_out_only_the_excess_after_the_trust_takes_the
 
     monkeypatch.setattr("domain.thermostat.ENFORCE", True)
     eco.wallet.credit(A, 2_000_000, "テスト")
-    eco.bank.bank_deposit(A, 1_000_000, NOW)  # 手元 20万・地下融資 80万
+    eco.bank.bank_deposit(A, 1_000_000, NOW)  # 100% 手元現金
     with eco.db.tx():
         paid = eco.bank.bank_pay_for(G, 5_000_000, NOW)
     assert paid == 5_000_000
-    assert eco.bank.deposit_of(A) == 0  # 手元 20万の次に、信託 100万が第一損失で全損（マイナスにはならない）
+    assert eco.bank.deposit_of(A) == 0  # 手元 100万の次に、信託 100万が第一損失で全損（マイナスにはならない）
     t = _thermo(eco)
-    # サーモスタットに通るのは、現金で払った 20万 + 超過損失 380万 だけ（信託の取り崩し分は通さない）
+    # サーモスタットに通るのは、現金で払った 100万 + 超過損失 300万 だけ（信託の取り崩し分は通さない）
     assert t["bailed"] == pytest.approx(4_000_000 - thermostat.E_MIN, rel=0.001)
     assert t["load"] == pytest.approx(-thermostat.E_MIN, rel=0.001)
-    # 肩代わりは超過損失 380万を埋め、余りは手元へ
-    assert eco.bank.bank_status(NOW)["cash"] == pytest.approx(t["bailed"] - 3_800_000, rel=0.01)
+    # 肩代わりは超過損失 300万を埋め、余りは手元へ
+    assert eco.bank.bank_status(NOW)["cash"] == pytest.approx(t["bailed"] - 3_000_000, rel=0.01)
 
 
 def test_shortfall_within_the_trust_is_shared_by_size_and_never_goes_negative(eco):
     eco.wallet.credit(A, 300_000, "テスト")
     eco.wallet.credit(B, 300_000, "テスト")
-    eco.bank.bank_deposit(A, 200_000, NOW)  # 手元 4万
-    eco.bank.bank_deposit(B, 100_000, NOW)  # 手元 計6万
+    eco.bank.bank_deposit(A, 200_000, NOW)
+    eco.bank.bank_deposit(B, 100_000, NOW)  # 手元 計30万
     give_units(eco, A, 5_000)
     give_units(eco, B, 5_000)
     with eco.db.tx():
-        paid = eco.bank.bank_pay_for(G, 90_000, NOW)  # 手元 6万 + 信託から 3万
-    assert paid == 90_000
+        paid = eco.bank.bank_pay_for(G, 330_000, NOW)  # 手元 30万 + 信託から 3万
+    assert paid == 330_000
     assert eco.bank.deposit_of(A) == 180_000 and eco.bank.deposit_of(B) == 90_000  # 1割ずつ按分
     with eco.db.tx():
         paid = eco.bank.bank_pay_for(G, 1_000_000, NOW)  # 信託の総額を超える
@@ -561,14 +574,15 @@ def test_thermostat_enforced_bond_maturity_with_trust_haircut_never_burns_nor_go
     eco.wallet.credit(A, 1_000_000, "テスト")
     eco.bank.bank_deposit(A, 500_000, NOW)  # 信託 50万・手元 10万
     assert eco.bonds.bond_buy(A, "normal", 30_000, NOW)[0]
-    rate = eco.bonds.bond_list(A)["active"][0]["rate"]
-    interest = int(30_000 * rate / 100)
+    row = eco.bonds.bond_list(A)["active"][0]
+    payout = row.get("face_value") or bonds.maturity_payout(bonds.NORMAL, row["principal"], row["rate"])
+    interest = payout - 30_000
     with eco.db.tx():  # 手元現金を 0 にして、償還は信託のヘアカットで払う状態にする
         cash = eco.bank.bank_sync_for(G, NOW)
         eco.bank.bank_set_for(G, 0.0, cash["loaned"])
         eco.db.conn.execute("UPDATE teiai_bank SET ts=? WHERE guild_id=?", (NOW + 10 * 86400, G))  # 地下融資は戻さない
     done = eco.bonds.bond_settle(NOW + 3 * 86400)
-    assert [(d["status"], d["paid"]) for d in done] == [("paid", 30_000 + interest)]  # 元本+利息を満額払う
+    assert [(d["status"], d["paid"]) for d in done] == [("paid", payout)]  # 元本+利息を満額払う
     s = eco.bank.bank_status(NOW + 3 * 86400)
     # サーモスタットには純額（元本相殺後の利息だけの流出）しか通らず、burn も bailout も発生しない
     assert s["thermostat"]["burned"] == 0 and s["thermostat"]["bailed"] == 0
@@ -651,3 +665,59 @@ def test_panel_shows_the_thermostat_and_teiai_bussan_pool(eco, monkeypatch):
     obs_embed = panel_embed(make_test_bot(repos=eco).services.teiai, G, A)
     obs_field = next(f for f in obs_embed.fields if "サーモスタット" in must(f.name))
     assert "観測だけ" in must(obs_field.value)
+
+
+# ------------------------------------------------------------------ #
+# Stage 3 (#142 2層スイングプライシング・#127 トランシェ＆B-1安全)
+# ------------------------------------------------------------------ #
+def test_core_trust_withdrawal_under_distress_incurs_exit_fee_while_unseasoned_is_free(eco):
+    eco.wallet.credit(A, 100_000, "テスト")
+    eco.bank.bank_deposit(A, 50_000, NOW)
+    later = NOW + 10 * 86400  # 50,000 をコア化
+    eco.bank.bank_sync_for(G, later)
+    # 銀行の手元現金が負債に対して不足（S < 0）する状況を作る
+    with eco.db.tx():
+        eco.bank.bank_set_for(G, 20_000, 30_000)
+    # 新たに未熟成枠として 5,000 入金し、計 55,000 のうち 5,000 を引出 → LIFO で無料
+    eco.bank.bank_deposit(A, 5_000, later)
+    assert eco.bank.bank_withdraw(A, 5_000, later) == (True, 5_000)
+    # コア枠からの解約は HJB スイング・プライシングにより解約留保（exit_fee > 0）が発生し銀行に残る
+    quote = eco.bank.trust_withdraw_quote(A, 10_000, later)
+    assert quote["exit_fee"] > 0 and quote["payout"] + quote["exit_fee"] == 10_000
+    ok, paid = eco.bank.bank_withdraw(A, 10_000, later)
+    assert ok and paid == quote["payout"] < 10_000
+
+
+def test_borrow_seed_repay_b1_safety_and_toichi_bank_claim_recovery(eco):
+    """#127 B-1: 種銭貸出→返済の往復で通貨を刷らず、トイチ利息の回収分だけ銀行へ入る。"""
+    eco.bank.bank_sync_for(G, NOW)
+    cash0 = eco.bank.bank_status(NOW)["cash"]
+    # 種銭借入と即返済では bank_claim=0 のため銀行現金は増えない
+    eco.wallet.debit_up_to(A, INITIAL_BALANCE, "テスト")
+    ok, owed = eco.debt.borrow_seed(A)
+    assert ok and owed == teiai.SEED
+    eco.wallet.credit(A, owed, "返済原資")
+    ok_rep, _ = eco.debt.repay_debt(A, owed)
+    assert ok_rep and eco.debt.debt(A) == 0
+    assert eco.bank.bank_status(NOW)["cash"] == pytest.approx(cash0)
+
+    # トイチ利息を 1日分課金したあと返済すると、トイチ増分のみ bank_claim として銀行に入る
+    eco.wallet.debit_up_to(A, eco.wallet.balance(A), "残高リセット")
+    assert eco.debt.borrow_seed(A) == (True, teiai.SEED)
+    eco.debt.accrue_all_debt_interest(NOW)
+    eco.debt.accrue_all_debt_interest(NOW + 86400)
+    debt_now = eco.debt.debt(A)
+    interest = debt_now - teiai.SEED
+    assert interest > 0
+    eco.wallet.credit(A, debt_now, "全額返済用")
+    eco.debt.repay_debt(A, debt_now)
+    assert eco.debt.debt(A) == 0
+    assert eco.bank.bank_status(NOW + 86400)["cash"] >= cash0 + interest * 0.99
+
+    # 自己破産による帳消しは銀行現金をマイナスに毀損しない
+    eco.wallet.balance(B)
+    with eco.db.tx():
+        eco.debt.owe_for(G, B, 50_000, "テスト利息", bank_claim=50_000)
+    cash_before_bk = eco.bank.bank_status(NOW + 86400)["cash"]
+    eco.debt.bankrupt(B)
+    assert eco.bank.bank_status(NOW + 86400)["cash"] >= cash_before_bk

@@ -1,13 +1,28 @@
 # 債券の種類・金利・期間
 min_amount: 1000
 sale_discount_per_hour: 0.001
+sale_fee_rate: 0.01
 
 kinds:
+  - key: normal_1d
+    name: "短期債"
+    emoji: "📄"
+    hours: 24
+    rate: 0.5
+    default_pct: 0
+    sellable: true
   - key: normal
     name: "通常債"
     emoji: "🏦"
     hours: 72
-    rate: 4
+    rate: 2.0
+    default_pct: 0
+    sellable: true
+  - key: normal_7d
+    name: "長期債"
+    emoji: "🏛️"
+    hours: 168
+    rate: 5.5
     default_pct: 0
     sellable: true
   - key: junk

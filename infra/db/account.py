@@ -64,6 +64,12 @@ class AccountCore:
     def after_debt_change(self, guild_id: int, user_id: int) -> None:
         self._debt_hook.after_debt_change(guild_id, user_id)
 
+    def debt_bank_claim(self, guild_id: int, user_id: int) -> int:
+        v = fetch_scalar(
+            self._conn, "SELECT bank_claim FROM teiai_debts WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+        )
+        return int(v) if v is not None else 0
+
     def set_debt(
         self,
         guild_id: int,
@@ -71,37 +77,56 @@ class AccountCore:
         debt: int,
         principal: int | None = None,
         interest_at: float = 0.0,
+        *,
+        bank_claim: int | None = None,
     ) -> None:
-        """借金・元本・利息時計を設定する（0 以下なら teiai_debts 行を削除する）。"""
+        """借金・元本・利息時計・銀行回収権を設定する（0 以下なら teiai_debts 行を削除する）。"""
         if debt <= 0:
             self._conn.execute("DELETE FROM teiai_debts WHERE guild_id=? AND user_id=?", (guild_id, user_id))
             return
         eff_principal = max(0, debt if principal is None else principal)
+        if bank_claim is None:
+            self._conn.execute(
+                "INSERT INTO teiai_debts (guild_id, user_id, debt, principal, interest_at, bank_claim) "
+                "VALUES (?, ?, ?, ?, ?, 0) "
+                "ON CONFLICT(guild_id, user_id) DO UPDATE SET "
+                "debt=excluded.debt, principal=excluded.principal, interest_at=excluded.interest_at, "
+                "bank_claim=MIN(teiai_debts.bank_claim, excluded.debt)",
+                (guild_id, user_id, debt, eff_principal, interest_at),
+            )
+            return
+        eff_claim = max(0, min(debt, bank_claim))
         self._conn.execute(
-            "INSERT INTO teiai_debts (guild_id, user_id, debt, principal, interest_at) VALUES (?, ?, ?, ?, ?) "
+            "INSERT INTO teiai_debts (guild_id, user_id, debt, principal, interest_at, bank_claim) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(guild_id, user_id) DO UPDATE SET "
-            "debt=excluded.debt, principal=excluded.principal, interest_at=excluded.interest_at",
-            (guild_id, user_id, debt, eff_principal, interest_at),
+            "debt=excluded.debt, principal=excluded.principal, interest_at=excluded.interest_at, "
+            "bank_claim=excluded.bank_claim",
+            (guild_id, user_id, debt, eff_principal, interest_at, eff_claim),
         )
 
-    def add_debt_principal(self, guild_id: int, user_id: int, amount: int) -> None:
+    def add_debt_principal(self, guild_id: int, user_id: int, amount: int, *, bank_claim: int = 0) -> None:
         """帝愛の借金と元本を amount だけ増やす（既存の利息は元本に組み込まない）。"""
         if amount <= 0:
             return
+        claim = max(0, min(amount, bank_claim))
         self._conn.execute(
-            "INSERT INTO teiai_debts (guild_id, user_id, debt, principal, interest_at) VALUES (?, ?, ?, ?, 0.0) "
+            "INSERT INTO teiai_debts (guild_id, user_id, debt, principal, interest_at, bank_claim) "
+            "VALUES (?, ?, ?, ?, 0.0, ?) "
             "ON CONFLICT(guild_id, user_id) DO UPDATE SET "
             "debt = teiai_debts.debt + excluded.debt, "
             "principal = CASE WHEN teiai_debts.debt <= 0 THEN excluded.principal "
             "WHEN teiai_debts.principal <= 0 THEN teiai_debts.debt + excluded.principal "
-            "ELSE teiai_debts.principal + excluded.principal END",
-            (guild_id, user_id, amount, amount),
+            "ELSE teiai_debts.principal + excluded.principal END, "
+            "bank_claim = teiai_debts.bank_claim + excluded.bank_claim",
+            (guild_id, user_id, amount, amount, claim),
         )
 
-    def pay_debt_from_balance(self, guild_id: int, user_id: int, pay: int) -> None:
-        """手元の残高から借金を pay だけ返済し、元本と完済時の利息時計を整合させる。"""
+    def pay_debt_from_balance(self, guild_id: int, user_id: int, pay: int) -> int:
+        """手元の残高から借金を pay だけ返済し、銀行への実回収額（トイチ収益等）を返す。"""
         if pay <= 0:
-            return
+            return 0
+        to_bank = min(pay, self.debt_bank_claim(guild_id, user_id))
         self._conn.execute(
             "UPDATE accounts SET balance = balance - ? WHERE guild_id=? AND user_id=?",
             (pay, guild_id, user_id),
@@ -110,11 +135,13 @@ class AccountCore:
             "UPDATE teiai_debts SET debt = debt - ?, "
             "principal = CASE WHEN debt - ? <= 0 THEN 0 "
             "ELSE MIN(CASE WHEN principal <= 0 THEN debt ELSE principal END, debt - ?) END, "
-            "interest_at = CASE WHEN debt - ? <= 0 THEN 0 ELSE interest_at END "
+            "interest_at = CASE WHEN debt - ? <= 0 THEN 0 ELSE interest_at END, "
+            "bank_claim = MAX(0, bank_claim - ?) "
             "WHERE guild_id=? AND user_id=?",
-            (pay, pay, pay, pay, guild_id, user_id),
+            (pay, pay, pay, pay, to_bank, guild_id, user_id),
         )
         self._conn.execute("DELETE FROM teiai_debts WHERE guild_id=? AND user_id=? AND debt <= 0", (guild_id, user_id))
+        return to_bank
 
     def apply(
         self,
@@ -147,13 +174,16 @@ class AccountCore:
             self._debt_hook.withhold_income(guild_id, user_id, min(income, delta))
         return self.raw_balance(guild_id, user_id) - before
 
-    def reduce_debt(self, guild_id: int, user_id: int, amount: int) -> None:
-        """シニア債権（帝愛への借金）を amount だけ減らす（呼び出し側のトランザクション内で使う）。"""
+    def reduce_debt(self, guild_id: int, user_id: int, amount: int) -> int:
+        """シニア債権（帝愛への借金）を amount だけ減らし、銀行への実回収額を返す（呼び出し側のトランザクション内で使う）。"""
         if amount <= 0:
-            return
+            return 0
+        to_bank = min(amount, self.debt_bank_claim(guild_id, user_id))
         self._conn.execute(
-            "UPDATE teiai_debts SET debt=debt-? WHERE guild_id=? AND user_id=?", (amount, guild_id, user_id)
+            "UPDATE teiai_debts SET debt=debt-?, bank_claim=MAX(0, bank_claim-?) WHERE guild_id=? AND user_id=?",
+            (amount, to_bank, guild_id, user_id),
         )
+        return to_bank
 
     def record_wager(self, guild_id: int, user_id: int, amount: int) -> None:
         """賭け金の累計を amount だけ増やす（呼び出し側のトランザクション内で使う）。"""

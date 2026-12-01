@@ -103,16 +103,22 @@ class BankRepo(Base):
         return min(amount, int(round(cash_pay + trust_take + cover + charged)))
 
     def _trust_haircut_for(self, guild_id: int, need: float) -> int:
-        """帝愛信託の残高を、按分して need まで減らす（第一損失）。減らした額を返す（信託の総額が上限）。"""
-        deposits = self._deposits_for(guild_id)
-        total = sum(a for _, a in deposits)
+        """帝愛信託の残高を、按分して need まで減らす（第一損失）。未熟成枠も同率で圧縮し、減らした額を返す。"""
+        rows = self._all(
+            "SELECT user_id, amount, unseasoned_amount FROM teiai_deposits "
+            "WHERE guild_id=? AND amount>0 ORDER BY user_id",
+            (guild_id,),
+        )
+        total = sum(int(r["amount"]) for r in rows)
         if total <= 0:
             return 0
         take = min(math.ceil(need - 1e-9), total)  # 払う側に端数の不足を出さないよう、切り上げて取る
-        factor = max(0.0, 1 - take / total)
-        for uid, amt in deposits:
+        factor = max(0.0, 1.0 - take / total)
+        for r in rows:
+            new_amt = int(int(r["amount"]) * factor)
+            new_unseasoned = min(float(new_amt), max(0.0, float(r["unseasoned_amount"]) * factor))
             self._conn.execute(
-                "UPDATE teiai_deposits SET amount=? WHERE guild_id=? AND user_id=?",
-                (int(amt * factor), guild_id, uid),
+                "UPDATE teiai_deposits SET amount=?, unseasoned_amount=? WHERE guild_id=? AND user_id=?",
+                (new_amt, new_unseasoned, guild_id, r["user_id"]),
             )
         return take

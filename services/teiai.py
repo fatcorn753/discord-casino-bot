@@ -13,6 +13,8 @@ from domain.ports.contracts import (
     CdsQuote,
     EscapeResult,
     HouseAccount,
+    TrustAccountStatus,
+    TrustWithdrawPreview,
 )
 from domain.ports.repos import IBankRepo, IDebtRepo, ILoanRepo, INoticeRepo, IWalletRepo
 
@@ -32,6 +34,7 @@ class TeiaiPanelSnapshot:
     grace_until: float | None
     cds: CdsHoldings
     uid: int
+    trust: TrustAccountStatus
 
 
 class TeiaiService:
@@ -113,6 +116,7 @@ class TeiaiService:
             grace_until=bank.grace_until(user_id),
             cds=bank.cds_list(user_id),
             uid=user_id,
+            trust=bank.trust_account_status(user_id, now),
         )
 
     def deposit(self, guild_id: int, user_id: int, amount: int) -> Outcome[int]:
@@ -121,6 +125,10 @@ class TeiaiService:
     def withdraw(self, guild_id: int, user_id: int, amount: int | None) -> Outcome[int]:
         """amount が None なら全額。"""
         return self._bank.for_guild(guild_id).bank_withdraw(user_id, amount, self._clock.now_ts())
+
+    def trust_withdraw_quote(self, guild_id: int, user_id: int, amount: int | None) -> TrustWithdrawPreview:
+        """帝愛信託の解約見積りを返す（amount が None なら全額）。"""
+        return self._bank.for_guild(guild_id).trust_withdraw_quote(user_id, amount, self._clock.now_ts())
 
     def cds_quote(self, guild_id: int, target_id: int) -> CdsQuote:
         return self._bank.for_guild(guild_id).cds_quote(target_id, self._clock.now_ts())

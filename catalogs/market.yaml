@@ -73,13 +73,17 @@ market:
   borrow_rate_per_day:
     long: 0.001
     short: 0.0005
+  short_liquidity_sensitivity: 0.25
+  short_pin_gap_fee: 0.005
   interest_min_charge: 10
   risk_k: 20.0
   open_ratio: 1.3
   losscut_ratio: 1.0
   collateral_haircut:
     spot: 0.8
+    normal_1d: 0.95
     normal: 0.95
+    normal_7d: 0.95
     junk: 0.5
   levels: " ▁▂▃▄▅▆▇█"
   periods:

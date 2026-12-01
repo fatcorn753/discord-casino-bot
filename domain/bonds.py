@@ -1,6 +1,6 @@
-"""債券の種類と計算。利率・期間・上限はここの数字だけで決まる（調整はここを書き換える）。
+"""債券の種類と計算。利率・期間は catalogs/bonds.yaml の数字だけで決まる（調整はそこを書き換える）。
 
-通常債: 元本保証。満期の前でも、割引現在価値（DCF）の値段でいつでも売れる（待つほど値段が満期の額に近づく）。
+無リスク社債（短期債 1日・通常債 3日・長期債 7日）: 元本保証。満期の前でも、無差別価格（HJB 買戻し。domain/yield_curve.py）の値段でいつでも売れる（待つほど値段が満期の額に近づく）。
 ジャンク債: 利息が高い代わりに、満期までのどの瞬間にも倒産しうる（毎分の倒産抽選。ポアソン過程）。売れない。
 倒産の強さ（ハザード率）λ は、満期までに倒産する確率が default_pct になるように決める: 1-exp(-λ×期間) = default_pct。
 期待値は 通常債 104%、ジャンク債 (1-0.20)×1.20 = 96%（倒産の時期が満期でも途中でも変わらない）。
@@ -13,6 +13,7 @@ from domain.ports import get_catalogs
 
 _CFG = get_catalogs().bonds()
 MIN_AMOUNT = _CFG.min_amount
+SALE_FEE_RATE = _CFG.sale_fee_rate
 
 
 @dataclass(frozen=True)
@@ -21,7 +22,7 @@ class Kind:
     name: str
     emoji: str
     hours: int  # 満期までの時間
-    rate: int  # 利息（元本に対する％）
+    rate: float  # 利息（元本に対する％）
     default_pct: int  # 倒産する確率（％）
     sellable: bool  # 満期の前に、DCF の値段で売れるか
 

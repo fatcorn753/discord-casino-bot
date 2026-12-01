@@ -31,6 +31,8 @@ from domain.ports.contracts import (
     LoanCollectRow,
     LoanCredit,
     LoanRow,
+    TrustAccountStatus,
+    TrustWithdrawPreview,
 )
 from domain.ports.repos.base import IGuildScopedRepo
 
@@ -113,6 +115,15 @@ class IBankRepo(IGuildScopedRepo, IBankCashFlow, IHouseAccount, IBankCdsBridge):
         raise NotImplementedError
 
     def bank_withdraw(self, user_id: int, amount: int | None = None, now: float | None = None) -> Outcome[int]:
+        raise NotImplementedError
+
+    def trust_account_status(self, user_id: int, now: float) -> TrustAccountStatus:
+        raise NotImplementedError
+
+    def trust_withdraw_quote(self, user_id: int, amount: int | None, now: float) -> TrustWithdrawPreview:
+        raise NotImplementedError
+
+    def kyosai_reserve_snapshot_for(self, guild_id: int, now: float) -> tuple[float, float, float, float, float | None]:
         raise NotImplementedError
 
     def grace_until(self, user_id: int) -> float | None:

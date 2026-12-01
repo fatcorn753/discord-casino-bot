@@ -4,6 +4,7 @@ from domain import teiai
 from domain.ports.bridges import (
     AssetSeizureStep,
     BankruptPrepHook,
+    DebtRecoverySink,
     IBankCdsBridge,
     INoticeSink,
     IOverdueLoanCollector,
@@ -14,6 +15,7 @@ from domain.ports.bridges import (
     SeizureValueStep,
     noop_asset_seizure_step,
     noop_bankrupt_prep_hook,
+    noop_debt_recovery_sink,
     noop_liquidation_step,
     noop_seizure_value_step,
 )
@@ -41,6 +43,7 @@ class DebtRepo(ScopedRepo, IDebtRepo):
         bank: IBankCdsBridge | None = None,
         loans: IOverdueLoanCollector | None = None,
         *,
+        debt_recovery: DebtRecoverySink | None = None,
         seizure_step: AssetSeizureStep | None = None,
         liquidation_step: LiquidationStep | None = None,
         seizure_value_step: SeizureValueStep | None = None,
@@ -53,6 +56,7 @@ class DebtRepo(ScopedRepo, IDebtRepo):
         self._notices: INoticeSink = notices or NoOpNoticeSink()
         self._bank: IBankCdsBridge = bank or NoOpBankCdsBridge()
         self._loans: IOverdueLoanCollector = loans or NoOpOverdueLoanCollector()
+        self._debt_recovery: DebtRecoverySink = debt_recovery or noop_debt_recovery_sink
         self._seizure_step: AssetSeizureStep = seizure_step or noop_asset_seizure_step
         self._liquidation_step: LiquidationStep = liquidation_step or noop_liquidation_step
         self._seizure_value_step: SeizureValueStep = seizure_value_step or noop_seizure_value_step

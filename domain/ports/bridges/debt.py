@@ -11,11 +11,18 @@ from domain.errors import Outcome, fail
 
 # 単一コールバック契約（Callable 型エイリアス）: (guild_id, user_id, amount, label) -> 充当額
 DebtRepayHook = Callable[[int, int, int, str], int]
+# (guild_id, amount, now) -> None（借金の返済・トイチ回収を銀行の現金へ渡す）
+DebtRecoverySink = Callable[[int, int, float], None]
 
 
 def noop_debt_repay_hook(guild_id: int, user_id: int, amount: int, label: str) -> int:
     """返済フック未接続時に 0 充当を返す LSP 準拠の既定動作。"""
     return 0
+
+
+def noop_debt_recovery_sink(guild_id: int, amount: int, now: float) -> None:
+    """借金回収シンク未接続時に何もしない LSP 準拠の既定動作。"""
+    return None
 
 
 class IDebtLifecycleHook:
@@ -85,7 +92,7 @@ class IDebtOps:
     def topup_seed_for(self, guild_id: int, user_id: int) -> int:
         raise NotImplementedError
 
-    def owe_for(self, guild_id: int, user_id: int, shortfall: int, reason: str) -> int:
+    def owe_for(self, guild_id: int, user_id: int, shortfall: int, reason: str, *, bank_claim: int = 0) -> int:
         raise NotImplementedError
 
     def accrue_debt_interest_for(self, guild_id: int, user_id: int, now: float) -> int:
@@ -107,7 +114,7 @@ class NoOpDebtOps(IDebtOps):
     def topup_seed_for(self, guild_id: int, user_id: int) -> int:
         return 0
 
-    def owe_for(self, guild_id: int, user_id: int, shortfall: int, reason: str) -> int:
+    def owe_for(self, guild_id: int, user_id: int, shortfall: int, reason: str, *, bank_claim: int = 0) -> int:
         return 0
 
     def accrue_debt_interest_for(self, guild_id: int, user_id: int, now: float) -> int:

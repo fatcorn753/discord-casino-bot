@@ -7,6 +7,7 @@ from infra.db.schema.migrations import (
     _refund_archaeologists,
     _refund_legacy_contracts,
     add_missing_columns,
+    ensure_stage3_schema,
     migrate_to_guild_scope,
     retire_autoplay,
 )
@@ -47,6 +48,7 @@ __all__ = [
     "create_tables",
     "create_v1_missing_tables",
     "diff_invariants",
+    "ensure_stage3_schema",
     "initialize_db",
     "migrate_to_guild_scope",
     "new_quiz_order",

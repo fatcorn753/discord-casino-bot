@@ -79,6 +79,27 @@ async def margin_close(
     await run_trade(cog._sessions, interaction, run)
 
 
+def _rate_hint(cog: "MarketCog", guild_id: int, side: str, symbol: str) -> str:
+    """発注・約定画面に出す信用金利・逆日歩の 1 行説明（専門用語なし）。"""
+    rates = cog._market_svc.margin_rates_info(guild_id)
+    if side == "long":
+        why = "・銀行逼迫中のため上昇" if rates["tight"] else ""
+        return f"信用買い金利: **1日 {rates['long_rate']:.2%}**（借入分に日割り{why}）"
+    net_1x = rates["short_rebate_1x"][symbol]
+    borrow = rates["short_borrow_fee"][symbol]
+    if net_1x < 0:
+        why = (
+            "ストップ高や銀行逼迫の影響"
+            if rates["tight"] or borrow > market.BORROW_RATE_PER_DAY["short"] * 2
+            else "品貸料が上昇"
+        )
+        return (
+            f"⚠️ **逆日歩発生中**: 1日あたり約 **{-net_1x:.2%}** の負担"
+            f"（品貸料 {borrow:.2%} − 現金担保利息 {rates['r_t']:.2%}／{why}）"
+        )
+    return f"空売り金利: 現金担保に +1日 {rates['r_t']:.2%} / 貸株料 {borrow:.2%}（1倍時 正味 +{net_1x:.2%}/日）"
+
+
 async def margin_order(
     cog: "MarketCog",
     interaction: discord.Interaction,
@@ -118,6 +139,7 @@ async def margin_order(
             return
         direction = "売り建て" if side == "short" else "買い建て"
         gain = "下がると利益、上がると損失" if side == "short" else "上がると利益、下がると損失"
+        rate_note = _rate_hint(cog, gid, side, sym.key)
         reply = await fn(
             interaction,
             notional >= CONFIRM_FROM,  # 確認を挟むかは、建てる総額で決める（証拠金ではない）
@@ -126,6 +148,7 @@ async def margin_order(
             f"証拠金 {ui.pelica(collateral)} × レバレッジ **{leverage}倍** → 建玉総額 約 {ui.pelica(target_notional)}"
             f"（実際は **{market.lots(units)}**・{ui.pelica(int(notional))}）\n"
             f"預ける担保 **{ui.pelica(margin)}**（価格で割り切れない分は切り捨てるので、証拠金以下）\n"
+            f"{rate_note}\n"
             f"価格が{gain}です。口座ぜんたいの担保余裕度が {market.LOSSCUT_RATIO:.0%} を下回ると、損の大きい建玉から強制決済されます。",
             f"{label}する",
         )
@@ -138,11 +161,13 @@ async def margin_order(
             await ui.reply_error(interaction, format_failure(res.reason), title=f"{label}できませんでした")
             return
         have, entry_value, margin_all = cog._market_svc.margin_position(gid, uid, sym.key, side)
+        rate_note = _rate_hint(cog, gid, side, sym.key)
         await reply(
             embed=ui.ok_embed(
                 f"{sym.name}を{label}しました",
                 f"**{market.lots(res.units)}**（価格 {market.pel(price)}・{leverage}倍）\n"
-                f"預けた担保: {ui.pelica(res.money)}\n残高: **{ui.pelica(res.balance)}**\n\n{margin_position_text(side, have, entry_value, margin_all, price)}\n\n"
+                f"預けた担保: {ui.pelica(res.money)}\n残高: **{ui.pelica(res.balance)}**\n{rate_note}\n\n"
+                f"{margin_position_text(side, have, entry_value, margin_all, price)}\n\n"
                 f"{margin_ratio_text(cog._market_svc.margin_status(gid, uid, cog._market_svc.latest_prices()))}\n"
                 "閉じるには `/証券 保有` のパネルか、`/証券 決済` を使います。",
             )

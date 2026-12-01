@@ -16,7 +16,9 @@ class KyosaiRepo(Base):
             total = sum(u for _, u in holdings)
             row = self._one("SELECT paid, charged, div_ts FROM kyosai_state WHERE guild_id=?", (gid,))
             assert row is not None  # bank_sync で共済状態の行を作っている
-            available, liabilities, theta = self._bank.bank_reserve_for(gid, now)
+            available, core_liabilities, net_worth, unseasoned, core_ratio = self._bank.kyosai_reserve_snapshot_for(
+                gid, now
+            )
             motions = []
             for m in self._open_motions_for(gid):
                 yes, no = self._tally_for(gid, m["id"])
@@ -31,8 +33,13 @@ class KyosaiRepo(Base):
                 "paid": row["paid"],
                 "charged": row["charged"],
                 "next_dividend": (row["div_ts"] + DAY) if row["div_ts"] else None,
-                "pool": kyosai.dividend_pool(available, liabilities),
-                "theta": theta,
+                "pool": kyosai.solvency_dividend_pool(
+                    available,
+                    core_liabilities,
+                    net_worth,
+                    unseasoned_deposits=unseasoned,
+                ),
+                "theta": core_ratio,
                 "locked": self._gate_locked_for(gid, now),
                 "premium": self._bank.trust_premium_for(gid),
                 "circulating": self._circulating_for(gid),

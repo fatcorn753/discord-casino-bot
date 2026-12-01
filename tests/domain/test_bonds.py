@@ -1,7 +1,6 @@
-"""債券: 購入、満期の入金、ポアソン倒産、DCF売却、上限、ランキング、再起動。"""
+"""債券: 購入、満期の入金、ポアソン倒産、無差別価格での売却、ランキング、再起動。ラインナップは無リスク社債3満期（1日・3日・7日）＋ジャンク債。"""
 
 import asyncio
-import math
 import random
 from types import SimpleNamespace
 
@@ -40,13 +39,49 @@ def eco(tmp_path):
 
 
 def test_normal_bond_pays_principal_plus_interest_at_maturity(eco):
+    quote = eco.bonds.bond_quote("normal", 2000, NOW)
+    assert quote["payout"] > 2000
     assert eco.bonds.bond_buy(1, "normal", 2000, NOW) == (True, "")
     assert eco.wallet.balance(1) == INITIAL_BALANCE - 2000
     assert eco.bonds.bond_settle(NOW + 3 * DAY - 1) == []  # まだ満期ではない
     done = eco.bonds.bond_settle(NOW + 3 * DAY)
-    assert [(d["status"], d["paid"]) for d in done] == [("paid", 2080)]  # +4%
-    assert eco.wallet.balance(1) == INITIAL_BALANCE + 80
+    assert [(d["status"], d["paid"]) for d in done] == [("paid", quote["payout"])]
+    assert eco.wallet.balance(1) == INITIAL_BALANCE - 2000 + quote["payout"]
     assert eco.bonds.bond_settle(NOW + 9 * DAY) == []  # 二重に払わない
+
+
+def test_risk_free_lineup_matures_at_each_term_and_longer_pays_more(eco):
+    """短期債(1日)・通常債(3日)・長期債(7日)はそれぞれの満期で決着し、平時は長期ほど利率が高い(#169)。"""
+    eco.wallet.credit(1, 50_000, "テスト")
+    q1 = eco.bonds.bond_quote("normal_1d", 2000, NOW)
+    q3 = eco.bonds.bond_quote("normal", 2000, NOW)
+    q7 = eco.bonds.bond_quote("normal_7d", 5000, NOW)
+    assert q1["rate"] < q3["rate"] < q7["rate"]
+    assert eco.bonds.bond_buy(1, "normal_1d", 2000, NOW) == (True, "")
+    assert eco.bonds.bond_buy(1, "normal", 2000, NOW) == (True, "")
+    assert eco.bonds.bond_buy(1, "normal_7d", 5000, NOW) == (True, "")
+    done_1d = eco.bonds.bond_settle(NOW + DAY)
+    assert [(d["kind"], d["paid"]) for d in done_1d] == [("normal_1d", q1["payout"])]
+    done_3d = eco.bonds.bond_settle(NOW + 3 * DAY)
+    assert [(d["kind"], d["paid"]) for d in done_3d] == [("normal", q3["payout"])]
+    assert eco.bonds.bond_settle(NOW + 7 * DAY - 1) == []  # 長期債はまだ満期ではない
+    done_7d = eco.bonds.bond_settle(NOW + 7 * DAY)
+    assert [(d["kind"], d["paid"]) for d in done_7d] == [("normal_7d", q7["payout"])]
+
+
+def test_every_risk_free_kind_is_sellable_and_only_junk_is_not(eco):
+    eco.wallet.credit(1, 50_000, "テスト")
+    for key in ("normal_1d", "normal", "normal_7d"):
+        assert bonds.KINDS[key].sellable and bonds.KINDS[key].default_pct == 0
+        assert eco.bonds.bond_buy(1, key, 1000, NOW) == (True, "")
+    assert not bonds.KINDS["junk"].sellable
+    assert eco.bonds.bond_buy(1, "junk", 1000, NOW) == (True, "")
+    for row in eco.bonds.bond_list(1)["active"]:
+        ok, result = eco.bonds.bond_cancel(1, row["id"], NOW)
+        if row["kind"] == "junk":
+            assert not ok and result.code == "bond_not_sellable"
+        else:
+            assert ok and 900 < result < 1000  # 買った直後は手数料分だけ元本割れ
 
 
 def test_junk_bond_pays_high_interest_or_defaults(eco):
@@ -74,14 +109,15 @@ def test_default_rate_is_roughly_twenty_percent():
 
 
 def test_only_normal_bonds_can_be_sold_at_the_dcf_price(eco):
+    quote = eco.bonds.bond_quote("normal", 2000, NOW)
     eco.bonds.bond_buy(1, "normal", 2000, NOW)
     eco.bonds.bond_buy(1, "junk", 1000, NOW)
     by_kind = {r["kind"]: r["id"] for r in eco.bonds.bond_list(1)["active"]}
     ids = [by_kind["normal"], by_kind["junk"]]
     ok_sell, why_sell = eco.bonds.bond_cancel(1, ids[1], NOW)
     assert not ok_sell and why_sell.code == "bond_not_sellable" and why_sell.params["name"] == "ジャンク債"
-    ok, got = eco.bonds.bond_cancel(1, ids[0], NOW)  # 買った直後: 満期の2,080を、72時間ぶん割り引く
-    assert ok and got == int(2080 * math.exp(-bonds.SALE_DISCOUNT_PER_HOUR * 72)) and 1900 < got < 2000
+    ok, got = eco.bonds.bond_cancel(1, ids[0], NOW)  # 買った直後: 無差別価格から手数料を差し引く
+    assert ok and got == quote["sale"] and 1900 < got < 2000
     assert eco.wallet.balance(1) == INITIAL_BALANCE - 3000 + got
     assert (
         not eco.bonds.bond_cancel(1, ids[0], NOW)[0] and not eco.bonds.bond_cancel(2, ids[1], NOW)[0]
@@ -90,9 +126,10 @@ def test_only_normal_bonds_can_be_sold_at_the_dcf_price(eco):
 
 def test_dcf_price_rises_toward_the_maturity_payout_and_never_exceeds_it():
     k, due = bonds.NORMAL, NOW + 72 * 3600
+    payout = bonds.maturity_payout(k, 1000)
     prices = [bonds.sale_value(k, 1000, NOW + h * 3600, due) for h in range(0, 73, 6)]
-    assert prices == sorted(prices) and prices[-1] == 1040  # 満期の瞬間は、満期の受取額そのもの
-    assert all(p <= 1040 for p in prices) and prices[0] < 1000 < prices[-1]  # 直後は元本割れ、待てば元本より増える
+    assert prices == sorted(prices) and prices[-1] == payout  # 満期の瞬間は、満期の受取額そのもの
+    assert all(p <= payout for p in prices) and prices[0] < 1000 < prices[-1]  # 直後は元本割れ、待てば元本より増える
 
 
 def test_selling_late_beats_selling_early(eco):
@@ -155,12 +192,13 @@ def test_buy_guards(eco):
 def test_principal_counts_toward_ranking_and_not_stats(eco):
     eco.wallet.balance(1)
     before = eco.wallet.rank_of(1)[1]
+    quote = eco.bonds.bond_quote("normal", 2000, NOW)
     eco.bonds.bond_buy(1, "normal", 2000, NOW)
     assert eco.wallet.rank_of(1)[1] == before
     s = eco.wallet.stats(1)
     assert s["games_played"] == 0 and s["total_wagered"] == 0
     eco.bonds.bond_settle(NOW + 3 * DAY)
-    assert eco.wallet.rank_of(1)[1] == before + 80  # 払い済みは残高に入っている
+    assert eco.wallet.rank_of(1)[1] == before + (quote["payout"] - 2000)  # 払い済みは残高に入っている
 
 
 def test_bonds_survive_a_restart_and_list_shows_recent_results(tmp_path):
@@ -180,9 +218,10 @@ def test_cog_run_once_settles_every_guild(eco, monkeypatch):
     monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
     bot = make_test_bot(repos=eco)
     bot.guilds = [SimpleNamespace(id=1)]
+    quote = eco.bonds.bond_quote("normal", 1000, 1.0)
     eco.bonds.bond_buy(1, "normal", 1000, 1.0)  # とっくに満期
     make_bond_cog(bot).run_once()
-    assert eco.bonds.bond_list(1)["active"] == [] and eco.wallet.balance(1) == INITIAL_BALANCE + 40
+    assert eco.bonds.bond_list(1)["active"] == [] and eco.wallet.balance(1) == INITIAL_BALANCE + quote["payout"] - 1000
 
 
 def test_buy_command_settles_first_and_replies(eco):
@@ -261,10 +300,13 @@ def test_bond_principal_goes_into_the_bank_and_counts_as_a_liability(eco):
 
 
 def test_maturity_returns_the_principal_from_the_bank_and_only_the_interest_is_the_banks_cost(eco):
+    eco.bank.bank_set_for(0, 10_000, 0)  # deploy_buffer 以下にしてトランシェ自動貸出を分離した現金検証
+    quote = eco.bonds.bond_quote("normal", 2000, NOW)
     eco.bonds.bond_buy(1, "normal", 2000, NOW)
     eco.bonds.bond_settle(NOW + 3 * DAY)
-    assert _cash(eco, NOW + 3 * DAY) == pytest.approx(1_000_000 - 80)
-    assert eco.bank.bank_status(NOW + 3 * DAY)["bonds"] == 0
+    s = eco.bank.bank_status(NOW + 3 * DAY)
+    assert _cash(eco, NOW + 3 * DAY) == pytest.approx(10_000 - (quote["payout"] - 2000) + s["thermostat"]["bailed"])
+    assert s["bonds"] == 0
 
 
 def test_a_sale_pays_the_refund_from_the_bank_and_the_discount_stays_with_the_bank(eco):
@@ -277,19 +319,22 @@ def test_a_sale_pays_the_refund_from_the_bank_and_the_discount_stays_with_the_ba
 
 
 def test_a_late_sale_above_the_principal_is_paid_by_the_bank(eco):
+    eco.bank.bank_set_for(0, 10_000, 0)
     eco.bonds.bond_buy(1, "normal", 2000, NOW)
     bond_id = eco.bonds.bond_list(1)["active"][0]["id"]
     late = NOW + 3 * DAY - 3600
     ok, got = eco.bonds.bond_cancel(1, bond_id, late)
     assert ok and got > 2000
-    assert _cash(eco, late) == pytest.approx(1_000_000 - (got - 2000))
+    s = eco.bank.bank_status(late)
+    assert _cash(eco, late) == pytest.approx(10_000 - (got - 2000) + s["thermostat"]["bailed"])
 
 
 def test_a_default_leaves_the_principal_with_the_bank(eco):
+    eco.bank.bank_set_for(0, 10_000, 0)
     eco.bonds.bond_buy(1, "junk", 1000, NOW)
     eco.bonds.bond_settle(NOW + 3600, Always(0.0))
     s = eco.bank.bank_status(NOW + 3600)
-    assert _cash(eco, NOW + 3600) == pytest.approx(1_001_000 - s["thermostat"]["burned"])
+    assert _cash(eco, NOW + 3600) == pytest.approx(11_000 - s["thermostat"]["burned"])
     assert s["bonds"] == 0
 
 

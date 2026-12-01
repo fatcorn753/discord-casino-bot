@@ -80,17 +80,56 @@ class BankStatus(TypedDict):
     cash: float
     loaned: float
     deposits: int
+    core_deposits: float
+    unseasoned_deposits: float
     bonds: int  # 帝愛社債の元本残高（銀行の負債）
     locks: float
     available: float
     ratio: float | None  # available ÷ (信託総額 + 社債の元本残高)（どちらもなければ None）
+    core_ratio: float | None  # (cash - unseasoned - locks) ÷ (core_deposits + bonds)
+    surplus: float  # 超過準備 S
+    net_worth: float  # 純資産 NW
     level: str  # safe / warn / danger / frozen
     thermostat: BankThermostat
-    trust_rate: float  # 帝愛信託の利率（1日あたり。r_f + 上乗せ）
-    risk_free: float  # 無リスク金利 r_f（1日あたり）
-    rf_target: float  # いまの準備率での r_f の目標（1日あたり。#18）
+    trust_rate: float  # 帝愛信託の利率（1日あたり。r_t + 上乗せ）
+    risk_free: float  # 短期基準金利 r_t（1日あたり）
+    effective_short_rate: float  # 実効短期金利 r_eff(r_t, S)（1日あたり）
+    rf_target: float  # 基準平均金利（1日あたり）
+    exit_fee_rate: float  # コア信託の限界解約留保率
     trust_paid: float  # これまでに払った信託の利息の累計
     excess_unpaid: float  # 信託でも熱浴・共済でも払えなかった超過損失の累計
+
+
+class TrustAccountStatus(TypedDict):
+    """個人の帝愛信託残高の 2 層内訳と全額解約見込。"""
+
+    total: int
+    core: float
+    unseasoned: float
+    full_payout: int
+    full_exit_fee: int
+
+
+class TrustWithdrawPreview(TypedDict):
+    """帝愛信託の解約見積り。"""
+
+    amount: int
+    from_unseasoned: float
+    from_core: float
+    payout: int
+    exit_fee: int
+
+
+class MarginRateQuote(TypedDict):
+    """信用取引の現行金利・リベート・逆日歩情報（表示用）。"""
+
+    r_t: float
+    r_eff: float
+    long_rate: float
+    short_borrow_fee: dict[str, float]
+    short_rebate_1x: dict[str, float]
+    surplus: float
+    tight: bool
 
 
 class LoanCredit(TypedDict):

@@ -7,7 +7,13 @@ from dataclasses import dataclass
 
 from infra.db.schema.ddl import create_all_tables, create_v1_missing_tables
 from infra.db.schema.invariants import capture_invariants, verify_invariants
-from infra.db.schema.migrations import add_missing_columns, migrate_to_guild_scope, retire_autoplay
+from infra.db.schema.migrations import (
+    add_missing_columns,
+    ensure_stage3_schema,
+    migrate_to_guild_scope,
+    retire_autoplay,
+    stage3_schema_needs_sync,
+)
 from infra.db.schema.migrations_v1 import migrate_v0_to_v1
 from infra.db.schema.migrations_v2 import migrate_v1_to_v2
 from infra.db.schema.migrations_v3 import migrate_v2_to_v3
@@ -203,6 +209,14 @@ def initialize_db(
             current = step.version
     if not applied:
         _cleanup_stray_autoplay(conn)
+    if target_version >= CURRENT_SCHEMA_VERSION and stage3_schema_needs_sync(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            ensure_stage3_schema(conn)
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
     return MigrationReport(
         start_version=start_ver,
         end_version=current,

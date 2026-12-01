@@ -64,6 +64,7 @@ MARGIN_POSITIONS_DDL = """
         margin      INTEGER NOT NULL CHECK (margin >= 0),
         interest_at REAL    NOT NULL DEFAULT 0,
         accrued     REAL    NOT NULL DEFAULT 0,
+        unpaid_fee  REAL    NOT NULL DEFAULT 0 CHECK (unpaid_fee >= 0),
         PRIMARY KEY (guild_id, user_id, symbol, side)
     )"""
 

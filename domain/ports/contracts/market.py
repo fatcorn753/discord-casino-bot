@@ -3,9 +3,9 @@
 対応する表の定義は infra/db/schema/tables.py。キーは `SELECT *` の列と同じ。
 """
 
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
-from .core import HoldingBook, MarginPosition, MarginStatus, SpotHolding
+from .core import HoldingBook, MarginPosition, MarginRateQuote, MarginStatus, SpotHolding
 
 
 class CryptoHoldingRow(TypedDict):
@@ -29,6 +29,7 @@ class MarginRow(TypedDict):
     margin: int
     interest_at: float
     accrued: float
+    unpaid_fee: NotRequired[float]
 
 
 class OptionRow(TypedDict):
@@ -60,7 +61,7 @@ class BondRow(TypedDict):
     id: int
     guild_id: int
     user_id: int
-    kind: str  # normal / junk
+    kind: str  # catalogs/bonds.yaml の key（normal_1d / normal / normal_7d / junk）
     principal: int
     due: float
     status: str  # active / paid / defaulted / cancelled
@@ -68,6 +69,7 @@ class BondRow(TypedDict):
     ts: float
     checked: float | None
     rate: float | None
+    face_value: NotRequired[int | None]
 
 
 class MarketEventPlan(TypedDict):
@@ -187,3 +189,5 @@ class HoldingsSnapshot(TypedDict):
     option_quotes: dict[int, int]  # {オプションID: いまの買い戻し費用/売値}
     bond_quotes: dict[int, int]  # {債券ID: いま売ったときの手取り}
     margin_status: MarginStatus | None  # 建玉がなければ None
+    margin_unpaid: NotRequired[dict[tuple[str, str], float]]
+    margin_rates: NotRequired[MarginRateQuote]

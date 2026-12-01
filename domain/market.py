@@ -115,6 +115,8 @@ def capital_gains_tax(profit: int) -> int:
 
 
 BORROW_RATE_PER_DAY = dict(_CFG.borrow_rate_per_day)
+SHORT_LIQUIDITY_SENSITIVITY = _CFG.short_liquidity_sensitivity
+SHORT_PIN_GAP_FEE = _CFG.short_pin_gap_fee
 INTEREST_MIN_CHARGE = (
     _CFG.interest_min_charge
 )  # 引く金利が、この額に貯まるまでは、数えるだけで、担保から引かない（履歴を細かくしすぎない）
@@ -123,6 +125,25 @@ INTEREST_MIN_CHARGE = (
 def margin_interest_base(side: str, entry_value: float, margin: int) -> float:
     """金利をかける元の額。信用買いは借りている額、空売りは建てた総額（貸株料）。"""
     return max(0.0, entry_value - margin) if side == "long" else max(0.0, entry_value)
+
+
+def long_borrow_rate_per_day(r_eff: float) -> float:
+    """信用買いの日次借入金利 $r_{\\mathrm{long}} = r_{\\mathrm{eff}}(r_t, S) + s_{\\mathrm{long}}$（#129）。"""
+    return r_eff + BORROW_RATE_PER_DAY["long"]
+
+
+def short_borrow_fee_per_day(symbol: str, r_t: float, r_eff: float, *, pin: int = 0) -> float:
+    """空売りの日次貸株料率 $f_{\\mathrm{borrow}, i}$（基底＋銀行流動性引当＋ストップ高ギャップ保険料、#129）。"""
+    sym = BY_KEY[symbol]
+    base = BORROW_RATE_PER_DAY["short"]
+    liq_provision = SHORT_LIQUIDITY_SENSITIVITY * (sym.sigma / CS.sigma) * max(0.0, r_eff - r_t)
+    gap_fee = SHORT_PIN_GAP_FEE if pin > 0 else 0.0
+    return base + liq_provision + gap_fee
+
+
+def short_net_fee_per_day(r_t: float, borrow_fee: float, margin: int, notional: float) -> float:
+    """空売りの1日あたり純費用（$-\\mathrm{CF}_{\\mathrm{short}} = f_{\\mathrm{borrow}} N - r_t M$）。負なら受取リベート、正なら逆日歩（#129）。"""
+    return borrow_fee * max(0.0, notional) - r_t * max(0, margin)
 
 
 def correlation(a: str, b: str) -> float:
@@ -192,7 +213,7 @@ def next_prices(
 RISK_K = _CFG.risk_k  # 必要証拠金 = RISK_K × √(wᵀΣw)。1分の値動きの約2.6σ を、約60分ぶん（2.6×√60≒20）見込んだ額
 OPEN_RATIO = _CFG.open_ratio  # 新しく建てる（または担保を手放す）とき、この維持率を下回るなら受け付けない
 LOSSCUT_RATIO = _CFG.losscut_ratio  # 維持率がこれを下回ったら、損失の大きい建玉から順に強制決済する
-COLLATERAL_HAIRCUT = dict(_CFG.collateral_haircut)  # 現物・通常債・ジャンク債を、担保として数える掛目
+COLLATERAL_HAIRCUT = dict(_CFG.collateral_haircut)  # 現物・各種社債を担保に数える掛目（bonds.yaml の kind ごと）
 
 
 def required_margin(exposure: dict[str, float]) -> float:

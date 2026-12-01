@@ -10,7 +10,7 @@ class BondKindContract:
     name: str
     emoji: str
     hours: int
-    rate: int
+    rate: float
     default_pct: int
     sellable: bool
 
@@ -19,6 +19,7 @@ class BondKindContract:
 class BondsCatalogContract:
     min_amount: int
     sale_discount_per_hour: float
+    sale_fee_rate: float
     kinds: tuple[BondKindContract, ...]
 
 
@@ -108,6 +109,16 @@ class TeiaiCatalogContract:
     rf_alpha: float
     rf_kappa_per_day: float
     rf_sigma: float
+    cir_kappa_per_day: float
+    cir_mu_per_day: float
+    cir_sigma: float
+    cir_lambda: float
+    liq_distress_cost: float
+    trust_seasoning_rate_per_day: float
+    trust_deploy_rate_per_day: float
+    trust_deploy_buffer: float
+    loan_tranche_days: float
+    loan_tranche_min_amount: float
     run_warn_ratio: float
     run_danger_ratio: float
     cds_min_stake: int

@@ -10,6 +10,8 @@
 - 自己破産: 全財産とショップの全品を差し押さえ、換金して債権者へ配当する。貸付の残りは免責、帝愛の借金は BANKRUPT_FLOOR まで圧縮
 """
 
+import math
+
 from domain.ports import get_catalogs
 
 _CFG = get_catalogs().teiai()
@@ -69,6 +71,17 @@ RF_MAX_PCT = _CFG.rf_max_pct
 RF_ALPHA = _CFG.rf_alpha
 RF_KAPPA_PER_DAY = _CFG.rf_kappa_per_day
 RF_SIGMA = _CFG.rf_sigma
+CIR_KAPPA_PER_DAY = _CFG.cir_kappa_per_day
+CIR_MU_PER_DAY = _CFG.cir_mu_per_day
+CIR_SIGMA = _CFG.cir_sigma
+CIR_LAMBDA = _CFG.cir_lambda
+LIQ_DISTRESS_COST = _CFG.liq_distress_cost
+LOAN_RECOVERY_PER_DAY = -24.0 * math.log(1.0 - LOAN_RECOVERY_PER_HOUR)
+TRUST_SEASONING_RATE_PER_DAY = _CFG.trust_seasoning_rate_per_day
+TRUST_DEPLOY_RATE_PER_DAY = _CFG.trust_deploy_rate_per_day
+TRUST_DEPLOY_BUFFER = _CFG.trust_deploy_buffer
+LOAN_TRANCHE_DAYS = _CFG.loan_tranche_days
+LOAN_TRANCHE_MIN_AMOUNT = _CFG.loan_tranche_min_amount
 RUN_WARN_RATIO = _CFG.run_warn_ratio
 RUN_DANGER_RATIO = _CFG.run_danger_ratio
 

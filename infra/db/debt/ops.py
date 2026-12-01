@@ -85,22 +85,26 @@ class DebtRepo(Base):
             return short
         return 0
 
-    def owe_for(self, guild_id: int, user_id: int, shortfall: int, reason: str) -> int:
+    def owe_for(self, guild_id: int, user_id: int, shortfall: int, reason: str, *, bank_claim: int = 0) -> int:
         """払えなかった shortfall を、強制執行したうえで、残りを帝愛の借金にする。借金に加えた額を返す。"""
         if shortfall <= 0:
             return 0
-        need = shortfall - self._seize_assets_for(guild_id, user_id, shortfall, f"強制執行:{reason}")
+        now = self._now()
+        covered = self._seize_assets_for(guild_id, user_id, shortfall, f"強制執行:{reason}", now=now)
+        if bank_claim > 0 and covered > 0:
+            recovered_now = min(bank_claim, covered)
+            self._debt_recovery(guild_id, recovered_now, now)
+            bank_claim -= recovered_now
+        need = shortfall - covered
         if need <= 0:
             return 0
-        need -= self._bank.cds_cover_self_for(guild_id, user_id, need, self._now())
+        need -= self._bank.cds_cover_self_for(guild_id, user_id, need, now)
         if need <= 0:
             return 0
-        self._account.add_debt_principal(guild_id, user_id, need)
+        self._account.add_debt_principal(guild_id, user_id, need, bank_claim=min(need, bank_claim))
         self._account.ledger(
             guild_id, user_id, 0, self._account.raw_balance(guild_id, user_id), f"借金:{reason}（{need:,}ペリカ）"
         )
-        self._bank.grace_update_for(
-            guild_id, user_id, self._now()
-        )  # 猶予入りの判定を先に。猶予中・大借金には種銭を貸さない
+        self._bank.grace_update_for(guild_id, user_id, now)  # 猶予入りの判定を先に。猶予中・大借金には種銭を貸さない
         self._seed_if_empty_for(guild_id, user_id)
         return need

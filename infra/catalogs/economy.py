@@ -36,7 +36,7 @@ class BondKindConfig(BondKindContract):
     name: str = Field(min_length=1)
     emoji: str = Field(min_length=1)
     hours: int = Field(gt=0)
-    rate: int = Field(ge=0)
+    rate: float = Field(ge=0)
     default_pct: int = Field(ge=0, lt=100)
     sellable: bool
 
@@ -45,6 +45,7 @@ class BondKindConfig(BondKindContract):
 class BondsCatalog(BondsCatalogContract):
     min_amount: int = Field(gt=0)
     sale_discount_per_hour: float = Field(ge=0)
+    sale_fee_rate: float = Field(ge=0, lt=1)
     kinds: tuple[BondKindConfig, ...] = Field(min_length=1)
 
 
@@ -137,6 +138,16 @@ class TeiaiCatalog(TeiaiCatalogContract):
     rf_alpha: float = Field(ge=0)
     rf_kappa_per_day: float = Field(gt=0)
     rf_sigma: float = Field(ge=0)
+    cir_kappa_per_day: float = Field(gt=0)
+    cir_mu_per_day: float = Field(gt=0)
+    cir_sigma: float = Field(gt=0)
+    cir_lambda: float
+    liq_distress_cost: float = Field(gt=0)
+    trust_seasoning_rate_per_day: float = Field(gt=0)
+    trust_deploy_rate_per_day: float = Field(ge=0)
+    trust_deploy_buffer: float = Field(ge=0)
+    loan_tranche_days: float = Field(gt=0)
+    loan_tranche_min_amount: float = Field(gt=0)
     run_warn_ratio: float = Field(ge=0)
     run_danger_ratio: float = Field(ge=0)
     cds_min_stake: int = Field(gt=0)
