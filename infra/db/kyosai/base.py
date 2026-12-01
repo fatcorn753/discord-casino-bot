@@ -1,6 +1,7 @@
 """帝愛共済リポジトリの基礎部分: コンストラクタと口（持ち口）の管理・回収・引き戻し。"""
 
 from domain import kyosai
+from domain.ports.bridges import IStatusReader, NoOpStatusReader
 from domain.ports.repos import IKyosaiRepo
 from infra.db.account import AccountCore
 from infra.db.bank import BankRepo
@@ -19,11 +20,14 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         notices: NoticeRepo,
         guild_id: int = 0,
         strict: bool = False,
+        *,
+        status_reader: IStatusReader | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
         self._bank = bank
         self._note = notices
+        self._status_reader: IStatusReader = status_reader or NoOpStatusReader()
 
     # 口
 
@@ -62,16 +66,22 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
                 (guild_id, dst, units),
             )
 
+    def cancel_offer_frames_for(self, guild_id: int, user_id: int, now: float) -> int:
+        """その人の有効なオファー枠をすべて取り消す（破産・強制執行・休眠回収）。取消件数を返す。"""
+        cur = self._conn.execute(
+            "UPDATE kyosai_offer_frames SET status='deleted' WHERE guild_id=? AND seller=? AND status='active'",
+            (guild_id, user_id),
+        )
+        return cur.rowcount
+
     def recover_units_for(self, guild_id: int, user_id: int, now: float) -> int:
-        """その人の口を、すべて帝愛の持ち口へ回収する（破産・休眠）。回収した口数を返す。"""
+        """その人の口を、すべて帝愛の持ち口へ回収し、全オファー枠を取り消す（破産・休眠）。回収した口数を返す。"""
+        if user_id != kyosai.HOUSE:
+            self.cancel_offer_frames_for(guild_id, user_id, now)
         units = self.units_of_for(guild_id, user_id)
         if units > 0 and user_id != kyosai.HOUSE:
             self.bank_sync(guild_id, now)
             self._move_units_for(guild_id, user_id, kyosai.HOUSE, units, now)
-            self._conn.execute(
-                "UPDATE kyosai_offers SET status='cancelled' WHERE guild_id=? AND seller=? AND status='open'",
-                (guild_id, user_id),
-            )
         return units
 
     # 取引停止時の引き戻し（破産猶予入り・自己破産。#25 と同型の逃避をふさぐ）
@@ -83,8 +93,8 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         self._kyosai_pull_back_for(guild_id, user_id, now)
 
     def _kyosai_pull_back_for(self, guild_id: int, user_id: int, now: float) -> int:
-        """その人が最高入札者になっている進行中の競りをすべて取り消し、預かり金を手元へ戻す。引き戻した件数を返す。"""
-        pulled = 0
+        """進行中の競りの入札と、出品中の全オファー枠を取り消す。引き戻した件数を返す。"""
+        pulled = self.cancel_offer_frames_for(guild_id, user_id, now)
         for row in self._all(
             "SELECT id, top_bid FROM kyosai_auctions WHERE guild_id=? AND status='open' AND top_bidder=?",
             (guild_id, user_id),

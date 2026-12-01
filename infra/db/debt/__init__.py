@@ -23,6 +23,7 @@ from .seizure import (
     bond_seizure_step,
     crypto_seizure_step,
     deposit_seizure_step,
+    kyosai_offer_seizure_step,
     margin_seizure_step,
     option_seizure_step,
 )
@@ -37,6 +38,7 @@ __all__ = [
     "deposit_liquidation_step",
     "deposit_seizure_step",
     "kyosai_liquidation_step",
+    "kyosai_offer_seizure_step",
     "margin_liquidation_step",
     "margin_seizure_step",
     "option_liquidation_step",
