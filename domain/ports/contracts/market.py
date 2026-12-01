@@ -83,13 +83,10 @@ class MarketEventPlan(TypedDict):
 class MarketEventRow(MarketEventPlan):
     """市場イベント（ボラティリティ予告。market_events 表の行）。"""
 
-    id: int
-
 
 class EarningsRow(TypedDict):
     """定期決算（earnings 表の行）。"""
 
-    id: int
     symbol: str
     announce_at: float
     release_at: float
@@ -130,7 +127,6 @@ class EarningsJump(TypedDict):
 class EarningsAnnouncement(TypedDict):
     """告知ずみの発表前の決算（earnings_upcoming の返り値。方向・大きさはまだ秘密）。"""
 
-    id: int
     symbol: str
     announce_at: float
     release_at: float
@@ -139,7 +135,6 @@ class EarningsAnnouncement(TypedDict):
 class EarningsAnnounceRow(TypedDict):
     """告知すべき決算（earnings_to_announce の返り値）。"""
 
-    id: int
     symbol: str
     release_at: float
 

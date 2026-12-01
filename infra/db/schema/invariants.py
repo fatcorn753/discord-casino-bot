@@ -337,6 +337,12 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
     ),
     ("ledger_count", (("ledger", (), "COUNT(*)"),)),
     ("ledger_delta_sum", (("ledger", ("delta",), "COALESCE(SUM(delta), 0)"),)),
+    ("market_events_count", (("market_events", (), "COUNT(*)"),)),
+    ("earnings_count", (("earnings", (), "COUNT(*)"),)),
+    ("earnings_memos_count", (("earnings_memos", (), "COUNT(*)"),)),
+    ("earnings_shop_count", (("earnings_shop", (), "COUNT(*)"),)),
+    ("stream_rounds_count", (("stream_rounds", (), "COUNT(*)"),)),
+    ("stream_bets_amount_sum", (("stream_bets", ("amount",), "COALESCE(SUM(amount), 0)"),)),
 )
 
 

@@ -76,7 +76,9 @@ def test_ensure_creates_one_pending_earnings_and_it_is_public_only_after_the_mon
     assert eco.earnings.earnings_upcoming(ts(2026, 11, 8, 12)) is None  # 月曜9:00までは、公開しない
     pub = eco.earnings.earnings_upcoming(ts(2026, 11, 9, 9, 1))
     assert pub["symbol"] == ev["symbol"] and "direction" not in pub and "size" not in pub  # 方向と大きさは、漏れない
-    assert [r["id"] for r in eco.earnings.earnings_to_announce(ts(2026, 11, 9, 9, 1))] == [ev["id"]]
+    assert [(r["symbol"], r["release_at"]) for r in eco.earnings.earnings_to_announce(ts(2026, 11, 9, 9, 1))] == [
+        (ev["symbol"], ev["release_at"])
+    ]
     assert eco.earnings.earnings_to_announce(ts(2026, 11, 9, 10)) == []  # 告知は、1回だけ
 
 

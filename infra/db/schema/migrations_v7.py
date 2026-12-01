@@ -19,15 +19,15 @@ from infra.db.schema.ddl import (
     V7_INTEGRITY_INDEX_STATEMENTS,
 )
 from infra.db.schema.ddl.core import LEDGER_INDEX_DDL
-from infra.db.schema.ddl.market import EARNINGS_MEMOS_DDL, EARNINGS_SHOP_DDL, OPTIONS_DDL
+from infra.db.schema.ddl.market import EARNINGS_MEMOS_V7_DDL, EARNINGS_SHOP_V7_DDL, OPTIONS_DDL
 from infra.db.schema.ddl.social import (
     ARENA_FIGHTERS_DDL,
     ARENA_FIGHTERS_INDEX_DDL,
     POLL_VOTES_DDL,
     QUIZ_ANSWERS_DDL,
     RAFFLE_ENTRIES_DDL,
-    STREAM_BETS_DDL,
-    STREAM_ROUNDS_DDL,
+    STREAM_BETS_V7_DDL,
+    STREAM_ROUNDS_V7_DDL,
 )
 from infra.db.schema.ddl.teiai import (
     KYOSAI_VOTES_DDL,
@@ -371,14 +371,14 @@ def _migrate_poll_votes(conn: sqlite3.Connection) -> None:
 
 def _migrate_stream_rounds(conn: sqlite3.Connection) -> None:
     if not _table_exists(conn, "stream_rounds"):
-        conn.execute(STREAM_ROUNDS_DDL)
+        conn.execute(STREAM_ROUNDS_V7_DDL)
         return
     if _has_fk(conn, "stream_rounds", "streams"):
         return
     _replace_table(
         conn,
         "stream_rounds",
-        STREAM_ROUNDS_DDL,
+        STREAM_ROUNDS_V7_DDL,
         "INSERT INTO stream_rounds (id, stream_id, guild_id, label, status, created, settled) "
         "SELECT s.id, s.stream_id, s.guild_id, s.label, "
         "CASE WHEN s.status IN ('open', 'locked', 'win', 'lose', 'void') THEN s.status ELSE 'void' END, "
@@ -389,14 +389,14 @@ def _migrate_stream_rounds(conn: sqlite3.Connection) -> None:
 
 def _migrate_stream_bets(conn: sqlite3.Connection) -> None:
     if not _table_exists(conn, "stream_bets"):
-        conn.execute(STREAM_BETS_DDL)
+        conn.execute(STREAM_BETS_V7_DDL)
         return
     if _has_fk(conn, "stream_bets", "stream_rounds"):
         return
     _replace_table(
         conn,
         "stream_bets",
-        STREAM_BETS_DDL,
+        STREAM_BETS_V7_DDL,
         "INSERT INTO stream_bets (round_id, user_id, side, amount) "
         "SELECT b.round_id, b.user_id, CASE WHEN b.side IN ('win', 'lose') THEN b.side ELSE 'win' END, MAX(1, b.amount) "
         "FROM stream_bets b "
@@ -426,14 +426,14 @@ def _migrate_arena_fighters(conn: sqlite3.Connection) -> None:
 
 def _migrate_earnings_memos(conn: sqlite3.Connection) -> None:
     if not _table_exists(conn, "earnings_memos"):
-        conn.execute(EARNINGS_MEMOS_DDL)
+        conn.execute(EARNINGS_MEMOS_V7_DDL)
         return
     if _has_fk(conn, "earnings_memos", "earnings"):
         return
     _replace_table(
         conn,
         "earnings_memos",
-        EARNINGS_MEMOS_DDL,
+        EARNINGS_MEMOS_V7_DDL,
         "INSERT INTO earnings_memos (event_id, guild_id, user_id, hint) "
         "SELECT m.event_id, m.guild_id, m.user_id, CASE WHEN m.hint < 0 THEN -1 ELSE 1 END FROM earnings_memos m "
         "WHERE EXISTS (SELECT 1 FROM earnings e WHERE e.id=m.event_id)",
@@ -442,14 +442,14 @@ def _migrate_earnings_memos(conn: sqlite3.Connection) -> None:
 
 def _migrate_earnings_shop(conn: sqlite3.Connection) -> None:
     if not _table_exists(conn, "earnings_shop"):
-        conn.execute(EARNINGS_SHOP_DDL)
+        conn.execute(EARNINGS_SHOP_V7_DDL)
         return
     if _has_fk(conn, "earnings_shop", "earnings"):
         return
     _replace_table(
         conn,
         "earnings_shop",
-        EARNINGS_SHOP_DDL,
+        EARNINGS_SHOP_V7_DDL,
         "INSERT INTO earnings_shop (event_id, guild_id, user_id, hint, price, ts) "
         "SELECT s.event_id, s.guild_id, s.user_id, CASE WHEN s.hint < 0 THEN -1 ELSE 1 END, MAX(0, s.price), s.ts "
         "FROM earnings_shop s "

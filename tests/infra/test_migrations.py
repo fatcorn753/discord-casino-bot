@@ -16,7 +16,15 @@ from infra.db.schema.ddl import (
     CDS_V1_DDL,
     COMPANIES_V1_DDL,
     COMPANY_STAKES_V1_DDL,
+    EARNINGS_MEMOS_V7_DDL,
+    EARNINGS_SHOP_V7_DDL,
+    EARNINGS_V7_DDL,
+    HORSE_ENTRIES_INDEX_DDL,
+    HORSE_ENTRIES_V5_DDL,
     LEDGER_V1_DDL,
+    MARKET_EVENTS_V7_DDL,
+    STREAM_BETS_V7_DDL,
+    STREAM_ROUNDS_V7_DDL,
     TEIAI_DEPOSITS_V1_DDL,
 )
 from infra.db.schema.ddl.market import OPTIONS_V6_DDL
@@ -569,7 +577,7 @@ def test_fresh_db_initializes_directly_to_v1_without_backup(tmp_path):
     path = str(tmp_path / "fresh.db")
     eco = open_repositories(path, strict=True)
     try:
-        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 7
+        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 8
         assert eco.db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert eco.db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {r[0] for r in eco.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -623,6 +631,7 @@ def test_fresh_db_initializes_directly_to_v1_without_backup(tmp_path):
         assert not os.path.exists(f"{path}.before-v4")
         assert not os.path.exists(f"{path}.before-v5")
         assert not os.path.exists(f"{path}.before-v7")
+        assert not os.path.exists(f"{path}.before-v8")
         assert eco.for_guild(G).wallet.balance(U1) == INITIAL_BALANCE
     finally:
         eco.close()
@@ -635,7 +644,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v1")
@@ -644,6 +653,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
         assert os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
+        assert os.path.exists(f"{path}.before-v8")
 
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "guild_users" not in tables and "autoplay" not in tables and "users" not in tables
@@ -654,8 +664,12 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
             "teiai_bank": {"bailout_debt", "kyosai_house_ts"},
             "horses": {"rented_day", "owner_id", "listed_at"},
             "horse_races": {"grade", "channel_id", "message_id"},
-            "horse_entries": {"tactic"},
+            "horse_entries": {"tactic", "id"},
             "horse_bets": {"lane", "picks"},
+            "market_events": {"id"},
+            "earnings": {"id"},
+            "earnings_memos": {"event_id"},
+            "earnings_shop": {"event_id"},
             "labor_workers": {"legacy"},
             "kyosai_motions": {"channel_id", "message_id"},
             "bonds": {"checked"},
@@ -684,6 +698,8 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
             "raffle": {"channel_id", "message_id"},
             "polls": {"channel_id", "message_id"},
             "streams": {"channel_id", "message_id", "voice_channel_id", "created_vc"},
+            "stream_rounds": {"id", "guild_id"},
+            "stream_bets": {"round_id"},
             "manual_event": {"channel_id"},
         }
         for table, dead_cols in removed.items():
@@ -799,13 +815,13 @@ def test_failing_migration_step_rolls_back_atomically(tmp_path):
         conn.execute("UPDATE accounts SET balance = 0")
         raise RuntimeError("boom during migration")
 
-    steps = (*schema.MIGRATIONS, schema.MigrationStep(8, "broken_v8", broken_step))
+    steps = (*schema.MIGRATIONS, schema.MigrationStep(9, "broken_v9", broken_step))
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     try:
         with pytest.raises(RuntimeError, match="boom"):
-            schema.initialize_db(conn, path, steps=steps, target_version=8)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+            schema.initialize_db(conn, path, steps=steps, target_version=9)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert (
             conn.execute("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()[0]
             == INITIAL_BALANCE + 500
@@ -846,7 +862,7 @@ def test_v1_to_v2_splits_all_user_domains_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v1")
         assert os.path.exists(f"{path}.before-v2")
@@ -854,6 +870,7 @@ def test_v1_to_v2_splits_all_user_domains_losslessly(tmp_path):
         assert os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
+        assert os.path.exists(f"{path}.before-v8")
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").fetchone() is None
 
         st = eco.for_guild(G).wallet.stats(U1)
@@ -934,13 +951,14 @@ def test_v2_to_v3_splits_teiai_bank_and_house_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v2")
         assert os.path.exists(f"{path}.before-v3")
         assert os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
+        assert os.path.exists(f"{path}.before-v8")
 
         tb_cols = {r[1] for r in conn.execute("PRAGMA table_info(teiai_bank)")}
         assert tb_cols == {"guild_id", "cash", "loaned", "ts"}
@@ -994,12 +1012,13 @@ def test_v3_to_v4_splits_labor_and_profile_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v3")
         assert os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
+        assert os.path.exists(f"{path}.before-v8")
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='labor'").fetchone() is None
         assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='profile'").fetchone() is None
 
@@ -1074,11 +1093,12 @@ def test_v4_to_v5_merges_margin_and_normalizes_horse_racing_losslessly(tmp_path)
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
+        assert os.path.exists(f"{path}.before-v8")
         assert (
             conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='crypto_short'").fetchone() is None
         )
@@ -1211,11 +1231,12 @@ def test_v5_to_v6_normalizes_subtypes_sentinels_and_discord_ui_losslessly(tmp_pa
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
+        assert os.path.exists(f"{path}.before-v8")
 
         g = eco.for_guild(G)
         q1 = g.quiz.quiz_get(1)
@@ -1380,6 +1401,9 @@ V6_LEGACY_CHILD_DDL: dict[str, str] = {
             ts       REAL NOT NULL,
             PRIMARY KEY (event_id, guild_id, user_id)
         )""",
+    "earnings": EARNINGS_V7_DDL,
+    "market_events": MARKET_EVENTS_V7_DDL,
+    "horse_entries": HORSE_ENTRIES_V5_DDL,
 }
 
 
@@ -1534,11 +1558,11 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v7")
-        assert not os.path.exists(f"{path}.before-v8")
+        assert os.path.exists(f"{path}.before-v8")
 
         # 全 ledger 行の kind / counterparty_id / ref_id が reason から正しくバックフィルされている
         expected_kinds: dict[str, tuple[str, int | None, int | None]] = {
@@ -1644,13 +1668,200 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 8
         assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         assert conn2.execute("SELECT kind, COUNT(*) FROM ledger GROUP BY kind ORDER BY kind").fetchall() == kinds1
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 7
+        assert report.applied == () and report.end_version == 8
+    finally:
+        eco2.close()
+
+
+def _pk_columns(conn: sqlite3.Connection, table: str) -> list[str]:
+    rows = [r for r in conn.execute(f"PRAGMA table_info({table})").fetchall() if r[5] > 0]
+    rows.sort(key=lambda r: int(r[5]))
+    return [str(r[1]) for r in rows]
+
+
+def build_v7_db(path: str) -> None:
+    """v7 状態の DB を構築する（v8 で複合自然キー化する 7 表のみ v7 形のまま配置する）。"""
+    c = sqlite3.connect(path)
+    c.execute("PRAGMA foreign_keys = OFF")
+    schema.create_tables(c)
+    for table, ddl in (
+        ("horse_entries", HORSE_ENTRIES_V5_DDL),
+        ("market_events", MARKET_EVENTS_V7_DDL),
+        ("earnings_memos", EARNINGS_MEMOS_V7_DDL),
+        ("earnings_shop", EARNINGS_SHOP_V7_DDL),
+        ("earnings", EARNINGS_V7_DDL),
+        ("stream_bets", STREAM_BETS_V7_DDL),
+        ("stream_rounds", STREAM_ROUNDS_V7_DDL),
+    ):
+        c.execute(f"DROP TABLE {table}")
+        c.execute(ddl)
+    c.execute(HORSE_ENTRIES_INDEX_DDL)
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U1, NOW))
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 50000, ?)", (G, U2, NOW))
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 30000, ?)", (G, U3, NOW))
+    c.execute(
+        "INSERT INTO horses (id, guild_id, status, name, coat, silks, speed, stamina, power, guts, created) "
+        "VALUES (1, ?, 'owned', 'カチドキ', '鹿毛', '赤', 65, 55, 50, 50, ?)",
+        (G, NOW),
+    )
+    c.execute("INSERT INTO horse_ownership (horse_id, guild_id, owner_id) VALUES (1, ?, ?)", (G, U1))
+    c.execute(
+        "INSERT INTO horse_races (id, guild_id, kind, start_at, entry_close, bet_close, status, distance, going, created) "
+        "VALUES (1, ?, 'regular', ?, ?, ?, 'done', 1600, '良', ?), "
+        "(2, ?, 'special', ?, ?, ?, 'betting', 2000, '稍重', ?)",
+        (G, NOW - 10, NOW - 30, NOW - 20, NOW - 60, G, EXPIRY_FUTURE, NOW + 100, NOW + 200, NOW),
+    )
+    c.execute(
+        "INSERT INTO horse_entries (id, race_id, lane, horse_id, owner_id, name, coat, silks, odds_win, odds_place, finish) "
+        "VALUES (101, 1, 2, 1, ?, 'カチドキ', '鹿毛', '赤', 2.4, 1.3, 1), "
+        "(102, 1, 1, NULL, NULL, '帝愛1号', '栗毛', '白', 5.0, 2.0, 2), "
+        "(103, 2, 1, 1, ?, 'カチドキ', '鹿毛', '赤', 1.8, 1.1, 0)",
+        (U1, U1),
+    )
+    c.execute(
+        "INSERT INTO market_events (id, symbol, announce_ts, start_ts, end_ts, factor) "
+        "VALUES (10, 'cs', ?, ?, ?, 2.5), (11, 'numa', ?, ?, ?, 3.0)",
+        (NOW - 300, NOW - 100, NOW + 500, NOW, NOW + 900, NOW + 1500),
+    )
+    c.execute(
+        "INSERT INTO earnings (id, symbol, announce_at, release_at, direction, size, announced, released) "
+        "VALUES (10, 'teio', ?, ?, 1, 0.25, 1, 1), (11, 'numa', ?, ?, -1, 0.15, 1, 0)",
+        (NOW - 86400, NOW - 3600, NOW - 60, EXPIRY_FUTURE),
+    )
+    c.execute(
+        "INSERT INTO earnings_memos (event_id, guild_id, user_id, hint) VALUES (10, ?, ?, 1), (11, ?, ?, -1)",
+        (G, U1, G, U1),
+    )
+    c.execute(
+        "INSERT INTO earnings_shop (event_id, guild_id, user_id, hint, price, ts) "
+        "VALUES (10, ?, ?, 1, 500, ?), (11, ?, ?, -1, 500, ?)",
+        (G, U2, NOW - 4000, G, U2, NOW),
+    )
+    c.execute(
+        "INSERT INTO streams (id, guild_id, streamer, title, url, started, ends, tips, tip_count, status) "
+        "VALUES (1, ?, ?, '配信A', '', ?, ?, 0, 0, 'live'), (2, ?, ?, '配信B', '', ?, ?, 0, 0, 'live')",
+        (G, U1, NOW, EXPIRY_FUTURE, G, U2, NOW, EXPIRY_FUTURE),
+    )
+    # 配信1に非連続 id (10, 30)、配信2に id=20 を入れて配信単位の round_no 採番を検証する
+    c.execute(
+        "INSERT INTO stream_rounds (id, stream_id, guild_id, label, status, created, settled) "
+        "VALUES (10, 1, ?, '1戦目', 'win', ?, ?), (20, 2, ?, '別配信1戦目', 'open', ?, 0), "
+        "(30, 1, ?, '2戦目', 'open', ?, 0)",
+        (G, NOW - 100, NOW - 50, G, NOW - 20, G, NOW),
+    )
+    c.execute(
+        "INSERT INTO stream_bets (round_id, user_id, side, amount) "
+        "VALUES (10, ?, 'win', 1000), (20, ?, 'lose', 700), (30, ?, 'win', 500), (30, ?, 'lose', 800)",
+        (U2, U1, U2, U3),
+    )
+    c.execute("PRAGMA user_version = 7")
+    c.commit()
+    c.close()
+
+
+def test_v7_to_v8_migrates_surrogate_keys_to_natural_composite_keys(tmp_path):
+    path = str(tmp_path / "v7_only.db")
+    build_v7_db(path)
+
+    eco = open_repositories(path, strict=True)
+    try:
+        conn = eco.db.conn
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert os.path.exists(f"{path}.before-v8")
+
+        # サロゲートキー廃止と複合自然キー・冗長インデックス削除の検証
+        assert _pk_columns(conn, "horse_entries") == ["race_id", "lane"]
+        assert "id" not in {r[1] for r in conn.execute("PRAGMA table_info(horse_entries)")}
+        assert (
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='horse_entries_race'").fetchone()
+            is None
+        )
+
+        assert _pk_columns(conn, "market_events") == ["symbol", "start_ts"]
+        assert "id" not in {r[1] for r in conn.execute("PRAGMA table_info(market_events)")}
+
+        assert _pk_columns(conn, "earnings") == ["symbol", "release_at"]
+        assert "id" not in {r[1] for r in conn.execute("PRAGMA table_info(earnings)")}
+        assert _pk_columns(conn, "earnings_memos") == ["symbol", "release_at", "guild_id", "user_id"]
+        assert _pk_columns(conn, "earnings_shop") == ["symbol", "release_at", "guild_id", "user_id"]
+        assert "event_id" not in {r[1] for r in conn.execute("PRAGMA table_info(earnings_memos)")}
+        assert "event_id" not in {r[1] for r in conn.execute("PRAGMA table_info(earnings_shop)")}
+
+        assert _pk_columns(conn, "stream_rounds") == ["stream_id", "round_no"]
+        assert {"id", "guild_id"}.isdisjoint({r[1] for r in conn.execute("PRAGMA table_info(stream_rounds)")})
+        assert _pk_columns(conn, "stream_bets") == ["stream_id", "round_no", "user_id"]
+        assert "round_id" not in {r[1] for r in conn.execute("PRAGMA table_info(stream_bets)")}
+
+        g = eco.for_guild(G)
+        # horse_entries: lane 順で無損失保持＋着順更新可能
+        entries1 = g.races.race_entries(1)
+        assert [(e["lane"], e["name"], e["finish"]) for e in entries1] == [(1, "帝愛1号", 2), (2, "カチドキ", 1)]
+        assert "id" not in entries1[0]
+
+        # market_events: 無損失移行＋vol_multipliers 動作
+        evs = g.market_events.market_events(NOW)
+        assert [(e["symbol"], e["start_ts"], e["factor"]) for e in evs] == [
+            ("cs", NOW - 100, 2.5),
+            ("numa", NOW + 900, 3.0),
+        ]
+        assert g.market_events.vol_multipliers(NOW) == {"cs": 2.5}
+
+        # earnings + 子2表: 複合 FK で紐づき済み＋リポジトリ境界動作
+        up = g.earnings.earnings_upcoming(NOW)
+        assert up is not None and up["symbol"] == "numa" and up["release_at"] == EXPIRY_FUTURE
+        stock = g.earnings.insider_stock(NOW)
+        assert stock is not None and stock["left"] == stock["total"] - 1
+        assert g.earnings.earnings_memo(U1, NOW) is None  # 既に U1 に配布済み（複合 PK 重複判定）
+
+        # stream_rounds / stream_bets: 配信ごとの 1..N 採番と賭け合計・精算＋次ラウンド採番
+        r1 = conn.execute(
+            "SELECT round_no, label, status FROM stream_rounds WHERE stream_id=1 ORDER BY round_no"
+        ).fetchall()
+        assert [(r["round_no"], r["label"], r["status"]) for r in r1] == [(1, "1戦目", "win"), (2, "2戦目", "open")]
+        s1 = g.streams.stream_get(1)
+        assert s1 is not None and s1["round"] is not None
+        assert (
+            s1["round"]["round_no"],
+            s1["round"]["win_total"],
+            s1["round"]["lose_total"],
+            s1["round"]["bettors"],
+        ) == (
+            2,
+            500,
+            800,
+            2,
+        )
+        ok, settled = g.streams.stream_round_settle(U1, 1, "win", NOW + 10)
+        assert ok and not isinstance(settled, Failure) and settled["round_no"] == 2
+        ok3, s1_next = g.streams.stream_round_open(U1, 1, "3戦目", NOW + 20)
+        assert ok3 and not isinstance(s1_next, Failure) and s1_next["round"] is not None
+        assert s1_next["round"]["round_no"] == 3
+
+        s2 = g.streams.stream_get(2)
+        assert s2 is not None and s2["round"] is not None and s2["round"]["round_no"] == 1
+        assert s2["round"]["lose_total"] == 700
+
+        snap1 = schema.capture_invariants(conn)
+    finally:
+        eco.close()
+
+    eco2 = open_repositories(path, strict=True)
+    try:
+        conn2 = eco2.db.conn
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
+        report = schema.initialize_db(conn2, path)
+        assert report.applied == () and report.end_version == 8
     finally:
         eco2.close()
 
@@ -1674,6 +1885,6 @@ def test_manage_migrate_check_never_modifies_source_db(tmp_path, capsys):
     assert os.path.exists(f"{path}.before-v1")
     check = sqlite3.connect(path)
     try:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 7
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 8
     finally:
         check.close()

@@ -1,6 +1,7 @@
 """配信（/配信）の記録。配信パネル・スパチャの合計・勝敗の賭け（預かり・山分け・返金）。
 
-表の定義は infra/db/schema/tables.py（streams・stream_rounds・stream_bets）。数字と山分けの計算は domain/stream.py。
+表の定義は infra/db/schema/tables.py（streams・stream_rounds・stream_bets）、
+クエリ定義は infra/db/sql/stream.sql にある。数字と山分けの計算は domain/stream.py。
 スパチャのお金の移動は送金（WalletRepo.transfer）で行い、ここでは合計だけを記録する。
 """
 
@@ -14,18 +15,9 @@ from infra.db.account import AccountCore
 from infra.db.bank import BankRepo
 from infra.db.base import EcoDb, ScopedRepo
 from infra.db.discord_posts import init_discord_post, set_discord_message
+from infra.db.sql_loader import sql
 
 ACTIVE = ("open", "locked")  # 決まっていない勝負の状態
-
-_SELECT_STREAM = (
-    "SELECT s.id, s.guild_id, s.streamer, s.title, s.url, "
-    "COALESCE(p.channel_id, 0) AS channel_id, COALESCE(p.message_id, 0) AS message_id, "
-    "s.started, s.ends, s.tips, s.tip_count, s.status, "
-    "COALESCE(vc.voice_channel_id, 0) AS voice_channel_id, COALESCE(vc.created_vc, 0) AS created_vc "
-    "FROM streams s "
-    "LEFT JOIN discord_posts p ON p.entity_type = 'stream' AND p.entity_id = s.id "
-    "LEFT JOIN stream_voice_channels vc ON vc.stream_id = s.id"
-)
 
 
 class StreamRepo(ScopedRepo, IStreamRepo):
@@ -41,25 +33,16 @@ class StreamRepo(ScopedRepo, IStreamRepo):
     # ------------------------------ 読む ------------------------------ #
     def _round_view(self, stream_id: int) -> StreamRoundView | None:
         """その配信の、決まっていない勝負（あれば1つ）と、いまの賭けの合計。"""
-        r = self._one(
-            "SELECT * FROM stream_rounds WHERE stream_id=? AND status IN ('open','locked') ORDER BY id DESC LIMIT 1",
-            (stream_id,),
-        )
+        r = self._one(sql("stream", "get_active_round"), {"stream_id": stream_id})
         if r is None:
             return None
-        sums = self._one(
-            "SELECT COALESCE(SUM(CASE WHEN side='win' THEN amount END), 0) AS w, "
-            "COALESCE(SUM(CASE WHEN side='lose' THEN amount END), 0) AS l, COUNT(*) AS n "
-            "FROM stream_bets WHERE round_id=?",
-            (r["id"],),
-        )
+        sums = self._one(sql("stream", "round_bet_sums"), {"stream_id": stream_id, "round_no": r["round_no"]})
         assert sums is not None  # 集計なので必ず1行返る
-        r.pop("settled", None)
         r.update(win_total=sums["w"], lose_total=sums["l"], bettors=sums["n"])
         return cast("StreamRoundView", r)
 
     def _view(self, guild_id: int, stream_id: int) -> StreamView | None:
-        row = self._one(f"{_SELECT_STREAM} WHERE s.guild_id=? AND s.id=?", (guild_id, stream_id))
+        row = self._one(sql("stream", "get_stream"), {"guild_id": guild_id, "stream_id": stream_id})
         if row is None:
             return None
         view = cast("StreamView", row)
@@ -69,8 +52,8 @@ class StreamRepo(ScopedRepo, IStreamRepo):
     def _live_of(self, guild_id: int, streamer: int, stream_id: int) -> StreamRow | None:
         """配信者本人の、配信中のパネル。違う人・終わった配信なら None。"""
         return self._one(
-            f"{_SELECT_STREAM} WHERE s.guild_id=? AND s.id=? AND s.streamer=? AND s.status='live'",
-            (guild_id, stream_id, streamer),
+            sql("stream", "get_live_of_streamer"),
+            {"guild_id": guild_id, "stream_id": stream_id, "streamer": streamer},
         )
 
     def stream_get(self, stream_id: int) -> StreamView | None:
@@ -89,11 +72,18 @@ class StreamRepo(ScopedRepo, IStreamRepo):
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, streamer)
-            if self._one("SELECT 1 FROM streams WHERE guild_id=? AND streamer=? AND status='live'", (gid, streamer)):
+            if self._one(sql("stream", "exists_live_streamer"), {"guild_id": gid, "streamer": streamer}):
                 return False, fail("stream_already_live")
             cur = self._conn.execute(
-                "INSERT INTO streams (guild_id, streamer, title, url, started, ends) VALUES (?, ?, ?, ?, ?, ?)",
-                (gid, streamer, title, url, now, now + stream.MAX_HOURS * 3600),
+                sql("stream", "insert_stream"),
+                {
+                    "guild_id": gid,
+                    "streamer": streamer,
+                    "title": title,
+                    "url": url,
+                    "started": now,
+                    "ends": now + stream.MAX_HOURS * 3600,
+                },
             )
             assert cur.lastrowid is not None
             init_discord_post(self._conn, "stream", cur.lastrowid, channel_id)
@@ -101,31 +91,35 @@ class StreamRepo(ScopedRepo, IStreamRepo):
 
     def stream_set_message(self, stream_id: int, channel_id: int, message_id: int) -> None:
         with self._db.tx():
-            if self._one("SELECT 1 FROM streams WHERE id=? AND guild_id=?", (stream_id, self._g())) is None:
+            if (
+                self._one(sql("stream", "exists_stream_in_guild"), {"stream_id": stream_id, "guild_id": self._g()})
+                is None
+            ):
                 return
             set_discord_message(self._conn, "stream", stream_id, message_id, channel_id)
 
     def stream_set_voice(self, stream_id: int, voice_channel_id: int, created: bool) -> None:
         """配信している場所（ボイスチャンネル）を記録する。created は Bot が作った VC か（閉じたら消す）。"""
         with self._db.tx():
-            if self._one("SELECT 1 FROM streams WHERE id=? AND guild_id=?", (stream_id, self._g())) is None:
+            if (
+                self._one(sql("stream", "exists_stream_in_guild"), {"stream_id": stream_id, "guild_id": self._g()})
+                is None
+            ):
                 return
             if voice_channel_id <= 0:
-                self._conn.execute("DELETE FROM stream_voice_channels WHERE stream_id=?", (stream_id,))
+                self._conn.execute(sql("stream", "delete_voice_channel"), {"stream_id": stream_id})
                 return
             self._conn.execute(
-                "INSERT INTO stream_voice_channels (stream_id, voice_channel_id, created_vc) VALUES (?, ?, ?) "
-                "ON CONFLICT(stream_id) DO UPDATE SET "
-                "voice_channel_id=excluded.voice_channel_id, created_vc=excluded.created_vc",
-                (stream_id, voice_channel_id, int(created)),
+                sql("stream", "upsert_voice_channel"),
+                {"stream_id": stream_id, "voice_channel_id": voice_channel_id, "created_vc": int(created)},
             )
 
     def stream_add_tip(self, stream_id: int, amount: int) -> None:
         """スパチャの合計に足す（お金の移動は、送金で済んでいる）。"""
         with self._db.tx():
             self._conn.execute(
-                "UPDATE streams SET tips = tips + ?, tip_count = tip_count + 1 WHERE guild_id=? AND id=?",
-                (amount, self._g(), stream_id),
+                sql("stream", "add_tip"),
+                {"amount": amount, "guild_id": self._g(), "stream_id": stream_id},
             )
 
     # ------------------------------ 勝負 ------------------------------ #
@@ -140,9 +134,10 @@ class StreamRepo(ScopedRepo, IStreamRepo):
                 return False, fail("stream_not_streamer")
             if self._round_view(stream_id) is not None:
                 return False, fail("stream_round_active")
+            next_no = int(self._scalar(sql("stream", "next_round_no"), {"stream_id": stream_id}))
             self._conn.execute(
-                "INSERT INTO stream_rounds (stream_id, guild_id, label, created) VALUES (?, ?, ?, ?)",
-                (stream_id, gid, label, now),
+                sql("stream", "insert_round"),
+                {"stream_id": stream_id, "round_no": next_no, "label": label, "created": now},
             )
             view = self._view(gid, stream_id)
             assert view is not None
@@ -157,7 +152,7 @@ class StreamRepo(ScopedRepo, IStreamRepo):
             r = self._round_view(stream_id)
             if r is None or r["status"] != "open":
                 return False, fail("stream_no_open_round")
-            self._conn.execute("UPDATE stream_rounds SET status='locked' WHERE id=?", (r["id"],))
+            self._conn.execute(sql("stream", "lock_round"), {"stream_id": stream_id, "round_no": r["round_no"]})
             view = self._view(gid, stream_id)
             assert view is not None
             return True, view
@@ -170,7 +165,7 @@ class StreamRepo(ScopedRepo, IStreamRepo):
             return False, fail("stream_bet_min", min=stream.BET_MIN)
         with self._db.tx():
             gid = self._g()
-            s = self._one("SELECT * FROM streams WHERE guild_id=? AND id=? AND status='live'", (gid, stream_id))
+            s = self._one(sql("stream", "get_live_stream_header"), {"guild_id": gid, "stream_id": stream_id})
             r = self._round_view(stream_id) if s else None
             if s is None or r is None or r["status"] != "open":
                 return False, fail("stream_no_open_round")
@@ -180,7 +175,10 @@ class StreamRepo(ScopedRepo, IStreamRepo):
             debt = self._account.debt(gid, user_id)
             if debt > 0:
                 return False, fail("debt_blocks", debt=debt, verb="賭けられません")
-            mine = self._one("SELECT side, amount FROM stream_bets WHERE round_id=? AND user_id=?", (r["id"], user_id))
+            mine = self._one(
+                sql("stream", "get_user_bet"),
+                {"stream_id": stream_id, "round_no": r["round_no"], "user_id": user_id},
+            )
             if mine and mine["side"] != side:
                 return False, fail("stream_other_side")
             already = mine["amount"] if mine else 0
@@ -191,9 +189,8 @@ class StreamRepo(ScopedRepo, IStreamRepo):
                 return False, fail("insufficient_balance_need", need=amount, balance=bal)
             self._account.apply(gid, user_id, -amount, f"配信の賭け（#{stream_id}）")
             self._conn.execute(
-                "INSERT INTO stream_bets (round_id, user_id, side, amount) VALUES (?, ?, ?, ?) "
-                "ON CONFLICT(round_id, user_id) DO UPDATE SET amount = amount + excluded.amount",
-                (r["id"], user_id, side, amount),
+                sql("stream", "upsert_bet"),
+                {"stream_id": stream_id, "round_no": r["round_no"], "user_id": user_id, "side": side, "amount": amount},
             )
             view = self._view(gid, stream_id)
             assert view is not None
@@ -205,7 +202,10 @@ class StreamRepo(ScopedRepo, IStreamRepo):
         """勝負を精算する（トランザクションの中で呼ぶ）。当てた人に配当を、無効なら全員に賭け金を返す。"""
         bets = {
             b["user_id"]: (b["side"], b["amount"])
-            for b in self._all("SELECT user_id, side, amount FROM stream_bets WHERE round_id=?", (r["id"],))
+            for b in self._all(
+                sql("stream", "list_round_bets"),
+                {"stream_id": stream_id, "round_no": r["round_no"]},
+            )
         }
         result = stream.settle(bets, winner)
         for uid, paid in result.payouts.items():
@@ -215,12 +215,15 @@ class StreamRepo(ScopedRepo, IStreamRepo):
         if result.rake:
             self._bank.bank_income_for(gid, result.rake, now)
         status = "void" if winner is None else winner
-        self._conn.execute("UPDATE stream_rounds SET status=?, settled=? WHERE id=?", (status, now, r["id"]))
+        self._conn.execute(
+            sql("stream", "settle_round"),
+            {"status": status, "settled": now, "stream_id": stream_id, "round_no": r["round_no"]},
+        )
         view = self._view(gid, stream_id)
         assert view is not None
         return StreamSettleResult(
             stream=view,
-            round_id=r["id"],
+            round_no=r["round_no"],
             label=r["label"],
             winner=winner,
             payouts=result.payouts,
@@ -247,7 +250,7 @@ class StreamRepo(ScopedRepo, IStreamRepo):
         """配信を閉じる（トランザクションの中で呼ぶ）。決まっていない勝負は、無効にして全額返す。"""
         r = self._round_view(stream_id)
         voided = self._settle(gid, stream_id, r, None, now) if r is not None else None
-        self._conn.execute("UPDATE streams SET status='ended', ends=? WHERE id=?", (now, stream_id))
+        self._conn.execute(sql("stream", "end_stream"), {"ends": now, "stream_id": stream_id})
         return voided
 
     def stream_end(self, streamer: int, stream_id: int, now: float) -> Outcome[StreamSettleResult | None]:
@@ -263,7 +266,7 @@ class StreamRepo(ScopedRepo, IStreamRepo):
         out: list[tuple[StreamView, StreamSettleResult | None]] = []
         with self._db.tx():
             gid = self._g()
-            for s in self._all("SELECT id FROM streams WHERE guild_id=? AND status='live' AND ends<=?", (gid, now)):
+            for s in self._all(sql("stream", "list_due_streams"), {"guild_id": gid, "now": now}):
                 voided = self._end(gid, s["id"], now)
                 view = self._view(gid, s["id"])
                 assert view is not None

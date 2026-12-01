@@ -289,26 +289,49 @@ STREAMS_DDL = """
         status    TEXT    NOT NULL DEFAULT 'live' CHECK (status IN ('live', 'ended'))
     )"""
 
-STREAM_ROUNDS_DDL = """
-    CREATE TABLE IF NOT EXISTS stream_rounds (     -- 配信の勝負（勝敗の賭けの1回分）
+STREAM_ROUNDS_V7_DDL = """
+    CREATE TABLE IF NOT EXISTS stream_rounds (     -- 配信の勝負（v7 互換: v8 で (stream_id, round_no) 複合キー化・guild_id 除去）
         id        INTEGER PRIMARY KEY AUTOINCREMENT,
         stream_id INTEGER NOT NULL,
         guild_id  INTEGER NOT NULL,
         label     TEXT    NOT NULL,
-        status    TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'locked', 'win', 'lose', 'void')), -- open / locked / win / lose / void
+        status    TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'locked', 'win', 'lose', 'void')),
         created   REAL    NOT NULL,
         settled   REAL    NOT NULL DEFAULT 0,
         FOREIGN KEY (stream_id) REFERENCES streams (id) ON DELETE CASCADE
     )"""
 
-STREAM_BETS_DDL = """
-    CREATE TABLE IF NOT EXISTS stream_bets (       -- 配信の勝負への賭け（1人1つの側。同じ側なら足せる）。賭け金は精算まで預かる
+STREAM_ROUNDS_DDL = """
+    CREATE TABLE IF NOT EXISTS stream_rounds (     -- 配信の勝負（勝敗の賭けの1回分）
+        stream_id INTEGER NOT NULL,
+        round_no  INTEGER NOT NULL CHECK (round_no >= 1),
+        label     TEXT    NOT NULL,
+        status    TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'locked', 'win', 'lose', 'void')), -- open / locked / win / lose / void
+        created   REAL    NOT NULL,
+        settled   REAL    NOT NULL DEFAULT 0,
+        PRIMARY KEY (stream_id, round_no),
+        FOREIGN KEY (stream_id) REFERENCES streams (id) ON DELETE CASCADE
+    )"""
+
+STREAM_BETS_V7_DDL = """
+    CREATE TABLE IF NOT EXISTS stream_bets (       -- 配信の勝負への賭け（v7 互換: v8 で (stream_id, round_no, user_id) へ移行）
         round_id INTEGER NOT NULL,
         user_id  INTEGER NOT NULL,
-        side     TEXT    NOT NULL CHECK (side IN ('win', 'lose')),             -- win / lose
+        side     TEXT    NOT NULL CHECK (side IN ('win', 'lose')),
         amount   INTEGER NOT NULL CHECK (amount > 0),
         PRIMARY KEY (round_id, user_id),
         FOREIGN KEY (round_id) REFERENCES stream_rounds (id) ON DELETE CASCADE
+    )"""
+
+STREAM_BETS_DDL = """
+    CREATE TABLE IF NOT EXISTS stream_bets (       -- 配信の勝負への賭け（1人1つの側。同じ側なら足せる）。賭け金は精算まで預かる
+        stream_id INTEGER NOT NULL,
+        round_no  INTEGER NOT NULL,
+        user_id   INTEGER NOT NULL,
+        side      TEXT    NOT NULL CHECK (side IN ('win', 'lose')),             -- win / lose
+        amount    INTEGER NOT NULL CHECK (amount > 0),
+        PRIMARY KEY (stream_id, round_no, user_id),
+        FOREIGN KEY (stream_id, round_no) REFERENCES stream_rounds (stream_id, round_no) ON DELETE CASCADE
     )"""
 
 ARENA_TOURNAMENTS_DDL = """

@@ -52,7 +52,6 @@ class RaceRow(TypedDict):
 class RaceEntryRow(TypedDict):
     """出走馬（horse_entries・horse_race_registrations の共通投影行）。"""
 
-    id: int
     race_id: int
     lane: int
     horse_id: int
