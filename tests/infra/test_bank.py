@@ -62,8 +62,13 @@ def test_loaned_money_returns_to_cash_over_time(eco):
     assert day1["core_deposits"] > 0 and day1["unseasoned_deposits"] < 200_000
     assert day1["cash"] + day1["loaned"] >= 200_000
     day5 = eco.bank.bank_status(NOW + 120 * HOUR)
-    assert eco.bank.bank_status(NOW + 48 * HOUR)["loaned"] > 0 or day5["cash"] > 200_000
-    assert day5["cash"] + day5["loaned"] > 200_000  # 2日トランシェのクーポン収益が現金へ還流
+    assert eco.bank.bank_status(NOW + 48 * HOUR)["loaned"] > 0
+    tranche = eco.db.conn.execute(
+        "SELECT due_at - issued_at AS term FROM teiai_loan_tranches WHERE guild_id=? ORDER BY id LIMIT 1",
+        (G,),
+    ).fetchone()
+    assert tranche is not None and tranche["term"] == pytest.approx(3 * 24 * HOUR)
+    assert day5["cash"] + day5["loaned"] > 200_000  # 3日トランシェのクーポン収益が現金へ還流
 
 
 def test_withdraw_is_limited_by_available_cash_first_come_first_served(eco):

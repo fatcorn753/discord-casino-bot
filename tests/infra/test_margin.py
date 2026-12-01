@@ -349,13 +349,14 @@ def test_short_rebate_pays_only_on_cash_margin_and_not_substitute_collateral(eco
     assert a.margin.margin_position(2, "cs", "short")[2] < m2_0
 
 
-def test_short_borrow_fee_tight_bank_and_pin_gap_fee_capped():
-    """銀行逼迫時は銘柄ボラ順に貸株料が上がり、ストップ高張り付き時はギャップ保険料が上限付きで加算される。"""
+def test_short_borrow_fee_tight_bank_and_pin_gap_fee_uncapped():
+    """銀行逼迫時は銘柄ボラ順に貸株料が上がり、ストップ高張り付き時は上限キャップなしでギャップ保険料が加算される。"""
     r_t, r_eff_tight = 0.003, 0.05
     fees = [market.short_borrow_fee_per_day(k, r_t, r_eff_tight, pin=0) for k in ("numa", "cs", "teio", "gold")]
     assert fees[0] > fees[1] > fees[2] > fees[3]
     fee_pin = market.short_borrow_fee_per_day("numa", r_t, r_eff_tight, pin=1)
-    assert fee_pin == market.SHORT_PIN_FEE_CAP
+    assert fee_pin == pytest.approx(fees[0] + market.SHORT_PIN_GAP_FEE)
+    assert fee_pin > 0.02
     fee_pin_normal = market.short_borrow_fee_per_day("gold", r_t, r_t, pin=1)
     assert fee_pin_normal == pytest.approx(market.BORROW_RATE_PER_DAY["short"] + market.SHORT_PIN_GAP_FEE)
 
