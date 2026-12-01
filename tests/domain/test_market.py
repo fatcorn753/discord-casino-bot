@@ -654,8 +654,6 @@ def test_margin_order_refuses_in_collateral_words_at_the_edges(cog):
     assert sent["ephemeral"] and "証拠金を増やしてください" in sent["embed"].description
     sent = _refusal(cog, 10, 1, 20_000.0)  # 10 × 1 では 0.001枚にもならない
     assert "0.001枚も建てられません" in sent["embed"].description and "レバレッジを上げて" in sent["embed"].description
-    sent = _refusal(cog, 5_000_000, 5, 100.0)  # 総額 25,000,000 は1回の上限を超える
-    assert "1回に" in sent["embed"].description and "10,000,000" in sent["embed"].description
 
 
 def test_margin_order_confirms_by_the_total_and_shows_collateral_times_leverage(cog, monkeypatch):

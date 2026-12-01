@@ -103,9 +103,7 @@ options:
   spread: 0.015
   payout_cap_mult: 50
   min_premium: 100
-  max_open_premium: 20000
   margin_rate: 0.20
-  max_short_margin: 20000
   kinds:
     call:
       name: "爆騰コール"

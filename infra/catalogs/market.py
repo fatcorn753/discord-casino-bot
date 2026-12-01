@@ -99,9 +99,7 @@ class OptionsSection(OptionsSectionContract):
     spread: float = Field(ge=0)
     payout_cap_mult: int = Field(gt=0)
     min_premium: int = Field(gt=0)
-    max_open_premium: int = Field(gt=0)
     margin_rate: float = Field(gt=0)
-    max_short_margin: int = Field(gt=0)
     kinds: Mapping[str, OptionKindConfig]
     short_names: Mapping[str, str]
     strike_by_symbol: Mapping[str, float]

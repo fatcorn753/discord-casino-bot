@@ -163,12 +163,11 @@ def test_write_rules(eco):
     assert eco.options.option_write(U, opt.CALL, "cs", 1_000, time.time())[1].code == "debt_blocks"
 
 
-def test_write_margin_cap(eco):
+def test_write_margin_has_no_total_cap(eco):
     fund_bank(eco, 200_000)
     eco.wallet.credit(U, 100_000, "テスト")
     assert eco.options.option_write(U, opt.PUT, "cs", 15_000, time.time())[0]
-    ok, why = eco.options.option_write(U, opt.PUT, "cs", 10_000, time.time())
-    assert not ok and why.code == "option_max_short_margin" and why.params["max_margin"] == opt.MAX_SHORT_MARGIN
+    assert eco.options.option_write(U, opt.PUT, "cs", 10_000, time.time())[0]  # 証拠金の合計に上限は無い
 
 
 def test_write_expires_worthless_the_premium_is_the_profit(eco):

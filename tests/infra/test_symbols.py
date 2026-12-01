@@ -269,18 +269,23 @@ def test_order_subcommands_buy_spot_margin_and_bond(eco):
     assert len(eco.for_guild(G).bonds.bond_list(U)["active"]) == 1 and "通常債" in it.sent[-1]["embed"].title
 
 
-def test_stock_spot_buy_over_the_spot_limit_is_refused(eco):
+def test_stock_spot_buy_has_no_amount_limit(eco, monkeypatch):
+    from cogs.market import orders
     from tests.domain.test_market import It
+
+    async def agree(interaction, needed, title, text, label):
+        return interaction.response.send_message  # 確認ボタンは押された扱い
+
+    monkeypatch.setattr(orders, "default_confirmed_reply", agree)
 
     cog = make_cog(eco)
     eco.for_guild(G).wallet.credit(U, 20_000_000, "テスト")
     it = It()
     asyncio.run(invoke(MarketCog.order_stock, cog, it, choice("teio"), choice("long"), 2_000_000, choice(1)))
-    assert it.sent[-1]["ephemeral"] and "上限" in it.sent[-1]["embed"].title
-    assert eco.for_guild(G).crypto.crypto_holding(U, "teio") == (0, 0)
+    assert eco.for_guild(G).crypto.crypto_holding(U, "teio")[0] > 0  # 上限なしで買える
 
 
-def test_stock_amount_suggestions_stop_at_the_spot_limit_for_spot_buy(eco):
+def test_stock_amount_suggestions_follow_the_balance_for_every_side(eco):
     cog = make_cog(eco)
     eco.for_guild(G).wallet.set_balance(U, 3_000_000, "テスト")
 
@@ -298,12 +303,9 @@ def test_stock_amount_suggestions_stop_at_the_spot_limit_for_spot_buy(eco):
         cog._stock_amount_autocomplete(as_interaction(ns(side=choice("short"), leverage=choice(1))), "")
     )
     unknown = asyncio.run(cog._stock_amount_autocomplete(as_interaction(ns()), ""))
-    assert max(c.value for c in spot) == 1_000_000 and max(c.value for c in spot_lev1) == 1_000_000
-    assert max(c.value for c in margin) == 3_000_000 and max(c.value for c in short) == 3_000_000
-    assert max(c.value for c in unknown) == 3_000_000  # 売買が未選択なら広いほうの上限
-    # 残高が上限を超えると 100% の候補から残高が読めないので、「残高 ...」の1行を先頭に出す(#160)
-    assert spot[0].value == 10 and spot[0].name == "残高 3,000,000ペリカ（選ぶと 10 になります）"
-    assert all("%" in c.name for c in margin)  # 上限以下なら割合の候補だけ
+    for choices in (spot, spot_lev1, margin, short, unknown):
+        assert max(c.value for c in choices) == 3_000_000  # 上限なし。100% は残高そのまま
+        assert all("%" in c.name for c in choices)
 
 
 def test_amount_suggestions_follow_each_order_commands_minimum(eco):

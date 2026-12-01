@@ -38,7 +38,6 @@ class BondKindConfig(BondKindContract):
     hours: int = Field(gt=0)
     rate: int = Field(ge=0)
     default_pct: int = Field(ge=0, lt=100)
-    max_total: int = Field(gt=0)
     sellable: bool
 
 

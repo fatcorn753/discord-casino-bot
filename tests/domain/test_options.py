@@ -101,11 +101,10 @@ def test_buy_rules(eco):
     assert eco.options.option_buy(U, "call", "cs", 1_000, time.time())[1].code == "debt_blocks"
 
 
-def test_open_premium_cap(eco):
+def test_open_premium_has_no_total_cap(eco):
     eco.wallet.credit(U, 100_000, "テスト")
     assert eco.options.option_buy(U, "call", "cs", 15_000, time.time())[0]
-    ok, why = eco.options.option_buy(U, "put", "cs", 10_000, time.time())
-    assert not ok and why.code == "option_max_open_premium" and why.params["max_open"] == opt.MAX_OPEN_PREMIUM
+    assert eco.options.option_buy(U, "put", "cs", 10_000, time.time())[0]  # 掛け金の合計に上限は無い
 
 
 # ----------------------------- 満期の決済 ----------------------------- #

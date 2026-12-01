@@ -69,15 +69,6 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
             bal = self._account.raw_balance(gid, user_id)
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
-            held = self._bond_held(gid, user_id, kind_key)
-            if held + amount > kind.max_total:
-                return False, fail(
-                    "bond_max_total",
-                    name=kind.name,
-                    max_total=kind.max_total,
-                    held=held,
-                    room=kind.max_total - held,
-                )
             rate = rates.bond_rate_pct(
                 kind, self._bank.risk_free_per_day_for(gid, now)
             )  # 買ったときの金利で固定（#18）
@@ -88,12 +79,6 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 (gid, user_id, kind_key, amount, now + kind.hours * 3600, now, rate),
             )
             return True, ""
-
-    def _bond_held(self, guild_id: int, user_id: int, kind_key: str) -> int:
-        return self._scalar(
-            "SELECT COALESCE(SUM(principal), 0) FROM bonds WHERE guild_id=? AND user_id=? AND kind=? AND status='active'",
-            (guild_id, user_id, kind_key),
-        )
 
     def bond_values(self) -> dict[int, int]:
         """{ユーザーID: 預けている元本の合計}（このサーバーの、保有中の債券。ランキングの総資産に含める）。"""

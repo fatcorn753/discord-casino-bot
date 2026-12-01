@@ -12,7 +12,6 @@ from domain.ports.session import ISessionGuard
 
 RNG = random.SystemRandom()
 CONFIRM_FROM = get_catalogs().market().market.confirm_from  # この額以上の売買は確認ボタンを挟む
-MAX_MARGIN_NOTIONAL = 10_000_000  # 信用取引の、1回に建てられる総額の上限(#78)
 
 
 def margin_quote(collateral: int, leverage: int, price: float) -> tuple[int, float, int]:

@@ -148,9 +148,8 @@ def test_buy_guards(eco):
     assert not eco.bonds.bond_buy(2, "normal", 1000, NOW)[0]  # 借金中
     eco.wallet.credit(3, 20_000, "テスト")
     assert eco.bonds.bond_buy(3, "junk", 6000, NOW)[0] is True
-    ok, reason = eco.bonds.bond_buy(3, "junk", 6000, NOW)  # ジャンク債は合計10,000まで
-    assert not ok and reason.code == "bond_max_total" and reason.params["room"] == 4000
-    assert eco.bonds.bond_buy(3, "normal", 1000, NOW)[0]  # 種類ごとに別の上限
+    assert eco.bonds.bond_buy(3, "junk", 6000, NOW)[0] is True  # 保有の合計に上限は無い
+    assert eco.bonds.bond_buy(3, "normal", 1000, NOW)[0]
 
 
 def test_principal_counts_toward_ranking_and_not_stats(eco):

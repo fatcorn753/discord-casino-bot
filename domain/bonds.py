@@ -23,13 +23,10 @@ class Kind:
     hours: int  # 満期までの時間
     rate: int  # 利息（元本に対する％）
     default_pct: int  # 倒産する確率（％）
-    max_total: int  # 1人が持てる元本の合計の上限（保有中のもの）
     sellable: bool  # 満期の前に、DCF の値段で売れるか
 
 
-KINDS = {
-    k.key: Kind(k.key, k.name, k.emoji, k.hours, k.rate, k.default_pct, k.max_total, k.sellable) for k in _CFG.kinds
-}
+KINDS = {k.key: Kind(k.key, k.name, k.emoji, k.hours, k.rate, k.default_pct, k.sellable) for k in _CFG.kinds}
 NORMAL = KINDS["normal"]
 JUNK = KINDS["junk"]
 

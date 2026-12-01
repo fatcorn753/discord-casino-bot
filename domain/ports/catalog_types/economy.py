@@ -12,7 +12,6 @@ class BondKindContract:
     hours: int
     rate: int
     default_pct: int
-    max_total: int
     sellable: bool
 
 

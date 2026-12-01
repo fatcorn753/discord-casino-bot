@@ -67,22 +67,6 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             return v
         return self._market.latest_prices().get(symbol)
 
-    def _open_premium(self, guild_id: int, user_id: int) -> int:
-        """有効な買いの、掛け金の合計。"""
-        return self._scalar(
-            "SELECT COALESCE(SUM(premium), 0) FROM options WHERE guild_id=? AND user_id=? AND status='active' AND side='long'",
-            (guild_id, user_id),
-        )
-
-    def _open_margin(self, guild_id: int, user_id: int) -> int:
-        """有効なオプション売りの、証拠金の合計。"""
-        return self._scalar(
-            "SELECT COALESCE(SUM(sm.margin), 0) "
-            "FROM options o JOIN option_short_margins sm ON sm.option_id = o.id "
-            "WHERE o.guild_id=? AND o.user_id=? AND o.status='active' AND o.side='short'",
-            (guild_id, user_id),
-        )
-
     def option_buy(
         self,
         user_id: int,
@@ -132,10 +116,6 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             bal = self._account.raw_balance(gid, user_id)
             if bal < cost:
                 return False, fail("option_insufficient_balance", cost=cost, balance=bal)
-            open_prem = self._open_premium(gid, user_id)
-            if open_prem + cost > opt.MAX_OPEN_PREMIUM:
-                left = max(0, opt.MAX_OPEN_PREMIUM - open_prem)
-                return False, fail("option_max_open_premium", max_open=opt.MAX_OPEN_PREMIUM, left=left)
             label = opt.KINDS[kind][0]
             self._account.apply(gid, user_id, -cost, f"{label}購入:{market_mod.BY_KEY[symbol].name}")
             self._bank.bank_income_for(gid, cost, now)
@@ -199,10 +179,6 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             bal = self._account.raw_balance(gid, user_id)
             if bal < margin:
                 return False, fail("margin_insufficient_collateral", need=margin, balance=bal)
-            open_margin = self._open_margin(gid, user_id)
-            if open_margin + margin > opt.MAX_SHORT_MARGIN:
-                left = max(0, opt.MAX_SHORT_MARGIN - open_margin)
-                return False, fail("option_max_short_margin", max_margin=opt.MAX_SHORT_MARGIN, left=left)
             available = int(self._bank.bank_sync_for(gid, now)["cash"] - self._bank.bank_locks_for(gid, now))
             if premium > available:
                 return False, fail("option_bank_no_cash")

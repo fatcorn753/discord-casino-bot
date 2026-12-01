@@ -59,8 +59,6 @@ OPTION_SIDE_CHOICES = [
     app_commands.Choice(name="買い（損失は掛け金のみ）", value="buy"),
     app_commands.Choice(name="売り（証拠金を超えた損失は借金）", value="sell"),
 ]
-SPOT_MAX = 1_000_000  # 現物買いは、1回にこの額まで
-AMOUNT_MAX = 10_000_000  # 証拠金・掛け金など、金額の欄の上限
 ORDER_MIN = 10  # 株（現物・信用）の金額の欄の下限（信用の担保の下限 market.SHORT_MIN_MARGIN と同じ額）
 PERCENT_STEPS = (25, 50, 75, 100)  # 金額・割合の候補に出す %
 
@@ -229,39 +227,33 @@ class MarketCog(commands.Cog):
             logthrottle.warn(("chart-swap", gid), f"前のチャートを消せません: guild={gid}: {exc!r}")
 
     # ------------------------------ 金額・割合の候補 ------------------------------ #
-    def _amount_choices(self, interaction: discord.Interaction, current: str, cap: int, minimum: int) -> list:
-        """何も打っていないときは、残高の25/50/75/100%（cap・minimum を考慮した額）だけを候補に出す。
+    def _amount_choices(self, interaction: discord.Interaction, current: str, minimum: int) -> list:
+        """何も打っていないときは、残高の25/50/75/100%（minimum 以上の額）だけを候補に出す。
 
-        残高が cap を超えていて 100% の候補から現在の残高が読めない場合や、最小額未満で割合の候補が
-        1件も出ない場合は、先頭に「残高 ...（選ぶと minimum になります）」の1行を足す。
+        最小額未満で割合の候補が1件も出ない場合は、先頭に「残高 ...（選ぶと minimum になります）」の1行を足す。
         数字を打ち始めたら、その数字の1行だけ出す（balance_choices と同じ）。
         """
-        choices = balance_choices(self._economy_svc, interaction, current, minimum, cap)
+        choices = balance_choices(self._economy_svc, interaction, current, minimum)
         balance = own_balance(self._economy_svc, interaction.guild_id, interaction.user.id)
         if balance is None or typed_amount(current) is not None:
             return choices[:25]
         shares = [
             app_commands.Choice(name=f"{pct}%（{value:,}ペリカ）", value=value)
             for pct in PERCENT_STEPS
-            if (value := min(cap, balance * pct // 100)) >= minimum
+            if (value := balance * pct // 100) >= minimum
         ]
-        if shares and balance <= cap:
+        if shares:
             return shares[:25]
-        return (choices + shares)[:25]
+        return choices[:25]
 
     async def _stock_amount_autocomplete(self, interaction: discord.Interaction, current: str):
-        """株の金額の候補。買い×1倍（現物買い）なら現物の上限まで、それ以外（信用・空売り）は証拠金の上限まで。"""
-        ns = getattr(interaction, "namespace", None)
-        side = getattr(ns, "side", None)
-        leverage = getattr(ns, "leverage", None)
-        is_spot = getattr(side, "value", side) == "long" and getattr(leverage, "value", leverage) in (None, 1)
-        return self._amount_choices(interaction, current, SPOT_MAX if is_spot else AMOUNT_MAX, ORDER_MIN)
+        return self._amount_choices(interaction, current, ORDER_MIN)
 
     async def _option_amount_autocomplete(self, interaction: discord.Interaction, current: str):
-        return self._amount_choices(interaction, current, AMOUNT_MAX, opt.MIN_PREMIUM)
+        return self._amount_choices(interaction, current, opt.MIN_PREMIUM)
 
     async def _bond_amount_autocomplete(self, interaction: discord.Interaction, current: str):
-        return self._amount_choices(interaction, current, AMOUNT_MAX, bonds.MIN_AMOUNT)
+        return self._amount_choices(interaction, current, bonds.MIN_AMOUNT)
 
     # ------------------------------ 注文 ------------------------------ #
     @order_group.command(name="株", description="株を買う（1倍は現物買い・2倍以上は信用買い）か、空売りする(#157)")
@@ -270,7 +262,7 @@ class MarketCog(commands.Cog):
         symbol="売買する銘柄",
         side="買い（上がると利益）か空売り（下がると利益）",
         amount=(
-            f"買いの1倍（現物買い）なら購入額（1回に{SPOT_MAX:,}まで）。"
+            "買いの1倍（現物買い）なら購入額。"
             "買いの2倍以上と空売りは、預ける証拠金で、建てる総額は 証拠金 × レバレッジ（価格で割り切れない分は切り捨て）"
         ),
         leverage="倍率（省略で1倍）。買いの1倍は現物買い（金利なし・担保にもなる）になり、2・3・5倍は信用買い。空売りは1〜5倍のどれでも建てられる",
@@ -283,19 +275,11 @@ class MarketCog(commands.Cog):
         interaction: discord.Interaction,
         symbol: app_commands.Choice[str],
         side: app_commands.Choice[str],
-        amount: app_commands.Range[int, ORDER_MIN, AMOUNT_MAX],
+        amount: app_commands.Range[int, ORDER_MIN],
         leverage: app_commands.Choice[int] | None = None,
     ):
         lev = leverage.value if leverage else 1
         if side.value == "long" and lev == 1:  # 買い×1倍は現物買い(#157)
-            if amount > SPOT_MAX:
-                await ui.reply_error(
-                    interaction,
-                    f"現物買いは、1回に {ui.pelica(SPOT_MAX)} までです。"
-                    "それ以上買うには、レバレッジを2倍以上にして信用買いにしてください。",
-                    title="現物買いの上限を超えています",
-                )
-                return
             return await orders.buy_spot(self, interaction, symbol.value, amount)
         await orders.margin_order(self, interaction, side.value, symbol.value, amount, lev)
 
@@ -321,7 +305,7 @@ class MarketCog(commands.Cog):
         interaction: discord.Interaction,
         symbol: app_commands.Choice[str],
         kind: app_commands.Choice[str],
-        amount: app_commands.Range[int, opt.MIN_PREMIUM, AMOUNT_MAX],
+        amount: app_commands.Range[int, opt.MIN_PREMIUM],
         side: app_commands.Choice[str] | None = None,
         target: app_commands.Range[int, 1, opt.MAX_TARGET_PCT] | None = None,
     ):
@@ -343,7 +327,7 @@ class MarketCog(commands.Cog):
         interaction: discord.Interaction,
         symbol: app_commands.Choice[str],
         counterpart: app_commands.Choice[str],
-        amount: app_commands.Range[int, opt.MIN_PREMIUM, AMOUNT_MAX],
+        amount: app_commands.Range[int, opt.MIN_PREMIUM],
     ):
         await orders.option_buy(self, interaction, opt.PAIR, symbol.value, amount, symbol2=counterpart.value)
 
@@ -356,7 +340,7 @@ class MarketCog(commands.Cog):
         self,
         interaction: discord.Interaction,
         kind: app_commands.Choice[str],
-        amount: app_commands.Range[int, bonds.MIN_AMOUNT, AMOUNT_MAX],
+        amount: app_commands.Range[int, bonds.MIN_AMOUNT],
     ):
         await orders.bond_buy(self, interaction, kind.value, amount)
 

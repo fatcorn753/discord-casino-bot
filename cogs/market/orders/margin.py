@@ -11,7 +11,7 @@ from cogs.shared import ui
 from cogs.shared.messages import format_failure
 from domain import market
 
-from .common import CONFIRM_FROM, MAX_MARGIN_NOTIONAL, margin_quote, run_trade, units_from, worth
+from .common import CONFIRM_FROM, margin_quote, run_trade, units_from, worth
 
 if TYPE_CHECKING:
     from cogs.market.cog import MarketCog
@@ -103,12 +103,6 @@ async def margin_order(
 
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)
-        if target_notional > MAX_MARGIN_NOTIONAL:
-            await refuse(
-                f"建てる総額（証拠金 × レバレッジ）は、1回に {ui.pelica(MAX_MARGIN_NOTIONAL)} までです。"
-                f"いまは {ui.pelica(target_notional)} です。証拠金を減らすか、レバレッジを下げてください。"
-            )
-            return
         price = cog._market_svc.latest_price(sym.key)
         units, notional, margin = margin_quote(collateral, leverage, price)
         if units < 1:

@@ -79,9 +79,7 @@ class OptionsSectionContract:
     spread: float
     payout_cap_mult: int
     min_premium: int
-    max_open_premium: int
     margin_rate: float
-    max_short_margin: int
     kinds: Mapping[str, OptionKindContract]
     short_names: Mapping[str, str]
     strike_by_symbol: Mapping[str, float]

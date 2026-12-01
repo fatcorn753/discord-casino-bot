@@ -7,7 +7,6 @@
 from .bond import bond_buy, bond_cancel
 from .common import (
     CONFIRM_FROM,
-    MAX_MARGIN_NOTIONAL,
     RNG,
     default_confirmed_reply,
     margin_quote,
@@ -21,7 +20,6 @@ from .spot import buy_spot, sell_spot
 
 __all__ = [
     "CONFIRM_FROM",
-    "MAX_MARGIN_NOTIONAL",
     "RNG",
     "bond_buy",
     "bond_cancel",

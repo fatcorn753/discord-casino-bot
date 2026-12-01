@@ -79,20 +79,10 @@ MARKET_FAILURES: dict[str, FailureFormatter] = {
     "option_insufficient_balance": lambda p: (
         f"残高が足りません（{p['cost']:,}ペリカ必要・残高 {p['balance']:,}ペリカ）。"
     ),
-    "option_max_open_premium": lambda p: (
-        f"持てるオプションの掛け金は、合計 {p['max_open']:,}ペリカ までです（あと {p['left']:,}ペリカ）。"
-    ),
-    "option_max_short_margin": lambda p: (
-        f"預けられるオプション売りの証拠金は、合計 {p['max_margin']:,}ペリカ までです（あと {p['left']:,}ペリカ）。"
-    ),
     "option_bank_no_cash": "いま帝愛銀行の手元の現金が足りず、プレミアムを払えません（準備率が低いとき）。",
     "option_not_found": "その番号のオプションは持っていません。",
     "bond_invalid_kind": "債券の種類が正しくありません。",
     "bond_min_amount": lambda p: f"{p['min_amount']:,}ペリカ以上で買ってください。",
-    "bond_max_total": lambda p: (
-        f"{p['name']}は元本の合計が {p['max_total']:,}ペリカ まで（いま {p['held']:,}ペリカ 保有）。"
-        f"あと {p['room']:,}ペリカ まで買えます。"
-    ),
     "bond_not_found": "その番号の債券は持っていません。",
     "bond_not_sellable": lambda p: f"{p['name']}は売れません（満期まで持つだけです）。",
 }
