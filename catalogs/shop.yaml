@@ -247,7 +247,7 @@ items:
     kind: skin_table
     price: 30000
     desc: "パチンコが、沼の演出になる"
-    mark: "🌀"
+    mark: "🐊"
 
   # コレクション
   - id: col_beer

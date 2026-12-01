@@ -309,7 +309,6 @@ def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash():
     assert all(
         _graphemes(v) == 1 for k, v in vip.frame_deco.items() if _graphemes(k) == 1
     )  # 長い鍵（見出しの一部）は除く
-    assert skins.SKINS["skin_numa"].reel_symbols is None and skins.SKINS["skin_numa"].frame_deco is None
     assert all(s.reel_symbols is None for season in skins.SEASONS for s in season.skins)
 
 
@@ -396,7 +395,7 @@ def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit():
 
 def test_other_skins_and_seasons_have_no_pachinko_text_override():
     texts_fields = ("stories", "omen_text", "step_text", "cutin", "whispers", "revive_text", "chain_wait")
-    others = [s for s in skins.SKINS.values() if s.item_id not in ("skin_vip", "skin_meme")]
+    others = [s for s in skins.SKINS.values() if s.item_id not in ("skin_vip", "skin_meme", "skin_numa")]
     others += [s for season in skins.SEASONS for s in season.skins]
     for s in others:
         assert all(getattr(s, f) is None for f in texts_fields) and not s.reach_text and not s.pseudo_text, s.item_id
@@ -468,7 +467,7 @@ def test_vip_pachinko_pseudo_and_revive_texts_use_black_rose_wording():
     assert not any(line in text for line, _ in texts.PACHINKO_REVIVE_TEXT)
 
 
-@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_meme"])
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_meme", "skin_numa"])
 def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often(skin_id):
     """同じ絵文字が1画面に並びすぎると安っぽい。リール行と保留行を除いて、1コマで同じ絵文字は2回まで。"""
     import random
@@ -509,3 +508,7 @@ def test_meme_skin_changes_pachinko_and_blackjack_look_without_touching_default(
     text = "\n".join(f.text for f in dressed)
     assert "ｷﾀ" in text and "🗿" in text and "🐸" in text
     assert not any(b in text for b in "🖤♠♣⚫🌑")  # 暗い背景で見えにくい黒は使わない
+    numa = "\n".join(
+        f.text for f in play_pa.hit_scene(random.Random(3), spin, "1回転目", skin=skins.SKINS["skin_numa"])
+    )
+    assert "ざわ" in numa and "🐊" in numa and not any(b in numa for b in "🖤♠♣⚫🌑🕳")
