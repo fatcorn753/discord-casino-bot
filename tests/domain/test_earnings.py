@@ -2,6 +2,7 @@
 
 import asyncio
 import datetime
+import math
 import random
 import time
 from types import SimpleNamespace
@@ -50,14 +51,18 @@ def test_plan_picks_a_target_and_size_and_sometimes_a_surprise():
     )  # 値幅制限を突き抜ける
 
 
-def test_factor_is_symmetric_in_log_terms():
-    assert ea.factor(1, 0.2) == pytest.approx(1.2) and ea.factor(-1, 0.2) == pytest.approx(1 / 1.2)
+def test_factor_is_a_martingale_exactly():
+    # #155: exp(±s)/cosh(s) なので、上下50/50の算術期待値は厳密に E[Z] = 1（Jensen バイアスなし）
+    for size in (0.08, 0.22, 0.35, 0.6):
+        up, down = ea.factor(1, size), ea.factor(-1, size)
+        assert (up + down) / 2 == pytest.approx(1.0, abs=1e-12)
+        assert up * down == pytest.approx(1 / math.cosh(math.log1p(size)) ** 2)
 
 
-def test_memo_direction_is_true_about_seventy_percent_of_the_time():
+def test_memo_direction_is_true_about_sixtyfive_percent_of_the_time():
     rng = random.Random(3)
     hits = sum(ea.memo_direction(1, rng) == 1 for _ in range(4000)) / 4000
-    assert 0.66 < hits < 0.74
+    assert 0.61 < hits < 0.69  # #155: 確度は 60〜65% 帯へ適正化
 
 
 # ----------------------------- 記録と発表 ----------------------------- #
@@ -109,7 +114,9 @@ def test_release_moves_the_fair_price_and_a_surprise_pins_the_displayed_price(ec
     monkeypatch.setattr(market, "next_prices", lambda prices, rng, vol=None: (dict(prices), 0))  # 地合いの揺れは無し
     shown, _ = cog.step_prices()
     start = market.BY_KEY["teio"].start
-    assert eco.market.market_fair_get("teio") == pytest.approx(round(start * 1.5, 2), abs=0.02)  # 理論価格は +50%
+    # 理論価格は factor(1, 0.5)（#155: cosh 補正つきで E[Z]=1 の倍率）
+    assert eco.market.market_fair_get("teio") == pytest.approx(round(start * ea.factor(1, 0.5), 2), abs=0.02)
+    assert eco.market.market_fair_get("teio") > start * 1.3  # サプライズは値幅制限を突き抜ける
     assert shown["teio"] == pytest.approx(round(start * 1.3, 2), abs=0.02)  # 画面は +30% で止まる
     assert eco.market.market_pin("teio") == 1  # ストップ高に張り付く
     assert cog._earnings_results and cog._earnings_results[0]["symbol"] == "teio"
@@ -130,7 +137,8 @@ def test_ordinary_earnings_stay_inside_the_band_and_do_not_pin(eco, monkeypatch)
     monkeypatch.setattr(market, "next_prices", lambda prices, rng, vol=None: (dict(prices), 0))
     shown, _ = cog.step_prices()
     start = market.BY_KEY["numa"].start
-    assert shown["numa"] == pytest.approx(round(start / 1.15, 2), abs=0.02) and eco.market.market_pin("numa") == 0
+    assert shown["numa"] == pytest.approx(round(start * ea.factor(-1, 0.15), 2), abs=0.02)
+    assert eco.market.market_pin("numa") == 0
 
 
 # ----------------------------- 告知・表示・メモ ----------------------------- #
@@ -220,29 +228,50 @@ def _event(eco, now, direction=1):
 
 
 def test_insider_memo_is_sold_at_the_teiai_market_with_a_stock_limit_and_one_per_person(eco):
+    from domain import rumor as rumor_mod
     from domain import shop
 
     a = eco.for_guild(10)
     now = time.time()
     assert a.earnings.insider_stock(now) is None and not a.earnings.insider_buy(1, now)[0]  # 売る情報がない
     _event(eco, now)
-    price = shop.BY_ID[shop.INSIDER_MEMO].price
-    for uid in range(1, ea.SHOP_STOCK + 1):
+    base = shop.BY_ID[shop.INSIDER_MEMO].price
+    for i, uid in enumerate(range(1, ea.SHOP_STOCK + 1)):
+        price = rumor_mod.earnings_memo_price(base, i, ea.SHOP_STEP_PCT, ea.SHOP_PRICE_CAP)  # #155: オークションで逓増
         a.wallet.credit(uid, price + 100, "テスト")
         before = a.wallet.balance(uid)
         ok, memo = a.earnings.insider_buy(uid, now, SimpleNamespace(random=lambda: 0.0))
         assert ok and memo.truth == ea.SHOP_TRUTH and a.wallet.balance(uid) == before - price
+        assert a.earnings.insider_price(now) == rumor_mod.earnings_memo_price(
+            base, i + 1, ea.SHOP_STEP_PCT, ea.SHOP_PRICE_CAP
+        )
     assert a.earnings.insider_stock(now)["left"] == 0
-    a.wallet.credit(99, price + 100, "テスト")
+    a.wallet.credit(99, base + 100, "テスト")
     paid_before = a.wallet.balance(99)
     ok, why = a.earnings.insider_buy(99, now)
     assert not ok and why.code == "insider_sold_out" and a.wallet.balance(99) == paid_before  # 払っていない
-    a.wallet.credit(1, price, "テスト")
+    a.wallet.credit(1, base, "テスト")
     ok, why = a.earnings.insider_buy(1, now)
     assert not ok and why.code == "insider_already_bought"
 
 
-def test_insider_memo_is_right_about_eighty_percent_when_bought(eco):
+def test_insider_memo_cannot_be_bought_before_the_monday_announce(eco):
+    """#155: 告知（月曜9:00）より前の先取り購入はできない。"""
+    a = eco.for_guild(10)
+    now = time.time()
+    with eco.db.tx():  # announce_at は未来にしておく
+        eco.db.conn.execute(
+            "INSERT INTO earnings (symbol, announce_at, release_at, direction, size) VALUES ('teio', ?, ?, 1, 0.1)",
+            (now + 86400, now + 2 * 86400),
+        )
+    a.wallet.credit(1, 100_000, "テスト")
+    before = a.wallet.balance(1)
+    ok, why = a.earnings.insider_buy(1, now)
+    assert not ok and why.code == "insider_not_announced" and a.wallet.balance(1) == before  # 払っていない
+
+
+def test_insider_memo_is_right_about_sixtyfive_percent_when_bought_and_all_buyers_see_the_same_hint(eco):
+    """#155: 確度は 60〜65% 帯。同じ決算のメモは全員同じ向き（共通シグナル）で、突き合わせても確度は上がらない。"""
     a = eco.for_guild(10)
     rng = random.Random(9)
     now = time.time()
@@ -256,7 +285,14 @@ def test_insider_memo_is_right_about_eighty_percent_when_bought(eco):
         with eco.db.tx():
             eco.db.conn.execute("DELETE FROM earnings")
             eco.db.conn.execute("DELETE FROM earnings_shop")
-    assert 0.74 < hits / 300 < 0.86  # 本当の方向（好決算＝上方修正）を言う確率は、約8割
+    assert 0.59 < hits / 300 < 0.71  # 本当の方向（好決算＝上）を言う確率は、約65%
+    # 同じ決算を2人が買うと、メモの向きは一致する（独立抽選ではない）
+    _event(eco, now)
+    a.wallet.credit(2001, 50_000, "テスト")
+    a.wallet.credit(2002, 50_000, "テスト")
+    _, m1 = a.earnings.insider_buy(2001, now, rng)
+    _, m2 = a.earnings.insider_buy(2002, now, rng)
+    assert m1.hint == m2.hint
 
 
 def test_insider_buy_refuses_debtors_and_the_broke_without_charging(eco):
@@ -297,7 +333,8 @@ def test_shop_panel_has_a_market_tab_and_buying_shows_the_memo_privately(eco, mo
             self.response = SimpleNamespace(send_message=send)
             self.followup = SimpleNamespace(send=send)
 
-    assert "market" in shop_cog.TABS and shop_cog.tab_items("market")[0].name == "裏情報メモ（決算）"
+    names = [i.name for i in shop_cog.tab_items("market")]
+    assert "market" in shop_cog.TABS and "裏情報メモ（決算）" in names and "噂メモ（平時）" in names  # #155: 2階層
     asyncio.run(shop_actions.buy_item(cog, as_interaction(It()), "insider_memo", 1))
     assert sent and sent[-1]["ephemeral"] is True and "極秘メモ" in sent[-1]["embed"].description
     assert "insider_memo" not in eco.for_guild(10).shop.inventory(1)  # 持ち物には増えない
@@ -338,4 +375,5 @@ def test_following_the_memo_profits_most_of_the_time_and_on_average():
         shown = min(1.3, max(0.7, ea.factor(p["direction"], p["size"])))  # 画面の価格は ±30% まで
         rets.append((shown - 1) * hint)
     win = sum(r > 0 for r in rets) / len(rets)
-    assert 0.77 < win < 0.83 and sum(rets) / len(rets) > 0.05  # 勝率は約8割・平均で +5% 以上
+    # #155: 確度 60〜65% 帯。勝率は約65%・平均でもプラス（期待値検証）
+    assert 0.60 < win < 0.70 and sum(rets) / len(rets) > 0.03
