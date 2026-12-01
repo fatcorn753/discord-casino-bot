@@ -22,7 +22,7 @@
 | パス | 内容 |
 |---|---|
 | `main.py` | Composition Root（Bot 起動点）。設定を読み、`infra` と `services` を組み立て、`cogs/loader.py` で Cog を読み込む |
-| `manage.py` | Composition Root（持ち主向け CLI 管理ツール）。`grant` でペリカ付与、`servers` で許可状況参照（`discord.py` 非依存） |
+| `manage.py` | Composition Root（持ち主向け CLI 管理ツール）。`grant` でペリカ付与、`servers` で許可状況参照、`migrate [--db PATH] [--check] [--legacy-guild-id ID]` でスキーマ移行・事前検証（`discord.py` 非依存） |
 | `config.example.json` | 設定ファイルの見本（トークンなどは空）。`config.json` を作るときのひな形 |
 | `config.json` | 実際の設定（Bot のトークンなど）。**秘匿情報なので Git に入れない**（`.gitignore` 済み） |
 | `config.json.migrated-to-server` | 古い設定ファイルの控え。`config.json.*` として Git に入れない |
@@ -38,7 +38,7 @@
 | `.gitignore` | Git に入れないものの一覧（設定・DB・ログ・キャッシュなど） |
 | `tests/` | 自動テスト（`domain/`・`infra/`・`cogs/`・`flows/`） |
 | `web/activity/` | Discord Activity のフロントエンド（TypeScript + Vite。チンチロ卓の UI）。くわしくは下の「`web/activity/`」 |
-| `.github/` | CI（`workflows/ci.yml`）・PR テンプレート・Issue テンプレート |
+| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`） |
 
 ## `cogs/` — コマンドと画面
 
@@ -168,12 +168,12 @@
 | パス | 内容 |
 |---|---|
 | `base.py` | `EcoDb`（共有 DB 接続・ロック・`tx()`・`close()`）、`ScopedRepo`（ギルドスコープ共通基底。`_one()`/`_all()` は行→辞書の定型取得）、`validate_guild_id()` |
-| `schema/` | DB の表定義（`tables.py`）と旧版からの列追加・データ移行（`migrations.py`） |
+| `schema/` | ドメイン別 DDL（`ddl/__init__.py`・`core.py`・`teiai.py`・`market.py`・`horse.py`・`labor.py`・`company.py`・`shop.py`・`social.py`・`discord_ui.py`・`telemetry.py`）と互換ファサード（`tables.py`）、`PRAGMA user_version` ベースの連番マイグレーションランナー（`runner.py`）、移行前後の会計・資産不変条件検証（`invariants.py`）、v0 補助移行（`migrations.py`）、および v0→v7 段階移行（`migrations_v1.py`〜`migrations_v7.py`） |
 | `repositories.py` | `RepositoryBundle` と `open_repositories()`（全リポジトリの構築・ブリッジ接続・`for_guild(gid)` スコープ切り替え・`db` 管理） |
 | `lazy_bridges.py` | 初期化時の循環参照を 1 パスの Constructor DI へ解決する遅延デリゲート。複数メソッドの名目的契約（`IDebtLifecycleHook`・`IStatusReader`・`IMarginCollateralGuard`・`IOverdueLoanCollector`）は `LazyBridgeBase[T]` 多重継承の `Lazy*` クラス（全メソッド明示で Pyright の完全な型検証を維持）、単一メソッドの `Callable` 契約は `lazy_*` ファクトリ関数（解決した束縛メソッドを呼ぶクロージャを返す。例: `lazy_excess_sink(lambda: kyosai.charge_excess_for)`） |
-| `account.py` | `AccountCore`（口座残高・台帳記帳・借金ライフサイクルフックの共有プリミティブ） |
+| `account.py` / `inventory.py` / `profile.py` / `discord_posts.py` | 複数リポジトリが共有する単一所有プリミティブ。`AccountCore`（口座残高・台帳記帳・借金ライフサイクルフック）、`InventoryCore`（`inventory` 所持数の読み書き）、`ProfileCore`（`user_equipment` / `user_buffs` 装備・消耗バフの読み書き）、`discord_posts.py`（全 9 ドメインの Discord 投稿メタデータ単一書込ヘルパー） |
 | `escrow.py` / `wallet.py` | 賭け金預かり・精算（`EscrowRepo`）と残高・デイリー・ランキング・統計・送金（`WalletRepo`） |
-| `assets.py` / `auction.py` / `bonds.py` / `company.py` / `crypto.py` / `earnings.py` / `events.py` / `guild.py` / `horse.py` / `labor.py` / `loans.py` / `margin.py` / `market.py` / `market_events.py` / `notices.py` / `options.py` / `p2p.py` / `pachinko.py` / `poll.py` / `quiz.py` / `race.py` / `raffle.py` / `records.py` / `relics.py` / `rtp.py` / `shop.py` / `arena.py` | 機能別の独立リポジトリ群。`assets.py` の資産コレクタと `debt/`・`company.py` の差し押さえ/換金/競売ステップは、単一メソッドのラッパークラスではなく `AssetCollector` / `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数（各 `domain/ports/repos/` 契約を実装するリポジトリの束縛メソッドもそのまま渡せる） |
+| `assets.py` / `auction.py` / `bonds.py` / `company.py` / `crypto.py` / `earnings.py` / `events.py` / `guild.py` / `horse.py` / `labor.py` / `loans.py` / `margin.py` / `market.py` / `market_events.py` / `notices.py` / `options.py` / `p2p.py` / `pachinko.py` / `poll.py` / `quiz.py` / `race.py` / `raffle.py` / `records.py` / `relics.py` / `rtp.py` / `shop.py` / `stream.py` / `arena.py` | 機能別の独立リポジトリ群。`assets.py` の資産コレクタと `debt/`・`company.py` の差し押さえ/換金/競売ステップは、単一メソッドのラッパークラスではなく `AssetCollector` / `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数（各 `domain/ports/repos/` 契約を実装するリポジトリの束縛メソッドもそのまま渡せる） |
 | `bank/` | `BankRepo`（帝愛銀行・破産猶予・CDS）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・手元現金の同期）→ `thermostat.py`（熱浴の内部状態）→ `deposits.py`（信託預金の読取・利率・入出金）→ `reserve.py`（準備率・ロック・`bank_status`）→ `flow.py`（入出金ウォーターフォール）→ `interest.py`（金利遷移・信託利息・利得税）→ `house.py`（胴元口座）→ `grace.py`（破産猶予）→ `cds.py`（CDS）。`__init__.py` が最終クラス `BankRepo` を再エクスポートし、`from infra.db.bank import BankRepo` は従来どおり使える |
 | `debt/` | `DebtRepo`（借金・身分・強制執行・種銭・自己破産・海外逃亡）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・身分と借金の読み取り）→ `lifecycle.py`（利息・後始末・天引き）→ `ops.py`（強制執行と借金の発生）→ `repay.py`（返済）→ `escape.py`（海外逃亡）→ `bankrupt.py`（自己破産）。差し押さえ `seizure.py`・換金 `liquidation.py`・競売査定 `seizure_value.py` は `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数群。`__init__.py` が最終クラス `DebtRepo` と戦略ステップ群を再エクスポートし、`from infra.db.debt import DebtRepo` は従来どおり使える |
 | `kyosai/` | `KyosaiRepo`（帝愛共済 #34。口・配当・超過損失の請求・回収と帝愛の持ち口の競り・譲渡・動議）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・口の管理と引き戻し・`DAY`）→ `excess.py`（超過損失の請求）→ `daily.py`（毎日の配当と休眠回収）→ `auction.py`（競り）→ `offers.py`（譲渡）→ `motions.py`（動議と投票）→ `status.py`（表示用まとめ）。`__init__.py` が最終クラス `KyosaiRepo` と `DAY` を再エクスポートし、`from infra.db.kyosai import KyosaiRepo` は従来どおり使える |
@@ -187,7 +187,7 @@
 | `conftest.py` | テスト共通の準備（`ScopedRepo.for_guild`・`RepositoryBundle.for_guild` シングルスコーピング、ミッション・イベント固定など） |
 | `support.py` | テスト共有ビルダー（`make_test_bot`・`make_*_cog`・`make_casino_deps` 等） |
 | `domain/` | 純粋ドメインロジック・`domain/games/` の単体テスト |
-| `infra/` | `catalogs/*.yaml` 検証・DB 永続化・`RepositoryBundle` ギルド分離・ポート境界＆規約ガード（`test_architecture_ports.py`）・Bridge OCP/ISP/LSP 検証（`test_bridge_ocp_lsp.py`）・銀行・証拠金・P2P 等のテスト |
+| `infra/` | `catalogs/*.yaml` 検証・DB 永続化・v0 からの無損失マイグレーション＆冪等性検証（`test_migrations.py`）・`RepositoryBundle` ギルド分離・ポート境界＆規約ガード（`test_architecture_ports.py`）・Bridge OCP/ISP/LSP 検証（`test_bridge_ocp_lsp.py`）・銀行・証拠金・P2P 等のテスト |
 | `cogs/` | Cog・埋め込み・モーダル・承認・共通 UI 部品のテスト |
 | `flows/` | コマンド一覧・画面フロー全体の統合検証（`test_flows.py`） |
 
