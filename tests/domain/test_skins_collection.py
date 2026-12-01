@@ -339,7 +339,7 @@ def test_vip_pachinko_shows_black_rose_symbols_only_when_equipped():
     hit30 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (30,), 0.1), skin=vip)
     assert "┃ 🌹 ┃ 🌹 ┃ 🌹 ┃" in hit30[-1].text  # 激アツは、満開の薔薇が揃う
     hit10 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (10,), 0.1), skin=vip)
-    assert "┃ ♠️ ┃ ♠️ ┃ ♠️ ┃" in hit10[-1].text
+    assert "┃ 🔮 ┃ 🔮 ┃ 🔮 ┃" in hit10[-1].text
     plain10 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (10,), 0.1))
     assert "┃ 7️⃣ ┃ 7️⃣ ┃ 7️⃣ ┃" in plain10[-1].text  # 装備なしは、いつもの絵柄のまま
 
@@ -355,7 +355,7 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
     staging = play_pa.Staging("gold", "premium")
     plain = play_pa.spin_frames(random.Random(2), spin, staging=staging)
     dressed = play_pa.spin_frames(random.Random(2), spin, staging=staging, skin=vip)
-    assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: ▪️▪️🍷▪️" in dressed[0].text
+    assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: 🟣🟣🍷🟣" in dressed[0].text
     assert "⚪" not in "".join(f.text for f in dressed) and "🌀" not in "".join(f.text for f in dressed)
     assert play_pa.skin_frames(plain, None) is plain  # 装備なしは、同じものをそのまま返す
 
