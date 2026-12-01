@@ -236,6 +236,12 @@ items:
     price: 15000
     desc: "黒薔薇のVIP席の演出になる"
     mark: "🌹"
+  - id: skin_meme
+    name: "ネットミーム祭り（草）"
+    kind: skin_table
+    price: 11451
+    desc: "パチンコ・ブラックジャックが、ネットミームの演出になる"
+    mark: "🐸"
   - id: skin_numa
     name: "沼（第3クギ突破仕様演出）"
     kind: skin_table

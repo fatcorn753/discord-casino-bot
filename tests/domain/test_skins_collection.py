@@ -58,7 +58,11 @@ def test_catalog_has_the_new_titles_collection_and_skins_with_the_agreed_prices(
         "skin_gold_dice": 10_000,
         "skin_glass_dice": 20_000,
     }
-    assert {i.id: i.price for i in shop.of_kind(shop.SKIN_TABLE)} == {"skin_vip": 15_000, "skin_numa": 30_000}
+    assert {i.id: i.price for i in shop.of_kind(shop.SKIN_TABLE)} == {
+        "skin_vip": 15_000,
+        "skin_meme": 11_451,
+        "skin_numa": 30_000,
+    }
     assert len({i.id for i in shop.CATALOG}) == len(shop.CATALOG)  # 商品の番号は重ならない
     assert all(len(shop.of_kind(k)) <= 25 for k in shop.KIND_LABEL)  # 選択メニューは25個まで
     assert all(i.value for i in shop.of_kind(shop.COLLECTION))  # コレクションは絵文字を持つ
@@ -392,7 +396,7 @@ def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit():
 
 def test_other_skins_and_seasons_have_no_pachinko_text_override():
     texts_fields = ("stories", "omen_text", "step_text", "cutin", "whispers", "revive_text", "chain_wait")
-    others = [s for s in skins.SKINS.values() if s.item_id != "skin_vip"]
+    others = [s for s in skins.SKINS.values() if s.item_id not in ("skin_vip", "skin_meme")]
     others += [s for season in skins.SEASONS for s in season.skins]
     for s in others:
         assert all(getattr(s, f) is None for f in texts_fields) and not s.reach_text and not s.pseudo_text, s.item_id
@@ -464,7 +468,8 @@ def test_vip_pachinko_pseudo_and_revive_texts_use_black_rose_wording():
     assert not any(line in text for line, _ in texts.PACHINKO_REVIVE_TEXT)
 
 
-def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often():
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_meme"])
+def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often(skin_id):
     """同じ絵文字が1画面に並びすぎると安っぽい。リール行と保留行を除いて、1コマで同じ絵文字は2回まで。"""
     import random
     import re
@@ -473,7 +478,7 @@ def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often():
     from domain.games import pachinko
 
     emoji = re.compile("[\U0001f300-\U0001faff\u2660-\u2667\u25aa\u2728\u26a1][\ufe0f]?")
-    vip = skins.SKINS["skin_vip"]
+    vip = skins.SKINS[skin_id]
     spins = [
         pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (30, 30, 10, 2, 2, 2, 2), 0.2),
         pachinko.SpinInfo("red", pachinko.SUPER, True, (10, 2, 2), 0.2),
@@ -486,3 +491,21 @@ def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often():
                 body = "\n".join(line for line in f.text.split("\n") if not line.startswith(("┃", "保留:")))
                 found = emoji.findall(body)
                 assert all(found.count(e) <= 2 for e in set(found)), (seed, f.text)
+
+
+def test_meme_skin_changes_pachinko_and_blackjack_look_without_touching_default():
+    """ネタ枠（skin_meme）は、パチンコ・ブラックジャックに効き、リールと飾りが別の絵文字になる。黒い絵文字は使わない。"""
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    meme = skins.SKINS["skin_meme"]
+    assert meme.games == (skins.PACHINKO, skins.BLACKJACK)
+    spin = pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (30, 2), 0.2)
+    plain = play_pa.hit_scene(random.Random(3), spin, "1回転目")
+    dressed = play_pa.hit_scene(random.Random(3), spin, "1回転目", skin=meme)
+    assert [f.mood for f in plain] == [f.mood for f in dressed] and len(plain) == len(dressed)  # 乱数・コマ数は同じ
+    text = "\n".join(f.text for f in dressed)
+    assert "ｷﾀ" in text and "🗿" in text and "🐸" in text
+    assert not any(b in text for b in "🖤♠♣⚫🌑")  # 暗い背景で見えにくい黒は使わない
