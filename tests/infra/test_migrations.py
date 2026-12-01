@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 import manage
-from domain import kyosai, shop
+from domain import kyosai, p2p, shop
 from domain.errors import Failure
 from domain.types import INITIAL_BALANCE, PART_KEYS, asset_groups
 from infra.db import schema
@@ -21,6 +21,7 @@ from infra.db.schema.ddl import (
     EARNINGS_V7_DDL,
     HORSE_ENTRIES_INDEX_DDL,
     HORSE_ENTRIES_V5_DDL,
+    KYOSAI_OFFERS_V1_DDL,
     LEDGER_V1_DDL,
     MARKET_EVENTS_V7_DDL,
     STREAM_BETS_V7_DDL,
@@ -577,11 +578,11 @@ def test_fresh_db_initializes_directly_to_v1_without_backup(tmp_path):
     path = str(tmp_path / "fresh.db")
     eco = open_repositories(path, strict=True)
     try:
-        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 9
+        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 10
         assert eco.db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert eco.db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {r[0] for r in eco.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert "guild_users" not in tables and "users" not in tables
+        assert "guild_users" not in tables and "users" not in tables and "kyosai_offers" not in tables
         assert "labor" not in tables and "profile" not in tables
         assert {"crypto_short", "crypto_long", "horse_odds"}.isdisjoint(tables)
         assert {
@@ -595,6 +596,8 @@ def test_fresh_db_initializes_directly_to_v1_without_backup(tmp_path):
             "teiai_thermostat",
             "teiai_trust",
             "kyosai_state",
+            "kyosai_offer_frames",
+            "kyosai_offer_trades",
             "teiai_house_grants",
             "labor_upgrades",
             "labor_fatigue",
@@ -632,6 +635,7 @@ def test_fresh_db_initializes_directly_to_v1_without_backup(tmp_path):
         assert not os.path.exists(f"{path}.before-v5")
         assert not os.path.exists(f"{path}.before-v7")
         assert not os.path.exists(f"{path}.before-v8")
+        assert not os.path.exists(f"{path}.before-v10")
         assert eco.for_guild(G).wallet.balance(U1) == INITIAL_BALANCE
     finally:
         eco.close()
@@ -644,7 +648,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v1")
@@ -654,6 +658,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
         assert os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
         assert os.path.exists(f"{path}.before-v8")
+        assert os.path.exists(f"{path}.before-v10")
 
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "guild_users" not in tables and "autoplay" not in tables and "users" not in tables
@@ -815,13 +820,13 @@ def test_failing_migration_step_rolls_back_atomically(tmp_path):
         conn.execute("UPDATE accounts SET balance = 0")
         raise RuntimeError("boom during migration")
 
-    steps = (*schema.MIGRATIONS, schema.MigrationStep(10, "broken_v10", broken_step))
+    steps = (*schema.MIGRATIONS, schema.MigrationStep(11, "broken_v11", broken_step))
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     try:
         with pytest.raises(RuntimeError, match="boom"):
-            schema.initialize_db(conn, path, steps=steps, target_version=10)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+            schema.initialize_db(conn, path, steps=steps, target_version=11)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert (
             conn.execute("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()[0]
             == INITIAL_BALANCE + 500
@@ -862,7 +867,7 @@ def test_v1_to_v2_splits_all_user_domains_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v1")
         assert os.path.exists(f"{path}.before-v2")
@@ -951,7 +956,7 @@ def test_v2_to_v3_splits_teiai_bank_and_house_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v2")
         assert os.path.exists(f"{path}.before-v3")
@@ -1012,7 +1017,7 @@ def test_v3_to_v4_splits_labor_and_profile_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v3")
         assert os.path.exists(f"{path}.before-v4")
@@ -1093,7 +1098,7 @@ def test_v4_to_v5_merges_margin_and_normalizes_horse_racing_losslessly(tmp_path)
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
@@ -1231,7 +1236,7 @@ def test_v5_to_v6_normalizes_subtypes_sentinels_and_discord_ui_losslessly(tmp_pa
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v5")
@@ -1558,12 +1563,13 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v7")
         assert os.path.exists(f"{path}.before-v8")
         assert os.path.exists(f"{path}.before-v9")
+        assert os.path.exists(f"{path}.before-v10")
 
         # 全 ledger 行の kind / counterparty_id / ref_id が reason から正しくバックフィルされている
         expected_kinds: dict[str, tuple[str, int | None, int | None]] = {
@@ -1669,13 +1675,13 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         assert conn2.execute("SELECT kind, COUNT(*) FROM ledger GROUP BY kind ORDER BY kind").fetchall() == kinds1
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 9
+        assert report.applied == () and report.end_version == 10
     finally:
         eco2.close()
 
@@ -1773,7 +1779,7 @@ def test_v7_to_v8_migrates_surrogate_keys_to_natural_composite_keys(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v8")
@@ -1857,12 +1863,92 @@ def test_v7_to_v8_migrates_surrogate_keys_to_natural_composite_keys(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 10
         assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 9
+        assert report.applied == () and report.end_version == 10
+    finally:
+        eco2.close()
+
+
+def build_v9_db(path: str) -> None:
+    """v9 状態の DB を構築する（旧 kyosai_offers テーブルを持つ）。"""
+    c = sqlite3.connect(path)
+    c.execute("PRAGMA foreign_keys = OFF")
+    schema.create_tables(c)
+    c.execute("DROP TABLE IF EXISTS kyosai_offer_trades")
+    c.execute("DROP TABLE IF EXISTS kyosai_offer_frames")
+    c.execute(KYOSAI_OFFERS_V1_DDL)
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U1, NOW))
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 200000, ?)", (G, U2, NOW))
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U3, NOW))
+    c.execute("INSERT INTO kyosai_state (guild_id, house_units) VALUES (?, 9980)", (G,))
+    c.execute("INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, 10), (?, ?, 10)", (G, U1, G, U2))
+    c.execute(
+        "INSERT INTO kyosai_offers (id, guild_id, seller, buyer, units, price, expires, status, done_at) "
+        "VALUES (1, ?, ?, ?, 10, ?, ?, 'done', ?), "
+        "(2, ?, ?, ?, 5, 1000, ?, 'open', 0), "
+        "(3, ?, ?, ?, 2, 500, ?, 'cancelled', 0)",
+        (G, U1, U2, p2p.PAIR_DAILY_LIMIT, EXPIRY_FUTURE, NOW, G, U1, U3, EXPIRY_FUTURE, G, U1, U3, EXPIRY_FUTURE),
+    )
+    c.execute("PRAGMA user_version = 9")
+    c.commit()
+    c.close()
+
+
+def test_v9_to_v10_migrates_kyosai_offers_to_offer_frames_and_trades(tmp_path):
+    path = str(tmp_path / "v9_only.db")
+    build_v9_db(path)
+
+    eco = open_repositories(path, strict=True)
+    try:
+        conn = eco.db.conn
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert os.path.exists(f"{path}.before-v10")
+        assert (
+            conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='kyosai_offers'").fetchone()
+            is None
+        )
+
+        trades = conn.execute("SELECT * FROM kyosai_offer_trades WHERE guild_id=?", (G,)).fetchall()
+        assert len(trades) == 1
+        assert trades[0]["seller"] == U1 and trades[0]["buyer"] == U2
+        assert trades[0]["total"] == p2p.PAIR_DAILY_LIMIT and trades[0]["fee"] == p2p.fee_of(p2p.PAIR_DAILY_LIMIT)
+
+        g = eco.for_guild(G)
+        # 移行済みの成立取引が P2P ペア上限に合算されていること
+        with eco.db.tx():
+            eco.db.conn.execute(
+                "INSERT INTO inventory (guild_id, user_id, item_id, qty) VALUES (?, ?, ?, 1) "
+                "ON CONFLICT(guild_id, user_id, item_id) DO UPDATE SET qty=qty+1",
+                (G, U1, shop.CARROT),
+            )
+        ok_list, lid = g.p2p.p2p_list(U1, "item", shop.CARROT, 1, "fixed", 1_000, None, NOW)
+        assert ok_list and not isinstance(lid, Failure)
+        ok_buy, why = g.p2p.p2p_buy(U2, lid, NOW)
+        assert not ok_buy and isinstance(why, Failure) and why.code == "p2p_pair_limit"
+
+        # 移行された open オファー枠は U3 宛てのルート枠として購入でき、cancelled は移行されない
+        buyable = g.kyosai.kyosai_buyable_offers(U3, NOW)
+        assert len(buyable) == 1 and buyable[0]["units"] == 5 and buyable[0]["unit_price"] == 200
+        assert g.kyosai.kyosai_offer_buy(U3, buyable[0]["id"], 2, NOW)[0]
+        assert g.kyosai.units_of_for(G, U3) == 2
+
+        snap1 = schema.capture_invariants(conn)
+    finally:
+        eco.close()
+
+    eco2 = open_repositories(path, strict=True)
+    try:
+        conn2 = eco2.db.conn
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 10
+        assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
+        report = schema.initialize_db(conn2, path)
+        assert report.applied == () and report.end_version == 10
     finally:
         eco2.close()
 
@@ -1886,7 +1972,7 @@ def test_manage_migrate_check_never_modifies_source_db(tmp_path, capsys):
     assert os.path.exists(f"{path}.before-v1")
     check = sqlite3.connect(path)
     try:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 10
     finally:
         check.close()
 

@@ -1,6 +1,6 @@
-"""帝愛共済（/共済 状況 のパネルと /共済 提案 の動議の投稿）: 投稿を覚え、締めたら結果に書き換えてボタンを外す。
+"""帝愛共済（/共済 状況・/共済 オファー のパネルと /共済 提案 の動議の投稿）: 投稿を覚え、締めたら結果に書き換えてボタンを外す。
 
-入札・投票・受諾・取消は個別コマンドを持たず、`/共済 状況` のパネル（ボタン・選択肢・モーダル）から操作する（#191）。
+入札・投票・購入は `/共済 状況` のパネル、オファー枠の追加・編集・削除は `/共済 オファー` のパネルから操作する（#191・#193）。
 """
 
 import asyncio
@@ -11,7 +11,9 @@ import discord
 import pytest
 
 from cogs.kyosai.cog import KyosaiCog, motion_embed
+from cogs.kyosai.offer_panel import OfferFramePanel
 from cogs.kyosai.panel import KyosaiPanel
+from domain import kyosai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must
 from tests.support import give_test_kyosai_units, make_test_bot, set_test_balance
@@ -168,8 +170,8 @@ def test_button_on_a_closed_motion_shows_the_result_and_removes_the_buttons(tmp_
 
 
 def test_group_keeps_only_status_offer_and_propose():
-    """個別の 入札・投票・受諾・取消 コマンドは削除し、/共済 は 状況・譲渡・提案 に整理した（#191）。"""
-    assert {c.name for c in KyosaiCog.group.commands} == {"状況", "譲渡", "提案"}
+    """個別の 入札・投票・受諾・取消 と旧 譲渡 コマンドはなく、/共済 は 状況・オファー・提案 に整理した（#191・#193）。"""
+    assert {c.name for c in KyosaiCog.group.commands} == {"状況", "オファー", "提案"}
 
 
 def test_status_command_sends_the_panel_with_the_action_buttons(tmp_path):
@@ -233,30 +235,113 @@ def test_panel_bid_button_opens_the_modal_and_escrows_the_amount(tmp_path):
     assert bot.repos.for_guild(G).wallet.balance(A) == 100_000 - 1000  # 入札額は預かり
 
 
-def test_panel_accept_and_cancel_offers_without_typing_ids(tmp_path):
+def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     cog, ch, guild, bot = setup_cog(tmp_path)
-    give(bot, A, 1000)
+    give(bot, A, 100)
     bot.repos.for_guild(G).wallet.balance(B)  # 口座を作ってから残高を設定する
     set_test_balance(bot.repos, B, 100_000, guild_id=G)
-    ok, oid = cog._kyosai.offer(G, A, B, 100, 5000)
-    assert ok and oid
+    ok, frame = cog._kyosai.create_offer_frame(G, A, units=100, unit_price=50, target=kyosai.user_target(B))
+    assert ok and not isinstance(frame, kyosai.Failure)
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    assert panel_b.offer_id == oid  # 申し出が1件なら最初から選ばれている
-    accept = next(b for b in buttons(panel_b) if b.label == "✅ 受諾する")
+    assert panel_b.offer_id == frame.id
+    buy_btn = next(b for b in buttons(panel_b) if b.label == "🛒 購入する")
     it = interaction(B, guild, ch)
-    asyncio.run(invoke(accept, as_interaction(it)))
-    assert "受け取りました" in it.followup.sent[0][0][0]
-    assert cog._kyosai.status(G, B)["units"] == 100
+    asyncio.run(invoke(buy_btn, as_interaction(it)))
+    modal = it.response.modals[-1]
+    modal.units._value = "40"
+    it2 = interaction(B, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it2)))
+    assert "購入完了" in must(it2.response.sent[0]["embed"].title)
+    assert cog._kyosai.status(G, B)["units"] == 40
+    assert cog._kyosai.buyable_offers(G, B)[0]["effective_units"] == 60
 
-    ok, oid2 = cog._kyosai.offer(G, A, B, 50, 0)
-    assert ok and oid2
-    panel_a = KyosaiPanel(cog._kyosai, bot.repos.guild, A, G)
-    assert panel_a.offer_id == oid2
-    cancel = next(b for b in buttons(panel_a) if b.label == "❌ 取消する")
-    it = interaction(A, guild, ch)
-    asyncio.run(invoke(cancel, as_interaction(it)))
-    assert "取り消しました" in it.followup.sent[0][0][0]
-    assert cog._kyosai.offers(G, A) == []
+
+def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path):
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 100)
+
+    it_cmd = interaction(A, guild, ch)
+    asyncio.run(invoke(cog.offer_frames, cog, as_interaction(it_cmd)))
+    sent = it_cmd.response.sent[0]
+    assert sent["ephemeral"] is True and isinstance(sent["view"], OfferFramePanel)
+    panel = sent["view"]
+
+    # ルート選択状態で「➕ 追加」→ 全員公開 → モーダル送信
+    add_btn = next(b for b in buttons(panel) if b.label == "➕ 追加")
+    it_add = interaction(A, guild, ch)
+    asyncio.run(invoke(add_btn, as_interaction(it_add)))
+    picker = it_add.response.sent[0]["view"]
+    pub_btn = next(b for b in buttons(picker) if b.label == "🌐 全員公開")
+    it_pub = interaction(A, guild, ch)
+    asyncio.run(invoke(pub_btn, as_interaction(it_pub)))
+    modal = it_pub.response.modals[-1]
+    modal.units._value = "100"
+    modal.unit_price._value = "50"
+    modal.duration._value = ""
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー枠を追加しました" in must(it_sub.response.sent[0]["embed"].title)
+
+    roots = cog._kyosai.offer_frames(G, A)
+    assert len(roots) == 1 and roots[0].units == 100
+
+    # 作成したルート枠を選択して UserSelect で B 宛ての子枠（口数・単価省略で継承）を追加
+    panel2 = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G)
+    it_pick = interaction(A, guild, ch)
+    it_pick.data = {"values": [str(roots[0].id)]}
+    asyncio.run(panel2._on_pick_frame(as_interaction(it_pick)))
+    panel3 = it_pick.response.edited[0]["view"]
+    assert panel3.selected_id == roots[0].id
+
+    add_btn2 = next(b for b in buttons(panel3) if b.label == "➕ 追加")
+    it_add2 = interaction(A, guild, ch)
+    asyncio.run(invoke(add_btn2, as_interaction(it_add2)))
+    picker2 = it_add2.response.sent[0]["view"]
+    picker2._user_select._values = [SimpleNamespace(id=B, bot=False)]
+    it_user = interaction(A, guild, ch)
+    asyncio.run(picker2._on_pick_user(as_interaction(it_user)))
+    modal2 = it_user.response.modals[-1]
+    modal2.units._value = ""
+    modal2.unit_price._value = ""
+    modal2.duration._value = "12時間"
+    it_sub2 = interaction(A, guild, ch)
+    asyncio.run(modal2.on_submit(as_interaction(it_sub2)))
+    assert "オファー枠を追加しました" in must(it_sub2.response.sent[0]["embed"].title)
+    roots_after = cog._kyosai.offer_frames(G, A)
+    assert len(roots_after[0].children) == 1
+    assert roots_after[0].children[0].target == kyosai.user_target(B)
+    assert roots_after[0].children[0].unit_price == 50
+
+
+def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 50)
+    ok_p, parent = cog._kyosai.create_offer_frame(G, A, units=50, unit_price=100, target=kyosai.PRIVATE_TARGET)
+    assert ok_p and not isinstance(parent, kyosai.Failure)
+    ok_c, _ = cog._kyosai.create_offer_frame(G, A, parent_id=parent.id, units=10, unit_price=80)
+    assert ok_c
+
+    panel = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G, selected_id=parent.id)
+    edit_btn = next(b for b in buttons(panel) if b.label == "✏️ 編集")
+    it_edit = interaction(A, guild, ch)
+    asyncio.run(invoke(edit_btn, as_interaction(it_edit)))
+    edit_view = it_edit.response.sent[0]["view"]
+    pub_btn = next(b for b in buttons(edit_view) if b.label == "🌐 全員公開にして編集")
+    it_pub = interaction(A, guild, ch)
+    asyncio.run(invoke(pub_btn, as_interaction(it_pub)))
+    modal = it_pub.response.modals[-1]
+    modal.unit_price._value = "120"
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー枠を更新しました" in must(it_sub.response.sent[0]["embed"].title)
+    assert cog._kyosai.offer_frames(G, A)[0].unit_price == 120
+    assert cog._kyosai.offer_frames(G, A)[0].target == kyosai.PUBLIC_TARGET
+
+    del_btn = next(b for b in buttons(panel) if b.label == "🗑️ 削除")
+    it_del = interaction(A, guild, ch)
+    asyncio.run(invoke(del_btn, as_interaction(it_del)))
+    assert "削除しました" in it_del.followup.sent[0][0][0]
+    assert cog._kyosai.offer_frames(G, A) == []
 
 
 def test_embed_of_an_open_motion_still_shows_the_deadline():
