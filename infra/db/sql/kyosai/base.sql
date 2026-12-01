@@ -1,4 +1,4 @@
--- 帝愛共済の基礎: 口の管理（kyosai_units / kyosai_state / kyosai_offers / kyosai_auctions / teiai_grace 参照）
+-- 帝愛共済の基礎: 口の管理（kyosai_units / kyosai_state / kyosai_auctions / teiai_grace 参照）
 
 -- name: list_unit_holders
 SELECT
@@ -36,11 +36,6 @@ WHERE guild_id = ? AND user_id = ?;
 -- name: upsert_units_add
 INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, ?)
 ON CONFLICT (guild_id, user_id) DO UPDATE SET units = units + excluded.units;
-
--- name: cancel_open_offers
-UPDATE kyosai_offers
-SET status = 'cancelled'
-WHERE guild_id = ? AND seller = ? AND status = 'open';
 
 -- name: list_open_top_bidder_auctions
 SELECT

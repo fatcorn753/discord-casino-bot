@@ -10,8 +10,13 @@
   賛成・反対を口数で数え、賛成が反対より多く、かつ賛成が流通口数の一定割合以上なら可決。締めた順に後勝ちで決まる
 """
 
+from collections.abc import Sequence
+from dataclasses import dataclass
+
 from domain import yield_curve
+from domain.errors import Failure, Outcome, fail
 from domain.ports import get_catalogs
+from domain.ports.contracts import KyosaiOfferFrameRow, OfferFrame, OfferTarget, OfferTargetKind
 
 _CFG = get_catalogs().teiai().kyosai
 
@@ -32,6 +37,30 @@ MOTION_MIN_YES_SHARE = _CFG.motion_min_yes_share
 MOTION_MIN_UNITS = _CFG.motion_min_units
 MOTION_MAX_OPEN_PER_USER = _CFG.motion_max_open_per_user
 MOTION_COOLDOWN_HOURS = _CFG.motion_cooldown_hours
+
+TARGET_PUBLIC: OfferTargetKind = "public"
+TARGET_PRIVATE: OfferTargetKind = "private"
+TARGET_USER: OfferTargetKind = "user"
+TARGET_KINDS = frozenset({TARGET_PUBLIC, TARGET_PRIVATE, TARGET_USER})
+PUBLIC_TARGET = OfferTarget(TARGET_PUBLIC, None)
+PRIVATE_TARGET = OfferTarget(TARGET_PRIVATE, None)
+OFFER_MAX_FRAMES_PER_USER = 24  # ルート選択肢 + 最大24枠で Discord Select の25件上限に収める
+OFFER_MAX_DAYS = 30
+
+
+def user_target(user_id: int) -> OfferTarget:
+    """特定ユーザー宛てのオファー対象を組み立てる。"""
+    return OfferTarget(TARGET_USER, user_id)
+
+
+@dataclass(frozen=True)
+class ResolvedOfferSpec:
+    """継承・自動算出・検証を経たオファー枠の確定仕様。"""
+
+    units: int
+    unit_price: int
+    target: OfferTarget
+    expiration: float
 
 
 def split(amount: int, holdings: list[tuple[int, int]]) -> dict[int, int]:
@@ -96,3 +125,207 @@ def premium_ok(premium: float) -> bool:
     0 以下を認めないのは、元本保証のない信託が、元本保証の通常債（r_f）と同じ利率にならないようにするため。
     """
     return 0 < premium <= PREMIUM_LIMIT
+
+
+def auto_unit_price(parent_effective_units: int, parent_unit_price: int, units: int) -> int:
+    """(親の残口数 × 親の単価) ÷ 指定口数 を切り上げ整数で算出する。"""
+    if units <= 0:
+        raise ValueError("units must be positive")
+    total_value = max(0, parent_effective_units) * max(0, parent_unit_price)
+    if total_value <= 0:
+        return 0
+    return (total_value + units - 1) // units
+
+
+def _build_node(
+    row: KyosaiOfferFrameRow,
+    by_parent: dict[int | None, list[KyosaiOfferFrameRow]],
+) -> OfferFrame:
+    children = tuple(_build_node(c, by_parent) for c in by_parent.get(row["id"], []))
+    return OfferFrame(
+        id=row["id"],
+        seller=row["seller"],
+        units=row["units"],
+        unit_price=row["unit_price"],
+        target=OfferTarget(row["target_kind"], row["target_user_id"]),
+        expiration=row["expiration"],
+        parent_id=row["parent_id"],
+        children=children,
+    )
+
+
+def build_offer_forest(rows: Sequence[KyosaiOfferFrameRow], now: float) -> list[OfferFrame]:
+    """DB 行の並びから有効な OfferFrame ツリーの森を構築する（親が失効した子枠は除外）。"""
+    by_parent: dict[int | None, list[KyosaiOfferFrameRow]] = {}
+    for r in sorted(rows, key=lambda x: x["id"]):
+        if r["status"] != "active" or r["expiration"] <= now:
+            continue
+        by_parent.setdefault(r["parent_id"], []).append(r)
+    return [_build_node(root, by_parent) for root in by_parent.get(None, [])]
+
+
+def _find_in_tree(frame: OfferFrame, frame_id: int, now: float) -> list[OfferFrame] | None:
+    if not frame.is_active(now):
+        return None
+    if frame.id == frame_id:
+        return [frame]
+    for child in frame.children:
+        sub = _find_in_tree(child, frame_id, now)
+        if sub is not None:
+            return [frame, *sub]
+    return None
+
+
+def find_frame_chain(forest: Sequence[OfferFrame], frame_id: int, now: float) -> list[OfferFrame] | None:
+    """森の中から指定 ID の有効な枠を探し、ルートからその枠までの祖先チェーンを返す。"""
+    for root in forest:
+        chain = _find_in_tree(root, frame_id, now)
+        if chain is not None:
+            return chain
+    return None
+
+
+def effective_units_of_chain(chain: Sequence[OfferFrame], seller_units: int) -> int:
+    """祖先チェーンと出品者の現在保有口数から実効購入可能上限を算出する。"""
+    if not chain:
+        return 0
+    return max(0, min(seller_units, *(node.units for node in chain)))
+
+
+def _validate_target(seller: int, target: OfferTarget) -> Outcome[OfferTarget]:
+    if target.kind not in TARGET_KINDS:
+        return False, fail("invalid_spec")
+    if target.kind != TARGET_USER:
+        return True, OfferTarget(target.kind, None)
+    uid = target.user_id
+    if uid is None or uid <= 0 or uid == seller or uid == HOUSE:
+        return False, fail("kyosai_bad_buyer")
+    return True, OfferTarget(TARGET_USER, uid)
+
+
+def _validate_expiration(now: float, expiration: float, parent_exp: float | None) -> Outcome[float]:
+    if expiration <= now:
+        return False, fail("kyosai_frame_bad_expiration")
+    if expiration > now + OFFER_MAX_DAYS * 86400:
+        return False, fail("kyosai_frame_expiration_too_long", max_days=OFFER_MAX_DAYS)
+    if parent_exp is not None and expiration > parent_exp:
+        return False, fail("kyosai_frame_expiration_exceeds_parent", parent_exp=parent_exp)
+    return True, expiration
+
+
+def _resolve_units_and_price(
+    *,
+    max_units: int,
+    parent: OfferFrame | None,
+    units: int | None,
+    unit_price: int | None,
+    max_unit_price: int | None,
+) -> Outcome[tuple[int, int]]:
+    if units is None:
+        resolved_units = max_units
+    else:
+        if units <= 0:
+            return False, fail("kyosai_bad_units")
+        if units > max_units:
+            code = "kyosai_frame_units_exceeded" if parent is not None else "kyosai_units_short"
+            return False, fail(code, have=max_units, limit=max_units)
+        resolved_units = units
+    if unit_price is None:
+        if parent is None:
+            return False, fail("kyosai_frame_price_required")
+        resolved_price = (
+            parent.unit_price if units is None else auto_unit_price(max_units, parent.unit_price, resolved_units)
+        )
+    else:
+        if unit_price < 0:
+            return False, fail("kyosai_bad_price")
+        resolved_price = unit_price
+    if max_unit_price is not None and resolved_price > max_unit_price:
+        return False, fail("p2p_pair_limit", limit=max_unit_price, used=0, amount=resolved_price)
+    return True, (resolved_units, resolved_price)
+
+
+def resolve_offer_frame_spec(
+    *,
+    seller: int,
+    seller_units: int,
+    now: float,
+    parent: OfferFrame | None,
+    parent_effective_units: int | None,
+    units: int | None,
+    unit_price: int | None,
+    target: OfferTarget | None,
+    expiration: float | None,
+    max_unit_price: int | None = None,
+) -> Outcome[ResolvedOfferSpec]:
+    """オファー枠（ルート/子）の作成仕様を、省略時の継承・自動算出ルールに従って解決する。"""
+    max_units = seller_units if parent is None else (parent_effective_units or 0)
+    if max_units <= 0:
+        return False, fail("kyosai_units_short", have=0)
+    ok_up, up = _resolve_units_and_price(
+        max_units=max_units,
+        parent=parent,
+        units=units,
+        unit_price=unit_price,
+        max_unit_price=max_unit_price,
+    )
+    if not ok_up or isinstance(up, Failure):
+        assert isinstance(up, Failure)
+        return False, up
+    resolved_units, resolved_price = up
+
+    raw_target = (parent.target if parent is not None else PRIVATE_TARGET) if target is None else target
+    ok_t, resolved_target = _validate_target(seller, raw_target)
+    if not ok_t or isinstance(resolved_target, Failure):
+        assert isinstance(resolved_target, Failure)
+        return False, resolved_target
+
+    default_exp = parent.expiration if parent is not None else now + OFFER_HOURS * 3600
+    raw_exp = default_exp if expiration is None else expiration
+    parent_exp = parent.expiration if parent is not None else None
+    ok_e, resolved_exp = _validate_expiration(now, raw_exp, parent_exp)
+    if not ok_e or isinstance(resolved_exp, Failure):
+        assert isinstance(resolved_exp, Failure)
+        return False, resolved_exp
+
+    return True, ResolvedOfferSpec(resolved_units, resolved_price, resolved_target, resolved_exp)
+
+
+def resolve_offer_frame_edit(
+    *,
+    frame: OfferFrame,
+    seller: int,
+    max_units: int,
+    now: float,
+    parent_exp: float | None,
+    units: int | None,
+    unit_price: int | None,
+    target: OfferTarget | None,
+    expiration: float | None,
+    max_unit_price: int | None = None,
+) -> Outcome[ResolvedOfferSpec]:
+    """既存オファー枠の編集仕様を検証・解決する（None の項目は現在値を維持）。"""
+    resolved_units = frame.units if units is None else units
+    if units is not None:
+        if units <= 0:
+            return False, fail("kyosai_bad_units")
+        if units > max_units:
+            code = "kyosai_frame_units_exceeded" if frame.parent_id is not None else "kyosai_units_short"
+            return False, fail(code, have=max_units, limit=max_units)
+    resolved_price = frame.unit_price if unit_price is None else unit_price
+    if resolved_price < 0:
+        return False, fail("kyosai_bad_price")
+    if max_unit_price is not None and resolved_price > max_unit_price:
+        return False, fail("p2p_pair_limit", limit=max_unit_price, used=0, amount=resolved_price)
+
+    ok_t, resolved_target = _validate_target(seller, frame.target if target is None else target)
+    if not ok_t or isinstance(resolved_target, Failure):
+        assert isinstance(resolved_target, Failure)
+        return False, resolved_target
+
+    ok_e, resolved_exp = _validate_expiration(now, frame.expiration if expiration is None else expiration, parent_exp)
+    if not ok_e or isinstance(resolved_exp, Failure):
+        assert isinstance(resolved_exp, Failure)
+        return False, resolved_exp
+
+    return True, ResolvedOfferSpec(resolved_units, resolved_price, resolved_target, resolved_exp)

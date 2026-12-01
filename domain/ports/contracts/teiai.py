@@ -3,7 +3,96 @@
 対応する表の定義は infra/db/schema/tables.py。キーは `SELECT *` の列と同じ。
 """
 
-from typing import TypedDict
+from dataclasses import dataclass
+from typing import Literal, TypedDict
+
+OfferTargetKind = Literal["public", "private", "user"]
+
+
+@dataclass(frozen=True)
+class OfferTarget:
+    """オファー枠の公開範囲・対象（単数: 1名 / 全員公開 / 非公開）。"""
+
+    kind: OfferTargetKind
+    user_id: int | None = None
+
+
+@dataclass(frozen=True)
+class OfferFrame:
+    """Composite パターンによるネスト可能なオファー枠ノード（#193）。"""
+
+    id: int
+    seller: int
+    units: int
+    unit_price: int
+    target: OfferTarget
+    expiration: float
+    parent_id: int | None = None
+    children: tuple["OfferFrame", ...] = ()
+
+    def is_active(self, now: float) -> bool:
+        """現在時刻 now において有効期限内か。"""
+        return self.expiration > now
+
+    def active_children(self, now: float) -> tuple["OfferFrame", ...]:
+        """有効期限内の直接の子枠を返す。"""
+        return tuple(c for c in self.children if c.is_active(now))
+
+    def is_leaf(self, now: float) -> bool:
+        """有効な子枠を持たない末端ノードか（子枠がすべて期限切れ/削除なら末端に戻る）。"""
+        return len(self.active_children(now)) == 0
+
+    def visible_to(self, buyer_id: int) -> bool:
+        """買い手 buyer_id に提示・購入可能か（非公開枠・出品者本人は不可）。"""
+        if self.target.kind == "private" or buyer_id == self.seller:
+            return False
+        if self.target.kind == "public":
+            return True
+        return self.target.user_id == buyer_id
+
+    def collect_buyable_leaves(
+        self,
+        buyer_id: int,
+        seller_units: int,
+        now: float,
+        *,
+        ceiling: int | None = None,
+    ) -> list[tuple["OfferFrame", int]]:
+        """買い手に見える末端枠と実効購入可能上限を収集する。
+
+        中間ノード（有効な子枠を1つでも持つ親枠）は表示せず、子枠へ伝播する。
+        子枠が 0 件のときは非公開なら隠れたまま、公開/特定ユーザーなら親枠自身が末端として復活する。
+        """
+        if not self.is_active(now):
+            return []
+        cap = min(self.units, seller_units) if ceiling is None else min(ceiling, self.units, seller_units)
+        children = self.active_children(now)
+        if children:
+            found: list[tuple[OfferFrame, int]] = []
+            for child in children:
+                found.extend(child.collect_buyable_leaves(buyer_id, seller_units, now, ceiling=cap))
+            return found
+        if cap <= 0 or not self.visible_to(buyer_id):
+            return []
+        return [(self, cap)]
+
+    def flatten(
+        self,
+        seller_units: int,
+        now: float,
+        *,
+        depth: int = 0,
+        ceiling: int | None = None,
+    ) -> list[tuple["OfferFrame", int, int, bool]]:
+        """ツリーを DFS 順で (枠, 深さ, 実効残口数, 末端か) の列へ展開する。"""
+        if not self.is_active(now):
+            return []
+        cap = max(0, min(self.units, seller_units) if ceiling is None else min(ceiling, self.units, seller_units))
+        children = self.active_children(now)
+        rows: list[tuple[OfferFrame, int, int, bool]] = [(self, depth, cap, len(children) == 0)]
+        for child in children:
+            rows.extend(child.flatten(seller_units, now, depth=depth + 1, ceiling=cap))
+        return rows
 
 
 class KyosaiAuctionRow(TypedDict):
@@ -18,18 +107,46 @@ class KyosaiAuctionRow(TypedDict):
     status: str  # open / sold / unsold
 
 
-class KyosaiOfferRow(TypedDict):
-    """口の譲渡の申し出（kyosai_offers 表の行）。"""
+class KyosaiOfferFrameRow(TypedDict):
+    """オファー枠（kyosai_offer_frames 表の行）。"""
 
     id: int
     guild_id: int
     seller: int
+    parent_id: int | None
+    units: int
+    unit_price: int
+    target_kind: OfferTargetKind
+    target_user_id: int | None
+    expiration: float
+    status: str  # active / deleted / expired
+    created_at: float
+
+
+class KyosaiBuyableOffer(TypedDict):
+    """買い手に見える末端オファー（購入 UI 表示用）。"""
+
+    id: int
+    seller: int
+    units: int
+    effective_units: int
+    unit_price: int
+    target_kind: OfferTargetKind
+    target_user_id: int | None
+    expiration: float
+
+
+class KyosaiOfferPurchaseResult(TypedDict):
+    """オファー枠からの購入結果（kyosai_offer_buy の成功ペイロード）。"""
+
+    frame_id: int
+    seller: int
     buyer: int
     units: int
-    price: int
-    expires: float
-    status: str  # open / done / cancelled
-    done_at: float
+    unit_price: int
+    total: int
+    fee: int
+    remaining_effective_units: int
 
 
 class KyosaiMotionRow(TypedDict):
@@ -88,12 +205,6 @@ class KyosaiAuctionEventRow(KyosaiAuctionRow):
     """競りで起きたこと（kyosai_auction_tick の返り値の要素）。"""
 
     event: str  # sold / unsold / listed
-
-
-class KyosaiOfferDoneRow(KyosaiOfferRow):
-    """譲渡の申し出を受けた結果（kyosai_accept の成功ペイロード）。"""
-
-    fee: int
 
 
 class KyosaiMotionProposeRow(TypedDict):

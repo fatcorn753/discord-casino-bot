@@ -12,6 +12,7 @@ from domain.ports.bridges import (
     IOptionHoldings,
     MarketPriceReader,
 )
+from domain.ports.repos import IKyosaiRepo
 from infra.db.account import AccountCore
 from infra.db.bank import BankRepo
 from infra.db.crypto import CryptoRepo
@@ -114,5 +115,15 @@ def bond_seizure_step(account: AccountCore, bonds: IBondHoldings, notices: INoti
                 notices.note_for(guild_id, user_id, "seize_bond", refund=refund)
                 covered += _take_cash(account, guild_id, user_id, need - covered, reason)
         return covered
+
+    return seize
+
+
+def kyosai_offer_seizure_step(kyosai: IKyosaiRepo) -> AssetSeizureStep:
+    """強制執行時に出品中の共済オファー枠を自動取り消しする（#193）。"""
+
+    def seize(guild_id: int, user_id: int, need: int, reason: str, now: float) -> int:
+        kyosai.cancel_offer_frames_for(guild_id, user_id, now)
+        return 0
 
     return seize

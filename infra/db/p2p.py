@@ -79,7 +79,7 @@ class P2PRepo(ScopedRepo, IP2PRepo):
         self.p2p_pull_back_for(guild_id, user_id, now)
 
     def _p2p_pair_total(self, guild_id: int, a: int, b: int, now: float) -> int:
-        """この2人（どちらが売り手でも）の、24時間の取引額の合計。共済の口の譲渡（kyosai_offers）と合わせて数える。"""
+        """この2人（どちらが売り手でも）の、24時間の取引額の合計。共済のオファー購入（kyosai_offer_trades）と合わせて数える。"""
         market_sum = self._scalar(
             "SELECT COALESCE(SUM(c.sold_price), 0) "
             "FROM market_listings l JOIN market_closures c ON c.listing_id = l.id "
@@ -88,7 +88,7 @@ class P2PRepo(ScopedRepo, IP2PRepo):
             (guild_id, now - 86400, a, b, b, a),
         )
         kyosai_sum = self._scalar(
-            "SELECT COALESCE(SUM(price), 0) FROM kyosai_offers WHERE guild_id=? AND status='done' AND done_at>? "
+            "SELECT COALESCE(SUM(total), 0) FROM kyosai_offer_trades WHERE guild_id=? AND traded_at>? "
             "AND ((seller=? AND buyer=?) OR (seller=? AND buyer=?))",
             (guild_id, now - 86400, a, b, b, a),
         )

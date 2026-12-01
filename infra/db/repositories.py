@@ -46,6 +46,7 @@ from infra.db.debt import (
     deposit_liquidation_step,
     deposit_seizure_step,
     kyosai_liquidation_step,
+    kyosai_offer_seizure_step,
     margin_liquidation_step,
     margin_seizure_step,
     option_liquidation_step,
@@ -294,10 +295,11 @@ def open_repositories(
         inventory=inventory,
         profile=profile,
     )
-    kyosai = KyosaiRepo(db, account, bank, notices, strict=strict)
+    kyosai = KyosaiRepo(db, account, bank, notices, strict=strict, status_reader=debt)
 
     seizure_step = compose_asset_seizure_steps(
         (
+            kyosai_offer_seizure_step(kyosai),
             deposit_seizure_step(account, bank, notices),
             company_seizure_step(account, company, notices),
             margin_seizure_step(account, market.latest_prices, margin, notices),

@@ -490,8 +490,8 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "ルーレット",
     }
     kyosai = next(p for p in payloads if p["name"] == "共済")
-    # 入札・投票・受諾・取消は /共済 状況 のパネルに集約したので、個別コマンドは残さない（#191）
-    assert {o["name"] for o in kyosai["options"]} == {"状況", "譲渡", "動議"}
+    # 入札・投票・購入は /共済 状況 のパネルに集約し、オファー枠管理は /共済 オファー に配置（#191・#193）
+    assert {o["name"] for o in kyosai["options"]} == {"状況", "オファー", "動議"}
 
 
 # ----------------- 抜け道・競合に対する回帰テスト ----------------- #

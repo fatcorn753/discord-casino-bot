@@ -55,17 +55,27 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
         f"ペリカが足りません（{p['need']:,}ペリカ必要・残高 {p['balance']:,}ペリカ）。"
     ),
     "kyosai_bad_units": lambda p: "口数は1以上を指定してください。",
-    "kyosai_bad_price": lambda p: "値段は0以上を指定してください。",
+    "kyosai_bad_price": lambda p: "単価は0以上を指定してください。",
     "kyosai_bad_buyer": lambda p: "自分や帝愛には譲れません。",
     "kyosai_no_auction": lambda p: "いま競りに出ている口はありません。",
     "kyosai_bid_low": lambda p: f"入札は {p['need']:,}ペリカ 以上にしてください。",
-    "kyosai_units_short": lambda p: f"譲れる口は {p['have']}口 です（ほかの申し出に出している口は数えません）。",
+    "kyosai_units_short": lambda p: f"譲れる口は {p['have']:,}口 です。",
     "kyosai_gate_locked": lambda p: (
         "いまは口の売買が止まっています（帝愛銀行の準備率が低いか、破産猶予中の人がいます）。"
     ),
-    "kyosai_offer_not_found": lambda p: (
-        "その申し出は見つかりません（期限切れか、取り消されたか、自分あてではありません）。"
+    "kyosai_katagi_only": lambda p: "オファー枠の作成・編集・購入ができるのは、借金も延滞もないカタギだけです。",
+    "kyosai_frame_not_found": lambda p: "そのオファー枠は見つかりません（期限切れか、削除されたか、購入対象外です）。",
+    "kyosai_frame_not_leaf": lambda p: "この枠には子枠があるため直接買えません。配下の子枠から選んで購入してください。",
+    "kyosai_frame_price_required": lambda p: "ルート枠を作成するときは単価の指定が必要です。",
+    "kyosai_frame_units_exceeded": lambda p: f"指定できる口数は親枠の残口数（{p['limit']:,}口）までです。",
+    "kyosai_frame_bad_expiration": lambda p: "有効期限は現在時刻より先を指定してください。",
+    "kyosai_frame_expiration_too_long": lambda p: f"有効期限は最長 {p['max_days']}日 までです。",
+    "kyosai_frame_expiration_exceeds_parent": lambda p: (
+        f"子枠の有効期限は親枠（<t:{int(p['parent_exp'])}:R>）を超えられません。"
     ),
+    "kyosai_frame_max_active": lambda p: f"同時に保有できる有効なオファー枠は {p['max']}件 までです。",
+    "kyosai_frame_sold_out": lambda p: "このオファー枠は現在購入できる口が残っていません。",
+    "kyosai_frame_buy_limit": lambda p: f"この枠から買えるのは最大 {p['max_units']:,}口 までです。",
     "kyosai_bad_premium": lambda p: f"上乗せ金利は 0%/日 より大きく、{p['max_pct']:g}%/日 以下で指定してください。",
     "kyosai_no_units": lambda p: "共済の口を持っている人だけができます。",
     "kyosai_motion_units": lambda p: (
