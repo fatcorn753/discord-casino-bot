@@ -190,6 +190,7 @@ class LoansSection(LoansSectionContract):
     user_min_principal: int = Field(gt=0)
     min_term_days: int = Field(gt=0)
     max_term_days: int = Field(gt=0)
+    liquid_term_max_days: int = Field(gt=0)
     offer_hours: int = Field(gt=0)
     max_borrower_open: int = Field(gt=0)
     max_lender_open: int = Field(gt=0)
