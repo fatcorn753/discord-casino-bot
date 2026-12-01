@@ -1,7 +1,11 @@
-"""準備率・超過準備・引当金ロック・純資産・銀行状態の表示。"""
+"""準備率・超過準備・引当金ロック・純資産・銀行状態の表示。
+
+クエリ定義は infra/db/sql/bank/reserve.sql にある。
+"""
 
 from domain import rates, teiai, thermostat, yield_curve
 from domain.ports.contracts import BankStatus
+from infra.db.sql_loader import sql
 
 from .deposits import BankRepo as Base
 
@@ -9,9 +13,7 @@ from .deposits import BankRepo as Base
 class BankRepo(Base):
     def _bonds_outstanding_for(self, guild_id: int) -> int:
         """帝愛社債（保有中の債券）の元本残高。銀行の負債として準備率に数える（#35）。"""
-        return self._scalar(
-            "SELECT COALESCE(SUM(principal), 0) FROM bonds WHERE guild_id=? AND status='active'", (guild_id,)
-        )
+        return self._scalar(sql("bank/reserve", "sum_active_bond_principal"), (guild_id,))
 
     def _bonds_maturity_liability_for(self, guild_id: int) -> float:
         """保有中の社債の満期償還債務合計（`face_value` または `principal*(1+rate/100)`）。"""
@@ -23,19 +25,10 @@ class BankRepo(Base):
     def bank_locks_for(self, guild_id: int, now: float) -> float:
         """引当金のロック額: 破産猶予中の人への CDS の配当見込み（対象の借金の上限つき）+ 借金のある人の借金の LOCK_DEBT_RATE。"""
         locks = 0.0
-        for r in self._all(
-            "SELECT d.user_id, d.debt, g.grace_until FROM teiai_debts d "
-            "LEFT JOIN teiai_grace g ON g.guild_id=d.guild_id AND g.user_id=d.user_id "
-            "WHERE d.guild_id=? AND d.debt>0",
-            (guild_id,),
-        ):
+        for r in self._all(sql("bank/reserve", "list_debtors_with_grace"), (guild_id,)):
             locks += teiai.LOCK_DEBT_RATE * r["debt"]
             if r["grace_until"] is not None:
-                claims = self._scalar(
-                    "SELECT COALESCE(SUM(stake * odds), 0) FROM cds WHERE guild_id=? AND target_id=? AND buyer_id!=target_id "
-                    "AND status='active'",
-                    (guild_id, r["user_id"]),
-                )
+                claims = self._scalar(sql("bank/reserve", "sum_cds_claims"), (guild_id, r["user_id"]))
                 locks += min(claims, teiai.CDS_PAYOUT_CAP_RATE * r["debt"])
         return locks
 
@@ -91,8 +84,8 @@ class BankRepo(Base):
                 level = "danger"
 
             thermo = self._thermo_state_for(gid, now)
-            th = self._one("SELECT burned, bailed FROM teiai_thermostat WHERE guild_id=?", (gid,))
-            tr = self._one("SELECT paid, excess_unpaid FROM teiai_trust WHERE guild_id=?", (gid,))
+            th = self._one(sql("bank/reserve", "select_thermo_totals"), (gid,))
+            tr = self._one(sql("bank/reserve", "select_trust_totals"), (gid,))
             burned = th["burned"] if th is not None else 0.0
             bailed = th["bailed"] if th is not None else 0.0
             trust_paid = tr["paid"] if tr is not None else 0.0
