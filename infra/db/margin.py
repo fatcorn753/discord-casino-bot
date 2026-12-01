@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from domain import market as market_mod
+from domain import rates
 from domain.errors import Failure, fail
 from domain.market import DEFAULT
 from domain.ports.bridges import (
@@ -18,7 +19,7 @@ from domain.ports.bridges import (
     NoOpNoticeSink,
     NoOpSpotCollateralReader,
 )
-from domain.ports.contracts import MarginPosition, MarginStatus
+from domain.ports.contracts import MarginPosition, MarginRateQuote, MarginStatus
 from domain.ports.repos import IMarginRepo
 from domain.types import CryptoResult
 from infra.db.account import AccountCore
@@ -124,14 +125,16 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         with self._lock:
             prices = self._market.latest_prices()
             rows = self._all(
-                "SELECT user_id, symbol, side, units, entry_value, margin FROM margin_positions WHERE guild_id=?",
+                "SELECT user_id, symbol, side, units, entry_value, margin, unpaid_fee "
+                "FROM margin_positions WHERE guild_id=?",
                 (guild_id,),
             )
             for r in rows:
                 if r["symbol"] not in prices:
                     continue
                 pnl = market_mod.margin_pnl(r["side"], r["units"], r["entry_value"], prices[r["symbol"]])
-                totals[r["user_id"]] = totals.get(r["user_id"], 0) + max(0, r["margin"] + pnl)
+                net = round(r["margin"] + pnl - float(r["unpaid_fee"]))
+                totals[r["user_id"]] = totals.get(r["user_id"], 0) + max(0, net)
 
     def _collateral_value_for(self, guild_id: int, user_id: int, prices: Mapping[str, float]) -> float:
         """代用有価証券の評価（現物は売った手取り×掛目、債券は元本×掛目）。信用取引の担保には数えない。"""
@@ -147,6 +150,19 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             total += r["p"] * hair.get(r["kind"], 0.0)
         return total
 
+    def _margin_positions_with_fees_for(
+        self, guild_id: int, user_id: int
+    ) -> list[tuple[str, str, int, float, int, float]]:
+        return [
+            (r["side"], r["symbol"], r["units"], r["entry_value"], r["margin"], float(r["unpaid_fee"]))
+            for r in self._all(
+                "SELECT side, symbol, units, entry_value, margin, unpaid_fee FROM margin_positions "
+                "WHERE guild_id=? AND user_id=? AND units>0 "
+                "ORDER BY CASE side WHEN 'short' THEN 0 ELSE 1 END, symbol",
+                (guild_id, user_id),
+            )
+        ]
+
     def _margin_status_locked_for(
         self,
         guild_id: int,
@@ -158,12 +174,12 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         """口座の維持率。add=(side, 銘柄, 建玉額, 預ける担保) を足した場合、drop_collateral を担保から引いた場合の仮の値も出せる。"""
         exposure: dict[str, float] = {}
         equity = 0.0
-        for side, symbol, units, entry, margin in self.margin_positions_for(guild_id, user_id):
+        for side, symbol, units, entry, margin, unpaid_fee in self._margin_positions_with_fees_for(guild_id, user_id):
             if symbol not in prices:
                 continue
             now_val = units * prices[symbol] / market_mod.UNIT
             exposure[symbol] = exposure.get(symbol, 0.0) + (now_val if side == "long" else -now_val)
-            equity += margin + market_mod.margin_pnl(side, units, entry, prices[symbol])
+            equity += margin + market_mod.margin_pnl(side, units, entry, prices[symbol]) - unpaid_fee
         if add is not None:
             side, symbol, notional, margin = add
             exposure[symbol] = exposure.get(symbol, 0.0) + (notional if side == "long" else -notional)
@@ -186,6 +202,43 @@ class MarginRepo(ScopedRepo, IMarginRepo):
     def margin_ratio_for(self, guild_id: int, user_id: int) -> float | None:
         with self._lock:
             return self._margin_status_locked_for(guild_id, user_id, self._market.latest_prices())["ratio"]
+
+    def margin_unpaid_fees(self, user_id: int) -> dict[tuple[str, str], float]:
+        """各建玉の未払い金利・逆日歩残高 {(side, symbol): unpaid_fee}。"""
+        with self._lock:
+            return {
+                (r["side"], r["symbol"]): float(r["unpaid_fee"])
+                for r in self._all(
+                    "SELECT side, symbol, unpaid_fee FROM margin_positions "
+                    "WHERE guild_id=? AND user_id=? AND units>0 AND unpaid_fee>0",
+                    (self._g(), user_id),
+                )
+            }
+
+    def margin_rates_info(self, now: float) -> MarginRateQuote:
+        """現在の信用金利・空売り実質リベート/逆日歩の一覧（表示用。#129）。"""
+        with self._db.tx():
+            gid = self._g()
+            r_t = self._bank.risk_free_per_day_for(gid, now)
+            surplus = self._bank.excess_reserve_for(gid, now)
+            r_eff = rates.effective_short_rate(r_t, surplus)
+            long_rate = market_mod.long_borrow_rate_per_day(r_eff)
+            borrow_fees: dict[str, float] = {}
+            rebates_1x: dict[str, float] = {}
+            for sym in market_mod.SYMBOLS:
+                pin = self._market.market_pin(sym.key)
+                fee = market_mod.short_borrow_fee_per_day(sym.key, r_t, r_eff, pin=pin)
+                borrow_fees[sym.key] = fee
+                rebates_1x[sym.key] = r_t - fee
+            return {
+                "r_t": r_t,
+                "r_eff": r_eff,
+                "long_rate": long_rate,
+                "short_borrow_fee": borrow_fees,
+                "short_rebate_1x": rebates_1x,
+                "surplus": surplus,
+                "tight": surplus < rates.LIQ_PARAMS.capacity,
+            }
 
     # --- IMarginCollateralGuard --- #
     def check_spot_sell(
@@ -305,20 +358,35 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         owe: bool = False,
         taxable: bool = False,
     ) -> CryptoResult:
-        """建玉を units 口、決済する（None なら全部）。担保 + 損益が戻る。owe=True なら、損失が担保を超えた分は、強制執行と借金で払わせる。"""
-        have, entry_value, margin = self._margin_position_for(guild_id, user_id, symbol, side)
-        if have <= 0:
+        """建玉を units 口、決済する（None なら全部）。担保 + 損益 − 未払い金利が戻る。不足時は owe_for で取り立てる。"""
+        row = self._one(
+            "SELECT units, entry_value, margin, unpaid_fee FROM margin_positions "
+            "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+            (guild_id, user_id, symbol, side),
+        )
+        have = int(row["units"]) if row else 0
+        if have <= 0 or row is None:
             return CryptoResult(False, fail("margin_not_open", label=self.SIDE_NAME[side]))
+        entry_value = float(row["entry_value"])
+        margin = int(row["margin"])
+        unpaid_fee = float(row["unpaid_fee"])
         units = have if units is None else units
         if units < 1 or units > have:
             return CryptoResult(False, fail("margin_close_range", max_lots=market_mod.lots(have)))
         whole = units == have
         part_margin = margin if whole else round(margin * units / have)
         part_entry = entry_value if whole else entry_value * units / have
+        part_unpaid = unpaid_fee if whole else unpaid_fee * units / have
+        unpaid_int = int(round(part_unpaid))
         pnl = market_mod.margin_pnl(side, units, part_entry, price)
-        payout = max(0, part_margin + pnl)
+        net_before_tax = part_margin + pnl - unpaid_int
+        payout = max(0, net_before_tax)
         tax = self._tax(guild_id, user_id, pnl, taxable, self.SIDE_NAME[side] + "決済")
-        payout -= tax
+        payout = max(0, payout - tax)
+        paid_fee_now = min(unpaid_int, max(0, part_margin + pnl)) if unpaid_int > 0 else 0
+        remaining_fee_claim = max(0, unpaid_int - paid_fee_now)
+        if paid_fee_now > 0:
+            self._bank.bank_income_for(guild_id, paid_fee_now, self._now())
         if payout:
             self._account.apply(guild_id, user_id, payout, f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}")
         if whole:
@@ -328,19 +396,28 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             )
         else:
             self._conn.execute(
-                "UPDATE margin_positions SET units=units-?, entry_value=entry_value-?, margin=margin-? "
+                "UPDATE margin_positions SET units=units-?, entry_value=entry_value-?, margin=margin-?, "
+                "unpaid_fee=MAX(0.0, unpaid_fee-?) "
                 "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
-                (units, part_entry, part_margin, guild_id, user_id, symbol, side),
+                (units, part_entry, part_margin, part_unpaid, guild_id, user_id, symbol, side),
             )
-        shortfall = -(part_margin + pnl)
-        if owe and shortfall > 0:  # 担保を超える損失は、手元の現金や現物から取り立てて、足りなければ借金になる
-            self._debt.owe_for(guild_id, user_id, shortfall, f"{self.SIDE_NAME[side]}の損失")
+        shortfall = -net_before_tax
+        if (
+            owe and shortfall > 0
+        ):  # 担保を超える損失・未払い金利は、手元の現金や現物から取り立てて、足りなければ借金になる
+            self._debt.owe_for(
+                guild_id,
+                user_id,
+                shortfall,
+                f"{self.SIDE_NAME[side]}の損失",
+                bank_claim=min(shortfall, remaining_fee_claim),
+            )
         return CryptoResult(
             True,
             units=units,
             money=payout,
             balance=self._account.raw_balance(guild_id, user_id),
-            profit=pnl if owe else payout + tax - part_margin,
+            profit=(pnl - unpaid_int) if owe else payout + tax - part_margin,
             tax=tax,
         )
 
@@ -429,50 +506,165 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 out.append((symbol, side, spot * (1 + sign * hi), notional))
         return out
 
-    def margin_interest(self, now: float) -> list[tuple[int, int, str, str, int]]:
-        """全サーバーの建玉に、信用金利（信用買いは借入金利、空売りは貸株料）を数えて、貯まった分を担保から引く。[(サーバー, ユーザー, 銘柄, 向き, 引いた額)]。"""
-        done: list[tuple[int, int, str, str, int]] = []
-        with self._db.tx():
-            rows = self._all(
-                "SELECT guild_id, user_id, symbol, side, entry_value, margin, interest_at, accrued FROM margin_positions"
+    def _guild_rate_context(
+        self,
+        guild_id: int,
+        now: float,
+        pins: Mapping[str, int],
+    ) -> tuple[float, float, dict[str, float]]:
+        r_t = self._bank.risk_free_per_day_for(guild_id, now)
+        surplus = self._bank.excess_reserve_for(guild_id, now)
+        r_eff = rates.effective_short_rate(r_t, surplus)
+        borrow_fees = {
+            sym.key: market_mod.short_borrow_fee_per_day(sym.key, r_t, r_eff, pin=pins.get(sym.key, 0))
+            for sym in market_mod.SYMBOLS
+        }
+        return r_t, r_eff, borrow_fees
+
+    def _interest_for_position(
+        self,
+        raw_gid: int,
+        row: dict[str, Any],
+        now: float,
+        prices: Mapping[str, float],
+        r_t: float,
+        r_long: float,
+        borrow_fees: Mapping[str, float],
+    ) -> tuple[int, tuple[int, str, int] | None, tuple[int, int, str, str, int] | None]:
+        """1建玉分の信用金利・空売りリベート・未払い繰越をDBへ反映する。"""
+        side = str(row["side"])
+        symbol = str(row["symbol"])
+        user_id = int(row["user_id"])
+        key = (raw_gid, user_id, symbol, side)
+        interest_at = float(row["interest_at"])
+        if interest_at <= 0.0:
+            self._conn.execute(
+                "UPDATE margin_positions SET interest_at=? WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+                (now, *key),
             )
-            for r in rows:
-                side = r["side"]
-                rate = market_mod.BORROW_RATE_PER_DAY[side]
-                key = (r["guild_id"], r["user_id"], r["symbol"], side)
-                if r["interest_at"] <= 0:
-                    self._conn.execute(
-                        "UPDATE margin_positions SET interest_at=? WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
-                        (now, *key),
-                    )
+            return 0, None, None
+        dt_days = max(0.0, now - interest_at) / 86400.0
+        margin = int(row["margin"])
+        entry_value = float(row["entry_value"])
+        if side == "long":
+            net_fee_day = market_mod.margin_interest_base("long", entry_value, margin) * r_long
+        else:
+            notional = (int(row["units"]) * prices[symbol] / market_mod.UNIT) if symbol in prices else entry_value
+            net_fee_day = market_mod.short_net_fee_per_day(r_t, borrow_fees[symbol], margin, notional)
+        accrued = float(row["accrued"]) + net_fee_day * dt_days
+        unpaid = float(row["unpaid_fee"])
+        charge = 0
+        rebate_payout: tuple[int, str, int] | None = None
+        if accrued >= market_mod.INTEREST_MIN_CHARGE:
+            due = int(accrued)
+            accrued -= due
+            charge = min(due, margin)
+            unpaid += due - charge
+        elif accrued <= -market_mod.INTEREST_MIN_CHARGE:
+            rebate = int(-accrued)
+            accrued += rebate
+            offset_unpaid = min(float(rebate), unpaid)
+            unpaid -= offset_unpaid
+            rebate_cash = int(rebate - offset_unpaid)
+            if rebate_cash > 0:
+                rebate_payout = (user_id, symbol, rebate_cash)
+        self._conn.execute(
+            "UPDATE margin_positions SET margin=margin-?, accrued=?, unpaid_fee=?, interest_at=? "
+            "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+            (charge, accrued, unpaid, now, *key),
+        )
+        charge_event: tuple[int, int, str, str, int] | None = None
+        if charge > 0:
+            name = market_mod.BY_KEY[symbol].name
+            self._account.ledger(
+                raw_gid,
+                user_id,
+                0,
+                self._account.raw_balance(raw_gid, user_id),
+                f"帝愛の信用金利（{self.SIDE_NAME[side]} {name}）担保から-{charge:,}",
+            )
+            charge_event = (raw_gid, user_id, symbol, side, charge)
+        return charge, rebate_payout, charge_event
+
+    def _settle_guild_interest(
+        self,
+        raw_gid: int,
+        guild_rows: list[dict[str, Any]],
+        now: float,
+        prices: Mapping[str, float],
+        pins: Mapping[str, int],
+    ) -> list[tuple[int, int, str, str, int]]:
+        """1サーバー分の信用金利徴収とリベート支払を純額サーモスタットで精算する。"""
+        r_t, r_eff, borrow_fees = self._guild_rate_context(raw_gid, now, pins)
+        r_long = market_mod.long_borrow_rate_per_day(r_eff)
+        try:
+            gid = validate_guild_id(raw_gid)
+            valid_gid = True
+        except ValueError:
+            gid = raw_gid
+            valid_gid = False
+        events: list[tuple[int, int, str, str, int]] = []
+        inflow_total = 0
+        rebate_payouts: list[tuple[int, str, int]] = []
+        for row in guild_rows:
+            charge, rebate_payout, charge_event = self._interest_for_position(
+                raw_gid, row, now, prices, r_t, r_long, borrow_fees
+            )
+            if not valid_gid:
+                continue
+            inflow_total += charge
+            if charge_event is not None:
+                events.append(charge_event)
+            if rebate_payout is not None:
+                rebate_payouts.append(rebate_payout)
+        if not valid_gid:
+            return events
+        if inflow_total > 0:
+            self._bank.bank_income_for(gid, inflow_total, now, thermo=False)
+        if rebate_payouts:
+            paid_list = self._bank.bank_pay_batch_for(
+                gid, [amt for _, _, amt in rebate_payouts], now, offset=float(inflow_total)
+            )
+            for (uid, sym, _req), paid in zip(rebate_payouts, paid_list, strict=True):
+                if paid <= 0:
                     continue
-                base = market_mod.margin_interest_base(side, r["entry_value"], r["margin"])
-                accrued = r["accrued"] + base * rate * max(0.0, now - r["interest_at"]) / 86400.0
-                charge = 0
-                if accrued >= market_mod.INTEREST_MIN_CHARGE:
-                    charge = min(int(accrued), r["margin"])
-                    accrued -= int(accrued)
                 self._conn.execute(
-                    "UPDATE margin_positions SET margin=margin-?, accrued=?, interest_at=? "
-                    "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
-                    (charge, accrued, now, *key),
+                    "UPDATE margin_positions SET margin=margin+? "
+                    "WHERE guild_id=? AND user_id=? AND symbol=? AND side='short'",
+                    (paid, gid, uid, sym),
                 )
-                if charge <= 0:
-                    continue
-                try:
-                    gid = validate_guild_id(r["guild_id"])
-                except ValueError:
-                    continue
-                name = market_mod.BY_KEY[r["symbol"]].name
+                name = market_mod.BY_KEY[sym].name
                 self._account.ledger(
                     gid,
-                    r["user_id"],
+                    uid,
                     0,
-                    self._account.raw_balance(gid, r["user_id"]),
-                    f"帝愛の信用金利（{self.SIDE_NAME[side]} {name}）担保から-{charge:,}",
+                    self._account.raw_balance(gid, uid),
+                    f"帝愛の空売りリベート（{name}）担保へ+{paid:,}",
                 )
-                self._bank.bank_income_for(gid, charge, now)
-                done.append((gid, r["user_id"], r["symbol"], side, charge))
+                events.append((gid, uid, sym, "short", -paid))
+        elif inflow_total > 0:
+            self._bank.bank_thermo_batch_for(gid, float(inflow_total), now)
+        return events
+
+    def margin_interest(self, now: float) -> list[tuple[int, int, str, str, int]]:
+        """全サーバーの建玉に信用金利（買い借入金利・空売り現金証拠金リベートと逆日歩）を反映する。
+
+        未払い金利は切り捨て消滅させず `unpaid_fee` として保持し、有効証拠金から控除・決済時に取り立てる（#129）。
+        同時刻の流入（金利・逆日歩）と支払（リベート）は純額で 1 回だけサーモスタットに通す（#156）。
+        """
+        done: list[tuple[int, int, str, str, int]] = []
+        with self._db.tx():
+            prices = self._market.latest_prices()
+            pins = {sym.key: self._market.market_pin(sym.key) for sym in market_mod.SYMBOLS}
+            rows = self._all(
+                "SELECT guild_id, user_id, symbol, side, units, entry_value, margin, interest_at, accrued, unpaid_fee "
+                "FROM margin_positions WHERE units>0"
+            )
+            by_guild: dict[int, list[dict[str, Any]]] = {}
+            for r in rows:
+                by_guild.setdefault(int(r["guild_id"]), []).append(r)
+            for raw_gid, guild_rows in by_guild.items():
+                done.extend(self._settle_guild_interest(raw_gid, guild_rows, now, prices, pins))
         return done
 
     def margin_losscut(self, prices: Mapping[str, float]) -> list[tuple[int, int, str, str, int]]:
