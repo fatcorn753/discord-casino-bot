@@ -1,4 +1,4 @@
-"""/競馬 — 毎日2回の定時レース（と、管理者の臨時レース）。馬を育てて走らせ、馬券を買う。
+"""/競馬 — 定時レース（平日5回・土日4回）（と、管理者の臨時レース）。馬を育てて走らせ、馬券を買う。
 
 - 馬の購入券とにんじんは、ショップで買う。`/競馬 厩舎` で、名前と見た目を決めて馬を迎え、ステータスを配分して、レースに申し込む。
 - 申し込みの締切で、帝愛の馬で埋めて出走馬を決め、オッズが出る。馬券を買えるのは、発走の2分前まで。
@@ -186,7 +186,7 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
             bridges.unregister(IHorseButtonBridge, self)
 
     group = app_commands.Group(
-        name="競馬", description="🏇 競走馬を育てて走らせる・馬券を買う（毎日2回）", guild_only=True
+        name="競馬", description="🏇 競走馬を育てて走らせる・馬券を買う（平日5回・土日4回）", guild_only=True
     )
 
     def _desk_for(self, interaction: discord.Interaction) -> HorseDesk:
