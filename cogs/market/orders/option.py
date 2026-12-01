@@ -13,12 +13,21 @@ from cogs.shared import ui
 from cogs.shared.messages import format_failure
 from domain import market
 from domain import options as opt
-from domain.errors import Failure
+from domain.errors import Failure, fail
 
 from .common import CONFIRM_FROM, run_trade
 
 if TYPE_CHECKING:
     from cogs.market.cog import MarketCog
+
+_ELEVATED_MARGIN_NOTE = {
+    "earnings": "\n⚠️ 決算前の急変動に備え、必要証拠金が上がっています。",
+    "volatility": "\n⚠️ 値動きの大きさに備え、必要証拠金が上がっています。",
+}
+
+
+def _pct_label(sign: int, move: float) -> str:
+    return "0%" if move == 0 else f"{round(sign * move * 100, 2):+g}%"
 
 
 async def option_buy(
@@ -28,7 +37,7 @@ async def option_buy(
     symbol: str,
     amount: int,
     symbol2: str | None = None,
-    target: int | None = None,
+    target: float | None = None,
     *,
     confirm_fn: Callable | None = None,
 ) -> None:
@@ -42,23 +51,36 @@ async def option_buy(
             title="ペア・ワラントは、2つの銘柄が必要です",
         )
         return
+    strike_pct = target / 100 if target is not None else opt.default_strike_pct(symbol)
+    if not pair and not opt.is_valid_strike_pct(strike_pct):
+        await ui.reply_error(
+            interaction,
+            format_failure(fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)),
+            title=f"{name}を買えません",
+        )
+        return
     other = market.BY_KEY[symbol2] if pair and symbol2 is not None else None
     title_sym = f"{sym.name} vs {other.name}" if other is not None else sym.name
     seconds = opt.OPTION_HOURS * 3600
-    strike_pct = target / 100 if target else opt.default_strike_pct(symbol)
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
-    def quote(price: float) -> tuple:
+    def quote(price: float) -> tuple[Failure | None, float, int, int]:
         now = cog._market_svc.clock.now_ts()
         events = cog._market_svc.option_events(now)
         if pair and symbol2 is not None:
-            rate = opt.pair_ask_rate(sym.key, symbol2, seconds, now, events)
-            units = int(amount / rate) if rate > 0 else 0
-            return price, units, math.ceil(round(units * rate, 6))
-        strike = opt.strike_for(kind, price, strike_pct)
-        per = opt.ask_per_unit(kind, sym.key, price, strike, seconds, now, events)
-        units = int(amount / per) if per > 0 else 0
-        return strike, units, math.ceil(round(units * per, 6))
+            per = opt.pair_ask_rate(sym.key, symbol2, seconds, now, events)
+            strike = price
+        else:
+            strike = opt.strike_for(kind, price, strike_pct)
+            if strike <= 0:
+                return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0
+            per = opt.ask_per_unit(kind, sym.key, price, strike, seconds, now, events)
+        ok_units, quoted = opt.units_for_budget(amount, per)
+        if not ok_units:
+            assert isinstance(quoted, Failure)
+            return quoted, strike, 0, 0
+        assert isinstance(quoted, int)
+        return None, strike, quoted, math.ceil(round(quoted * per, 6))
 
     def target_text(price: float, strike: float, units: int, cost: int) -> str:
         return option_target_text(kind, sym, other, strike_pct, price, strike, units, cost)
@@ -66,7 +88,10 @@ async def option_buy(
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)
         price = cog._market_svc.latest_price(sym.key)
-        strike, units, cost = quote(price)
+        err, strike, units, cost = quote(price)
+        if err is not None:
+            await ui.reply_error(interaction, format_failure(err), title=f"{name}を買えません")
+            return
         if units < 1:
             await ui.reply_error(
                 interaction, "その掛け金では 1口も買えません。掛け金を増やしてください。", title=f"{name}を買えません"
@@ -108,46 +133,80 @@ async def option_write(
     kind: str,
     symbol: str,
     amount: int,
-    target: int | None = None,
+    target: float | None = None,
     *,
     confirm_fn: Callable | None = None,
 ) -> None:
-    """コール・プットのオプション売り。帝愛に売って、プレミアムを先にもらう。証拠金（行使価格の20%）を預け、満期に損失を払う。"""
+    """コール・プットのオプション売り。帝愛に売って、プレミアムを先にもらう。必要証拠金を預け、満期に損失を払う。"""
     sym, label = market.BY_KEY[symbol], opt.SHORT_NAMES[kind]
+    strike_pct = target / 100 if target is not None else opt.default_strike_pct(symbol)
+    if not opt.is_valid_strike_pct(strike_pct):
+        await ui.reply_error(
+            interaction,
+            format_failure(fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)),
+            title=f"{label}できません",
+        )
+        return
     sign = 1 if kind == opt.CALL else -1
     seconds = opt.OPTION_HOURS * 3600
-    strike_pct = target / 100 if target else opt.default_strike_pct(symbol)
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
-    def quote(price: float) -> tuple:
+    def quote(price: float) -> tuple[Failure | None, float, int, int, int, str | None]:
         now = cog._market_svc.clock.now_ts()
+        events = cog._market_svc.option_events(now)
         strike = opt.strike_for(kind, price, strike_pct)
-        units = int(amount / opt.margin_per_unit(strike))
-        bid = opt.bid_per_unit(kind, sym.key, price, strike, seconds, now, cog._market_svc.option_events(now))
-        return strike, units, math.ceil(round(units * opt.margin_per_unit(strike), 6)), int(bid * units)
+        if strike <= 0:
+            return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0, 0, None
+        per_margin = opt.margin_per_unit(kind, sym.key, price, strike, seconds, now, events)
+        ok_units, quoted = opt.units_for_budget(amount, per_margin)
+        if not ok_units:
+            assert isinstance(quoted, Failure)
+            return quoted, strike, 0, 0, 0, None
+        assert isinstance(quoted, int)
+        bid = opt.bid_per_unit(kind, sym.key, price, strike, seconds, now, events)
+        elevation = opt.margin_elevation_kind(kind, sym.key, price, strike, seconds, now, events)
+        return (
+            None,
+            strike,
+            quoted,
+            math.ceil(round(quoted * per_margin, 6)),
+            max(0, int(bid * quoted)),
+            elevation,
+        )
 
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)
         price = cog._market_svc.latest_price(sym.key)
-        strike, units, margin, premium = quote(price)
+        err, strike, units, margin, premium, elevation = quote(price)
+        if err is not None:
+            await ui.reply_error(interaction, format_failure(err), title=f"{label}できません")
+            return
         if units < 1:
             await ui.reply_error(
                 interaction, "その証拠金では 1口も売れません。証拠金を増やしてください。", title=f"{label}できません"
             )
             return
-        m1, m2 = (0.10, 0.20) if strike_pct < 0.20 else (round(strike_pct + 0.05, 2), round(strike_pct + 0.15, 2))
+        m1, m2 = opt.preview_moves(kind, strike_pct)
         loss1 = opt.intrinsic(kind, units, price * (1 + sign * m1), strike)
         loss2 = opt.intrinsic(kind, units, price * (1 + sign * m2), strike)
         cond = "を超えて上がる" if kind == opt.CALL else "を下回る"
+        pct_text = "0.0%" if strike_pct == 0 else f"{sign * strike_pct * 100:+.1f}%"
+        elevation_line = _ELEVATED_MARGIN_NOTE[elevation] if elevation else ""
+        no_loss_cond = "下回れば" if kind == opt.CALL else "上回れば"
+        idle_note = (
+            f"いまより有利な基準のため、動かなくても損失が出ます（満期に基準を{no_loss_cond}損失なし）。"
+            if strike_pct < 0
+            else "相場が動かなければ、プレミアムが丸ごと利益です。"
+        )
         reply = await fn(
             interaction,
             True,
             f"{label}しますか？（損失が証拠金を超えると借金になります）",
             f"**{sym.name}** の{'コール' if kind == opt.CALL else 'プット'}を、帝愛に売ります（{opt.OPTION_HOURS}時間満期）。\n"
-            f"今すぐ受け取る **プレミアム {ui.pelica(premium)}**　預ける **証拠金 {ui.pelica(margin)}**\n"
-            f"**{market.fmt(strike)}**（現在の{sign * strike_pct * 100:+.1f}%）{cond}と、その差が**あなたの損失**です。"
-            f"価格が{sign * round(m1 * 100):+d}%で損失 約{loss1:,}ペリカ、{sign * round(m2 * 100):+d}%で約{loss2:,}ペリカ。"
-            "**証拠金を超えた分は、帝愛の借金になります。**相場が動かなければ、プレミアムが丸ごと利益です。"
+            f"今すぐ受け取る **プレミアム {ui.pelica(premium)}**　預ける **証拠金 {ui.pelica(margin)}**{elevation_line}\n"
+            f"**{market.fmt(strike)}**（現在の{pct_text}）{cond}と、その差が**あなたの損失**です。"
+            f"価格が{_pct_label(sign, m1)}で損失 約{loss1:,}ペリカ、{_pct_label(sign, m2)}で約{loss2:,}ペリカ。"
+            f"**証拠金を超えた分は、帝愛の借金になります。**{idle_note}"
             "途中で買い戻して閉じることもできます。",
             f"{label}する",
         )
