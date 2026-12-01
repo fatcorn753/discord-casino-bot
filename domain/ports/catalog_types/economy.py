@@ -20,6 +20,7 @@ class BondsCatalogContract:
     min_amount: int
     sale_discount_per_hour: float
     sale_fee_rate: float
+    crunch_spread_per_day: float  # クレジット・クランチ時の信用スプレッド上限（1日あたり。#190）
     kinds: tuple[BondKindContract, ...]
 
 
