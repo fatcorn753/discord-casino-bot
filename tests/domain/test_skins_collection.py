@@ -356,3 +356,105 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
     assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: 🖤🖤♠️🖤" in dressed[0].text
     assert "⚪" not in "".join(f.text for f in dressed) and "🌀" not in "".join(f.text for f in dressed)
     assert play_pa.skin_frames(plain, None) is plain  # 装備なしは、同じものをそのまま返す
+
+
+# ----------------------------- VIP黒薔薇: パチンコの演出の文言 ----------------------------- #
+def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit():
+    from cogs.casino import texts
+
+    vip = skins.SKINS["skin_vip"]
+    # 長さが違うと rng.choice の結果が変わり、乱数列がずれる
+    assert {k: len(v) for k, v in must(vip.stories).items()} == {k: len(v) for k, v in texts.PACHINKO_STORIES.items()}
+    assert set(must(vip.omen_text)) == set(texts.PACHINKO_OMEN_TEXT)
+    assert len(must(vip.step_text)) == len(texts.PACHINKO_STEP_TEXT)
+    assert {k: len(v) for k, v in must(vip.cutin).items()} == {k: len(v) for k, v in texts.PACHINKO_CUTIN.items()}
+    assert len(must(vip.whispers)) == len(texts.PACHINKO_NORMAL_WHISPERS)
+    assert len(must(vip.revive_text)) == len(texts.PACHINKO_REVIVE_TEXT)
+    assert len(must(vip.chain_wait)) == len(texts.PACHINKO_CHAIN_WAIT)
+    assert vip.reach_text and vip.pseudo_text
+    everything = [
+        *[t for v in must(vip.stories).values() for pair in v for t in pair],
+        *must(vip.omen_text).values(),
+        *must(vip.step_text),
+        *[t for v in must(vip.cutin).values() for t in v],
+        *must(vip.whispers),
+        *[t for pair in must(vip.revive_text) for t in pair],
+        *must(vip.chain_wait),
+    ]
+    assert all(0 < len(t) <= 60 for t in everything)  # 1コマの文字数に、ずっと届かない
+    # frame_deco で別の絵文字に化ける絵文字は、文中に使わない
+    assert not any(k in t for k in must(vip.frame_deco) for t in everything)
+
+
+def test_other_skins_and_seasons_have_no_pachinko_text_override():
+    texts_fields = ("stories", "omen_text", "step_text", "cutin", "whispers", "revive_text", "chain_wait")
+    others = [s for s in skins.SKINS.values() if s.item_id != "skin_vip"]
+    others += [s for season in skins.SEASONS for s in season.skins]
+    for s in others:
+        assert all(getattr(s, f) is None for f in texts_fields) and not s.reach_text and not s.pseudo_text, s.item_id
+
+
+def test_vip_pachinko_texts_show_only_when_equipped_and_frames_do_not_change():
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from cogs.casino import texts
+    from domain.games import pachinko
+
+    vip = skins.SKINS["skin_vip"]
+    default_phrases = {
+        *[t for v in texts.PACHINKO_STORIES.values() for pair in v for t in pair],
+        *texts.PACHINKO_OMEN_TEXT.values(),
+        *texts.PACHINKO_STEP_TEXT,
+        *[t for v in texts.PACHINKO_CUTIN.values() for t in v],
+        *texts.PACHINKO_NORMAL_WHISPERS,
+        *[t for pair in texts.PACHINKO_REVIVE_TEXT for t in pair],
+    }
+    rose_titles = {t for v in must(vip.stories).values() for t, _ in v}
+    seen_titles: set[str] = set()
+    for seed in range(60):
+        for tier, omen, rounds in (("normal", "blue", (10,)), ("super", "red", (30,)), ("premium", "gold", (30, 2))):
+            spin = pachinko.SpinInfo(omen, tier, True, rounds, 0.1)
+            st = play_pa.Staging(omen, tier)
+            plain = play_pa.hit_scene(random.Random(seed), spin, "1回転目")
+            dressed = play_pa.hit_scene(random.Random(seed), spin, "1回転目", skin=vip)
+            # コマの数・色・乱数の消費が、装備の有無で同じ
+            assert len(plain) == len(dressed) and [f.mood for f in plain] == [f.mood for f in dressed]
+            p_rng, d_rng = random.Random(seed), random.Random(seed)
+            p_frames = play_pa.spin_frames(p_rng, spin, staging=st)
+            d_frames = play_pa.spin_frames(d_rng, spin, staging=st, skin=vip)
+            assert p_rng.random() == d_rng.random() and len(p_frames) == len(d_frames)
+            plain_text = "\n".join(f.text for f in plain)
+            dressed_text = "\n".join(f.text for f in dressed)
+            assert not any(p in dressed_text for p in default_phrases)
+            assert "リーチ！" not in dressed_text and "擬似連" not in dressed_text
+            assert "蕾が、ほころぶ" in dressed_text and "蕾が、ほころぶ" not in plain_text
+            assert all(len(f.text) <= 1000 for f in dressed)
+            seen_titles |= {t for t in rose_titles if t in dressed_text}
+    assert seen_titles == rose_titles  # 全部の演出名が、乱数しだいで出る
+    # 連チャン待ちのひと言も、同じコマ数のまま黒薔薇になる
+    spin = pachinko.SpinInfo("", "", True, (10, 2, 2), 0.1)
+    p = play_pa.reveal_frames(spin, rng=random.Random(1))
+    d = play_pa.reveal_frames(spin, skin=vip, rng=random.Random(1))
+    assert len(p) == len(d)
+    assert any(w in f.text for f in d for w in must(vip.chain_wait))
+    assert not any(w in f.text for f in d for w in texts.PACHINKO_CHAIN_WAIT)
+
+
+def test_vip_pachinko_pseudo_and_revive_texts_use_black_rose_wording():
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from cogs.casino import texts
+    from domain.games import pachinko
+
+    vip = skins.SKINS["skin_vip"]
+    lines = []
+    for seed in range(40):
+        spin = pachinko.SpinInfo("gold", "premium", True, (30,), 0.1)
+        frames = play_pa.spin_frames(random.Random(seed), spin, staging=play_pa.Staging("gold", "premium"), skin=vip)
+        lines += [f.text for f in frames]
+    text = "\n".join(lines)
+    assert "花びら返し 2" in text  # 擬似連の呼び名
+    assert any(line in text for line, _ in must(vip.revive_text))  # 復活の台詞
+    assert not any(line in text for line, _ in texts.PACHINKO_REVIVE_TEXT)

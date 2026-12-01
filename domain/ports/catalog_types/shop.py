@@ -1,6 +1,6 @@
 """ショップ・スキン・発掘品カタログの公称データ契約。"""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 
@@ -52,6 +52,15 @@ class SkinContract:
     banner_big: str
     reel_symbols: Mapping[str, str] | None = None
     frame_deco: Mapping[str, str] | None = None
+    stories: Mapping[str, Sequence[Sequence[str]]] | None = None
+    omen_text: Mapping[str, str] | None = None
+    step_text: Sequence[str] | None = None
+    cutin: Mapping[str, Sequence[str]] | None = None
+    whispers: Sequence[str] | None = None
+    revive_text: Sequence[Sequence[str]] | None = None
+    chain_wait: Sequence[str] | None = None
+    reach_text: str = ""
+    pseudo_text: str = ""
 
 
 @dataclass(frozen=True)

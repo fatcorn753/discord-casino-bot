@@ -175,7 +175,12 @@ def staging_for(rng: random.Random, spin: pachinko.SpinInfo) -> Staging:
     return Staging(rng.choice(omens), rng.choice(tiers))
 
 
-def _pseudo_cycles(rng: random.Random, count: int, top_mood: str = "red") -> list:
+def _pick(skin, attr: str, default):
+    """変更品が文言（attr）を持っていればそれ、なければ既定。持っていても、選ぶ数（長さ）は既定と同じ前提。"""
+    return getattr(skin, attr, None) or default
+
+
+def _pseudo_cycles(rng: random.Random, count: int, top_mood: str = "red", name: str = "擬似連") -> list:
     """擬似連: 止まったように見えて、揺れて、再び回り出す。count 回ぶん。止まったように見えるコマは、3つとも違う絵柄にする。
     合計の回数は先に出さず、「擬似連 2 → 擬似連 3 …」と1段ずつ上げる。2段目からの色は、リーチの格の色（top_mood）にする。"""
     frames = []
@@ -185,7 +190,7 @@ def _pseudo_cycles(rng: random.Random, count: int, top_mood: str = "red") -> lis
             _text_frame(
                 "",
                 tuple(rng.sample(pachinko.REEL_SYMBOLS, 3)),
-                f"…止まった…？ いや、揺れている…！ **擬似連 {k + 1}**",
+                f"…止まった…？ いや、揺れている…！ **{name} {k + 1}**",
                 mood,
             )
         )
@@ -193,10 +198,10 @@ def _pseudo_cycles(rng: random.Random, count: int, top_mood: str = "red") -> lis
     return frames
 
 
-def _revive_frames(rng: random.Random, sym: str, full: bool = False) -> list:
+def _revive_frames(rng: random.Random, sym: str, full: bool = False, texts=REVIVE_TEXT) -> list:
     """復活演出のコマ: 左右が揃ったまま、3つ目がずれて止まる（外れ）→ セリフ → 再回転（full なら全回転と名乗る）→ （呼び出し側が）出目。"""
     other = rng.choice([x for x in pachinko.REEL_SYMBOLS if x != sym])
-    line, sub = rng.choice(REVIVE_TEXT)
+    line, sub = rng.choice(texts)
     return [
         _text_frame("", (sym, sym, other), "…**外れた**…", "blue"),
         _text_frame("", (sym, sym, other), f"**{line}**", "red"),
@@ -247,10 +252,13 @@ def _spin_frames(
     reels = pachinko.pick_reels(first, tier, rng)
     sym = reels[0]
     head = f"**{skin.title_prefix if skin else ''}{label}**\n" if label else ""
+    omen_text, step_text = _pick(skin, "omen_text", OMEN_TEXT), _pick(skin, "step_text", STEP_TEXT)
+    stories, cutin = _pick(skin, "stories", STORIES), _pick(skin, "cutin", CUTIN)
+    whispers, revive_texts = _pick(skin, "whispers", NORMAL_WHISPERS), _pick(skin, "revive_text", REVIVE_TEXT)
     frames = []
     for k in range(STEPS_OF.get(omen, 0)):  # ① 予告のステップアップ: 色が高いほど、段が多い
         mood = ("blue", "red", "gold")[k]
-        text = f"**【予告】** {OMEN_TEXT[omen]}" if k + 1 == STEPS_OF[omen] else f"**【予告】** {STEP_TEXT[k]}"
+        text = f"**【予告】** {omen_text[omen]}" if k + 1 == STEPS_OF[omen] else f"**【予告】** {step_text[k]}"
         frames.append(Frame((head if k == 0 else "") + hold_row(STEP_ICON[k]) + "\n" + text, mood))
     frames.append(_text_frame(head if not omen else "", (SPINNING,) * 3, "回転中…"))  # ② 回転
     # リーチなしで、突然3つ揃う「サプライズ当たり」（出玉の小さい当たりだけ）。揃う直前まで、3つとも回っている
@@ -260,29 +268,31 @@ def _spin_frames(
         return frames
     mood = {pachinko.NORMAL: "blue", pachinko.SUPER: "red", pachinko.PREMIUM: "gold"}[tier]
     pseudo = rng.choice(pachinko.PSEUDO_COUNTS.get(tier, [0]))
-    frames += _pseudo_cycles(rng, pseudo, mood)  # ③ 擬似連（あれば）。そのあと、あらためて左右が止まる
+    frames += _pseudo_cycles(
+        rng, pseudo, mood, _pick(skin, "pseudo_text", "擬似連")
+    )  # ③ 擬似連（あれば）。そのあと、あらためて左右が止まる
     frames.append(_text_frame("", (sym, SPINNING, SPINNING)))
     frames.append(
-        _text_frame("", (sym, sym, SPINNING), "**リーチ！**", "blue")
+        _text_frame("", (sym, sym, SPINNING), f"**{_pick(skin, 'reach_text', 'リーチ！')}**", "blue")
     )  # ④ リーチ。ここから出目が決まるまで、左右は変えない
     # 復活は派手なので、今回の当たりが大当たり（10倍）以上のときだけ
     revive = spin.hit and spin.rounds[0] >= REVIVE_MIN and rng.random() < pachinko.REVIVE_CHANCE[tier]
-    title, sub = rng.choice(STORIES[tier])
+    title, sub = rng.choice(stories[tier])
     if tier == pachinko.NORMAL:
         frames.append(_text_frame(f"{title}\n", (sym, sym, SPINNING), sub, mood))
         if rng.random() < 0.5:
-            frames.append(_text_frame("", (sym, sym, SPINNING), rng.choice(NORMAL_WHISPERS), mood))
+            frames.append(_text_frame("", (sym, sym, SPINNING), rng.choice(whispers), mood))
         if revive:
-            frames += _revive_frames(rng, sym)
+            frames += _revive_frames(rng, sym, texts=revive_texts)
     else:
         frames.append(_text_frame(f"{title}\n", (sym, sym, SPINNING), sub, "red"))  # 発展
         if rng.random() < 0.7:  # カットインは、ある回とない回がある
             frames.append(
-                _text_frame("🗯️ **カットイン！** 🗯️\n" + rng.choice(CUTIN[tier]) + "\n", (sym, sym, SPINNING), "", mood)
+                _text_frame("🗯️ **カットイン！** 🗯️\n" + rng.choice(cutin[tier]) + "\n", (sym, sym, SPINNING), "", mood)
             )
         if revive:  # スローのあと、いったん外れて、復活する
             frames.append(_text_frame("⚡ スローになった… ⚡\n", (sym, sym, SPINNING), "…ここで決まる…！", mood))
-            frames += _revive_frames(rng, sym, tier == pachinko.PREMIUM)
+            frames += _revive_frames(rng, sym, tier == pachinko.PREMIUM, revive_texts)
         elif tier == pachinko.PREMIUM:
             frames.append(
                 _text_frame("🔥🔥 **全回転！！** 🔥🔥\n", (SPINNING,) * 3, "すべての絵柄が光る…！！", "gold")
@@ -316,6 +326,7 @@ def _reveal_frames(
     """演出が終わったあとに出す、当たりの宣言 → 連チャン → 終了のまとめ。
     見ている人はいまのコマしか知らない前提で作る: 続くかどうか・何連になるかは、そのときが来るまで出さない。1ラウンドごとに「継続…？」を挟み、続いたか終わったかを、そのあとで見せる。"""
     rng = rng or RNG
+    chain_wait = _pick(skin, "chain_wait", CHAIN_WAIT)
     rounds = spin.rounds
     n, first = len(rounds), rounds[0]
     frames = [Frame(banner_for(first, skin) or "# 🎉 当たり！！ 🎉", _size_mood(first))]
@@ -328,7 +339,7 @@ def _reveal_frames(
             text += "\n🎆 **5連 達成！！** 🎆"
         frames.append(Frame(text, _size_mood(r)))
         frames.append(
-            Frame(f"累計 **+{total}倍**\n{rng.choice(CHAIN_WAIT)}", "red")
+            Frame(f"累計 **+{total}倍**\n{rng.choice(chain_wait)}", "red")
         )  # 毎回待つ（待ちの有無で、続くかを先に教えない）
     if n > limit:
         title = "20連 突破！！！" if n >= 20 else ("10連 突破！！" if n >= 10 else f"{n}連チャン！！")

@@ -92,6 +92,15 @@ class SkinConfig(SkinContract):
     banner_big: str = ""
     reel_symbols: Mapping[str, str] | None = None
     frame_deco: Mapping[str, str] | None = None
+    stories: Mapping[str, tuple[tuple[str, str], ...]] | None = None
+    omen_text: Mapping[str, str] | None = None
+    step_text: tuple[str, ...] | None = None
+    cutin: Mapping[str, tuple[str, ...]] | None = None
+    whispers: tuple[str, ...] | None = None
+    revive_text: tuple[tuple[str, str], ...] | None = None
+    chain_wait: tuple[str, ...] | None = None
+    reach_text: str = ""
+    pseudo_text: str = ""
 
 
 def _aware(text: str) -> datetime.datetime:

@@ -39,6 +39,16 @@ class Skin:
     )
     reel_symbols: dict | None = None  # パチンコ: リールの絵柄の差し替え（元の絵柄 → 飾りの絵柄。回転中の 🌀 も含む）
     frame_deco: dict | None = None  # パチンコ: リール以外の演出の飾り絵文字の差し替え（元 → 飾り）
+    # パチンコの演出の文言の差し替え。どれも、既定と同じ長さ（本数）にする（乱数で選ぶ数が変わらないように）。なければ、いつもの文
+    stories: dict | None = None  # リーチの格（normal / super / premium）→ [(演出名, 一言), ...]
+    omen_text: dict | None = None  # 予告の色（blue / red / gold）→ 文
+    step_text: tuple[str, ...] | None = None  # 予告のステップアップの文（青・赤・金の順）
+    cutin: dict | None = None  # カットインの台詞（super / premium）→ [台詞, ...]
+    whispers: tuple[str, ...] | None = None  # 弱いリーチのささやき
+    revive_text: tuple[tuple[str, str], ...] | None = None  # 復活の（台詞, 一言）
+    chain_wait: tuple[str, ...] | None = None  # 連チャンの継続を待つ間のひと言
+    reach_text: str = ""  # リーチの見出し（「リーチ！」の代わり。空なら、いつもの文）
+    pseudo_text: str = ""  # 擬似連の呼び名（空なら、いつもの「擬似連」）
 
 
 @dataclass(frozen=True)
@@ -73,6 +83,15 @@ def _skin(s: SkinContract) -> Skin:
         banner_big=s.banner_big,
         reel_symbols=dict(s.reel_symbols) if s.reel_symbols is not None else None,
         frame_deco=dict(s.frame_deco) if s.frame_deco is not None else None,
+        stories=({k: [(t, u) for t, u in v] for k, v in s.stories.items()} if s.stories is not None else None),
+        omen_text=dict(s.omen_text) if s.omen_text is not None else None,
+        step_text=tuple(s.step_text) if s.step_text is not None else None,
+        cutin=({k: list(v) for k, v in s.cutin.items()} if s.cutin is not None else None),
+        whispers=tuple(s.whispers) if s.whispers is not None else None,
+        revive_text=(tuple((t, u) for t, u in s.revive_text) if s.revive_text is not None else None),
+        chain_wait=tuple(s.chain_wait) if s.chain_wait is not None else None,
+        reach_text=s.reach_text,
+        pseudo_text=s.pseudo_text,
     )
 
 
