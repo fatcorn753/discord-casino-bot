@@ -92,7 +92,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, user_id)
-            self._account.apply(gid, user_id, amount, reason)
+            self._account.apply(gid, user_id, amount, reason, kind="admin_credit")
             return self._account.raw_balance(gid, user_id)
 
     def set_balance(self, user_id: int, amount: int, reason: str) -> tuple[int, int, int, int]:
@@ -107,7 +107,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
             before, debt_before = self._account.raw_balance(gid, user_id), self._account.debt(gid, user_id)
             target = max(0, amount)
             if target != before:
-                self._account.apply(gid, user_id, target - before, reason)
+                self._account.apply(gid, user_id, target - before, reason, kind="admin_adjust")
             if amount < 0 and -amount != debt_before:
                 self._account.set_debt(gid, user_id, -amount, -amount, 0.0)
                 self._account.ledger(
@@ -116,6 +116,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                     0,
                     self._account.raw_balance(gid, user_id),
                     f"{reason}（借金を {-amount:,}ペリカ に設定）",
+                    kind="admin_debt_set_memo",
                 )
                 self._account.after_debt_change(gid, user_id)
             return (
@@ -132,7 +133,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, user_id)
-            return -self._account.apply(gid, user_id, -amount, reason)
+            return -self._account.apply(gid, user_id, -amount, reason, kind="admin_debit")
 
     # ------------------------------------------------------------------ #
     # デイリー                                                            #
@@ -189,6 +190,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                     0,
                     self._account.raw_balance(gid, user_id),
                     f"帝愛のピンハネ（デイリー {skimmed:,}ペリカ）",
+                    kind="pinhane_memo",
                 )
                 self._bank.bank_income_for(gid, skimmed, self._now())  # 帝愛銀行へ入る（サーモスタット経由）
             credit = amount - skimmed
@@ -198,6 +200,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                 credit,
                 f"デイリー（{streak}日連続{'・2倍券' if boosted else ''}{'・連続守り券' + str(guarded) + '枚' if guarded else ''}）",
                 income=credit,
+                kind="daily",
             )
             repaid = debt_before - self._account.debt(gid, user_id)
             seed = self._debt.topup_seed_for(gid, user_id)  # 借金中で、手元が種銭の枠に満たなければ、枠まで貸す
@@ -307,6 +310,25 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                 "WHERE guild_id=? AND user_id=? ORDER BY id DESC LIMIT ?",
                 (self._g(), user_id, limit),
             )
+
+    def ledger_rows_between(self, user_id: int, since: float, until: float) -> list[LedgerEntry]:
+        """期間 [since, until) の台帳行（古い順）。財務 3 表（P/L・C/F）の集計に使う（#185）。"""
+        with self._lock:
+            return self._all(
+                "SELECT delta, balance_after, reason, ts, kind, counterparty_id FROM ledger "
+                "WHERE guild_id=? AND user_id=? AND ts>=? AND ts<? ORDER BY id",
+                (self._g(), user_id, since, until),
+            )
+
+    def balance_at(self, user_id: int, ts: float) -> int | None:
+        """時刻 ts より前の最後の台帳行の balance_after（= その時点の残高）。行がなければ None。"""
+        with self._lock:
+            row = self._one(
+                "SELECT balance_after FROM ledger WHERE guild_id=? AND user_id=? AND ts<? "
+                "ORDER BY ts DESC, id DESC LIMIT 1",
+                (self._g(), user_id, ts),
+            )
+            return int(row["balance_after"]) if row is not None else None
 
     # ------------------------------------------------------------------ #
     # 送金                                                                #
