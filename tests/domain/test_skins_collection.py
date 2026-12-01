@@ -319,7 +319,7 @@ def test_vip_pachinko_shows_black_rose_symbols_only_when_equipped():
     vip = skins.SKINS["skin_vip"]
     default_symbols = set(pachinko.REEL_SYMBOLS) | {play_pa.SPINNING}
     reel_map = must(vip.reel_symbols)
-    rose_symbols = set(reel_map.values())
+    rose_symbols = set(reel_map.values()) | {"🌀"}  # 回転中の絵柄は、いつものまま
     reel_re = re.compile(r"^┃ (\S+) ┃ (\S+) ┃ (\S+) ┃$")
     for rounds, spin_args in (((2,), ("", "", True)), ((10,), ("", "normal", True)), ((30, 2), ("", "premium", True))):
         spin = pachinko.SpinInfo(*spin_args, rounds, 0.1)
@@ -335,7 +335,7 @@ def test_vip_pachinko_shows_black_rose_symbols_only_when_equipped():
                 pm, dm = must(reel_re.match(pl)), must(reel_re.match(dl))
                 assert set(pm.groups()) <= default_symbols
                 assert set(dm.groups()) <= rose_symbols  # リールは、黒薔薇の絵柄だけ
-                assert [reel_map[x] for x in pm.groups()] == list(dm.groups())
+                assert [reel_map.get(x, x) for x in pm.groups()] == list(dm.groups())
     hit30 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (30,), 0.1), skin=vip)
     assert "┃ 🌹 ┃ 🌹 ┃ 🌹 ┃" in hit30[-1].text  # 激アツは、満開の薔薇が揃う
     hit10 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (10,), 0.1), skin=vip)
@@ -356,7 +356,9 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
     plain = play_pa.spin_frames(random.Random(2), spin, staging=staging)
     dressed = play_pa.spin_frames(random.Random(2), spin, staging=staging, skin=vip)
     assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: 🟣🟣🍷🟣" in dressed[0].text
-    assert "⚪" not in "".join(f.text for f in dressed) and "🌀" not in "".join(f.text for f in dressed)
+    assert "⚪" not in "".join(f.text for f in dressed) and "🌀" in "".join(
+        f.text for f in dressed
+    )  # 回転中の絵柄は、いつものまま
     assert play_pa.skin_frames(plain, None) is plain  # 装備なしは、同じものをそのまま返す
 
 
