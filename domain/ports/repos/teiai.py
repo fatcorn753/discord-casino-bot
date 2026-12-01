@@ -21,16 +21,18 @@ from domain.ports.contracts import (
     HouseAccount,
     KyosaiAuctionEventRow,
     KyosaiAuctionRow,
+    KyosaiBuyableOffer,
     KyosaiDaily,
     KyosaiMotionProposeRow,
     KyosaiMotionViewRow,
-    KyosaiOfferDoneRow,
-    KyosaiOfferRow,
+    KyosaiOfferPurchaseResult,
     KyosaiStatus,
     LoanBook,
     LoanCollectRow,
     LoanCredit,
     LoanRow,
+    OfferFrame,
+    OfferTarget,
     TrustAccountStatus,
     TrustWithdrawPreview,
 )
@@ -200,12 +202,15 @@ class IDebtRepo(
 
 
 class IKyosaiRepo(IGuildScopedRepo):
-    """帝愛共済（#34）: 口・配当・回収と帝愛の持ち口の競り・譲渡・動議。"""
+    """帝愛共済（#34）: 口・配当・回収と帝愛の持ち口の競り・オファー枠・動議。"""
 
     def units_of_for(self, guild_id: int, user_id: int) -> int:
         raise NotImplementedError
 
     def recover_units_for(self, guild_id: int, user_id: int, now: float) -> int:
+        raise NotImplementedError
+
+    def cancel_offer_frames_for(self, guild_id: int, user_id: int, now: float) -> int:
         raise NotImplementedError
 
     def kyosai_daily(self, now: float) -> KyosaiDaily | None:
@@ -217,16 +222,45 @@ class IKyosaiRepo(IGuildScopedRepo):
     def kyosai_bid(self, user_id: int, amount: int, now: float) -> Outcome[KyosaiAuctionRow]:
         raise NotImplementedError
 
-    def kyosai_offer(self, seller: int, buyer: int, units: int, price: int, now: float) -> Outcome[int]:
+    def kyosai_offer_frame_create(
+        self,
+        seller: int,
+        now: float,
+        *,
+        parent_id: int | None = None,
+        units: int | None = None,
+        unit_price: int | None = None,
+        target: OfferTarget | None = None,
+        expiration: float | None = None,
+    ) -> Outcome[OfferFrame]:
         raise NotImplementedError
 
-    def kyosai_accept(self, buyer: int, offer_id: int, now: float) -> Outcome[KyosaiOfferDoneRow]:
+    def kyosai_offer_frame_edit(
+        self,
+        seller: int,
+        frame_id: int,
+        now: float,
+        *,
+        units: int | None = None,
+        unit_price: int | None = None,
+        target: OfferTarget | None = None,
+        expiration: float | None = None,
+    ) -> Outcome[OfferFrame]:
         raise NotImplementedError
 
-    def kyosai_cancel(self, user_id: int, offer_id: int) -> bool:
+    def kyosai_offer_frame_delete(self, seller: int, frame_id: int, now: float) -> Outcome[int]:
         raise NotImplementedError
 
-    def kyosai_offers_of(self, user_id: int, now: float) -> list[KyosaiOfferRow]:
+    def kyosai_offer_frames_of(self, seller: int, now: float) -> list[OfferFrame]:
+        raise NotImplementedError
+
+    def kyosai_buyable_offers(self, buyer: int, now: float) -> list[KyosaiBuyableOffer]:
+        raise NotImplementedError
+
+    def kyosai_offer_buy(self, buyer: int, frame_id: int, units: int, now: float) -> Outcome[KyosaiOfferPurchaseResult]:
+        raise NotImplementedError
+
+    def kyosai_expire_offer_frames(self, now: float) -> int:
         raise NotImplementedError
 
     def kyosai_propose(self, user_id: int, premium: float, now: float) -> Outcome[KyosaiMotionProposeRow]:
