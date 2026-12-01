@@ -30,7 +30,7 @@
 | `data/` | 実行時のデータ。`casino.db`（SQLite 本体）と `bot.lock`（二重起動の防止）。**Git に入れない** |
 | `README.md` | 概要・コマンド一覧・導入手順・運用・docs への案内 |
 | `CONTRIBUTING.md` | 開発環境の構築・検証コマンド・4 層アーキテクチャ規約・PR の出し方 |
-| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`） |
+| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`arena.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）） |
 | `STRUCTURE.md` | このファイル |
 | `pyproject.toml` / `uv.lock` | Python のプロジェクト設定・ruff・pyright・pytest 設定と、依存の固定（uv） |
 | `requirements.txt` / `requirements-dev.txt` | 実行に必要な依存 / 開発（テスト・lint・型検査）に必要な依存 |
@@ -38,7 +38,7 @@
 | `.gitignore` | Git に入れないものの一覧（設定・DB・ログ・キャッシュなど） |
 | `tests/` | 自動テスト（`domain/`・`infra/`・`cogs/`・`flows/`） |
 | `web/activity/` | Discord Activity のフロントエンド（TypeScript + Vite。チンチロ卓の UI）。くわしくは下の「`web/activity/`」 |
-| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`） |
+| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`）・GitHub Actions CI（`workflows/ci.yml`。main への push/PR で ruff・pyright・pytest と `web/activity/` の `npm run check` / `npm run build` を実行） |
 
 ## `cogs/` — コマンドと画面
 
