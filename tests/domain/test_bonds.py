@@ -1,13 +1,14 @@
 """債券: 購入、満期の入金、ポアソン倒産、無差別価格での売却、ランキング、再起動。ラインナップは無リスク社債3満期（1日・3日・7日）＋ジャンク債。"""
 
 import asyncio
+import math
 import random
 from types import SimpleNamespace
 
 import pytest
 
 from cogs.market.bond_cog import describe_done
-from domain import bonds
+from domain import bonds, rates
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction, must
@@ -69,29 +70,32 @@ def test_risk_free_lineup_matures_at_each_term_and_longer_pays_more(eco):
     assert [(d["kind"], d["paid"]) for d in done_7d] == [("normal_7d", q7["payout"])]
 
 
-def test_every_risk_free_kind_is_sellable_and_only_junk_is_not(eco):
+def test_every_kind_is_sellable_and_junk_sells_at_the_market_price(eco):
+    """#190: ジャンク債も満期前に時価で売れる。"""
     eco.wallet.credit(1, 50_000, "テスト")
-    for key in ("normal_1d", "normal", "normal_7d"):
-        assert bonds.KINDS[key].sellable and bonds.KINDS[key].default_pct == 0
+    for key in ("normal_1d", "normal", "normal_7d", "junk"):
+        assert bonds.KINDS[key].sellable
         assert eco.bonds.bond_buy(1, key, 1000, NOW) == (True, "")
-    assert not bonds.KINDS["junk"].sellable
-    assert eco.bonds.bond_buy(1, "junk", 1000, NOW) == (True, "")
     for row in eco.bonds.bond_list(1)["active"]:
         ok, result = eco.bonds.bond_cancel(1, row["id"], NOW)
-        if row["kind"] == "junk":
-            assert not ok and result.code == "bond_not_sellable"
+        assert ok and result == eco.bonds.bond_price(row, NOW)
+        kind = bonds.KINDS[row["kind"]]
+        face = row.get("face_value") or bonds.maturity_payout(kind, row["principal"], row.get("rate"))
+        assert 0 < result <= face
+        if kind.default_pct == 0:
+            assert 900 < result < 1000  # 買った直後は手数料分だけ元本割れ
         else:
-            assert ok and 900 < result < 1000  # 買った直後は手数料分だけ元本割れ
+            assert result < 1000  # ジャンク債はさらに生存確率 exp(-λ(t)τ) の分だけ元本割れ
 
 
 def test_junk_bond_pays_high_interest_or_defaults(eco):
     eco.bonds.bond_buy(1, "junk", 1000, NOW)
     eco.bonds.bond_buy(2, "junk", 1000, NOW)
-    # 倒産率20%: random()*100 < 20 なら倒産
+    # 平時の倒産率は約20%: random() < λ(t) 由来の確率 なら倒産（#190。S が有限だとごくわずかに 20% を超える）
     assert eco.bonds.bond_settle(NOW + DAY, Always(0.19))[0]["status"] == "defaulted"
     assert eco.wallet.balance(1) == INITIAL_BALANCE - 1000 and eco.wallet.balance(2) == INITIAL_BALANCE - 1000
     eco.bonds.bond_buy(3, "junk", 1000, NOW)
-    done = eco.bonds.bond_settle(NOW + DAY, Always(0.20))
+    done = eco.bonds.bond_settle(NOW + DAY, Always(0.21))
     assert [(d["user_id"], d["status"], d["paid"]) for d in done if d["user_id"] == 3] == [(3, "paid", 1200)]
 
 
@@ -108,19 +112,21 @@ def test_default_rate_is_roughly_twenty_percent():
     assert 0.95 < (1 - bonds.JUNK.default_pct / 100) * (1 + bonds.JUNK.rate / 100) < 0.97  # 期待値は約96%
 
 
-def test_only_normal_bonds_can_be_sold_at_the_dcf_price(eco):
+def test_all_kinds_can_be_sold_at_the_current_market_price(eco):
+    """#190: ジャンク債も売れる。売値はその時点の時価（無差別買戻価格×生存確率）。"""
     quote = eco.bonds.bond_quote("normal", 2000, NOW)
+    jquote = eco.bonds.bond_quote("junk", 1000, NOW)
     eco.bonds.bond_buy(1, "normal", 2000, NOW)
     eco.bonds.bond_buy(1, "junk", 1000, NOW)
     by_kind = {r["kind"]: r["id"] for r in eco.bonds.bond_list(1)["active"]}
-    ids = [by_kind["normal"], by_kind["junk"]]
-    ok_sell, why_sell = eco.bonds.bond_cancel(1, ids[1], NOW)
-    assert not ok_sell and why_sell.code == "bond_not_sellable" and why_sell.params["name"] == "ジャンク債"
-    ok, got = eco.bonds.bond_cancel(1, ids[0], NOW)  # 買った直後: 無差別価格から手数料を差し引く
+    ok_junk, got_junk = eco.bonds.bond_cancel(1, by_kind["junk"], NOW)
+    assert ok_junk and got_junk == jquote["sale"] and got_junk < 1000  # 生存確率の分だけ元本割れ
+    ok, got = eco.bonds.bond_cancel(1, by_kind["normal"], NOW)  # 買った直後: 無差別価格から手数料を差し引く
     assert ok and got == quote["sale"] and 1900 < got < 2000
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 3000 + got
+    assert eco.wallet.balance(1) == INITIAL_BALANCE - 3000 + got + got_junk
     assert (
-        not eco.bonds.bond_cancel(1, ids[0], NOW)[0] and not eco.bonds.bond_cancel(2, ids[1], NOW)[0]
+        not eco.bonds.bond_cancel(1, by_kind["normal"], NOW)[0]
+        and not eco.bonds.bond_cancel(2, by_kind["junk"], NOW)[0]
     )  # 二重・他人の債券
 
 
@@ -364,3 +370,78 @@ def test_panel_shows_the_bond_principal_outstanding(eco):
     assert "帝愛社債" not in bank_lines(eco.bank.bank_status(NOW))
     eco.bonds.bond_buy(1, "normal", 2000, NOW)
     assert "帝愛社債の元本残高" in bank_lines(eco.bank.bank_status(NOW))
+
+
+# ------------------------------------------------------------------ #
+# 信用スプレッド λ(t) とジャンク債の途中売却（#190）
+# ------------------------------------------------------------------ #
+def test_credit_spread_is_baseline_when_flush_and_rises_monotonically_as_surplus_falls():
+    liq = rates.LIQ_PARAMS
+    k = bonds.JUNK
+    lam_flush = bonds.credit_spread_per_day(k, 1e12, liq)
+    lam_mid = bonds.credit_spread_per_day(k, liq.capacity, liq)
+    lam_zero = bonds.credit_spread_per_day(k, 0.0, liq)
+    lam_neg = bonds.credit_spread_per_day(k, -10_000.0, liq)
+    assert lam_flush == pytest.approx(-math.log(0.8))  # 平時は λ0（満期までの倒産確率が 20% の基準値）
+    assert lam_flush < lam_mid < lam_zero == lam_neg  # S が減るほど単調に上がり、S <= 0 で頭打ち
+    assert lam_zero == pytest.approx(-math.log(0.8) + bonds.CRUNCH_SPREAD_PER_DAY)
+    assert bonds.credit_spread_per_day(bonds.NORMAL, -10_000.0, liq) == 0.0  # 倒産しない債券は 0
+    assert bonds.default_probability_at(k, k.hours, 1e12, liq) == pytest.approx(0.20)  # 平時は満期までに 20%
+    assert bonds.default_probability_at(k, k.hours, 0.0, liq) == pytest.approx(1.0 - math.exp(-lam_zero))
+    assert bonds.default_probability_at(k, 0.0, 0.0, liq) == 0.0  # 境界: 経過時間 0 なら倒産しない
+
+
+def test_junk_sale_price_rises_with_elapsed_time_and_drops_in_a_credit_crunch():
+    k = bonds.JUNK
+    r = rates.BASE_RISK_FREE_PER_DAY
+    face = 1200.0
+    flush = [rates.bond_sale_payout(k, face, r, 1e12, tau) for tau in (1.0, 0.5, 0.1, 0.0)]
+    assert flush == sorted(flush) and flush[-1] == 1200  # 生き残って経過するほど上がり、満期の瞬間は満期受取額そのもの
+    assert all(0 < p <= face for p in flush)
+    tight = [rates.bond_sale_payout(k, face, r, 0.0, tau) for tau in (1.0, 0.5, 0.1)]
+    assert all(t < f for t, f in zip(tight, flush[:3], strict=True))  # 逼迫で λ(t) が跳ねると即座に時価が下がる
+    assert rates.bond_sale_payout(k, face, r, 0.0, 0.0) == 1200  # 境界: 残り 0 日では生存割引を掛けない
+    assert rates.bond_sale_payout(k, 0.0, r, 0.0, 1.0) == 0  # 境界: 満期受取額 0 なら 0
+    assert rates.bond_sale_payout(bonds.NORMAL, face, r, 0.0, 1.0) == rates.bond_buyback_payout(face, r, 0.0, 1.0)
+
+
+def test_junk_roundtrip_buy_then_sell_never_exceeds_the_payment():
+    """無裁定: ジャンク債を買ってすぐ売っても、支払額を超えて戻らない（手数料＋信用スプレッド＋流動性）。#190"""
+    r = rates.BASE_RISK_FREE_PER_DAY
+    for surplus in (1e12, 100_000.0, 0.0, -50_000.0):  # 平時〜全力逼迫まで
+        face, _rate = rates.bond_issue_quote(bonds.JUNK, r, surplus, 10_000)
+        sale = rates.bond_sale_payout(bonds.JUNK, float(face), r, surplus, 1.0)
+        assert 0 < sale < 10_000
+
+
+def test_the_same_roll_survives_when_flush_but_defaults_in_a_crunch(eco):
+    """倒産抽選もリアルタイムの λ(t) を参照する（#190）: 同じ乱数 0.30 でも、逼迫時は倒産する。"""
+    eco.bank.bank_set_for(0, 1_000_000, 0)  # 潤沢
+    eco.bonds.bond_buy(1, "junk", 1000, NOW)
+    assert eco.bonds.bond_settle(NOW + DAY - 1, Always(0.30)) == []  # 平時の 24h 倒産確率は約 20% < 0.30
+    eco.bank.bank_set_for(0, 0, 0)  # 超過準備ゼロ → 逼迫（λ(t) が上限まで上がる）
+    eco.bonds.bond_buy(2, "junk", 1000, NOW)
+    done = eco.bonds.bond_settle(NOW + 2 * DAY - 1, Always(0.30))
+    assert {d["user_id"]: d["status"] for d in done} == {1: "paid", 2: "defaulted"}  # 逼迫時は約 38% > 0.30
+
+
+def test_a_junk_bond_can_be_sold_midterm_and_the_bank_pays_the_market_price(eco):
+    eco.bonds.bond_buy(1, "junk", 1000, NOW)
+    row = eco.bonds.bond_list(1)["active"][0]
+    price = eco.bonds.bond_price(row, NOW)
+    assert 0 < price < 1000  # 倒産リスク（生存確率）＋手数料の分だけ元本割れ
+    ok, got = eco.bonds.bond_cancel(1, row["id"], NOW)
+    assert ok and got == price
+    assert eco.wallet.balance(1) == INITIAL_BALANCE - 1000 + got
+    assert _cash(eco) == pytest.approx(1_000_000 + 1000 - got)  # 元本と手取りの差だけが銀行の儲け
+    assert eco.bonds.bond_list(1)["active"] == []
+
+
+def test_a_surviving_junk_bond_is_worth_more_as_time_passes(eco):
+    eco.bonds.bond_buy(1, "junk", 1000, NOW)
+    row = eco.bonds.bond_list(1)["active"][0]
+    early = eco.bonds.bond_price(row, NOW)
+    later = eco.bonds.bond_price(row, NOW + 12 * 3600)
+    assert later > early  # 半日生き残った分だけ時価が上がる（#190）
+    ok, got = eco.bonds.bond_cancel(1, row["id"], NOW + 12 * 3600)
+    assert ok and got == later
