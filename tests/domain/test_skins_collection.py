@@ -54,11 +54,11 @@ def test_catalog_has_the_new_titles_collection_and_skins_with_the_agreed_prices(
         10_000_000,
     ]
     assert {i.id: i.price for i in shop.of_kind(shop.SKIN_DICE)} == {
-        "skin_kuro": 30_000,
-        "skin_gold_dice": 150_000,
-        "skin_glass_dice": 500_000,
+        "skin_kuro": 5_000,
+        "skin_gold_dice": 10_000,
+        "skin_glass_dice": 20_000,
     }
-    assert {i.id: i.price for i in shop.of_kind(shop.SKIN_TABLE)} == {"skin_vip": 300_000, "skin_numa": 1_000_000}
+    assert {i.id: i.price for i in shop.of_kind(shop.SKIN_TABLE)} == {"skin_vip": 15_000, "skin_numa": 30_000}
     assert len({i.id for i in shop.CATALOG}) == len(shop.CATALOG)  # 商品の番号は重ならない
     assert all(len(shop.of_kind(k)) <= 25 for k in shop.KIND_LABEL)  # 選択メニューは25個まで
     assert all(i.value for i in shop.of_kind(shop.COLLECTION))  # コレクションは絵文字を持つ

@@ -215,31 +215,31 @@ items:
   - id: skin_kuro
     name: "黒服の立会い"
     kind: skin_dice
-    price: 30000
+    price: 5000
     desc: "黒服が立ち会い、実況する"
     mark: "🕴️"
   - id: skin_gold_dice
     name: "黄金の賽"
     kind: skin_dice
-    price: 150000
+    price: 10000
     desc: "黄金の賽の演出になる"
     mark: "🎲"
   - id: skin_glass_dice
     name: "血のマニキュア / ガラスの賽"
     kind: skin_dice
-    price: 500000
+    price: 20000
     desc: "高レート向けの特別演出"
     mark: "💅"
   - id: skin_vip
     name: "VIP黒薔薇シート"
     kind: skin_table
-    price: 300000
+    price: 15000
     desc: "黒薔薇のVIP席の演出になる"
     mark: "🌹"
   - id: skin_numa
     name: "沼（第3クギ突破仕様演出）"
     kind: skin_table
-    price: 1000000
+    price: 30000
     desc: "パチンコが、沼の演出になる"
     mark: "🌀"
 
