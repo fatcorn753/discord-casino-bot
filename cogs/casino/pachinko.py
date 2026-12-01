@@ -206,7 +206,37 @@ def _revive_frames(rng: random.Random, sym: str, full: bool = False) -> list:
     ]
 
 
+def _swap(text: str, table: dict | None) -> str:
+    for old, new in (table or {}).items():
+        text = text.replace(old, new)
+    return text
+
+
+def skin_frames(frames: list, skin) -> list:
+    """変更品の絵柄・飾りに差し替えたコマ（見た目だけ。コマの数・順番・乱数は変えない）。
+    リールの行（┃ で始まる行）は reel_symbols、それ以外の行は frame_deco で差し替える。装備なしなら、そのまま返す。"""
+    if skin is None or not (skin.reel_symbols or skin.frame_deco):
+        return frames
+    return [
+        Frame(
+            "\n".join(
+                _swap(line, skin.reel_symbols if line.startswith("┃") else skin.frame_deco)
+                for line in f.text.split("\n")
+            ),
+            f.mood,
+        )
+        for f in frames
+    ]
+
+
 def spin_frames(
+    rng: random.Random, spin: pachinko.SpinInfo, label: str = "", staging: Staging | None = None, skin=None
+) -> list:
+    """回転の演出のコマ（変更品の絵柄・飾りに差し替え済み）。コマの組み立ては _spin_frames。"""
+    return skin_frames(_spin_frames(rng, spin, label, staging, skin), skin)
+
+
+def _spin_frames(
     rng: random.Random, spin: pachinko.SpinInfo, label: str = "", staging: Staging | None = None, skin=None
 ) -> list:
     """1回転の演出のコマ。予告 → 回転 →（擬似連）→ 左右が止まってリーチ → 発展 → 出目 の順。
@@ -274,6 +304,13 @@ def _size_mood(mult: int) -> str:
 
 
 def reveal_frames(
+    spin: pachinko.SpinInfo, limit: int = SHOWN_ROUNDS, skin=None, rng: random.Random | None = None
+) -> list:
+    """当たりの宣言 → 連チャン → 終了のまとめ（変更品の飾りに差し替え済み）。組み立ては _reveal_frames。"""
+    return skin_frames(_reveal_frames(spin, limit, skin, rng), skin)
+
+
+def _reveal_frames(
     spin: pachinko.SpinInfo, limit: int = SHOWN_ROUNDS, skin=None, rng: random.Random | None = None
 ) -> list:
     """演出が終わったあとに出す、当たりの宣言 → 連チャン → 終了のまとめ。

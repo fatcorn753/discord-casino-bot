@@ -37,6 +37,8 @@ class Skin:
     banner_big: str = (
         ""  # パチンコ: 激アツ確変（30倍〜）の見出し（なければ、banner のあとにいつもの激アツ見出しを添える）
     )
+    reel_symbols: dict | None = None  # パチンコ: リールの絵柄の差し替え（元の絵柄 → 飾りの絵柄。回転中の 🌀 も含む）
+    frame_deco: dict | None = None  # パチンコ: リール以外の演出の飾り絵文字の差し替え（元 → 飾り）
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ def _skin(s: SkinContract) -> Skin:
         roll_mark=s.roll_mark,
         banner=s.banner,
         banner_big=s.banner_big,
+        reel_symbols=dict(s.reel_symbols) if s.reel_symbols is not None else None,
+        frame_deco=dict(s.frame_deco) if s.frame_deco is not None else None,
     )
 
 

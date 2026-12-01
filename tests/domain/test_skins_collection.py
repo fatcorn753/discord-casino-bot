@@ -287,3 +287,72 @@ def test_big_banner_is_set_on_every_pachinko_skin_that_has_a_banner():
     for skin in skins.SKINS.values():
         if skin.banner and skins.PACHINKO in skin.games:
             assert skin.banner_big and skin.banner_big != skin.banner, skin.item_id
+
+
+def _graphemes(text: str) -> int:
+    """絵文字1つぶん（異体字セレクタ・ZWJ を除いた文字数）。"""
+    return len(text.replace("️", "").replace("‍", ""))
+
+
+def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash():
+    from domain.games import pachinko
+
+    vip = skins.SKINS["skin_vip"]
+    assert vip.reel_symbols and vip.frame_deco
+    assert set(pachinko.REEL_SYMBOLS) <= set(vip.reel_symbols)  # 既定のどの絵柄にも飾りがある
+    assert all(_graphemes(v) == 1 for v in vip.reel_symbols.values())  # リールの幅が崩れない
+    assert len(set(vip.reel_symbols.values())) == len(vip.reel_symbols)  # 別の絵柄が同じ見た目にならない
+    assert all(_graphemes(v) == 1 for v in vip.frame_deco.values())
+    assert skins.SKINS["skin_numa"].reel_symbols is None and skins.SKINS["skin_numa"].frame_deco is None
+    assert all(s.reel_symbols is None for season in skins.SEASONS for s in season.skins)
+
+
+def test_vip_pachinko_shows_black_rose_symbols_only_when_equipped():
+    import random
+    import re
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    vip = skins.SKINS["skin_vip"]
+    default_symbols = set(pachinko.REEL_SYMBOLS) | {play_pa.SPINNING}
+    reel_map = must(vip.reel_symbols)
+    rose_symbols = set(reel_map.values())
+    reel_re = re.compile(r"^┃ (\S+) ┃ (\S+) ┃ (\S+) ┃$")
+    for rounds, spin_args in (((2,), ("", "", True)), ((10,), ("", "normal", True)), ((30, 2), ("", "premium", True))):
+        spin = pachinko.SpinInfo(*spin_args, rounds, 0.1)
+        plain = play_pa.hit_scene(random.Random(5), spin, "1回転目")
+        dressed = play_pa.hit_scene(random.Random(5), spin, "1回転目", skin=vip)
+        assert [f.mood for f in plain] == [f.mood for f in dressed] and len(plain) == len(dressed)
+        for p, d in zip(plain, dressed, strict=True):
+            assert len(d.text) <= 1000  # embed の説明の上限（4096）に、ずっと届かない
+            p_reels = [x for x in p.text.split("\n") if x.startswith("┃")]
+            d_reels = [x for x in d.text.split("\n") if x.startswith("┃")]
+            assert len(p_reels) == len(d_reels)  # リールの行の数は変わらない
+            for pl, dl in zip(p_reels, d_reels, strict=True):
+                pm, dm = must(reel_re.match(pl)), must(reel_re.match(dl))
+                assert set(pm.groups()) <= default_symbols
+                assert set(dm.groups()) <= rose_symbols  # リールは、黒薔薇の絵柄だけ
+                assert [reel_map[x] for x in pm.groups()] == list(dm.groups())
+    hit30 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (30,), 0.1), skin=vip)
+    assert "┃ 🌹 ┃ 🌹 ┃ 🌹 ┃" in hit30[-1].text  # 激アツは、満開の薔薇が揃う
+    hit10 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (10,), 0.1), skin=vip)
+    assert "┃ ♠️ ┃ ♠️ ┃ ♠️ ┃" in hit10[-1].text
+    plain10 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (10,), 0.1))
+    assert "┃ 7️⃣ ┃ 7️⃣ ┃ 7️⃣ ┃" in plain10[-1].text  # 装備なしは、いつもの絵柄のまま
+
+
+def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default():
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    vip = skins.SKINS["skin_vip"]
+    spin = pachinko.SpinInfo("", "premium", True, (30,), 0.1)
+    staging = play_pa.Staging("gold", "premium")
+    plain = play_pa.spin_frames(random.Random(2), spin, staging=staging)
+    dressed = play_pa.spin_frames(random.Random(2), spin, staging=staging, skin=vip)
+    assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: 🖤🖤♠️🖤" in dressed[0].text
+    assert "⚪" not in "".join(f.text for f in dressed) and "🌀" not in "".join(f.text for f in dressed)
+    assert play_pa.skin_frames(plain, None) is plain  # 装備なしは、同じものをそのまま返す

@@ -90,6 +90,8 @@ class SkinConfig(SkinContract):
     roll_mark: str = ""
     banner: str = ""
     banner_big: str = ""
+    reel_symbols: Mapping[str, str] | None = None
+    frame_deco: Mapping[str, str] | None = None
 
 
 def _aware(text: str) -> datetime.datetime:
