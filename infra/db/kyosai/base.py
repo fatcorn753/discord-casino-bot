@@ -65,8 +65,33 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
                 (guild_id, dst, units),
             )
 
+    def _refund_bids_on_seller_frames(self, guild_id: int, user_id: int, now: float) -> None:
+        rows = self._all(
+            "SELECT b.id, b.board_frame_id, b.bidder, b.escrow "
+            "FROM kyosai_offer_bids b "
+            "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
+            "WHERE b.guild_id=? AND b.status='active' AND f.guild_id=? AND f.seller=? AND f.status='active' "
+            "ORDER BY b.id",
+            (guild_id, guild_id, user_id),
+        )
+        for r in rows:
+            self._conn.execute(
+                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=? WHERE id=?", (now, r["id"])
+            )
+            if r["escrow"] > 0:
+                self._account.ensure(guild_id, r["bidder"])
+                self._account.apply(guild_id, r["bidder"], r["escrow"], "共済:オファー競りの入札の返金（出品取消）")
+            self._note.note_for(
+                guild_id,
+                r["bidder"],
+                "kyosai_offer_auction_cancelled",
+                frame_id=r["board_frame_id"],
+                refund=r["escrow"],
+            )
+
     def cancel_offer_frames_for(self, guild_id: int, user_id: int, now: float) -> int:
-        """その人の有効なオファー枠をすべて取り消す（破産・強制執行・休眠回収）。取消件数を返す。"""
+        """その人の有効なオファー枠（と競り入札の預かり金）をすべて取り消す（破産・強制執行・休眠回収）。取消件数を返す。"""
+        self._refund_bids_on_seller_frames(guild_id, user_id, now)
         cur = self._conn.execute(
             "UPDATE kyosai_offer_frames SET status='deleted' WHERE guild_id=? AND seller=? AND status='active'",
             (guild_id, user_id),
@@ -101,6 +126,17 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
                     guild_id, user_id, row["top_bid"], "共済:競りの入札の返金（取引停止）", kind="kyosai_auction_refund"
                 )
             self._conn.execute(sql("kyosai/base", "reset_top_bid"), (row["id"],))
+            pulled += 1
+        for row in self._all(
+            "SELECT id, escrow FROM kyosai_offer_bids WHERE guild_id=? AND bidder=? AND status='active' ORDER BY id",
+            (guild_id, user_id),
+        ):
+            self._conn.execute(
+                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=? WHERE id=?", (now, row["id"])
+            )
+            if row["escrow"] > 0:
+                self._account.ensure(guild_id, user_id)
+                self._account.apply(guild_id, user_id, row["escrow"], "共済:オファー競りの入札の返金（取引停止）")
             pulled += 1
         return pulled
 

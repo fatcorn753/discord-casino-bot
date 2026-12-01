@@ -9,6 +9,9 @@ from domain.ports.contracts import (
     KyosaiDaily,
     KyosaiMotionProposeRow,
     KyosaiMotionViewRow,
+    KyosaiOfferAuctionResult,
+    KyosaiOfferBidResult,
+    KyosaiOfferBoardStatus,
     KyosaiOfferPurchaseResult,
     KyosaiStatus,
     OfferFrame,
@@ -36,6 +39,9 @@ class KyosaiService:
     def offer_frames(self, guild_id: int, seller: int) -> list[OfferFrame]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_frames_of(seller, self._now())
 
+    def offer_board_statuses(self, guild_id: int, seller: int) -> dict[int, KyosaiOfferBoardStatus]:
+        return self._kyosai.for_guild(guild_id).kyosai_offer_board_statuses(seller, self._now())
+
     def buyable_offers(self, guild_id: int, buyer: int) -> list[KyosaiBuyableOffer]:
         return self._kyosai.for_guild(guild_id).kyosai_buyable_offers(buyer, self._now())
 
@@ -49,6 +55,7 @@ class KyosaiService:
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
+        auction: bool | None = None,
     ) -> Outcome[OfferFrame]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_frame_create(
             seller,
@@ -58,6 +65,7 @@ class KyosaiService:
             unit_price=unit_price,
             target=target,
             expiration=expiration,
+            auction=auction,
         )
 
     def edit_offer_frame(
@@ -70,6 +78,7 @@ class KyosaiService:
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
+        auction: bool | None = None,
     ) -> Outcome[OfferFrame]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_frame_edit(
             seller,
@@ -79,6 +88,7 @@ class KyosaiService:
             unit_price=unit_price,
             target=target,
             expiration=expiration,
+            auction=auction,
         )
 
     def delete_offer_frame(self, guild_id: int, seller: int, frame_id: int) -> Outcome[int]:
@@ -86,6 +96,11 @@ class KyosaiService:
 
     def buy_offer(self, guild_id: int, buyer: int, frame_id: int, units: int) -> Outcome[KyosaiOfferPurchaseResult]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_buy(buyer, frame_id, units, self._now())
+
+    def bid_offer(
+        self, guild_id: int, buyer: int, frame_id: int, unit_price: int, units: int
+    ) -> Outcome[KyosaiOfferBidResult]:
+        return self._kyosai.for_guild(guild_id).kyosai_offer_bid(buyer, frame_id, unit_price, units, self._now())
 
     def bid(self, guild_id: int, user_id: int, amount: int) -> Outcome[KyosaiAuctionRow]:
         return self._kyosai.for_guild(guild_id).kyosai_bid(user_id, amount, self._now())
@@ -102,12 +117,21 @@ class KyosaiService:
     def motion(self, guild_id: int, motion_id: int) -> KyosaiMotionViewRow | None:
         return self._kyosai.for_guild(guild_id).kyosai_motion(motion_id, self._now())
 
-    def tick(self, guild_id: int) -> tuple[KyosaiDaily | None, list[KyosaiMotionViewRow], list[KyosaiAuctionEventRow]]:
-        """毎分: オファー枠の失効、1日ごとの配当（と休眠の回収）、締切を過ぎた動議の締め、帝愛の持ち口の競り。
+    def tick(
+        self, guild_id: int
+    ) -> tuple[
+        KyosaiDaily | None,
+        list[KyosaiMotionViewRow],
+        list[KyosaiAuctionEventRow],
+        list[KyosaiOfferAuctionResult],
+    ]:
+        """毎分: 1日ごとの配当（と休眠の回収）、締切を過ぎたオファー競りの精算、オファー枠の失効、動議の締め、帝愛の持ち口の競り。
 
-        (配当の結果, 締めた動議の結果, 競りで起きたこと)。
+        (配当の結果, 締めた動議の結果, 帝愛競りで起きたこと, 締めたオファー競りの結果)。
         """
         repo = self._kyosai.for_guild(guild_id)
         now = self._now()
+        daily = repo.kyosai_daily(now)
+        offer_auctions = repo.kyosai_settle_offer_auctions(now)
         repo.kyosai_expire_offer_frames(now)
-        return repo.kyosai_daily(now), repo.kyosai_close_motions(now), repo.kyosai_auction_tick(now)
+        return daily, repo.kyosai_close_motions(now), repo.kyosai_auction_tick(now), offer_auctions
