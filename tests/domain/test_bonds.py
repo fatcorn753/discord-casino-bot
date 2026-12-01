@@ -50,6 +50,19 @@ def test_normal_bond_pays_principal_plus_interest_at_maturity(eco):
     assert eco.bonds.bond_settle(NOW + 9 * DAY) == []  # 二重に払わない
 
 
+def test_normal_1d_and_7d_bonds_mature_at_their_terms(eco):
+    eco.wallet.credit(1, 50_000, "テスト")
+    q1 = eco.bonds.bond_quote("normal_1d", 2000, NOW)
+    q7 = eco.bonds.bond_quote("normal_7d", 5000, NOW)
+    assert q1["rate"] < q7["rate"]
+    assert eco.bonds.bond_buy(1, "normal_1d", 2000, NOW) == (True, "")
+    assert eco.bonds.bond_buy(1, "normal_7d", 5000, NOW) == (True, "")
+    done_1d = eco.bonds.bond_settle(NOW + DAY)
+    assert [(d["kind"], d["paid"]) for d in done_1d] == [("normal_1d", q1["payout"])]
+    done_7d = eco.bonds.bond_settle(NOW + 7 * DAY)
+    assert [(d["kind"], d["paid"]) for d in done_7d] == [("normal_7d", q7["payout"])]
+
+
 def test_junk_bond_pays_high_interest_or_defaults(eco):
     eco.bonds.bond_buy(1, "junk", 1000, NOW)
     eco.bonds.bond_buy(2, "junk", 1000, NOW)
