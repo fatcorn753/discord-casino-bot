@@ -117,7 +117,6 @@ def capital_gains_tax(profit: int) -> int:
 BORROW_RATE_PER_DAY = dict(_CFG.borrow_rate_per_day)
 SHORT_LIQUIDITY_SENSITIVITY = _CFG.short_liquidity_sensitivity
 SHORT_PIN_GAP_FEE = _CFG.short_pin_gap_fee
-SHORT_PIN_FEE_CAP = _CFG.short_pin_fee_cap
 INTEREST_MIN_CHARGE = (
     _CFG.interest_min_charge
 )  # 引く金利が、この額に貯まるまでは、数えるだけで、担保から引かない（履歴を細かくしすぎない）
@@ -139,10 +138,7 @@ def short_borrow_fee_per_day(symbol: str, r_t: float, r_eff: float, *, pin: int 
     base = BORROW_RATE_PER_DAY["short"]
     liq_provision = SHORT_LIQUIDITY_SENSITIVITY * (sym.sigma / CS.sigma) * max(0.0, r_eff - r_t)
     gap_fee = SHORT_PIN_GAP_FEE if pin > 0 else 0.0
-    fee = base + liq_provision + gap_fee
-    if pin > 0:
-        return min(fee, SHORT_PIN_FEE_CAP)
-    return fee
+    return base + liq_provision + gap_fee
 
 
 def short_net_fee_per_day(r_t: float, borrow_fee: float, margin: int, notional: float) -> float:

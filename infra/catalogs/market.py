@@ -77,7 +77,6 @@ class MarketSection(MarketSectionContract):
     borrow_rate_per_day: Mapping[str, float]
     short_liquidity_sensitivity: float = Field(ge=0)
     short_pin_gap_fee: float = Field(ge=0)
-    short_pin_fee_cap: float = Field(gt=0)
     interest_min_charge: int = Field(ge=0)
     risk_k: float = Field(gt=0)
     open_ratio: float = Field(gt=1)

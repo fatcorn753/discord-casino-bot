@@ -65,7 +65,7 @@ liq_distress_cost: 0.05
 trust_seasoning_rate_per_day: 1.0
 trust_deploy_rate_per_day: 2.0
 trust_deploy_buffer: 60000.0
-loan_tranche_days: 2.0
+loan_tranche_days: 3.0
 loan_tranche_min_amount: 100.0
 run_warn_ratio: 0.15
 run_danger_ratio: 0.05
