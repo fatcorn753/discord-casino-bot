@@ -16,7 +16,7 @@ from domain import teiai
 from domain.games import blackjack as bj
 from domain.games import chinchiro as ch
 from domain.types import INITIAL_BALANCE
-from tests.fakes import as_interaction, as_item, buttons, fake_response, invoke, must
+from tests.fakes import as_interaction, as_item, buttons, fake_response, invoke, must, selects
 from tests.support import make_casino_deps, make_economy_cog, make_test_bot
 
 
@@ -699,7 +699,8 @@ def test_result_title_shows_profit_and_order_puts_dice_before_mission_notice(bot
 def test_help_is_short_and_has_a_page_per_category():
     import asyncio
 
-    from cogs.help.cog import BUTTONS, HOME, Help, HelpView, page_embed
+    from cogs.help.cog import HOME, Help, HelpView, page_embed
+    from cogs.help.texts import PAGES
 
     sent = []
 
@@ -713,20 +714,29 @@ def test_help_is_short_and_has_a_page_per_category():
         "はじめの3ステップ" in e.description and sent[0]["ephemeral"] is True and len(e.description) < 400
     )  # 最初の画面は短く
     view = sent[0]["view"]
-    assert [b.label for b in view.children] == [label for _, label in BUTTONS]
+    pick = selects(view)[0]
+    # どのページも選択肢から開ける（開けない説明を作らない）。選択肢は25個まで・説明は100文字まで（Discord の上限）
+    assert [o.value for o in pick.options] == list(PAGES) and len(pick.options) <= 25
+    assert all(o.description and len(o.description) <= 100 and len(o.label) <= 100 for o in pick.options)
     text = ""
-    for key, _ in BUTTONS:
+    for key in PAGES:
         page = page_embed(key)
-        text += must(page.title) + must(page.description)
-        assert len(must(page.description)) <= 1000 and len(page) <= 6000  # Discord の上限
+        body = must(page.description) + "".join(must(f.name) + must(f.value) for f in page.fields)
+        text += must(page.title) + body
+        assert len(page) <= 6000 and len(page.fields) <= 25  # Discord の上限
+        assert all(len(must(f.value)) <= 1024 and len(must(f.name)) <= 256 for f in page.fields)
+        # 読みやすさ: 1ページは欄2〜5個、1欄は6行まで、1行は80文字まで（詰め込まない）
+        assert 2 <= len(page.fields) <= 5, key
+        for f in page.fields:
+            lines = must(f.value).split("\n")
+            assert len(lines) <= 6 and all(len(line) <= 80 for line in lines), (key, f.name)
     assert "7️⃣" in text and "還元率" not in text and "期待値" not in text and "借金" in text and "空売り" in text
     assert "共有ジャックポット" in text and "チンチロ卓" in text and "発掘品" in text and "闘技場" in text
-    from cogs.help.texts import PAGES
-
-    assert set(PAGES) == {key for key, _ in BUTTONS} - {HOME}  # ボタンのないページ（開けない説明）を作らない
-    assert "サーバー許可" not in text and "ランキング掲示" in must(page_embed("admin").description)
-    assert "ランキング掲示" not in must(page_embed(HOME).description) and "ランキング掲示" not in must(
-        page_embed("pelica").description
+    admin = page_embed("admin")
+    assert "サーバー許可" not in text and "ランキング掲示" in "".join(must(f.value) for f in admin.fields)
+    pelica = page_embed("pelica")
+    assert "ランキング掲示" not in must(page_embed(HOME).description) and "ランキング掲示" not in "".join(
+        must(f.value) for f in pelica.fields
     )  # 管理者のコマンドを初心者向けに混ぜない
 
     edits = []
@@ -735,8 +745,10 @@ def test_help_is_short_and_has_a_page_per_category():
         edits.append(kw)
 
     click = SimpleNamespace(response=SimpleNamespace(edit_message=edit_message))
-    asyncio.run(invoke(view.children[1], click))  # 「ゲーム」ボタン
+    pick._values = ["game"]
+    asyncio.run(invoke(pick, click))  # 選択肢で「ゲーム」を選ぶ
     assert edits[0]["embed"].title == page_embed("game").title and isinstance(edits[0]["view"], HelpView)
+    assert [o.value for o in selects(edits[0]["view"])[0].options if o.default] == ["game"]
 
 
 def _last_view(it):
