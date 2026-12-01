@@ -228,7 +228,7 @@ def test_bulk_and_old_schema_keep_the_creator(tmp_path):
         "message_id INTEGER NOT NULL DEFAULT 0, settled INTEGER NOT NULL DEFAULT 0, earned INTEGER NOT NULL DEFAULT 0);"
     )
     c.execute(
-        "INSERT INTO quiz_questions (id, question, choices, reward, created) VALUES (?, '問', '[\"a\",\"b\",\"c\",\"d\"]', 100, ?)",
+        'INSERT INTO quiz_questions (id, question, choices, reward, created) VALUES (?, \'問\', \'["a","b","c","d"]\', 100, ?)',
         (ids[0], NOW),
     )
     c.execute("PRAGMA user_version = 0")

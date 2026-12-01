@@ -107,7 +107,9 @@ def test_reward_repays_debt(eco):
     with eco.db.tx():
         set_test_debt(eco, 1, 200)
     eco.quiz.quiz_answer(1, qid, "東京", NOW)
-    assert eco.db.conn.execute("SELECT debt FROM teiai_debts WHERE user_id=1").fetchone()[0] == 110  # 報酬300の3割（90）が、天引きされる
+    assert (
+        eco.db.conn.execute("SELECT debt FROM teiai_debts WHERE user_id=1").fetchone()[0] == 110
+    )  # 報酬300の3割（90）が、天引きされる
 
 
 def test_parse_choices_rules():

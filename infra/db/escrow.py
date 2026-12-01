@@ -97,7 +97,9 @@ class EscrowRepo(ScopedRepo, IEscrowRepo):
             user_id, amount = row["user_id"], row["amount"]
             payout = max(0, int(payout))
             insured = (
-                min(amount // 2, INSURANCE_CAP) if payout == 0 and self._profile.consume_buff(gid, user_id, "insurance") else 0
+                min(amount // 2, INSURANCE_CAP)
+                if payout == 0 and self._profile.consume_buff(gid, user_id, "insurance")
+                else 0
             )
             total = payout + insured
             if total:

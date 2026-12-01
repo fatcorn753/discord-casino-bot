@@ -43,7 +43,9 @@ class AccountCore:
         )
 
     def raw_balance(self, guild_id: int, user_id: int) -> int:
-        return fetch_scalar(self._conn, "SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+        return fetch_scalar(
+            self._conn, "SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id)
+        )
 
     def debt(self, guild_id: int, user_id: int) -> int:
         self._debt_hook.accrue_interest(guild_id, user_id)
@@ -131,7 +133,16 @@ class AccountCore:
         after = max(0, before + delta)
         self._conn.execute("UPDATE accounts SET balance=? WHERE guild_id=? AND user_id=?", (after, guild_id, user_id))
         if after != before:
-            self.ledger(guild_id, user_id, after - before, after, reason, kind=kind, counterparty_id=counterparty_id, ref_id=ref_id)
+            self.ledger(
+                guild_id,
+                user_id,
+                after - before,
+                after,
+                reason,
+                kind=kind,
+                counterparty_id=counterparty_id,
+                ref_id=ref_id,
+            )
         if delta > 0 and income > 0:
             self._debt_hook.withhold_income(guild_id, user_id, min(income, delta))
         return self.raw_balance(guild_id, user_id) - before

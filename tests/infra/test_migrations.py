@@ -432,7 +432,9 @@ def build_legacy_v0_db(path: str) -> None:
         "INSERT INTO ledger (guild_id, user_id, delta, balance_after, reason, ts) VALUES (?, ?, 50000, 50000, '初期', ?)",
         (G, U1, NOW),
     )
-    c.execute("INSERT INTO escrow (guild_id, user_id, amount, game, created_at) VALUES (?, ?, 300, 'slot', ?)", (G, U1, NOW))
+    c.execute(
+        "INSERT INTO escrow (guild_id, user_id, amount, game, created_at) VALUES (?, ?, 300, 'slot', ?)", (G, U1, NOW)
+    )
     c.execute("INSERT INTO inventory (guild_id, user_id, item_id, qty) VALUES (?, ?, ?, 3)", (G, U1, shop.INSURANCE))
     c.execute(
         "INSERT INTO profile (guild_id, user_id, title, skin_dice, daily_boost, insurance) "
@@ -520,12 +522,23 @@ def build_legacy_v0_db(path: str) -> None:
         "VALUES (?, ?, '帝愛商事', 'stand', 40000, 0.0, ?, ?, ?)",
         (G, U1, NOW, DAY, NOW),
     )
-    c.execute("INSERT INTO company_stakes (guild_id, owner_id, investor_id, amount) VALUES (?, ?, ?, 12000)", (G, U1, U2))
+    c.execute(
+        "INSERT INTO company_stakes (guild_id, owner_id, investor_id, amount) VALUES (?, ?, ?, 12000)", (G, U1, U2)
+    )
     c.execute("INSERT INTO market_prices (symbol, ts, price, event) VALUES ('cs', ?, 10, 0)", (NOW,))
     c.execute("INSERT INTO crypto (guild_id, user_id, symbol, units, cost) VALUES (?, ?, 'cs', 4000, 4000)", (G, U1))
-    c.execute("INSERT INTO crypto_short (guild_id, user_id, symbol, units, entry_value, margin) VALUES (?, ?, 'cs', 1000, 10.0, 1500)", (G, U1))
-    c.execute("INSERT INTO crypto_long (guild_id, user_id, symbol, units, entry_value, margin) VALUES (?, ?, 'cs', 1000, 10.0, 2000)", (G, U1))
-    c.execute("INSERT INTO bonds (guild_id, user_id, kind, principal, due, ts) VALUES (?, ?, 'normal', 3000, ?, ?)", (G, U1, EXPIRY_FUTURE, NOW))
+    c.execute(
+        "INSERT INTO crypto_short (guild_id, user_id, symbol, units, entry_value, margin) VALUES (?, ?, 'cs', 1000, 10.0, 1500)",
+        (G, U1),
+    )
+    c.execute(
+        "INSERT INTO crypto_long (guild_id, user_id, symbol, units, entry_value, margin) VALUES (?, ?, 'cs', 1000, 10.0, 2000)",
+        (G, U1),
+    )
+    c.execute(
+        "INSERT INTO bonds (guild_id, user_id, kind, principal, due, ts) VALUES (?, ?, 'normal', 3000, ?, ?)",
+        (G, U1, EXPIRY_FUTURE, NOW),
+    )
     c.execute(
         "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side, margin) "
         "VALUES (?, ?, 'call', 'cs', 10.0, 1000, 100, ?, 10.0, ?, 'short', 1200)",
@@ -536,7 +549,10 @@ def build_legacy_v0_db(path: str) -> None:
         "VALUES (?, ?, ?, 5000, 10, 7, 'active', ?, ?, ?, ?)",
         (G, U1, U2, NOW, EXPIRY_FUTURE, NOW, EXPIRY_FUTURE),
     )
-    c.execute("INSERT INTO seized_items (guild_id, item_id, qty, listed_at) VALUES (?, ?, 0, ?), (?, ?, 4, ?)", (G, shop.INSURANCE, NOW, G, shop.INSURANCE, NOW))
+    c.execute(
+        "INSERT INTO seized_items (guild_id, item_id, qty, listed_at) VALUES (?, ?, 0, ?), (?, ?, 4, ?)",
+        (G, shop.INSURANCE, NOW, G, shop.INSURANCE, NOW),
+    )
     c.execute("INSERT INTO guild_users (guild_id, user_id) VALUES (?, ?), (?, ?)", (G, U1, G, U2))
     c.execute("INSERT INTO autoplay (guild_id, user_id, pot) VALUES (?, ?, 750)", (G, U1))
     c.execute(
@@ -645,8 +661,26 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
             "bonds": {"checked"},
             "options": {"symbol2", "spot2", "margin"},
             "loans": {"accepted_at", "due", "paid", "reminded", "channel_id", "message_id"},
-            "market_listings": {"bid", "bidder_id", "buyer_id", "sold_price", "closed_at", "channel_id", "message_id", "post_done"},
-            "quiz_questions": {"choices", "shown_order", "author_id", "guild_id", "channel_id", "message_id", "settled", "earned"},
+            "market_listings": {
+                "bid",
+                "bidder_id",
+                "buyer_id",
+                "sold_price",
+                "closed_at",
+                "channel_id",
+                "message_id",
+                "post_done",
+            },
+            "quiz_questions": {
+                "choices",
+                "shown_order",
+                "author_id",
+                "guild_id",
+                "channel_id",
+                "message_id",
+                "settled",
+                "earned",
+            },
             "raffle": {"channel_id", "message_id"},
             "polls": {"channel_id", "message_id"},
             "streams": {"channel_id", "message_id", "voice_channel_id", "created_vc"},
@@ -831,7 +865,9 @@ def test_v1_to_v2_splits_all_user_domains_losslessly(tmp_path):
         assert st["bankrupt_at"] == pytest.approx(now_ts - 500)
         assert st["blacklist_until"] == pytest.approx(now_ts + 86400)
         assert eco.for_guild(G).debt.escape_left(U1) >= 0
-        esc = conn.execute("SELECT tries, last_attempt_at FROM teiai_escapes WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()
+        esc = conn.execute(
+            "SELECT tries, last_attempt_at FROM teiai_escapes WHERE guild_id=? AND user_id=?", (G, U1)
+        ).fetchone()
         assert esc is not None and esc["tries"] == 2 and esc["last_attempt_at"] == pytest.approx(now_ts - 300)
         grc = conn.execute("SELECT grace_until FROM teiai_grace WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()
         assert grc is not None and grc["grace_until"] == pytest.approx(now_ts + 86400)
@@ -1043,8 +1079,12 @@ def test_v4_to_v5_merges_margin_and_normalizes_horse_racing_losslessly(tmp_path)
         assert not os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
         assert os.path.exists(f"{path}.before-v7")
-        assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='crypto_short'").fetchone() is None
-        assert conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='horse_odds'").fetchone() is None
+        assert (
+            conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='crypto_short'").fetchone() is None
+        )
+        assert (
+            conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='horse_odds'").fetchone() is None
+        )
 
         g = eco.for_guild(G)
         assert g.margin.short_position(U1, "cs") == (2000, 20.0, 1200)
@@ -1182,7 +1222,12 @@ def test_v5_to_v6_normalizes_subtypes_sentinels_and_discord_ui_losslessly(tmp_pa
         q2 = g.quiz.quiz_get(2)
         assert q1 is not None and q1["choices"] == ["A", "B", "C", "D"] and q1["order"] == ["C", "A", "D", "B"]
         assert (q1["author_id"], q1["channel_id"], q1["message_id"]) == (0, 502, 602)
-        assert q2 is not None and q2["author_id"] == U1 and q2["earned"] == 50 and q2["order"] == ["誤1", "誤2", "正解", "誤3"]
+        assert (
+            q2 is not None
+            and q2["author_id"] == U1
+            and q2["earned"] == 50
+            and q2["order"] == ["誤1", "誤2", "正解", "誤3"]
+        )
 
         l1 = g.loans.loan_get(1)
         l2 = g.loans.loan_get(2)
@@ -1394,7 +1439,9 @@ def build_v6_db(path: str) -> None:
         "VALUES (1, 'Q', 'ex', '', '', '', 100, NULL, ?)",
         (NOW,),
     )
-    c.execute("INSERT INTO quiz_choices (question_id, choice_idx, label, display_pos) VALUES (1, 0, 'A', 0), (1, 1, 'B', 1)")
+    c.execute(
+        "INSERT INTO quiz_choices (question_id, choice_idx, label, display_pos) VALUES (1, 0, 'A', 0), (1, 1, 'B', 1)"
+    )
     c.execute(
         "INSERT INTO quiz_answers (question_id, guild_id, user_id, correct, ts, counted) VALUES (1, ?, ?, 1, ?, 1)",
         (G, U1, NOW),
@@ -1439,10 +1486,15 @@ def build_v6_db(path: str) -> None:
         (NOW, NOW + 3600),
     )
     c.execute("INSERT INTO earnings_memos (event_id, guild_id, user_id, hint) VALUES (1, ?, ?, 1)", (G, U1))
-    c.execute("INSERT INTO earnings_shop (event_id, guild_id, user_id, hint, price, ts) VALUES (1, ?, ?, -1, 500, ?)", (G, U2, NOW))
+    c.execute(
+        "INSERT INTO earnings_shop (event_id, guild_id, user_id, hint, price, ts) VALUES (1, ?, ?, -1, 500, ?)",
+        (G, U2, NOW),
+    )
     c.execute("INSERT INTO teiai_house (guild_id, balance, skimmed) VALUES (?, 25000, 777)", (G,))
     # G2 は親の teiai_house 行が無いまま grants を持つ（v7 移行で自動補完されること）
-    c.execute("INSERT INTO teiai_house_grants (guild_id, day, used) VALUES (?, ?, 4000), (?, ?, 1000)", (G, DAY, G2, DAY))
+    c.execute(
+        "INSERT INTO teiai_house_grants (guild_id, day, used) VALUES (?, ?, 4000), (?, ?, 1000)", (G, DAY, G2, DAY)
+    )
     c.execute("INSERT INTO teiai_market_days (guild_id, day) VALUES (?, ?)", (G, MDAY))
     # G2 の teiai_market は親の teiai_market_days 行が無い（v7 移行で自動補完されること）
     c.execute(
@@ -1547,11 +1599,20 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
 
         # 親行が無かった teiai_house / teiai_market_days が自動補完され、子の行も残っている
         assert conn.execute("SELECT 1 FROM teiai_house WHERE guild_id=?", (G2,)).fetchone() is not None
-        assert conn.execute("SELECT used FROM teiai_house_grants WHERE guild_id=? AND day=?", (G2, DAY)).fetchone()[0] == 1000
-        assert conn.execute("SELECT 1 FROM teiai_market_days WHERE guild_id=? AND day=?", (G2, MDAY2)).fetchone() is not None
+        assert (
+            conn.execute("SELECT used FROM teiai_house_grants WHERE guild_id=? AND day=?", (G2, DAY)).fetchone()[0]
+            == 1000
+        )
+        assert (
+            conn.execute("SELECT 1 FROM teiai_market_days WHERE guild_id=? AND day=?", (G2, MDAY2)).fetchone()
+            is not None
+        )
         assert conn.execute("SELECT COUNT(*) FROM teiai_market WHERE guild_id=?", (G2,)).fetchone()[0] == 1
         # 移行で消えていないことの代表的な確認
-        assert conn.execute("SELECT amount FROM teiai_deposits WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()[0] == 10000
+        assert (
+            conn.execute("SELECT amount FROM teiai_deposits WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()[0]
+            == 10000
+        )
         assert conn.execute("SELECT COUNT(*) FROM company_stakes WHERE guild_id=?", (G,)).fetchone()[0] == 1
         assert conn.execute("SELECT stake FROM cds WHERE id=1").fetchone()[0] == 1000
         assert conn.execute("SELECT principal FROM bonds WHERE id=1").fetchone()[0] == 1500

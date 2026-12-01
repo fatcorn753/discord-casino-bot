@@ -121,7 +121,16 @@ def _migrate_ledger(conn: sqlite3.Connection) -> None:
     if "kind" in _table_cols(conn, "ledger") and _has_fk(conn, "ledger", "accounts"):
         return
     rows = [
-        (int(r[0]), int(r[1]), int(r[2]), int(r[3]), int(r[4]), str(r[5]), float(r[6]), *_classify_ledger_row(str(r[5])))
+        (
+            int(r[0]),
+            int(r[1]),
+            int(r[2]),
+            int(r[3]),
+            int(r[4]),
+            str(r[5]),
+            float(r[6]),
+            *_classify_ledger_row(str(r[5])),
+        )
         for r in conn.execute(
             "SELECT id, guild_id, user_id, delta, balance_after, reason, ts FROM ledger l "
             "WHERE EXISTS (SELECT 1 FROM accounts a WHERE a.guild_id=l.guild_id AND a.user_id=l.user_id)"
@@ -295,7 +304,9 @@ def _migrate_teiai_market(conn: sqlite3.Connection) -> None:
         conn.execute(TEIAI_MARKET_DDL)
         conn.execute(TEIAI_MARKET_INDEX_DDL)
         return
-    conn.execute("INSERT OR IGNORE INTO teiai_market_days (guild_id, day) SELECT DISTINCT guild_id, day FROM teiai_market")
+    conn.execute(
+        "INSERT OR IGNORE INTO teiai_market_days (guild_id, day) SELECT DISTINCT guild_id, day FROM teiai_market"
+    )
     if not _has_fk(conn, "teiai_market", "teiai_market_days"):
         _replace_table(
             conn,

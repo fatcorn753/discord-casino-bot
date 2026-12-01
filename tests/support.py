@@ -127,9 +127,7 @@ def give_test_kyosai_units(
     """テスト用: 帝愛持ち口（kyosai_state.house_units）から user_id へ共済の口を移す。"""
     gid = _resolve_guild_id(repos, guild_id)
     repos.kyosai.bank_sync(gid, now)
-    repos.db.conn.execute(
-        "UPDATE kyosai_state SET house_units=house_units-? WHERE guild_id=?", (units, gid)
-    )
+    repos.db.conn.execute("UPDATE kyosai_state SET house_units=house_units-? WHERE guild_id=?", (units, gid))
     repos.db.conn.execute(
         "INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, ?) "
         "ON CONFLICT(guild_id, user_id) DO UPDATE SET units=units+excluded.units",

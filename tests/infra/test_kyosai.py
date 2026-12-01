@@ -45,7 +45,9 @@ def give(eco, uid, n):
 
 
 def total_units(eco):
-    users_sum = eco.db.conn.execute("SELECT COALESCE(SUM(units), 0) FROM kyosai_units WHERE guild_id=?", (G,)).fetchone()[0]
+    users_sum = eco.db.conn.execute(
+        "SELECT COALESCE(SUM(units), 0) FROM kyosai_units WHERE guild_id=?", (G,)
+    ).fetchone()[0]
     house_row = eco.db.conn.execute("SELECT house_units FROM kyosai_state WHERE guild_id=?", (G,)).fetchone()
     return users_sum + (house_row[0] if house_row is not None else 0)
 

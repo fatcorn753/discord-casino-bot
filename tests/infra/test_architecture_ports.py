@@ -637,7 +637,9 @@ def test_all_repositories_enforce_single_table_write_ownership():
         for m in _SHARED_TABLE_REF_RE.finditer(path.read_text(encoding="utf-8")):
             if m.group(1).lower() not in allowed:
                 violations.append(f"{path.relative_to(ROOT)}: {m.group(0)}")
-    assert not violations, "共有プリミティブのテーブルへの生 SQL 参照（許可ファイル以外に存在）:\n" + "\n".join(violations)
+    assert not violations, "共有プリミティブのテーブルへの生 SQL 参照（許可ファイル以外に存在）:\n" + "\n".join(
+        violations
+    )
 
 
 @pytest.mark.real_scope
@@ -680,8 +682,6 @@ def test_repository_bundle_shares_core_primitives():
                 f"for_guild(1) の {type(repo).__name__} が inventory を共有していない"
             )
         for repo in scoped_profile_holders:
-            assert repo._profile is bundle.profile, (
-                f"for_guild(1) の {type(repo).__name__} が profile を共有していない"
-            )
+            assert repo._profile is bundle.profile, f"for_guild(1) の {type(repo).__name__} が profile を共有していない"
     finally:
         bundle.close()

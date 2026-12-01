@@ -539,7 +539,10 @@ def test_old_count_columns_migrate_to_contracts(tmp_path):
     reopened = open_repositories(path).for_guild(10)
     s = reopened.labor.labor_state(U, T0, DAY)
     assert s["apprentice"] == 2 and s["miner"] == 1 and s["expires"]["miner"] == T0 + 7 * 86400  # 移行は、7日の契約
-    assert reopened.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='labor'").fetchone() is None
+    assert (
+        reopened.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='labor'").fetchone()
+        is None
+    )
 
 
 # ------------------------------ 鉱石 ------------------------------ #

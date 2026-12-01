@@ -143,9 +143,7 @@ def _migrate_kyosai(conn: sqlite3.Connection) -> None:
             "SELECT guild_id, div_ts, paid, charged, 0 FROM kyosai_state",
         )
     if _table_exists(conn, "kyosai_units"):
-        has_non_positive = (
-            conn.execute("SELECT 1 FROM kyosai_units WHERE user_id <= 0 LIMIT 1").fetchone() is not None
-        )
+        has_non_positive = conn.execute("SELECT 1 FROM kyosai_units WHERE user_id <= 0 LIMIT 1").fetchone() is not None
         if has_non_positive:
             conn.execute(
                 "INSERT INTO kyosai_state (guild_id, house_units) "
@@ -192,9 +190,7 @@ def _migrate_bonds(conn: sqlite3.Connection) -> None:
     )
     conn.execute(BOND_DEFAULT_CHECKS_DDL)
     if checked_rows:
-        conn.executemany(
-            "INSERT OR REPLACE INTO bond_default_checks (bond_id, checked_at) VALUES (?, ?)", checked_rows
-        )
+        conn.executemany("INSERT OR REPLACE INTO bond_default_checks (bond_id, checked_at) VALUES (?, ?)", checked_rows)
 
 
 def _migrate_options(conn: sqlite3.Connection) -> None:
@@ -236,9 +232,7 @@ def _migrate_options(conn: sqlite3.Connection) -> None:
     if pair_rows:
         conn.executemany("INSERT OR REPLACE INTO option_pairs (option_id, symbol2, spot2) VALUES (?, ?, ?)", pair_rows)
     if margin_rows:
-        conn.executemany(
-            "INSERT OR REPLACE INTO option_short_margins (option_id, margin) VALUES (?, ?)", margin_rows
-        )
+        conn.executemany("INSERT OR REPLACE INTO option_short_margins (option_id, margin) VALUES (?, ?)", margin_rows)
 
 
 def _migrate_loans(conn: sqlite3.Connection) -> None:
@@ -295,7 +289,9 @@ def _migrate_market_listings(conn: sqlite3.Connection) -> None:
     _extract_posts(conn, "market_listings", "market_listing", "id", has_post_done=True)
     bid_rows = [
         (int(r[0]), int(r[1]), int(r[2]))
-        for r in conn.execute("SELECT id, bidder_id, bid FROM market_listings WHERE bidder_id > 0 AND bid > 0").fetchall()
+        for r in conn.execute(
+            "SELECT id, bidder_id, bid FROM market_listings WHERE bidder_id > 0 AND bid > 0"
+        ).fetchall()
     ]
     closure_rows = [
         (int(r[0]), float(r[1]), int(r[2]) if r[2] is not None else None, int(r[3]))
@@ -371,9 +367,7 @@ def _migrate_quiz(conn: sqlite3.Connection) -> None:
         pos_of = {choice_idx: pos for pos, choice_idx in enumerate(_decode_quiz_order(str(r[2] or ""), len(choices)))}
         choice_rows.extend((qid, idx, lbl, pos_of[idx]) for idx, lbl in enumerate(choices))
         if int(r[3]) > 0:
-            sub_rows.append(
-                (qid, int(r[4]), int(r[3]), 1 if int(r[5]) else 0, max(0, int(r[6])))
-            )
+            sub_rows.append((qid, int(r[4]), int(r[3]), 1 if int(r[5]) else 0, max(0, int(r[6]))))
     _replace_table(
         conn,
         "quiz_questions",

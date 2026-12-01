@@ -433,8 +433,7 @@ def retire_autoplay(conn: sqlite3.Connection, now: float | None = None) -> None:
 
 def _normalize_kyosai_v6(conn: sqlite3.Connection) -> None:
     guilds = {
-        r["guild_id"]
-        for r in conn.execute("SELECT DISTINCT guild_id FROM kyosai_units WHERE units > 0").fetchall()
+        r["guild_id"] for r in conn.execute("SELECT DISTINCT guild_id FROM kyosai_units WHERE units > 0").fetchall()
     } | {
         r["guild_id"]
         for r in conn.execute("SELECT DISTINCT guild_id FROM kyosai_state WHERE house_units > 0").fetchall()

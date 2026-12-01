@@ -47,18 +47,14 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
     def _move_units_for(self, guild_id: int, src: int, dst: int, units: int, now: float) -> None:
         if src == kyosai.HOUSE:
             self._ensure_state_for(guild_id)
-            self._conn.execute(
-                "UPDATE kyosai_state SET house_units=house_units-? WHERE guild_id=?", (units, guild_id)
-            )
+            self._conn.execute("UPDATE kyosai_state SET house_units=house_units-? WHERE guild_id=?", (units, guild_id))
         else:
             self._conn.execute(
                 "UPDATE kyosai_units SET units=units-? WHERE guild_id=? AND user_id=?", (units, guild_id, src)
             )
         if dst == kyosai.HOUSE:
             self._ensure_state_for(guild_id)
-            self._conn.execute(
-                "UPDATE kyosai_state SET house_units=house_units+? WHERE guild_id=?", (units, guild_id)
-            )
+            self._conn.execute("UPDATE kyosai_state SET house_units=house_units+? WHERE guild_id=?", (units, guild_id))
         else:
             self._conn.execute(
                 "INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, ?) "
@@ -113,9 +109,7 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         house = self._scalar("SELECT house_units FROM kyosai_state WHERE guild_id=?", (guild_id,)) or 0
         circ = self._scalar("SELECT COALESCE(SUM(units), 0) FROM kyosai_units WHERE guild_id=?", (guild_id,)) or 0
         if house + circ <= 0:
-            self._conn.execute(
-                "UPDATE kyosai_state SET house_units=? WHERE guild_id=?", (kyosai.TOTAL_UNITS, guild_id)
-            )
+            self._conn.execute("UPDATE kyosai_state SET house_units=? WHERE guild_id=?", (kyosai.TOTAL_UNITS, guild_id))
 
     def _gate_locked_for(self, guild_id: int, now: float) -> bool:
         theta = self._bank.bank_reserve_for(guild_id, now)[2]

@@ -360,8 +360,7 @@ class RaceRepo(ScopedRepo, IRaceRepo):
 
     def _bet_pick_lanes(self, bet_id: int) -> list[int]:
         return [
-            r["lane"]
-            for r in self._all("SELECT lane FROM horse_bet_picks WHERE bet_id=? ORDER BY position", (bet_id,))
+            r["lane"] for r in self._all("SELECT lane FROM horse_bet_picks WHERE bet_id=? ORDER BY position", (bet_id,))
         ]
 
     def _hydrate_bet(self, raw: dict[str, Any]) -> RaceBetRow:

@@ -84,7 +84,9 @@ def test_the_balance_is_shown_even_when_it_is_below_the_minimum_or_above_the_max
 def test_new_player_sees_the_starting_balance_and_no_account_is_created(eco):
     found = choices(eco)
     assert f"残高 {INITIAL_BALANCE:,}ペリカ" in found[0][1]
-    assert eco.db.conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0  # 候補を出しただけでは、口座を作らない
+    assert (
+        eco.db.conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
+    )  # 候補を出しただけでは、口座を作らない
 
 
 def test_dm_has_no_balance_and_no_choices(eco):

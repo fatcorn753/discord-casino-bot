@@ -95,9 +95,7 @@ def labor_asset_collector(db: EcoDb) -> AssetCollector:
     def collect(guild_id: int, add: AddAssetPart, now: float) -> None:
         for r in fetch_all(conn, "SELECT user_id, pot FROM labor_pot WHERE guild_id=? AND pot>0", (guild_id,)):
             add(r["user_id"], "pot", r["pot"])
-        for r in fetch_all(
-            conn, "SELECT user_id, pick, glove, dorm FROM labor_upgrades WHERE guild_id=?", (guild_id,)
-        ):
+        for r in fetch_all(conn, "SELECT user_id, pick, glove, dorm FROM labor_upgrades WHERE guild_id=?", (guild_id,)):
             add(
                 r["user_id"],
                 "tools",

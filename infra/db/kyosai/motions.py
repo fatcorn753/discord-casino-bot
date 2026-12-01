@@ -138,9 +138,7 @@ class KyosaiRepo(Base):
         """動議1件と、いまの賛成・反対の口数（ボタンの投稿の書き換え用）。"""
         with self._lock:
             gid = self._g()
-            row: KyosaiMotionRow | None = self._one(
-                f"{_SELECT_MOTION} WHERE m.id=? AND m.guild_id=?", (motion_id, gid)
-            )
+            row: KyosaiMotionRow | None = self._one(f"{_SELECT_MOTION} WHERE m.id=? AND m.guild_id=?", (motion_id, gid))
             if row is None:
                 return None
             yes, no = self._tally_for(gid, motion_id) if row["status"] == "open" else (row["yes"], row["no"])

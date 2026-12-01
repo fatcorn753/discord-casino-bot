@@ -51,7 +51,8 @@ class PollRepo(ScopedRepo, IPollRepo):
     def _open_for(self, guild_id: int, poll_id: int, now: float) -> PollRow | None:
         """受付中の投票の行。締切を過ぎていれば（見回りの前でも）None。"""
         return self._one(
-            f"{_SELECT_POLL} WHERE pl.guild_id=? AND pl.id=? AND pl.status='open' AND pl.closes>?", (guild_id, poll_id, now)
+            f"{_SELECT_POLL} WHERE pl.guild_id=? AND pl.id=? AND pl.status='open' AND pl.closes>?",
+            (guild_id, poll_id, now),
         )
 
     def poll_create(self, creator: int, title: str, closes: float, channel_id: int, now: float) -> Outcome[int]:

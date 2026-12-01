@@ -288,7 +288,16 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             cur = self._conn.execute(
                 "INSERT INTO loans (guild_id, lender_id, borrower_id, principal, rate_tenths, term_days, status, created, offer_expires) "
                 "VALUES (?, ?, ?, ?, ?, ?, 'offer', ?, ?)",
-                (gid, lender_id, borrower_id, principal, rate_tenths, term_days, now, now + loans_mod.OFFER_HOURS * 3600),
+                (
+                    gid,
+                    lender_id,
+                    borrower_id,
+                    principal,
+                    rate_tenths,
+                    term_days,
+                    now,
+                    now + loans_mod.OFFER_HOURS * 3600,
+                ),
             )
             lastrowid = cur.lastrowid
             assert lastrowid is not None

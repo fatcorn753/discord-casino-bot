@@ -86,7 +86,9 @@ class HorseRepo(ScopedRepo, IHorseRepo):
 
     def horse_count_for(self, guild_id: int, user_id: int) -> int:
         """持っている馬の数。出品中（預かり中）の馬も数える（出品しておけば3頭を超えて持てる、を防ぐ）。"""
-        owned = self._scalar("SELECT COUNT(*) FROM horse_ownership WHERE guild_id=? AND owner_id=?", (guild_id, user_id))
+        owned = self._scalar(
+            "SELECT COUNT(*) FROM horse_ownership WHERE guild_id=? AND owner_id=?", (guild_id, user_id)
+        )
         listed = self._scalar(
             "SELECT COUNT(*) FROM market_listings WHERE guild_id=? AND seller_id=? AND kind='horse' AND status='active'",
             (guild_id, user_id),

@@ -169,7 +169,9 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                 streak, guarded = 1, 0
                 if missed > 0 and cur_streak > 0:
                     streak, guarded = (
-                        (cur_streak + 1, missed) if self._inventory.consume(gid, user_id, STREAK_GUARD, missed) else (1, 0)
+                        (cur_streak + 1, missed)
+                        if self._inventory.consume(gid, user_id, STREAK_GUARD, missed)
+                        else (1, 0)
                     )
             amount = self.DAILY_BASE + self.DAILY_STREAK_BONUS * min(streak - 1, self.DAILY_STREAK_CAP)
             boosted = self._profile.consume_buff(gid, user_id, "daily_boost")
