@@ -107,12 +107,31 @@ TEIAI_DEPOSITS_V1_DDL = """
 
 TEIAI_DEPOSITS_DDL = """
     CREATE TABLE IF NOT EXISTS teiai_deposits (    -- 帝愛への預金（人ごと）
-        guild_id INTEGER NOT NULL,
-        user_id  INTEGER NOT NULL,
-        amount   INTEGER NOT NULL CHECK (amount >= 0),
+        guild_id          INTEGER NOT NULL,
+        user_id           INTEGER NOT NULL,
+        amount            INTEGER NOT NULL CHECK (amount >= 0),
+        unseasoned_amount REAL    NOT NULL DEFAULT 0 CHECK (unseasoned_amount >= 0),
+        seasoned_ts       REAL    NOT NULL DEFAULT 0,
         PRIMARY KEY (guild_id, user_id),
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
+
+TEIAI_LOAN_TRANCHES_DDL = """
+    CREATE TABLE IF NOT EXISTS teiai_loan_tranches ( -- 地下融資の利付債トランシェ（#127）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        principal      REAL    NOT NULL CHECK (principal > 0),
+        rate_per_day   REAL    NOT NULL CHECK (rate_per_day >= 0),
+        issued_at      REAL    NOT NULL,
+        due_at         REAL    NOT NULL,
+        last_coupon_at REAL    NOT NULL,
+        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'matured')),
+        FOREIGN KEY (guild_id) REFERENCES teiai_bank (guild_id) ON DELETE CASCADE
+    )"""
+
+TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_teiai_loan_tranches_active
+    ON teiai_loan_tranches (guild_id, due_at) WHERE status = 'active'"""
 
 CDS_V1_DDL = """
     CREATE TABLE IF NOT EXISTS cds (               -- CDS（v1 互換: v7 で accounts FK と CHECK を追加）
@@ -178,16 +197,17 @@ BONDS_V6_DDL = """
 
 BONDS_DDL = """
     CREATE TABLE IF NOT EXISTS bonds (              -- 債券（買った分ごとに1行）。元本は買った時点で残高から預かる
-        id        INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id  INTEGER NOT NULL,
-        user_id   INTEGER NOT NULL,
-        kind      TEXT    NOT NULL,
-        principal INTEGER NOT NULL CHECK (principal > 0),
-        due       REAL    NOT NULL,
-        status    TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paid', 'defaulted', 'cancelled')),
-        paid      INTEGER NOT NULL DEFAULT 0 CHECK (paid >= 0),
-        ts        REAL    NOT NULL,
-        rate      REAL,
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id   INTEGER NOT NULL,
+        user_id    INTEGER NOT NULL,
+        kind       TEXT    NOT NULL,
+        principal  INTEGER NOT NULL CHECK (principal > 0),
+        due        REAL    NOT NULL,
+        status     TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paid', 'defaulted', 'cancelled')),
+        paid       INTEGER NOT NULL DEFAULT 0 CHECK (paid >= 0),
+        ts         REAL    NOT NULL,
+        rate       REAL,
+        face_value INTEGER CHECK (face_value IS NULL OR face_value > 0),
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
 
@@ -315,7 +335,8 @@ TEIAI_DEBTS_DDL = """
         user_id     INTEGER NOT NULL,
         debt        INTEGER NOT NULL DEFAULT 0 CHECK (debt >= 0),
         principal   INTEGER NOT NULL DEFAULT 0 CHECK (principal >= 0),
-        interest_at REAL NOT NULL DEFAULT 0,
+        interest_at REAL    NOT NULL DEFAULT 0,
+        bank_claim  INTEGER NOT NULL DEFAULT 0 CHECK (bank_claim >= 0),
         PRIMARY KEY (guild_id, user_id),
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
@@ -374,6 +395,8 @@ STATEMENTS: tuple[str, ...] = (
     TEIAI_HOUSE_DDL,
     TEIAI_HOUSE_GRANTS_DDL,
     TEIAI_DEPOSITS_DDL,
+    TEIAI_LOAN_TRANCHES_DDL,
+    TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL,
     CDS_DDL,
     CDS_ACTIVE_INDEX_DDL,
     BONDS_DDL,

@@ -7,6 +7,7 @@ import time
 
 from domain import kyosai, labor
 from domain.types import INITIAL_BALANCE
+from infra.db.schema.ddl import TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL, TEIAI_LOAN_TRANCHES_DDL
 from infra.db.schema.tables import INVENTORY_DDL, PROFILE_DDL, USERS_DDL, new_quiz_order
 
 
@@ -236,6 +237,49 @@ def add_missing_columns(conn: sqlite3.Connection) -> None:
             "(SELECT e.horse_id FROM horse_entries e JOIN horse_races r ON r.id=e.race_id "
             "WHERE r.status IN ('entry','betting'))"
         )
+
+
+def _cols_of(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {str(r["name"]) for r in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def stage3_schema_needs_sync(conn: sqlite3.Connection) -> bool:
+    """Stage 3 の追加列・追加表が未反映かどうかを返す（#154 v8 予約との共存用）。"""
+    if not _table_exists(conn, "teiai_loan_tranches"):
+        return True
+    checks = (
+        ("teiai_deposits", ("unseasoned_amount", "seasoned_ts")),
+        ("bonds", ("face_value",)),
+        ("teiai_debts", ("bank_claim",)),
+        ("margin_positions", ("unpaid_fee",)),
+    )
+    for table, required in checks:
+        cols = _cols_of(conn, table)
+        if cols and not set(required).issubset(cols):
+            return True
+    return False
+
+
+def ensure_stage3_schema(conn: sqlite3.Connection) -> None:
+    """Stage 3（#131/#142/#127/#129）の追加列・追加表を冪等に適用する（v8 予約前段）。"""
+    dep = _cols_of(conn, "teiai_deposits")
+    if dep:
+        if "unseasoned_amount" not in dep:
+            conn.execute("ALTER TABLE teiai_deposits ADD COLUMN unseasoned_amount REAL NOT NULL DEFAULT 0")
+        if "seasoned_ts" not in dep:
+            conn.execute("ALTER TABLE teiai_deposits ADD COLUMN seasoned_ts REAL NOT NULL DEFAULT 0")
+    bc = _cols_of(conn, "bonds")
+    if bc and "face_value" not in bc:
+        conn.execute("ALTER TABLE bonds ADD COLUMN face_value INTEGER")
+    debts = _cols_of(conn, "teiai_debts")
+    if debts and "bank_claim" not in debts:
+        conn.execute("ALTER TABLE teiai_debts ADD COLUMN bank_claim INTEGER NOT NULL DEFAULT 0")
+        conn.execute("UPDATE teiai_debts SET bank_claim = MAX(0, debt - principal)")
+    mp = _cols_of(conn, "margin_positions")
+    if mp and "unpaid_fee" not in mp:
+        conn.execute("ALTER TABLE margin_positions ADD COLUMN unpaid_fee REAL NOT NULL DEFAULT 0")
+    conn.execute(TEIAI_LOAN_TRANCHES_DDL)
+    conn.execute(TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL)
 
 
 # 銘柄を足す前の表（主キーに symbol がない）。CSトークンだけだった頃の記録は、すべて symbol='cs' として移す

@@ -1677,3 +1677,34 @@ def test_manage_migrate_check_never_modifies_source_db(tmp_path, capsys):
         assert check.execute("PRAGMA user_version").fetchone()[0] == 7
     finally:
         check.close()
+
+
+def test_stage3_additive_schema_upgrade_is_idempotent_without_taking_v8(tmp_path):
+    """#154 の v8 を予約しつつ、v7 DB および新規 DB に Stage 3 の列・表が冪等に付与される。"""
+    from infra.db.schema.migrations import stage3_schema_needs_sync
+
+    path = str(tmp_path / "stage3.db")
+    build_legacy_v0_db(path)
+    eco = open_repositories(path, strict=True)
+    try:
+        conn = eco.db.conn
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 7
+        tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert "teiai_loan_tranches" in tables
+        assert {"unseasoned_amount", "seasoned_ts"} <= {
+            r["name"] for r in conn.execute("PRAGMA table_info(teiai_deposits)")
+        }
+        assert "face_value" in {r["name"] for r in conn.execute("PRAGMA table_info(bonds)")}
+        assert "bank_claim" in {r["name"] for r in conn.execute("PRAGMA table_info(teiai_debts)")}
+        assert "unpaid_fee" in {r["name"] for r in conn.execute("PRAGMA table_info(margin_positions)")}
+        assert not stage3_schema_needs_sync(conn)
+    finally:
+        eco.close()
+
+    # 2 回目の起動でも v7 のまま冪等
+    eco2 = open_repositories(path, strict=True)
+    try:
+        report = schema.initialize_db(eco2.db.conn, path)
+        assert report.applied == () and report.end_version == 7
+    finally:
+        eco2.close()
