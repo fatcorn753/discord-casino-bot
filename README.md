@@ -129,13 +129,13 @@ casino-bot/
 ├── manage.py            # Composition Root（持ち主向け CLI 管理ツール）
 ├── domain/              # 純粋ドメインルール・値型・水平ポート契約（ports/）とゲーム計算（games/）
 ├── services/            # アプリケーションサービス（session.py ほか）
-├── infra/               # 永続化・外部I/O（db/ 配下の SQLite/Economy/schema、catalogs.py、clock.py、paths.py）
+├── infra/               # 永続化・外部I/O（db/ 配下の SQLite リポジトリ/schema、catalogs/、clock.py、paths.py）
 ├── cogs/                # Discord UI・コマンド群（loader.py、shared/、casino/、機能別サブパッケージ）
 ├── catalogs/            # 静的定義（YAML）
 ├── docs/                # 機能ごとの、くわしい仕様（README から、リンクしています）
 ├── tests/               # domain/ ・ infra/ ・ cogs/ ・ flows/
 ├── web/activity/        # Discord Activity のフロントエンド（TypeScript + Vite）
-├── .github/             # CI・PR / Issue テンプレート
+├── .github/             # PR / Issue テンプレート
 ├── pyproject.toml / uv.lock             # 依存関係・ruff・pyright・pytest 設定（uv）
 ├── requirements.txt / requirements-dev.txt  # pip 環境向け依存一覧
 └── data/                # 実行時データ（自動生成・gitignore済）

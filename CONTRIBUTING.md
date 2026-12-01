@@ -105,7 +105,7 @@ npm run build
 
 1. **ファイルを追加・改名・削除したとき**: [STRUCTURE.md](STRUCTURE.md) の一覧を更新する。
 2. **コマンド・仕様・数値が変わったとき**: [README.md](README.md)、[docs/](docs/) 配下の該当仕様書、および `/help`（`cogs/help/`）を同期する。
-3. **DB スキーマが変わったとき**: `infra/db/schema/tables.py` と `infra/db/schema/migrations.py` を更新し、既存 DB からのマイグレーション互換性をテストする。
+3. **DB スキーマが変わったとき**: `infra/db/schema/ddl/` 配下のドメイン別 DDL と連番マイグレーション（`infra/db/schema/migrations_v*.py`・`runner.py`・必要に応じて `invariants.py`）を更新し、`uv run python manage.py migrate --check` および [tests/infra/test_migrations.py](tests/infra/test_migrations.py) で既存 DB からのマイグレーション互換性と不変条件を検証する。
 4. **スラッシュコマンドを変更したとき**: `tests/flows/test_flows.py`（Discord コマンド文字数・制約検査）が通ることを確認する。
 
 ## ブランチ・コミット・PR の出し方
