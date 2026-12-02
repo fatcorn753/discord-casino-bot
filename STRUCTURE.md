@@ -62,7 +62,7 @@
 | `company/` | `/会社`。会社の設立・事業所の増築・出荷・維持費（`cog.py`・`embeds.py`・`texts.py`・`views.py`） |
 | `arena/` | `/闘技場`。地下闘技場。`cog.py`（進行・掲示）・`views.py`（賭けパネル）・`embeds.py`。**再開済み（#88）**: `loader.py` の `COG_MODULES` に含まれている |
 | `quiz/` | `/クイズ`。`cog.py`・`embeds.py`・`texts.py`・`views.py`（4 択クイズと報酬） |
-| `raffle/` | 抽選。参加費を預かり、締切で 1 人に全額を渡す（`cog.py`・`embeds.py`・`views.py`） |
+| `raffle/` | 抽選（くじ・ビンゴ）。毎日の自動開催、参加費の預かり、締切の精算、ビンゴの実況（1 つの投稿を書き換える）（`cog.py`・`embeds.py`・`views.py`） |
 | `event/` | 突発イベントの告知（`cog.py`・`texts.py`、1 日 1 回、30 分だけ勝ち分が増える） |
 | `weekly/` | 週間ランキングの自動発表（毎週月曜 0 時）と限定称号の付与（`cog.py`・`embeds.py`） |
 | `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（お知らせの一斉送信は `broadcast.py` で、`manage.py announce` と共有。ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`） |
@@ -92,7 +92,7 @@
 | `kyosai.py` | `KyosaiService`。帝愛共済（#34・#193・#194）の持ち口の照会・オファー枠管理と分割購入・マルチユニット競り入札/精算・帝愛競り・動議・配当の調停 |
 | `ranking.py` | `RankingService`。ランキング描画の読み取り専用の問い合わせ（`for_guild` でサーバーを絞る） |
 | `quiz.py` | `QuizService`。クイズの出題・挑戦・回答・取り下げ・期限の精算・運営の追加と削除 |
-| `raffle.py` | `RaffleService`。抽選の募集・参加・中止・締切の精算 |
+| `raffle.py` | `RaffleService`。抽選の募集・参加・中止・締切の精算と、自動開催の判定（`scheduled_due`） |
 | `p2p.py` | `P2PService`。プレイヤー間の出品・購入・入札・取り消し・締切の精算 |
 | `poll.py` | `PollService`。投票（/投票）の作成・投票・票数の書き換え・締切の精算 |
 | `event.py` | `EventService`。突発イベントの告知状態と、持ち主が開く特別イベント |
@@ -155,6 +155,8 @@
 | `loans.py` | 貸し借りの利息計算（日割りの単利） |
 | `p2p.py` | プレイヤー間取引のルール（値段幅・手数料・入札幅・延長） |
 | `poll.py` | 投票（/投票）の数字と、表示する票数の計算（書き換えの上限など） |
+| `raffle.py` | 抽選の形式（くじ・ビンゴ）と、毎日の自動開催の時刻・日替わりの形式の計算 |
+| `bingo.py` | ビンゴ（75 球・5×5・中央 FREE）のカード作成、球を引いて最初のビンゴまで進める計算、賞金の山分け |
 | `shop.py` | ショップの商品カタログ |
 | `skins.py` | ゲーム演出スキン定義 |
 | `missions.py` / `events.py` / `weekly.py` / `earnings.py` | デイリーミッション / 突発イベント / 週間集計 / 決算ジャンプ |

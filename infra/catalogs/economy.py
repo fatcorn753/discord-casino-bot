@@ -231,8 +231,14 @@ class RaffleSection(RaffleSectionContract):
     min_fee: int = Field(gt=0)
     random_fee_range: tuple[int, int]
     default_minutes: int = Field(gt=0)
-    max_minutes: int = Field(gt=0)
     shown_entrants: int = Field(gt=0)
+    schedule_open_hour: int = Field(ge=0, le=23)
+    schedule_close_hour: int = Field(ge=1, le=24)
+    bingo_frame_seconds: float = Field(gt=0)
+
+    def __post_init__(self) -> None:
+        if self.schedule_open_hour >= self.schedule_close_hour:
+            raise ValueError("raffle.schedule_open_hour は schedule_close_hour より前にしてください")
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

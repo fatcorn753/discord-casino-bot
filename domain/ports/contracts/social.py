@@ -5,6 +5,8 @@
 
 from typing import Literal, NotRequired, TypedDict
 
+from domain.bingo import BingoStep
+
 from .games import AuctionHorseRow
 
 
@@ -43,6 +45,7 @@ class RaffleRow(TypedDict):
     channel_id: int
     message_id: int
     status: str  # open / done / cancelled
+    kind: str  # lottery（くじ）/ bingo（ビンゴ）
 
 
 class PollRow(TypedDict):
@@ -206,7 +209,8 @@ class LaborFindSummary(TypedDict):
 class RaffleView(RaffleRow):
     """募集中の抽選（抽選の行に、参加者一覧を足したもの）。"""
 
-    entries: list[int]
+    entries: list[int]  # 参加順
+    cards: dict[int, list[int]]  # ビンゴのカード {user_id: 25 マス}。くじでは空
 
 
 class PollView(PollRow):
@@ -257,9 +261,12 @@ class QuizAdminView(QuizView):
 class RaffleResult(RaffleView):
     """締めた抽選の結果（募集中の抽選に、当選者・賞金・返金フラグを足したもの）。"""
 
-    winner: int | None
-    prize: int
+    winner: int | None  # くじの当選者（ビンゴでは最初の当選者）
+    winners: list[int]  # 当選者（ビンゴで同じ球で揃えば複数。参加順）
+    payouts: dict[int, int]  # 当選者ごとの受け取り
+    prize: int  # 賞金の合計
     refunded: bool
+    steps: list[BingoStep]  # ビンゴで引いた球と、そのときのリーチ・ビンゴ（くじでは空）
 
 
 class PollRigResult(TypedDict):

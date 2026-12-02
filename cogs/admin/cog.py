@@ -409,25 +409,33 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     purge_own_messages.autocomplete("channel_id")(channel_autocomplete)
 
     @raffle_group.command(
-        name="開催", description="[管理者] 抽選を始める。参加費は500ペリカ以上（上限なし）。省略するとランダム"
+        name="開催",
+        description="[管理者] 抽選（くじ・ビンゴ）を始める。参加費は500ペリカ以上（上限なし）。省略するとランダム",
     )
-    @app_commands.rename(guild_id="サーバー", fee="掛金", minutes="募集時間", channel_id="チャンネル")
+    @app_commands.rename(guild_id="サーバー", fee="掛金", minutes="募集時間", channel_id="チャンネル", kind="形式")
     @app_commands.describe(
         guild_id="抽選を開くサーバー（候補から選ぶ）",
         fee="参加費（500以上。省略すると500〜3,000のランダム）",
-        minutes="募集する時間（分。省略で60分）",
+        minutes="募集する時間（分。省略で60分。上限なし）",
         channel_id="募集を出すチャンネル（候補から選ぶ。空なら告知チャンネル）",
+        kind="くじ（1人を選ぶ）かビンゴ（最初に揃った人）か。省略でくじ",
+    )
+    @app_commands.choices(
+        kind=[app_commands.Choice(name="くじ", value="lottery"), app_commands.Choice(name="ビンゴ", value="bingo")]
     )
     async def raffle_start(
         self,
         interaction: discord.Interaction,
         guild_id: str,
         fee: app_commands.Range[int, 500] | None = None,
-        minutes: app_commands.Range[int, 1, 1440] = 60,
+        minutes: app_commands.Range[int, 1] = 60,
         channel_id: str | None = None,
+        kind: app_commands.Choice[str] | None = None,
     ):
         if await approval_ops.owner_only(self, interaction):
-            await content_ops.raffle_start(self, interaction, guild_id, fee, minutes, channel_id)
+            await content_ops.raffle_start(
+                self, interaction, guild_id, fee, minutes, channel_id, kind.value if kind else "lottery"
+            )
 
     raffle_start.autocomplete("guild_id")(guild_autocomplete)
     raffle_start.autocomplete("channel_id")(channel_autocomplete)

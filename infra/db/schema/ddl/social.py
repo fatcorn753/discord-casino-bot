@@ -209,13 +209,15 @@ RAFFLE_DDL = """
         host_id  INTEGER NOT NULL,
         fee      INTEGER NOT NULL,
         closes   REAL    NOT NULL,
-        status   TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'cancelled'))
+        status   TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'cancelled')),
+        kind     TEXT    NOT NULL DEFAULT 'lottery' CHECK (kind IN ('lottery', 'bingo'))  -- v12: くじ / ビンゴ
     )"""
 
 RAFFLE_ENTRIES_DDL = """
     CREATE TABLE IF NOT EXISTS raffle_entries (     -- 抽選の参加者。参加費は締切まで預かる
         raffle_id INTEGER NOT NULL,
         user_id   INTEGER NOT NULL,
+        card      TEXT,                       -- v12: ビンゴのカード（25 個の数を JSON。中央は 0）。くじでは NULL
         PRIMARY KEY (raffle_id, user_id),
         FOREIGN KEY (raffle_id) REFERENCES raffle (id) ON DELETE CASCADE
     )"""

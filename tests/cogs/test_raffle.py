@@ -136,7 +136,10 @@ def make_cog(eco, owners=(99,)):
     guild = SimpleNamespace(id=1, get_channel=lambda cid: ch)
     bot = make_test_bot(repos=eco, config={"allowed_guild_ids": [1], "owner_ids": list(owners)})
     bot.guilds = [guild]
-    return make_raffle_cog(bot), ch
+    cog = make_raffle_cog(bot)
+    # 自動開催は時刻しだいなので、ここでは出さない（専用のテストで見る）
+    setattr(cog._raffle, "scheduled_due", lambda *a: None)  # noqa: B010
+    return cog, ch
 
 
 def test_run_once_closes_only_overdue_raffles_and_announces(eco, monkeypatch):
@@ -287,3 +290,141 @@ def test_repost_moves_the_post_and_deletes_the_old_one(eco, monkeypatch):
     assert [(t, n) for t, n, _ in sent] == [("🎟️ 抽選 参加者募集中！", 1)] and sent[0][2].pins == 1
     eco.raffle.raffle_close(cancel=True)
     assert not asyncio.run(cog.repost(as_guild(guild)))[0]  # 募集中がなければ出し直せない
+
+
+# ------------------------------ ビンゴ・自動開催 ------------------------------ #
+def open_bingo(eco, fee=1000, closes=NOW + 3600):
+    return eco.raffle.raffle_open(99, fee, closes, 555, "bingo")
+
+
+def test_bingo_deals_a_card_per_entrant_and_pays_the_first_line(eco):
+    open_bingo(eco)
+    for uid in (1, 2, 3):
+        assert eco.raffle.raffle_join(uid, NOW, random.Random(uid))[0]
+    view = eco.raffle.raffle_get()
+    assert view["kind"] == "bingo" and sorted(view["cards"]) == [1, 2, 3]
+    done = eco.raffle.raffle_close(random.Random(5))
+    steps = done["steps"]
+    assert steps and steps[-1].bingo and set(done["winners"]) == set(steps[-1].bingo)
+    assert sum(done["payouts"].values()) == done["prize"] == 3000
+    for uid in (1, 2, 3):
+        expected = INITIAL_BALANCE - 1000 + done["payouts"].get(uid, 0)
+        assert eco.wallet.balance(uid) == expected
+
+
+def test_bingo_with_one_entrant_refunds_and_lottery_keeps_no_cards(eco):
+    open_bingo(eco)
+    eco.raffle.raffle_join(1, NOW)
+    done = eco.raffle.raffle_close()
+    assert done["refunded"] and done["steps"] == [] and eco.wallet.balance(1) == INITIAL_BALANCE
+    open_raffle(eco)
+    eco.raffle.raffle_join(1, NOW)
+    assert eco.raffle.raffle_get()["cards"] == {}
+
+
+class FixedClock:
+    def __init__(self, ts):
+        self.ts = ts
+
+    def now(self):
+        import datetime
+
+        return datetime.datetime.fromtimestamp(self.ts, datetime.UTC)
+
+    def now_ts(self):
+        return self.ts
+
+    def offset_hours(self):
+        return 9
+
+
+def test_schedule_opens_once_per_day_inside_the_window_even_after_a_cancel(eco):
+    import datetime
+
+    from services.raffle import RaffleService
+
+    jst = datetime.timezone(datetime.timedelta(hours=9))
+    clock = FixedClock(datetime.datetime(2026, 12, 2, 12, tzinfo=jst).timestamp())
+    svc = RaffleService(eco.raffle, clock)  # type: ignore[arg-type]
+    gid = eco.raffle._g()
+    due = svc.scheduled_due(gid, 9, 21)
+    assert due is not None and due[0] == datetime.datetime(2026, 12, 2, 21, tzinfo=jst).timestamp()
+    assert svc.open(gid, 0, 1000, 0, 555, kind=due[1], closes=due[0])[0]
+    assert svc.scheduled_due(gid, 9, 21) is None  # 募集中
+    svc.cancel(gid)
+    assert svc.scheduled_due(gid, 9, 21) is None  # 同じ日の分は、中止しても出し直さない
+    clock.ts = datetime.datetime(2026, 12, 2, 22, tzinfo=jst).timestamp()
+    assert svc.scheduled_due(gid, 9, 21) is None  # 募集時間の外
+    clock.ts = datetime.datetime(2026, 12, 3, 9, tzinfo=jst).timestamp()
+    nxt = svc.scheduled_due(gid, 9, 21)
+    assert nxt is not None and nxt[1] != due[1]  # 翌日は別の形式
+
+
+def test_run_once_opens_the_scheduled_raffle_unless_the_feature_is_off(eco, monkeypatch):
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    cog, guild, sent, _ = make_host_cog(eco, monkeypatch)
+    monkeypatch.setattr(cog.bot, "guilds", [guild])
+    monkeypatch.setattr(cog._raffle, "scheduled_due", lambda *a: (9e12, "bingo"))
+    monkeypatch.setattr("cogs.raffle.cog.approval_guard.feature_off", lambda repo, gid, key: True)
+    asyncio.run(cog.run_once())
+    assert eco.raffle.raffle_get() is None
+    monkeypatch.setattr("cogs.raffle.cog.approval_guard.feature_off", lambda repo, gid, key: False)
+    asyncio.run(cog.run_once())
+    r = eco.raffle.raffle_get()
+    assert (r["kind"], r["host_id"], r["closes"]) == ("bingo", 0, 9e12)
+    assert sent[0][:2] == ("🎱 ビンゴ 参加者募集中！", 2)  # 参加と「自分のカード」
+
+
+def test_bingo_is_played_live_on_one_post_then_the_result_mentions_the_winners(eco, monkeypatch):
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    cog, ch = make_cog(eco)
+    live = Msg(5151)
+
+    async def send(content=None, **kw):
+        ch.sent.append((content, kw["embed"].title))
+        return live
+
+    monkeypatch.setattr(ch, "send", send)
+
+    async def no_wait(_):
+        return None
+
+    monkeypatch.setattr(cog, "sleep", no_wait)
+    open_bingo(eco, closes=1)
+    eco.raffle.raffle_set_message(eco.raffle.raffle_get()["id"], 4242)
+    for uid in (1, 2):
+        eco.raffle.raffle_join(uid, 0.5, random.Random(uid))
+
+    async def run():
+        await cog.run_once()
+        await asyncio.gather(*cog._live)
+
+    asyncio.run(run())
+    titles = [e["embed"].title for e in live.edits]
+    assert ch.sent[0] == (None, "🎱 ビンゴ 抽選中…")
+    assert titles[-1] == "🎱 ビンゴ！" and all(t == "🎱 ビンゴ 抽選中…" for t in titles[:-1])
+    content, title = ch.sent[-1]
+    assert title == "🎱 ビンゴ 結果発表！" and content.startswith("🎉 <@")
+    assert ch.msg.edits[0]["view"] is None and ch.msg.unpins == 1
+
+
+def test_card_button_shows_only_your_own_card(eco, monkeypatch):
+    cog, _ = make_cog(eco)
+    open_bingo(eco, closes=9e12)
+    eco.raffle.raffle_set_message(eco.raffle.raffle_get()["id"], 4242)
+    eco.raffle.raffle_join(1, NOW, random.Random(1))
+    shown = []
+
+    class Resp:
+        async def send_message(self, **kw):
+            shown.append((kw["embed"].title, kw["embed"].description, kw.get("ephemeral")))
+
+    def click(uid):
+        return SimpleNamespace(
+            user=SimpleNamespace(id=uid), guild_id=1, message=SimpleNamespace(id=4242), response=Resp()
+        )
+
+    asyncio.run(cog.on_card(as_interaction(click(1))))
+    asyncio.run(cog.on_card(as_interaction(click(2))))
+    assert shown[0][0] == "🎫 あなたのビンゴカード" and "FREE" in shown[0][1] and shown[0][2] is True
+    assert shown[1][0] == "❌ カードがありません"

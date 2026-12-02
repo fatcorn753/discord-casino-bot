@@ -199,8 +199,10 @@ class RaffleSectionContract:
     min_fee: int
     random_fee_range: tuple[int, int]
     default_minutes: int
-    max_minutes: int
     shown_entrants: int
+    schedule_open_hour: int
+    schedule_close_hour: int
+    bingo_frame_seconds: float
 
 
 @dataclass(frozen=True)

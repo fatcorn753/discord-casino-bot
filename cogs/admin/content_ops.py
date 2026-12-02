@@ -163,13 +163,14 @@ async def raffle_start(
     fee: int | None,
     minutes: int,
     channel_id: str | None,
+    kind: str = "lottery",
 ) -> None:
     await _raffle_panel_op(
         cog,
         interaction,
         guild_id,
         channel_id,
-        lambda bridge, guild, channel: bridge.host(guild, interaction.user.id, fee, minutes, channel),
+        lambda bridge, guild, channel: bridge.host(guild, interaction.user.id, fee, minutes, channel, kind=kind),
         "抽選を始めました",
         "始められません",
     )
