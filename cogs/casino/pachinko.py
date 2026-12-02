@@ -255,6 +255,19 @@ def _swap(text: str, table: dict | None) -> str:
     return text
 
 
+def pachinko_legend(skin) -> str:
+    """差し替えた絵柄が、元のどの絵柄か（例: 「絵柄: 💜=1️⃣ … 🔮=7️⃣ 🌹=🔥」）。差し替えなしなら空。"""
+    table = (skin.reel_symbols if skin else None) or {}
+    pairs = [f"{table[s]}={s}" for s in dict.fromkeys(pachinko.REEL_SYMBOLS) if table.get(s, s) != s]
+    return "絵柄: " + " ".join(pairs) if pairs else ""
+
+
+def _with_legend(embed: discord.Embed, legend: str) -> discord.Embed:
+    if legend:
+        embed.set_footer(text=legend)
+    return embed
+
+
 def skin_frames(frames: list, skin) -> list:
     """変更品の絵柄・飾りに差し替えたコマ（見た目だけ。コマの数・順番・乱数は変えない）。
     リールの行（┃ で始まる行）は reel_symbols、それ以外の行は frame_deco で差し替える。装備なしなら、そのまま返す。"""
@@ -555,7 +568,8 @@ def _pushed_embed(ctx, head: str, index: int) -> discord.Embed | None:
     frames = skin_frames(extra_frames(ctx.skin, "pushed")[:1], ctx.skin)
     if not frames:
         return None
-    return ui.embed(game_title(TITLE, ctx), head + frames[0].text, frame_color(frames[0], index, ctx.skin))
+    embed = ui.embed(game_title(TITLE, ctx), head + frames[0].text, frame_color(frames[0], index, ctx.skin))
+    return _with_legend(embed, pachinko_legend(ctx.skin))
 
 
 class PushView(ui.OwnerView):
@@ -630,13 +644,17 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
         color = ui.GOLD if top >= 10 else (ui.OK if net > 0 else ui.ERROR)
         head = f"賭け金: **{ui.pelica(bet)}**" + (f" × {sets}セット" if sets > 1 else "") + "\n"
         frames = single_frames(RNG, results[0], ctx.skin) if sets == 1 else multi_frames(RNG, results, ctx.skin)
+        legend = pachinko_legend(ctx.skin)  # 変更品の絵柄が、元のどれか（全コマの下に出す）
         step = "最初の表示"
         try:
             await interaction.response.send_message(
-                embed=ui.embed(
-                    game_title(TITLE, ctx),
-                    head + "玉を弾く…ざわ… ざわ…" + (f"\n{ctx.skin.start_line}" if ctx.skin else ""),
-                    ui.DARK,
+                embed=_with_legend(
+                    ui.embed(
+                        game_title(TITLE, ctx),
+                        head + "玉を弾く…ざわ… ざわ…" + (f"\n{ctx.skin.start_line}" if ctx.skin else ""),
+                        ui.DARK,
+                    ),
+                    legend,
                 )
             )
             pushes = 0  # PUSH で待った回数（連続のセットで待ちすぎないように、PUSH_MAX まで）
@@ -647,7 +665,9 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                 push = PushView(ctx.user_id, _pushed_embed(ctx, head, i)) if waits else None
                 pushes += waits
                 await interaction.edit_original_response(
-                    embed=ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin)),
+                    embed=_with_legend(
+                        ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin)), legend
+                    ),
                     view=push,
                 )
                 if push is not None:
@@ -657,7 +677,8 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
             view = PachinkoView(deps, ctx.user_id, bet, sets, lambda it, b: play_pachinko(it, deps, b // sets, sets))
             view.origin = interaction
             await interaction.edit_original_response(
-                embed=ui.embed(f"{game_title(TITLE, ctx)} — {signed(net)}ペリカ", body, color), view=view
+                embed=_with_legend(ui.embed(f"{game_title(TITLE, ctx)} — {signed(net)}ペリカ", body, color), legend),
+                view=view,
             )
         except discord.HTTPException as exc:
             log_display_failure("パチンコ", step, exc)  # 表示に失敗しても、精算は済んでいる

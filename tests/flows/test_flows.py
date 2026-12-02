@@ -12,7 +12,7 @@ from cogs.casino import blackjack as play_bj
 from cogs.casino import chinchiro as play_ch
 from cogs.casino import common, simple
 from cogs.casino import pachinko as play_pa
-from domain import shop, teiai
+from domain import shop, skins, teiai
 from domain.games import blackjack as bj
 from domain.games import chinchiro as ch
 from domain.types import INITIAL_BALANCE
@@ -175,6 +175,9 @@ def test_pachinko_push_frame_shows_the_button_then_clears_it(bot, monkeypatch):
     it = FakeInteraction()
     run(play_pa.play_pachinko(as_interaction(it), make_casino_deps(bot), 100))
     assert sum(isinstance(m.get("view"), play_pa.PushView) for m in it.edits) == play_pa.PUSH_MAX
+    dopagaki = skins.SKINS["skin_dopagaki"]
+    pushed = must(play_pa._pushed_embed(SimpleNamespace(skin=dopagaki, name=None), "", 1))
+    assert pushed.footer.text == play_pa.pachinko_legend(dopagaki) != ""  # 押したコマにも対応表
     assert_clean(bot)
 
 
@@ -1009,6 +1012,10 @@ def test_pachinko_with_a_skin_changes_only_the_look(bot, monkeypatch):
     body = skinned.edits[-1]["embed"].description
     assert skins.SKINS["skin_vip"].win_line in body or skins.SKINS["skin_vip"].lose_line in body
     assert skins.SKINS["skin_vip"].start_line in skinned.sent[0]["embed"].description  # 始まりの地の文
+    # 装備中は、すべての表示の下に元の絵柄との対応表を出す。装備なしは出さない
+    footers = lambda it: {m["embed"].footer.text for m in it.sent + it.edits if m.get("embed")}  # noqa: E731
+    assert footers(skinned) == {"絵柄: 💜=1️⃣ ♦️=2️⃣ 🍇=3️⃣ ♥️=4️⃣ 🥀=5️⃣ 💎=6️⃣ 🔮=7️⃣ 🌹=🔥"}
+    assert footers(plain) == {None}
 
 
 def test_pachinko_buttons_again_double_and_extra_sets(bot, monkeypatch):
