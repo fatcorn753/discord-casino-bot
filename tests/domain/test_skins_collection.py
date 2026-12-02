@@ -488,7 +488,8 @@ def test_vip_pachinko_pseudo_and_revive_texts_use_black_rose_wording():
     assert not any(line in text for line, _ in texts.PACHINKO_REVIVE_TEXT)
 
 
-@pytest.mark.parametrize("skin_id", PACHINKO_TEXT_SKINS)
+# ドパガキ仕様は、わざと画面をうるさくするスキンなので外す
+@pytest.mark.parametrize("skin_id", [s for s in PACHINKO_TEXT_SKINS if s != "skin_dopagaki"])
 def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often(skin_id):
     """同じ絵文字が1画面に並びすぎると安っぽい。リール行と保留行を除いて、1コマで同じ絵文字は2回まで。"""
     import random
@@ -586,3 +587,9 @@ def test_dopagaki_uses_big_multi_line_headlines_and_keeps_the_spin():
     assert [f.mood for f in plain] == [f.mood for f in dressed] and len(plain) == len(dressed)
     text = "\n".join(f.text for f in dressed)
     assert "脳汁 ドバドバ 確定" in text and "ﾋﾟｺﾝ" in text and "🤯" in text
+    # 決まり文句も大見出しになり、元の小さい見出しは残らない
+    assert "# 🤯 全 回 転 ！！ 🤯" in text or "# ‼️ カットイン！！ ‼️" in text
+    assert not any(k in text for k in ("**全回転！！**", "**カットイン！**", "**【予告】**", "**連チャン終了**"))
+    # 文字のあるコマには、どれも見出し（# / ##）が1つ以上ある（リールだけのコマは、差し替える文字がない）
+    worded = [f.text.split("\n") for f in dressed if not f.text.startswith("┃") or "\n" in f.text]
+    assert all(any(line.startswith("#") for line in lines) for lines in worded)
