@@ -362,7 +362,7 @@ def test_vip_pachinko_shows_black_rose_symbols_only_when_equipped():
                 assert set(dm.groups()) <= rose_symbols  # リールは、黒薔薇の絵柄だけ
                 assert [reel_map.get(x, x) for x in pm.groups()] == list(dm.groups())
     hit30 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (30,), 0.1), skin=vip)
-    assert "┃ 🌹 ┃ 🌹 ┃ 🌹 ┃" in hit30[-1].text  # 激アツは、満開の薔薇が揃う
+    assert "┃ 🥀 ┃ 🥀 ┃ 🥀 ┃" in hit30[-1].text  # 激アツは、代表の黒薔薇が揃う
     hit10 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (10,), 0.1), skin=vip)
     assert "┃ 🔮 ┃ 🔮 ┃ 🔮 ┃" in hit10[-1].text
     plain10 = play_pa.spin_frames(random.Random(5), pachinko.SpinInfo("", "", True, (10,), 0.1))
@@ -699,3 +699,13 @@ def test_push_button_shows_the_pushed_frame_and_the_wait_ends_on_its_own(monkeyp
         assert await idle.wait_press(0.01) is False
 
     asyncio.run(scenario())
+
+
+def test_representative_emoji_is_the_top_paying_symbol():
+    """タイトルの先頭の飾り（代表の絵文字）は、いちばん配当の高い絵柄（パチンコは激アツの 🔥、スロットは 7️⃣）と同じ。"""
+    for item in shop.CATALOG:
+        skin = skins.SKINS.get(item.id)
+        top = {"skin_pachinko": "🔥", "skin_slot": "7️⃣"}.get(item.kind)
+        if skin is None or top is None or not skin.reel_symbols:
+            continue
+        assert skin.reel_symbols[top] == skin.title_prefix.strip(), item.id
