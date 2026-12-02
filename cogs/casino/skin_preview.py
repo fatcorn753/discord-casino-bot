@@ -11,7 +11,7 @@ import discord
 from cogs.casino import pachinko as play_pa
 from cogs.casino.chinchiro import TITLE as CHINCHIRO_TITLE
 from cogs.casino.chinchiro import roll_comment
-from cogs.casino.simple import _slot_board, _swap_symbols
+from cogs.casino.simple import _slot_board, _swap_symbols, slot_hit_lines, slot_legend
 from cogs.casino.texts import skin_dice_text
 from cogs.shared import ui
 from domain import shop, skins
@@ -61,7 +61,11 @@ def _slot(skin) -> tuple[str, str, int]:
     table = dict(skin.reel_symbols or {})
     banner = f"{skin.banner}\n" if skin.banner else ""
     label = _swap_symbols(slot.label(grid), table)
-    return "🎰 スロット", f"{banner}{_slot_board(grid, slot.SIZE, table)}\n**{label}**\n{skin.win_line}", ui.GOLD
+    hits = "\n".join(slot_hit_lines(grid, table))
+    legend = slot_legend(table)  # どの絵柄が、元のどれに変わるか（買う前に分かるように）
+    board = _slot_board(grid, slot.SIZE, table)
+    body = f"{banner}{board}\n**{label}**\n{hits}\n{skin.win_line}" + (f"\n\n{legend}" if legend else "")
+    return "🎰 スロット", body, ui.GOLD
 
 
 def _dice(skin) -> tuple[str, str, int]:

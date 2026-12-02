@@ -6,6 +6,7 @@
 
 import asyncio
 import random
+from collections.abc import Sequence
 
 import discord
 
@@ -72,6 +73,28 @@ def _swap_symbols(text: str, table: dict[str, str]) -> str:
     return text
 
 
+def slot_legend(table: dict[str, str]) -> str:
+    """差し替えた絵柄が、元のどの絵柄か（例: 「絵柄: 🥜=🍒 🍢=🍋 … 👑=7️⃣」）。差し替えなしなら空。"""
+    pairs = [f"{table[s]}={s}" for s in slot.SYMBOLS if table.get(s, s) != s]
+    return "絵柄: " + " ".join(pairs) if pairs else ""
+
+
+def slot_hit_lines(grid: Sequence[str], table: dict[str, str]) -> list[str]:
+    """揃ったラインを1行ずつ。絵柄を差し替えていれば、元の絵柄を添える（例: 「横・上段 👑👑👑（7️⃣）100倍」）。"""
+    out = []
+    for h in slot.hits(grid):
+        shown = table.get(h.symbol, h.symbol)
+        origin = f"（{h.symbol}）" if shown != h.symbol else " "
+        out.append(f"{h.name} {shown * 3}{origin}{slot.fmt_mult(h.mult)}倍")
+    return out
+
+
+def _with_legend(embed: discord.Embed, legend: str) -> discord.Embed:
+    if legend:
+        embed.set_footer(text=legend)
+    return embed
+
+
 def _slot_board(grid: tuple[str, ...], stopped: int, table: dict[str, str] | None = None) -> str:
     """3×3 の盤面。左から stopped 列までが止まっていて、残りは回転中（🌀）。table があれば絵柄を差し替える。"""
     table = table or {}
@@ -91,7 +114,8 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         net = ctx.settle(payout, keep_session=True)
         title = game_title("🎰 スロット", ctx)
         table = _slot_symbols(ctx)
-        lines = [_swap_symbols(line, table) for line in slot.hit_lines(grid)]
+        lines = slot_hit_lines(grid, table)
+        legend = slot_legend(table)  # 絵柄を差し替えたら、元の絵柄との対応を、下に小さく出す
         jackpot = ctx.skin.banner if ctx.skin and ctx.skin.banner and slot.is_jackpot(grid) else ""
         body = (
             (jackpot + "\n" if jackpot else "")
@@ -106,9 +130,12 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         )
         await show(
             interaction,
-            ui.embed(title, _slot_board(grid, 0, table) + _start(ctx), ui.GOLD),
-            [ui.embed(title, _slot_board(grid, stopped, table), ui.GOLD) for stopped in range(1, slot.SIZE)],
-            final,
+            _with_legend(ui.embed(title, _slot_board(grid, 0, table) + _start(ctx), ui.GOLD), legend),
+            [
+                _with_legend(ui.embed(title, _slot_board(grid, stopped, table), ui.GOLD), legend)
+                for stopped in range(1, slot.SIZE)
+            ],
+            _with_legend(final, legend),
             ReplayView(deps, ctx.user_id, bet, lambda it, b: play_slot(it, deps, b)),
             game="スロット",
         )

@@ -27,3 +27,10 @@ def test_sample_hides_the_extra_frames_and_says_so():
 
 def test_non_skin_items_have_no_sample():
     assert skin_preview(shop.INSURANCE) is None and skin_preview("no_such_item") is None
+
+
+def test_slot_sample_shows_which_symbol_each_new_one_replaces():
+    """スロットの演出のサンプルには、差し替えた絵柄と元の絵柄の対応表と、揃ったラインの元の絵柄が出る。"""
+    text = must(must(skin_preview("skin_gaishutsu")).description)
+    assert "絵柄: 🥜=🍒 🍢=🍋 🍺=🍇 🥩=🔔 🎟️=💎 👑=7️⃣" in text
+    assert "横・上段 👑👑👑（7️⃣）" in text
