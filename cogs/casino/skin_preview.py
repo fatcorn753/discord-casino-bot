@@ -12,7 +12,7 @@ from cogs.casino import pachinko as play_pa
 from cogs.casino.chinchiro import TITLE as CHINCHIRO_TITLE
 from cogs.casino.chinchiro import roll_comment
 from cogs.casino.simple import _slot_board, _swap_symbols
-from cogs.casino.texts import dice_text
+from cogs.casino.texts import skin_dice_text
 from cogs.shared import ui
 from domain import shop, skins
 from domain.games import chinchiro as rules
@@ -68,6 +68,6 @@ def _dice(skin) -> tuple[str, str, int]:
     """ピンゾロを振ったところと、勝ったときの文。"""
     dice = (1, 1, 1)
     hand = rules.classify(dice)
-    line = f"1回目: {dice_text(dice, skin.dice_mark)} **{hand.name}**{roll_comment(skin, hand.name)}"
+    line = f"1回目: {skin_dice_text(dice, skin)} **{hand.name}**{roll_comment(skin, hand.name)}"
     win = (skin.role_win or {}).get(rules.PINZORO) or skin.win_line
     return CHINCHIRO_TITLE, f"{line}\n{win}", ui.GOLD

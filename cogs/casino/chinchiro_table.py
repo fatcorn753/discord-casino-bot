@@ -11,7 +11,7 @@ from cogs.casino import chinchiro_engine as engine
 from cogs.casino.chinchiro import roll_comment
 from cogs.casino.chinchiro_engine import ChinchiroTable
 from cogs.casino.common import BeginFailure, CasinoDeps, signed, start_game
-from cogs.casino.texts import CHINCHIRO_TITLE, dice_text
+from cogs.casino.texts import CHINCHIRO_TITLE, skin_dice_text
 from cogs.shared import ui
 from domain.games import chinchiro as rules
 
@@ -27,8 +27,9 @@ def _title(table: ChinchiroTable, suffix: str = "") -> str:
 
 def _hand_line(rolls: engine.Rolls, skin=None) -> str:
     """振った目を1行で（目なしの振り直しも並べる）。変更品があれば、サイコロの飾りと実況が付く。"""
-    mark = skin.dice_mark if skin else ""
-    return " → ".join(f"{dice_text(dice, mark)} **{hand.name}**{roll_comment(skin, hand.name)}" for dice, hand in rolls)
+    return " → ".join(
+        f"{skin_dice_text(dice, skin)} **{hand.name}**{roll_comment(skin, hand.name)}" for dice, hand in rolls
+    )
 
 
 def _skin_line(table: ChinchiroTable, r: engine.SeatResult, best_kind: str) -> str:
@@ -163,7 +164,7 @@ class TableView(discord.ui.View):
     """座る前の投稿のボタン。座る・立つ・始める（始めるは卓を立てた人だけ）。投稿の書き換えは TablePost。"""
 
     def __init__(self, table: ChinchiroTable):
-        super().__init__(timeout=engine.JOIN_SECONDS + 30)
+        super().__init__(timeout=table.join_seconds + 30)
         self.table = table
 
     @discord.ui.button(label="🪑 座る", style=discord.ButtonStyle.success)
@@ -205,13 +206,17 @@ class RollView(discord.ui.View):
             await _say(interaction, reason)
 
 
-async def open_table(interaction: discord.Interaction, deps: CasinoDeps, bet: int) -> ChinchiroTable | None:
-    """卓を立て、立てた人が最初の席に座る。締切で自動的に始める。"""
-    closes_at = deps.casino.clock.now().timestamp() + engine.JOIN_SECONDS
+async def open_table(
+    interaction: discord.Interaction, deps: CasinoDeps, bet: int, join_seconds: int | None = None
+) -> ChinchiroTable | None:
+    """卓を立て、立てた人が最初の席に座る。締切（join_seconds 秒後）で自動的に始める。"""
+    if join_seconds not in engine.JOIN_CHOICES:  # 選ばない・選べない値なら、いつもの長さ
+        join_seconds = engine.JOIN_SECONDS
+    closes_at = deps.casino.clock.now().timestamp() + join_seconds
     ctx = await start_game(interaction, deps, bet, engine.GAME)
     if ctx is None:
         return None
-    table = ChinchiroTable(deps, ctx.guild_id, bet, interaction.user.id, closes_at)
+    table = ChinchiroTable(deps, ctx.guild_id, bet, interaction.user.id, closes_at, join_seconds)
     table.seat_host(ctx)
     post = TablePost(table)
     try:

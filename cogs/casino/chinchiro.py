@@ -32,7 +32,7 @@ from cogs.casino.texts import (
     CHINCHIRO_WIN_LINE as WIN_LINE,
 )
 from cogs.casino.texts import (
-    dice_text,
+    skin_dice_text,
 )
 from cogs.shared import ui
 from domain.games import chinchiro as rules
@@ -51,17 +51,16 @@ def roll_comment(skin, hand_name: str) -> str:
 
 
 def _rolls_text(rolls: list, who: str, skin=None) -> str:
-    mark = skin.dice_mark if skin else ""
     lines = []
     for i, (dice, hand) in enumerate(rolls, 1):
         again = "　→ 振り直し" if hand.kind == rules.MENASHI and i < rules.MAX_ROLLS else ""
         comment = roll_comment(skin, hand.name)  # 演出の変更品の実況
-        lines.append(f"{i}回目: {dice_text(dice, mark)} **{hand.name}**{again}{comment}")
+        lines.append(f"{i}回目: {skin_dice_text(dice, skin)} **{hand.name}**{again}{comment}")
     return f"**{who}**\n" + "\n".join(lines)
 
 
 def _rolling_text(skin=None) -> str:
-    return dice_text([RNG.randint(1, 6) for _ in range(3)], skin.dice_mark if skin else "") + "　カラカラカラ…"
+    return skin_dice_text([RNG.randint(1, 6) for _ in range(3)], skin) + "　カラカラカラ…"
 
 
 def _first_role_line(skin_table: dict | None, keys: tuple[str, ...]) -> tuple[str, bool]:

@@ -468,3 +468,26 @@ def test_table_skin_stays_even_if_the_host_leaves_the_table(bot, monkeypatch):
 
     run(scenario())
     assert table.skin is skins.SKINS["skin_gold_dice"]
+
+
+@pytest.mark.parametrize(("chosen", "expected"), [(180, 180), (30, 30), (None, None), (999, None)])
+def test_host_picks_how_long_the_table_takes_seats(bot, monkeypatch, chosen, expected):
+    """卓を立てた人が募集時間を選べる。選ばない・選べない値なら1分。締切もボタンの寿命も、それに合わせる。"""
+    patch_table(monkeypatch, [])
+    deps, msg = make_casino_deps(bot), Message()
+    now = deps.casino.clock.now().timestamp()
+
+    async def scenario():
+        args = () if chosen is None else (chosen,)
+        table = must(await chinchiro_table.open_table(as_interaction(interaction(bot, 1, msg)), deps, 1_000, *args))
+        view_timeout = chinchiro_table.TableView(table).timeout
+        await table.play()
+        cancel(table)
+        return table, view_timeout
+
+    table, view_timeout = run(scenario())
+    expected = (
+        expected or chinchiro_engine.JOIN_SECONDS
+    )  # いつもの長さ（このテストでは、締切を走らせないよう長くしてある）
+    assert table.join_seconds == expected and round(table.closes_at - now) == expected
+    assert view_timeout == expected + 30

@@ -52,9 +52,14 @@ DICE_FACES: dict[int, str] = {
 }
 
 
-def dice_text(dice, mark: str = "") -> str:
-    """出目の表示。mark はサイコロごとの飾り。"""
-    return " ".join(mark + DICE_FACES[d] for d in dice)
+def dice_text(dice, mark: str = "", once: bool = False) -> str:
+    """出目の表示。mark はサイコロごとの飾り。once なら、最左のサイコロだけに付ける。"""
+    return " ".join((mark if i == 0 or not once else "") + DICE_FACES[d] for i, d in enumerate(dice))
+
+
+def skin_dice_text(dice, skin=None) -> str:
+    """変更品の飾りを付けた出目（装備なしなら、飾りなし）。"""
+    return dice_text(dice, skin.dice_mark, skin.dice_mark_once) if skin else dice_text(dice)
 
 
 CHINCHIRO_WIN_LINE: dict[str, str] = {

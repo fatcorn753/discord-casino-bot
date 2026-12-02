@@ -107,6 +107,7 @@ class SkinConfig(SkinContract):
     pseudo_line: str = ""
     mood_colors: Mapping[str, tuple[str, ...]] | None = None
     extra_frames: Mapping[str, tuple[tuple[str, str], ...]] | None = None
+    dice_mark_once: bool = False
 
     @model_validator(mode="after")
     def _check_staging(self) -> Self:

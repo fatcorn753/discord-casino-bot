@@ -75,3 +75,14 @@ def test_house_horses_run_as_reindeer_only_during_the_season():
     ]
     text = lane_text(entries, [0.5, 0.5], 1, XMAS_EVE)
     assert text.count("🦌") == 1 and text.count("🐎") == 1
+
+
+def test_christmas_dice_mark_sits_only_on_the_leftmost_die():
+    """クリスマスの ❄️ は、最左のサイコロだけに付く（全部に付けると見づらい）。色の玉の飾りは、今までどおり全部に付く。"""
+    from cogs.casino.texts import DICE_FACES, skin_dice_text
+
+    xmas = must(skins.skin_for({}, "チンチロ", XMAS_EVE))
+    assert skin_dice_text((1, 2, 3), xmas) == f"❄️{DICE_FACES[1]} {DICE_FACES[2]} {DICE_FACES[3]}"
+    gold = skins.SKINS["skin_gold_dice"]
+    assert skin_dice_text((1, 2, 3), gold).count("🟡") == 3
+    assert skin_dice_text((1, 2, 3)) == f"{DICE_FACES[1]} {DICE_FACES[2]} {DICE_FACES[3]}"

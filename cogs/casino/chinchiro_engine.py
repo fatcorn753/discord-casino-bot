@@ -22,7 +22,8 @@ from domain.games import chinchiro as rules
 _log = logging.getLogger(__name__)
 RNG = random.SystemRandom()
 
-JOIN_SECONDS = 60  # 座れる時間
+JOIN_SECONDS = 60  # 座れる時間（卓を立てた人が選ばなければ、これ）
+JOIN_CHOICES = (30, 60, 120, 180, 300)  # 卓を立てた人が選べる、座れる時間（秒）
 ROLL_SECONDS = 45  # 振れる時間（過ぎたら、まだの人は自動で振る）
 MAX_SEATS = 6
 MIN_SEATS = 2  # 総取りなので、1人では勝負にならない
@@ -55,8 +56,17 @@ class SeatResult:
 class ChinchiroTable:
     """1つの卓。席（GameContext）を持ち、全員が振ったら一度に精算する。"""
 
-    def __init__(self, deps: CasinoDeps, guild_id: int, bet: int, host_id: int, closes_at: float):
+    def __init__(
+        self,
+        deps: CasinoDeps,
+        guild_id: int,
+        bet: int,
+        host_id: int,
+        closes_at: float,
+        join_seconds: int | None = None,
+    ):
         self.deps = deps
+        self.join_seconds = join_seconds or JOIN_SECONDS  # 座れる時間（締切で自動で始める）
         self.guild_id = guild_id
         self.bet = bet
         self.host_id = host_id
@@ -140,7 +150,7 @@ class ChinchiroTable:
         """締切に、自動で始める。"""
 
         async def auto_start() -> None:
-            await asyncio.sleep(JOIN_SECONDS)
+            await asyncio.sleep(self.join_seconds)
             await self.play()
 
         self._task = asyncio.get_running_loop().create_task(auto_start())
