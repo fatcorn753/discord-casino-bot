@@ -58,7 +58,7 @@ def test_catalog_has_the_new_titles_collection_and_skins_with_the_agreed_prices(
         "skin_gold_dice": 10_000,
         "skin_glass_dice": 20_000,
     }
-    assert {i.id: i.price for i in shop.of_kind(shop.SKIN_TABLE)} == {
+    assert {i.id: i.price for i in shop.of_kind(shop.SKIN_PACHINKO)} == {
         "skin_vip": 15_000,
         "skin_meme": 11_451,
         "skin_numa": 30_000,
@@ -80,16 +80,20 @@ def test_collection_value_is_the_sum_of_what_is_owned():
 
 
 # ----------------------------- 装備 ----------------------------- #
-def test_skins_are_equipped_into_two_slots_and_collection_is_not_equipped(eco):
+def test_skins_are_equipped_one_slot_per_game_and_collection_is_not_equipped(eco):
     own(eco, "skin_kuro", "skin_vip", "col_beer")
-    assert eco.shop.equip(U, "skin_dice", "skin_kuro") and eco.shop.equip(U, "skin_table", "skin_vip")
+    assert eco.shop.equip(U, "skin_dice", "skin_kuro") and eco.shop.equip(U, "skin_pachinko", "skin_vip")
     prof = eco.shop.get_profile(U)
-    assert prof["skin_dice"] == "skin_kuro" and prof["skin_table"] == "skin_vip"
+    assert prof["skin_dice"] == "skin_kuro" and prof["skin_pachinko"] == "skin_vip"
+    assert prof["skin_blackjack"] is None and prof["skin_slot"] is None
     assert not eco.shop.equip(U, "skin_dice", "skin_gold_dice")  # 持っていないものは装備できない
     assert eco.shop.equip(U, "skin_dice", None) and eco.shop.get_profile(U)["skin_dice"] is None
     assert shop.COLLECTION not in SLOT_OF_KIND  # コレクションに、装備の枠はない
-    assert "skin_dice" in shop_slots() and "skin_table" in shop_slots()
-    assert set(UNEQUIP_NAMES) >= {"skin_dice", "skin_table"}
+    assert set(shop_slots()) == {"title", "card_color", "card_icon", "skin_dice", "skin_pachinko"}
+    assert set(UNEQUIP_NAMES) >= {"skin_dice", "skin_pachinko"}
+    # 演出の枠はゲームごと。商品の種類の名前が、そのまま枠の名前
+    assert set(skins.SLOT_OF_GAME.values()) <= set(shop.EQUIP_SLOTS)
+    assert all(SLOT_OF_KIND[k] == k for k in shop.SKIN_KINDS)
 
 
 def test_using_a_collection_item_only_explains_and_a_skin_equips(eco):
@@ -120,19 +124,19 @@ def test_using_a_collection_item_only_explains_and_a_skin_equips(eco):
 
 # ----------------------------- ゲームの見た目 ----------------------------- #
 def active(eco, game, **equipped):
-    prof = {"skin_dice": None, "skin_table": None, **equipped}
+    prof = {"skin_dice": None, "skin_pachinko": None, **equipped}
     return skins.active_skin(prof, game)
 
 
 def test_a_skin_only_works_in_the_games_it_is_for(eco):
     assert must(active(eco, skins.CHINCHIRO, skin_dice="skin_gold_dice")).item_id == "skin_gold_dice"
-    assert active(eco, skins.PACHINKO, skin_table="skin_vip") and active(eco, skins.BLACKJACK, skin_table="skin_vip")
-    assert (
-        active(eco, skins.PACHINKO, skin_table="skin_numa")
-        and active(eco, skins.BLACKJACK, skin_table="skin_numa") is None
-    )  # 沼はパチンコだけ
-    assert active(eco, skins.CHINCHIRO, skin_table="skin_vip") is None  # 別の枠のものは、チンチロには効かない
-    assert active(eco, "スロット", skin_dice="skin_kuro", skin_table="skin_vip") is None
+    for item in ("skin_vip", "skin_meme", "skin_numa"):  # どれもパチンコ専用。ブラックジャックには効かない
+        assert active(eco, skins.PACHINKO, skin_pachinko=item)
+        assert active(eco, skins.BLACKJACK, skin_pachinko=item) is None
+        assert active(eco, skins.BLACKJACK, skin_blackjack=item) is None  # 枠に紛れ込んでいても効かない
+    assert active(eco, skins.CHINCHIRO, skin_pachinko="skin_vip") is None  # 別の枠のものは、チンチロには効かない
+    assert active(eco, "スロット", skin_dice="skin_kuro", skin_pachinko="skin_vip") is None
+    assert all(len(s.games) == 1 for s in skins.SKINS.values())  # 1つの商品は、1つのゲームだけ
     assert active(eco, skins.CHINCHIRO) is None and skins.active_skin({}, skins.CHINCHIRO) is None
 
 
@@ -172,7 +176,7 @@ def test_skin_changes_title_and_adds_one_line_but_never_the_payout(eco):
 
 def test_start_game_reads_the_equipped_skin(eco):
     own(eco, "skin_vip")
-    eco.shop.equip(U, "skin_table", "skin_vip")
+    eco.shop.equip(U, "skin_pachinko", "skin_vip")
     deps = make_casino_deps(make_bot(eco))
     it = SimpleNamespace(user=SimpleNamespace(id=U, display_name="たろう"), guild_id=G, response=SimpleNamespace())
 
@@ -226,7 +230,7 @@ def test_old_profile_table_without_skin_columns_is_upgraded(tmp_path):
     again = open_repositories(path, strict=True).for_guild(G)
     prof = again.shop.get_profile(U)
     assert (
-        prof["title"] == "title_rookie" and prof["skin_dice"] is None and prof["skin_table"] is None
+        prof["title"] == "title_rookie" and prof["skin_dice"] is None and prof["skin_pachinko"] is None
     )  # 既存の装備は残る
     with again.db.tx():
         again.db.conn.execute(
@@ -492,15 +496,15 @@ def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often(skin_id):
                 assert all(found.count(e) <= 2 for e in set(found)), (seed, f.text)
 
 
-def test_meme_skin_changes_pachinko_and_blackjack_look_without_touching_default():
-    """ネタ枠（skin_meme）は、パチンコ・ブラックジャックに効き、リールと飾りが別の絵文字になる。黒い絵文字は使わない。"""
+def test_meme_skin_changes_pachinko_look_without_touching_default():
+    """ネタ枠（skin_meme）は、パチンコ専用で、リールと飾りが別の絵文字になる。黒い絵文字は使わない。"""
     import random
 
     from cogs.casino import pachinko as play_pa
     from domain.games import pachinko
 
     meme = skins.SKINS["skin_meme"]
-    assert meme.games == (skins.PACHINKO, skins.BLACKJACK)
+    assert meme.games == (skins.PACHINKO,)
     spin = pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (30, 2), 0.2)
     plain = play_pa.hit_scene(random.Random(3), spin, "1回転目")
     dressed = play_pa.hit_scene(random.Random(3), spin, "1回転目", skin=meme)

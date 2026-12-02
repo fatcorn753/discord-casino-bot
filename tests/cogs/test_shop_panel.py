@@ -197,7 +197,7 @@ def test_inventory_screen_has_unequip_and_title_toggle_and_back(cog):
         "card_icon",
         "role",
         "skin_dice",
-        "skin_table",
+        "skin_pachinko",
     ]
     labels = [label for label in buttons(view) if label]
     assert "称号を名前の後ろに付ける" in labels and "称号を名前に付けない" in labels and "🛍️ ショップ" in labels

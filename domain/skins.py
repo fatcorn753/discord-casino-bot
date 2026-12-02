@@ -147,10 +147,6 @@ def skin_for(profile: Mapping[str, Any], game: str, now: datetime.datetime) -> S
 
 def check_catalog() -> list[str]:
     """カタログと見た目が食い違っていないか（商品があるのに見た目がない・その逆）の問題の一覧。"""
-    problems = [
-        f"見た目がありません: {i.id}"
-        for i in shop.CATALOG
-        if i.kind in (shop.SKIN_DICE, shop.SKIN_TABLE) and i.id not in SKINS
-    ]
+    problems = [f"見た目がありません: {i.id}" for i in shop.CATALOG if i.kind in shop.SKIN_KINDS and i.id not in SKINS]
     problems += [f"商品がありません: {k}" for k in SKINS if k not in shop.BY_ID]
     return problems

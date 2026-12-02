@@ -37,7 +37,10 @@ USER_EQUIPMENT_DDL = """
     CREATE TABLE IF NOT EXISTS user_equipment (  -- 装備中の装飾・演出（スロットごとに縦持ち 5NF）
         guild_id INTEGER NOT NULL,
         user_id  INTEGER NOT NULL,
-        slot     TEXT NOT NULL CHECK (slot IN ('title', 'card_color', 'card_icon', 'skin_dice', 'skin_table')),
+        slot     TEXT NOT NULL CHECK (slot IN (
+            'title', 'card_color', 'card_icon',
+            'skin_dice', 'skin_pachinko', 'skin_blackjack', 'skin_slot', 'skin_roulette'
+        )),  -- 演出はゲームごとに1枠（v13）
         item_id  TEXT NOT NULL,
         PRIMARY KEY (guild_id, user_id, slot)
     )"""

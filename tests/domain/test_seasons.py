@@ -36,7 +36,7 @@ def test_an_equipped_skin_wins_over_the_season():
     assert must(skins.skin_for({}, "チンチロ", XMAS_EVE)).item_id == "season_xmas_dice"
     assert skins.skin_for({}, "チンチロ", at(2027, 1, 1)) is None
     # 別のゲーム用の変更品を装備していても、そのゲームでは季節演出になる
-    assert must(skins.skin_for({"skin_table": "skin_numa"}, "ブラックジャック", XMAS_EVE)).item_id == (
+    assert must(skins.skin_for({"skin_pachinko": "skin_numa"}, "ブラックジャック", XMAS_EVE)).item_id == (
         "season_xmas_blackjack"
     )
 

@@ -941,7 +941,7 @@ def test_pachinko_with_a_skin_changes_only_the_look(bot, monkeypatch):
     assert bot.repos.shop.purchase(1, vip.id, shop.label(vip), vip.price, vip.unique).ok
     results = {}
     for equipped in (False, True):
-        bot.repos.shop.equip(1, "skin_table", vip.id if equipped else None)
+        bot.repos.shop.equip(1, "skin_pachinko", vip.id if equipped else None)
         monkeypatch.setattr(play_pa, "RNG", random.Random(3))  # 同じ乱数なら、同じ結果になるはず
         it = FakeInteraction()
         run(play_pa.play_pachinko(as_interaction(it), deps, 100, 1))

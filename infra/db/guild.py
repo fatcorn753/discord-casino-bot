@@ -5,6 +5,7 @@
 
 from collections.abc import Iterable
 
+from domain import shop
 from domain.ports.bridges import WealthyReader, noop_wealthy_reader
 from domain.ports.contracts import GuildStatusRow, LeaderboardRow, ProfileRow
 from domain.ports.repos import IGuildRepo
@@ -180,7 +181,7 @@ class GuildRepo(ScopedRepo, IGuildRepo):
         out: dict[int, ProfileRow] = {}
         for user_id, slot, item_id in equip_rows:
             row = out.setdefault(user_id, self._empty_profile_row(gid, user_id))
-            if slot in ("title", "card_color", "card_icon", "skin_dice", "skin_table"):
+            if slot in shop.EQUIP_SLOTS:
                 row[slot] = item_id
         for user_id, buff, charges in buff_rows:
             row = out.setdefault(user_id, self._empty_profile_row(gid, user_id))
@@ -196,7 +197,10 @@ class GuildRepo(ScopedRepo, IGuildRepo):
             "card_color": None,
             "card_icon": None,
             "skin_dice": None,
-            "skin_table": None,
+            "skin_pachinko": None,
+            "skin_blackjack": None,
+            "skin_slot": None,
+            "skin_roulette": None,
             "daily_boost": 0,
             "insurance": 0,
         }

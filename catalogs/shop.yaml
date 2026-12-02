@@ -19,7 +19,7 @@ kind_labels:
   relic: "🏺 発掘品"
   color_role: "🌈 名前の色（ロール）"
   skin_dice: "🎲 演出（チンチロ用）"
-  skin_table: "🃏 演出（パチンコ・ブラックジャック用）"
+  skin_pachinko: "🌀 演出（パチンコ用）"
   collection: "🏆 コレクション"
 
 stock_rules:
@@ -238,19 +238,19 @@ items:
     mark: "💅"
   - id: skin_vip
     name: "VIP黒薔薇シート"
-    kind: skin_table
+    kind: skin_pachinko
     price: 15000
-    desc: "黒薔薇のVIP席の演出になる"
+    desc: "パチンコが、黒薔薇のVIP席の演出になる"
     mark: "🌹"
   - id: skin_meme
     name: "ネットミーム祭り（草）"
-    kind: skin_table
+    kind: skin_pachinko
     price: 11451
-    desc: "パチンコ・ブラックジャックが、ネットミームの演出になる"
+    desc: "パチンコが、ネットミームの演出になる"
     mark: "🐸"
   - id: skin_numa
     name: "沼（第3クギ突破仕様演出）"
-    kind: skin_table
+    kind: skin_pachinko
     price: 30000
     desc: "パチンコが、沼の演出になる"
     mark: "🐊"
