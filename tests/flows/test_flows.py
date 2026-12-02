@@ -149,6 +149,28 @@ def test_slot_skin_swaps_only_the_symbols_and_never_the_payout(bot, monkeypatch,
     assert_clean(bot)
 
 
+def test_pachinko_push_frame_shows_the_button_then_clears_it(bot, monkeypatch):
+    """PUSH のコマでボタンを出し、押されなくても先へ進む。次のコマでボタンを消し、ゲームは最後まで精算される。"""
+    item = shop.BY_ID["skin_dopagaki"]
+    bot.repos.wallet.credit(1, item.price, "テスト")
+    assert bot.repos.shop.purchase(1, item.id, shop.label(item), item.price, item.unique).ok
+    assert bot.repos.shop.equip(1, "skin_pachinko", "skin_dopagaki")
+    frames = [play_pa.Frame("a"), play_pa.Frame("PUSH", "red", push=True), play_pa.Frame("b")]
+    monkeypatch.setattr(play_pa, "single_frames", lambda rng, result, skin: frames)
+    it = FakeInteraction()
+    run(play_pa.play_pachinko(as_interaction(it), make_casino_deps(bot), 100))
+    views = [m.get("view") for m in it.edits]
+    assert isinstance(views[1], play_pa.PushView) and views[0] is None and views[2] is None
+    assert views[1].is_finished()  # 待ちが終わったら、ボタンは止める
+    # 連続のセットで PUSH が続いても、待つのは PUSH_MAX 回まで
+    many = [play_pa.Frame("PUSH", "red", push=True)] * (play_pa.PUSH_MAX + 2)
+    monkeypatch.setattr(play_pa, "single_frames", lambda rng, result, skin: many)
+    it = FakeInteraction()
+    run(play_pa.play_pachinko(as_interaction(it), make_casino_deps(bot), 100))
+    assert sum(isinstance(m.get("view"), play_pa.PushView) for m in it.edits) == play_pa.PUSH_MAX
+    assert_clean(bot)
+
+
 def test_roulette_validates_number_before_charging(bot):
     deps = make_casino_deps(bot)
     it = FakeInteraction()

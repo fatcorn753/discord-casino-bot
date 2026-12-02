@@ -40,7 +40,8 @@ SKIN_MOODS = ("normal", "blue", "red", "gold", "black")
 # スキンが演出のコマを足せる場面
 # omen_upgrade: 金の予告で当たる回転の、予告のあと（昇格演出）／premium_rush: プレミアムのリーチ発展のあと（群予告）
 # pre_reveal: 当たりの見出しの前（カウントダウン）／pre_reveal_big: 激アツ確変（30倍〜）の見出しの前（ブラックアウト）
-SKIN_EXTRA_HOOKS = ("omen_upgrade", "premium_rush", "pre_reveal", "pre_reveal_big")
+# push: リーチの出目が決まる直前（最後のコマで PUSH ボタンを出して待つ）／pushed: PUSH を押したときに出すコマ（先頭の1つ）
+SKIN_EXTRA_HOOKS = ("omen_upgrade", "premium_rush", "pre_reveal", "pre_reveal_big", "push", "pushed")
 
 
 @dataclass(frozen=True)
