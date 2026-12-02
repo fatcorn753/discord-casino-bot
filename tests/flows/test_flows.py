@@ -142,10 +142,17 @@ def test_slot_skin_swaps_only_the_symbols_and_never_the_payout(bot, monkeypatch,
     assert bot.repos.wallet.balance(1) == before - 100 + int(100 * simple.slot.multiplier(grid))  # 配当は同じ
     if equipped:
         assert "👑👑👑" in text and "🥜" in text and "🎟️" in text  # 盤面・役・ラインの絵柄が差し替わる
-        assert not any(s in text for s in ("7️⃣", "🍒", "🍋", "🍇", "🔔", "💎"))
+        board = "\n".join(line for line in text.split("\n") if line.startswith("┃"))
+        assert not any(s in board for s in ("7️⃣", "🍒", "🍋", "🍇", "🔔", "💎"))  # 盤面には、元の絵柄を出さない
+        assert "横・上段 👑👑👑（7️⃣）" in text  # 揃ったラインには、元の絵柄を添える
+        # 盤面が出るすべての表示の下に、元の絵柄との対応表を小さく出す
+        footers = {m["embed"].footer.text for m in it.sent + it.edits if m.get("embed")}
+        assert footers == {"絵柄: 🥜=🍒 🍢=🍋 🍺=🍇 🥩=🔔 🎟️=💎 👑=7️⃣"}
         assert "地上の空気だ" in text and "大当たり" in text  # 大当たりの見出し
     else:
         assert "7️⃣7️⃣7️⃣" in text and "🥜" not in text and "地上の空気だ" not in text
+        assert all(m["embed"].footer.text is None for m in it.sent + it.edits if m.get("embed"))  # 装備なしは対応表なし
+        assert "横・上段 7️⃣7️⃣7️⃣ 100倍" in text
     assert_clean(bot)
 
 
