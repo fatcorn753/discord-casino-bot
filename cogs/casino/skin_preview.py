@@ -52,7 +52,9 @@ def _pachinko(skin) -> tuple[str, str, int]:
     hit = play_pa._text_frame("", reels, skin.win_line, "gold")
     reach, hit = play_pa.skin_frames([reach, hit], skin)
     banner = play_pa.banner_for(10, skin) or "# 🎉 当たり！！ 🎉"
-    return play_pa.TITLE, f"{reach.text}\n\n{hit.text}\n{banner}", play_pa.frame_color(hit, 0, skin)
+    legend = play_pa.pachinko_legend(skin)  # どの絵柄が、元のどれに変わるか（買う前に分かるように）
+    body = f"{reach.text}\n\n{hit.text}\n{banner}" + (f"\n\n{legend}" if legend else "")
+    return play_pa.TITLE, body, play_pa.frame_color(hit, 0, skin)
 
 
 def _slot(skin) -> tuple[str, str, int]:
