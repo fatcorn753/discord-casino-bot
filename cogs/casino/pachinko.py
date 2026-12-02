@@ -139,9 +139,14 @@ def reel_line(a: str, b: str, c: str) -> str:
     return f"┃ {a} ┃ {b} ┃ {c} ┃"
 
 
-def hold_row(icon: str) -> str:
-    """保留（次に回る回転の予約）の表示。いま変化している玉を icon にする。"""
-    return "保留: ⚪⚪" + icon + "⚪"
+HOLD_SLOTS = 4  # 保留の玉の数。先頭は、いま回っている回転
+
+
+def hold_row(step: int) -> str:
+    """保留（次に回る回転の予約）の表示。予告の段が上がるごとに、2番目から順に色の玉が積み上がる
+    （1段目 ⚪🔵⚪⚪ → 2段目 ⚪🔵🔴⚪ → 3段目 ⚪🔵🔴🟡）。前の段の色を残し、どこまで上がったかを見せる。"""
+    lit = list(STEP_ICON[: step + 1])
+    return "保留: ⚪" + "".join(lit) + "⚪" * (HOLD_SLOTS - 1 - len(lit))
 
 
 def _text_frame(head: str, reels: tuple, text: str = "", mood: str = "normal") -> Frame:
@@ -264,7 +269,7 @@ def _spin_frames(
     for k in range(STEPS_OF.get(omen, 0)):  # ① 予告のステップアップ: 色が高いほど、段が多い
         mood = ("blue", "red", "gold")[k]
         text = f"**【予告】** {omen_text[omen]}" if k + 1 == STEPS_OF[omen] else f"**【予告】** {step_text[k]}"
-        frames.append(Frame((head if k == 0 else "") + hold_row(STEP_ICON[k]) + "\n" + text, mood))
+        frames.append(Frame((head if k == 0 else "") + hold_row(k) + "\n" + text, mood))
     frames.append(_text_frame(head if not omen else "", (SPINNING,) * 3, "回転中…"))  # ② 回転
     # リーチなしで、突然3つ揃う「サプライズ当たり」（出玉の小さい当たりだけ）。揃う直前まで、3つとも回っている
     if not tier:

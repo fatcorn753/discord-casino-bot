@@ -377,7 +377,7 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
     staging = play_pa.Staging("gold", "premium")
     plain = play_pa.spin_frames(random.Random(2), spin, staging=staging)
     dressed = play_pa.spin_frames(random.Random(2), spin, staging=staging, skin=vip)
-    assert "保留: ⚪⚪🔵⚪" in plain[0].text and "保留: 🟣🟣🍷🟣" in dressed[0].text
+    assert "保留: ⚪🔵⚪⚪" in plain[0].text and "保留: 🟣🍷🟣🟣" in dressed[0].text
     assert "⚪" not in "".join(f.text for f in dressed) and "🌀" in "".join(
         f.text for f in dressed
     )  # 回転中の絵柄は、いつものまま
