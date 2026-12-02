@@ -255,6 +255,12 @@ items:
     price: 30000
     desc: "パチンコが、沼の演出になる"
     mark: "🐊"
+  - id: skin_dopagaki
+    name: "脳汁ドバドバ（ドパガキ仕様）"
+    kind: skin_pachinko
+    price: 77777
+    desc: "パチンコが、とにかく派手な脳汁の演出になる"
+    mark: "🧠"
   - id: skin_gaishutsu_pachinko
     name: "地下の一日外出"
     kind: skin_pachinko

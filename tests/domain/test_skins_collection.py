@@ -21,6 +21,7 @@ PACHINKO_TEXT_SKINS = (
     "skin_meme",
     "skin_numa",
     "skin_gaishutsu_pachinko",
+    "skin_dopagaki",
 )  # パチンコの演出の文言まで変わるもの
 
 pytestmark = pytest.mark.real_scope  # サーバーごとの記録を、本物の for_guild で扱う
@@ -70,6 +71,7 @@ def test_catalog_has_the_new_titles_collection_and_skins_with_the_agreed_prices(
         "skin_meme": 11_451,
         "skin_numa": 30_000,
         "skin_gaishutsu_pachinko": 500_000,
+        "skin_dopagaki": 77_777,
     }
     assert {i.id: i.price for i in shop.of_kind(shop.SKIN_SLOT)} == {"skin_gaishutsu": 500_000}  # 原作の外出券の値段
     assert len({i.id for i in shop.CATALOG}) == len(shop.CATALOG)  # 商品の番号は重ならない
@@ -144,6 +146,7 @@ def test_a_skin_only_works_in_the_games_it_is_for(eco):
         "skin_meme",
         "skin_numa",
         "skin_gaishutsu_pachinko",
+        "skin_dopagaki",
     ):  # どれもパチンコ専用。ブラックジャックには効かない
         assert active(eco, skins.PACHINKO, skin_pachinko=item)
         assert active(eco, skins.BLACKJACK, skin_pachinko=item) is None
@@ -316,7 +319,7 @@ def _graphemes(text: str) -> int:
     return len(text.replace("️", "").replace("‍", ""))
 
 
-@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko"])
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko", "skin_dopagaki"])
 def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash(skin_id):
     from domain.games import pachinko
 
@@ -383,7 +386,7 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
 
 
 # ----------------------------- VIP黒薔薇: パチンコの演出の文言 ----------------------------- #
-@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko"])
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko", "skin_dopagaki"])
 def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit(skin_id):
     from cogs.casino import texts
 
@@ -564,3 +567,22 @@ def test_every_skin_keeps_the_plain_hold_ball_white():
     """保留のまだ色の付いていない玉は、どのスキンでも ⚪ のまま（色の玉だけが変わる）。"""
     assert all("⚪" not in (s.frame_deco or {}) for s in skins.SKINS.values())
     assert all("⚪" not in (s.frame_deco or {}) for season in skins.SEASONS for s in season.skins)
+
+
+def test_dopagaki_uses_big_multi_line_headlines_and_keeps_the_spin():
+    """ドパガキ仕様は、大当たり・激アツの見出しが複数行の大見出しになる。乱数とコマ数は変わらない。"""
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    skin = skins.SKINS["skin_dopagaki"]
+    assert skin.banner.count("\n") >= 1 and skin.banner_big.count("# ") >= 2
+    # 見出しは飾りの差し替えを通るので、差し替えに当たる絵文字を使わない（化けないように）
+    assert not any(k in h for k in must(skin.frame_deco) for h in (skin.banner, skin.banner_big))
+    spin = pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (30, 10, 2), 0.2)
+    plain = play_pa.hit_scene(random.Random(4), spin, "1回転目")
+    dressed = play_pa.hit_scene(random.Random(4), spin, "1回転目", skin=skin)
+    assert [f.mood for f in plain] == [f.mood for f in dressed] and len(plain) == len(dressed)
+    text = "\n".join(f.text for f in dressed)
+    assert "脳汁 ドバドバ 確定" in text and "ﾋﾟｺﾝ" in text and "🤯" in text
