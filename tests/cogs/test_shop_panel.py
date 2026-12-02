@@ -137,7 +137,7 @@ def test_mixed_shelves_label_each_item_with_its_kind(cog):
     labels = [o.label for o in select(view, 2).options]
     assert len(labels) == 12 and all("カード" in name for name in labels)
     run(view._make_tab("style")(as_interaction(It())))
-    assert len(select(view, 2).options) == 18
+    assert len(select(view, 2).options) == 19
 
 
 def test_consumables_get_a_quantity_select_and_buying_uses_it(cog, eco):
@@ -198,6 +198,7 @@ def test_inventory_screen_has_unequip_and_title_toggle_and_back(cog):
         "role",
         "skin_dice",
         "skin_pachinko",
+        "skin_slot",
     ]
     labels = [label for label in buttons(view) if label]
     assert "称号を名前の後ろに付ける" in labels and "称号を名前に付けない" in labels and "🛍️ ショップ" in labels

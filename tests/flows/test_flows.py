@@ -12,7 +12,7 @@ from cogs.casino import blackjack as play_bj
 from cogs.casino import chinchiro as play_ch
 from cogs.casino import common, simple
 from cogs.casino import pachinko as play_pa
-from domain import teiai
+from domain import shop, teiai
 from domain.games import blackjack as bj
 from domain.games import chinchiro as ch
 from domain.types import INITIAL_BALANCE
@@ -120,6 +120,33 @@ def test_roulette_red_win_pays_double(bot, monkeypatch):
     it = FakeInteraction()
     run(simple.play_roulette(as_interaction(it), make_casino_deps(bot), 1000, "red"))
     assert bot.repos.wallet.balance(1) == INITIAL_BALANCE - 1000 + 2000
+
+
+def _slot_texts(it) -> str:
+    return "\n".join(str(m["embed"].description) for m in it.sent + it.edits if m.get("embed"))
+
+
+@pytest.mark.parametrize("equipped", [False, True])
+def test_slot_skin_swaps_only_the_symbols_and_never_the_payout(bot, monkeypatch, equipped):
+    grid = ("7️⃣",) * 3 + ("🍒", "🍋", "🍇") + ("🔔", "💎", "🍒")  # 上段だけ 7️⃣ が揃う
+    monkeypatch.setattr(simple.slot, "spin", lambda rng: grid)
+    if equipped:
+        item = shop.BY_ID["skin_gaishutsu"]
+        bot.repos.wallet.credit(1, item.price, "テスト")
+        assert bot.repos.shop.purchase(1, item.id, shop.label(item), item.price, item.unique).ok
+        assert bot.repos.shop.equip(1, "skin_slot", "skin_gaishutsu")
+    before = bot.repos.wallet.balance(1)
+    it = FakeInteraction()
+    run(simple.play_slot(as_interaction(it), make_casino_deps(bot), 100))
+    text = _slot_texts(it)
+    assert bot.repos.wallet.balance(1) == before - 100 + int(100 * simple.slot.multiplier(grid))  # 配当は同じ
+    if equipped:
+        assert "👑👑👑" in text and "🥜" in text and "🎟️" in text  # 盤面・役・ラインの絵柄が差し替わる
+        assert not any(s in text for s in ("7️⃣", "🍒", "🍋", "🍇", "🔔", "💎"))
+        assert "地上の空気だ" in text and "大当たり" in text  # 大当たりの見出し
+    else:
+        assert "7️⃣7️⃣7️⃣" in text and "🥜" not in text and "地上の空気だ" not in text
+    assert_clean(bot)
 
 
 def test_roulette_validates_number_before_charging(bot):

@@ -18,6 +18,7 @@ WEIGHTS = {s.symbol: s.weight for s in _CFG.symbols}
 LINE = {s.symbol: float(s.line_mult) for s in _CFG.symbols}
 
 SYMBOLS = list(WEIGHTS)
+JACKPOT = "7️⃣"  # 大当たりの絵柄
 
 SIZE = 3
 CELLS = SIZE * SIZE
@@ -69,12 +70,17 @@ def multiplier(grid: Sequence[str]) -> float:
     return round(sum(h.mult for h in hits(grid)), 6)
 
 
+def is_jackpot(grid: Sequence[str]) -> bool:
+    """7️⃣ のラインが揃った（大当たり）か。"""
+    return any(h.symbol == JACKPOT for h in hits(grid))
+
+
 def label(grid: Sequence[str]) -> str:
     """結果の見出し。"""
     hs = hits(grid)
     if not hs:
         return "ハズレ"
-    if any(h.symbol == "7️⃣" for h in hs):
+    if any(h.symbol == JACKPOT for h in hs):
         head = "7️⃣ 大当たり！！"
     elif len(hs) >= 2:
         head = f"{len(hs)}ライン同時！"

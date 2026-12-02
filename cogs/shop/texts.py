@@ -9,6 +9,7 @@ UNEQUIP_NAMES: dict[str, str] = {  # 「外す」で選べるもの
     "role": "名前の色（ロール）",
     "skin_dice": "演出（チンチロ用）",
     "skin_pachinko": "演出（パチンコ用）",
+    "skin_slot": "演出（スロット用）",
 }
 
 # ショップの売り場（種類をまとめたもの）。画面上部のボタンで切り替える
@@ -19,7 +20,7 @@ TABS: dict[str, tuple[str, tuple[str, ...]]] = {
     "item": ("🎟️ 消耗品", (shop.CONSUMABLE,)),
     "horse": ("🐎 競馬", (shop.RACING,)),
     "market": ("🕴️ 帝愛市", (shop.MARKET,)),
-    "style": ("✨ 演出・名前の色", (shop.SKIN_DICE, shop.SKIN_PACHINKO, shop.COLOR_ROLE)),
+    "style": ("✨ 演出・名前の色", (shop.SKIN_DICE, shop.SKIN_PACHINKO, shop.SKIN_SLOT, shop.COLOR_ROLE)),
     "collection": ("🏆 コレクション", (shop.COLLECTION,)),
 }
 
@@ -47,6 +48,7 @@ SECTION_NAME: dict[str, str] = {
     shop.RACING: "品ぞろえ（安い順）",
     shop.SKIN_DICE: "🎲 チンチロの演出",
     shop.SKIN_PACHINKO: "🌀 パチンコの演出",
+    shop.SKIN_SLOT: "🎰 スロットの演出",
     shop.COLOR_ROLE: "🌈 名前の色（ロール）",
 }
 
