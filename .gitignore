@@ -13,3 +13,6 @@ venv/
 .DS_Store
 
 config.json.*
+
+# デプロイ時にタグから書き出す版
+VERSION

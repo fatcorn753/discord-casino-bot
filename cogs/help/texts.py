@@ -22,8 +22,12 @@ HOME_DESCRIPTION = """ゲーム内の仮想通貨「ペリカ」で遊ぶカジ�
 くわしくは、下の選択肢から項目を選んでください。"""
 
 
-def home_footer(min_bet: int) -> str:
-    return f"賭け金は {min_bet:,} ペリカ以上（上限なし） ｜ 同時に遊べるゲームは1つ"
+def home_footer(min_bet: int, version: str = "") -> str:
+    text = f"賭け金は {min_bet:,} ペリカ以上（上限なし） ｜ 同時に遊べるゲームは1つ"
+    if not version:
+        return text
+    # 告知の題名と同じ「v日付」で出す。手元で動かしているときは開発版
+    return f"{text} ｜ {'開発版' if version == 'dev' else 'v' + version}"
 
 
 @dataclass(frozen=True)
