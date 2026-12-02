@@ -25,19 +25,46 @@ def _to_buyable(frame: OfferFrame, eff: int) -> KyosaiBuyableOffer:
         "target_kind": frame.target.kind,
         "target_user_id": frame.target.user_id,
         "expiration": frame.expiration,
+        "auction": frame.auction,
+        "board_id": None,
+        "board_units": frame.units,
+        "board_effective_units": eff,
+        "board_expiration": frame.expiration,
+        "buyout_of_id": None,
+        "min_bid_unit_price": frame.unit_price,
+        "bid_count": 0,
+        "top_bids": [],
     }
+
+
+def _subtree_ids(frame: OfferFrame) -> set[int]:
+    ids = {frame.id}
+    for child in frame.children:
+        ids.update(_subtree_ids(child))
+    return ids
 
 
 class KyosaiRepo(Base):
     def _expire_offer_frames_for(self, guild_id: int, now: float) -> int:
-        """期限切れの枠（および配下の子枠）をまとめて expired に更新する。"""
+        """期限切れの枠（および配下の子枠）をまとめて expired に更新する（精算待ちの競り盤とその祖先は除く）。"""
         rows = self._all(
-            "WITH RECURSIVE dead(id) AS ("
+            "WITH RECURSIVE "
+            "protected(id, parent_id) AS ("
+            "SELECT f.id, f.parent_id FROM kyosai_offer_frames f "
+            "LEFT JOIN kyosai_offer_frames p ON p.id = f.parent_id "
+            "WHERE f.guild_id=? AND f.status='active' AND f.auction=1 "
+            "AND (f.parent_id IS NULL OR COALESCE(p.auction, 0)=0 OR p.status!='active') "
+            "UNION ALL "
+            "SELECT anc.id, anc.parent_id FROM kyosai_offer_frames anc "
+            "JOIN protected pr ON pr.parent_id = anc.id WHERE anc.status='active'"
+            "), "
+            "dead(id) AS ("
             "SELECT id FROM kyosai_offer_frames WHERE guild_id=? AND status='active' AND expiration<=? "
             "UNION ALL "
             "SELECT c.id FROM kyosai_offer_frames c JOIN dead d ON c.parent_id = d.id WHERE c.status='active'"
-            ") SELECT DISTINCT id FROM dead",
-            (guild_id, now),
+            ") "
+            "SELECT DISTINCT id FROM dead WHERE id NOT IN (SELECT id FROM protected)",
+            (guild_id, guild_id, now),
         )
         ids = [r["id"] for r in rows]
         if not ids:
@@ -79,6 +106,36 @@ class KyosaiRepo(Base):
         )
         return kyosai.build_offer_forest(rows, now)
 
+    def _seller_forest_all_for(self, guild_id: int, seller: int) -> list[OfferFrame]:
+        rows: list[KyosaiOfferFrameRow] = self._all(
+            "SELECT * FROM kyosai_offer_frames WHERE guild_id=? AND seller=? AND status='active' ORDER BY id",
+            (guild_id, seller),
+        )
+        return kyosai.build_offer_forest_all(rows)
+
+    def _active_bid_boards_for(self, guild_id: int, seller: int) -> set[int]:
+        rows = self._all(
+            "SELECT DISTINCT b.board_frame_id "
+            "FROM kyosai_offer_bids b "
+            "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
+            "WHERE b.guild_id=? AND b.status='active' AND f.guild_id=? AND f.seller=? AND f.status='active'",
+            (guild_id, guild_id, seller),
+        )
+        return {int(r["board_frame_id"]) for r in rows}
+
+    def _frame_locked_by_bids_for(self, guild_id: int, seller: int, frame_id: int) -> bool:
+        boards = self._active_bid_boards_for(guild_id, seller)
+        if not boards:
+            return False
+        chain = kyosai.find_frame_chain_any(self._seller_forest_all_for(guild_id, seller), frame_id)
+        if chain is None:
+            return False
+        if chain[-1].auction:
+            bc = kyosai.find_auction_board_chain(chain)
+            if bc is not None and bc[-1].id in boards:
+                return True
+        return bool(_subtree_ids(chain[-1]) & boards)
+
     def _seller_active_count_for(self, guild_id: int, seller: int, now: float) -> int:
         return self._scalar(
             "SELECT COUNT(*) FROM kyosai_offer_frames "
@@ -96,6 +153,7 @@ class KyosaiRepo(Base):
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
+        auction: bool | None = None,
     ) -> Outcome[OfferFrame]:
         """新しいオファー枠（ルートまたは子枠）を作成する。保有口数のロックは行わない。"""
         with self._db.tx():
@@ -123,6 +181,7 @@ class KyosaiRepo(Base):
                 unit_price=unit_price,
                 target=target,
                 expiration=expiration,
+                auction=auction,
                 max_unit_price=p2p.PAIR_DAILY_LIMIT,
             )
             if not ok or isinstance(spec, Failure):
@@ -130,8 +189,8 @@ class KyosaiRepo(Base):
                 return False, spec
             cur = self._conn.execute(
                 "INSERT INTO kyosai_offer_frames "
-                "(guild_id, seller, parent_id, units, unit_price, target_kind, target_user_id, expiration, created_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(guild_id, seller, parent_id, units, unit_price, target_kind, target_user_id, expiration, created_at, auction) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     gid,
                     seller,
@@ -142,6 +201,7 @@ class KyosaiRepo(Base):
                     spec.target.user_id,
                     spec.expiration,
                     now,
+                    1 if spec.auction else 0,
                 ),
             )
             frame_id = cur.lastrowid
@@ -155,6 +215,7 @@ class KyosaiRepo(Base):
                 expiration=spec.expiration,
                 parent_id=parent_id,
                 children=(),
+                auction=spec.auction,
             )
 
     def _resolve_parent_for(
@@ -168,6 +229,17 @@ class KyosaiRepo(Base):
             return None, None
         return chain[-1], kyosai.effective_units_of_chain(chain, seller_units)
 
+    def _adding_auction_to_bidded_board(
+        self, guild_id: int, seller: int, chain: list[OfferFrame], new_auction: bool
+    ) -> bool:
+        frame = chain[-1]
+        if not new_auction or frame.auction or len(chain) <= 1:
+            return False
+        parent_board = kyosai.find_auction_board_chain(chain[:-1])
+        if parent_board is None:
+            return False
+        return parent_board[-1].id in self._active_bid_boards_for(guild_id, seller)
+
     def kyosai_offer_frame_edit(
         self,
         seller: int,
@@ -178,6 +250,7 @@ class KyosaiRepo(Base):
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
+        auction: bool | None = None,
     ) -> Outcome[OfferFrame]:
         """既存オファー枠を編集する。親の期限を縮めた場合は子孫の期限も再帰的に丸める。"""
         with self._db.tx():
@@ -193,6 +266,8 @@ class KyosaiRepo(Base):
             chain = kyosai.find_frame_chain(self._seller_forest_for(gid, seller, now), frame_id, now)
             if chain is None:
                 return False, fail("kyosai_frame_not_found")
+            if self._frame_locked_by_bids_for(gid, seller, frame_id):
+                return False, fail("kyosai_frame_has_bids")
             frame = chain[-1]
             max_units = kyosai.effective_units_of_chain(chain[:-1], seller_units) if len(chain) > 1 else seller_units
             parent_exp = chain[-2].expiration if len(chain) > 1 else None
@@ -206,15 +281,26 @@ class KyosaiRepo(Base):
                 unit_price=unit_price,
                 target=target,
                 expiration=expiration,
+                auction=auction,
                 max_unit_price=p2p.PAIR_DAILY_LIMIT,
             )
             if not ok or isinstance(spec, Failure):
                 assert isinstance(spec, Failure)
                 return False, spec
+            if self._adding_auction_to_bidded_board(gid, seller, chain, spec.auction):
+                return False, fail("kyosai_frame_has_bids")
             self._conn.execute(
                 "UPDATE kyosai_offer_frames "
-                "SET units=?, unit_price=?, target_kind=?, target_user_id=?, expiration=? WHERE id=?",
-                (spec.units, spec.unit_price, spec.target.kind, spec.target.user_id, spec.expiration, frame_id),
+                "SET units=?, unit_price=?, target_kind=?, target_user_id=?, expiration=?, auction=? WHERE id=?",
+                (
+                    spec.units,
+                    spec.unit_price,
+                    spec.target.kind,
+                    spec.target.user_id,
+                    spec.expiration,
+                    1 if spec.auction else 0,
+                    frame_id,
+                ),
             )
             if spec.expiration < frame.expiration:
                 self._clamp_descendant_expirations(frame_id, spec.expiration)
@@ -244,6 +330,8 @@ class KyosaiRepo(Base):
             )
             if exists is None:
                 return False, fail("kyosai_frame_not_found")
+            if self._frame_locked_by_bids_for(gid, seller, frame_id):
+                return False, fail("kyosai_frame_has_bids")
             rows = self._all(
                 "WITH RECURSIVE sub(id) AS ("
                 "SELECT id FROM kyosai_offer_frames WHERE id=? AND guild_id=? AND seller=? AND status='active' "
@@ -282,7 +370,7 @@ class KyosaiRepo(Base):
         return out
 
     def kyosai_buyable_offers(self, buyer: int, now: float) -> list[KyosaiBuyableOffer]:
-        """買い手 buyer が購入可能な末端オファーの一覧を返す（非公開・中間ノード・残0は除く）。"""
+        """買い手 buyer が購入・入札可能なオファーの一覧を返す（非公開・中間ノード・残0は除く）。"""
         with self._lock:
             gid = self._g()
             rows: list[KyosaiOfferFrameRow] = self._all(
@@ -300,7 +388,7 @@ class KyosaiRepo(Base):
             return offers
 
     def kyosai_offer_buy(self, buyer: int, frame_id: int, units: int, now: float) -> Outcome[KyosaiOfferPurchaseResult]:
-        """末端オファー枠から指定口数を分割購入する。"""
+        """末端定価オファー枠から指定口数を分割購入する。"""
         if units <= 0:
             return False, fail("kyosai_bad_units")
         with self._db.tx():
@@ -325,7 +413,9 @@ class KyosaiRepo(Base):
             if chain is None:
                 return False, fail("kyosai_frame_not_found")
             frame = chain[-1]
-            if not frame.is_leaf(now):
+            if frame.auction:
+                return False, fail("kyosai_frame_is_auction")
+            if not frame.is_leaf(now) or bool(_subtree_ids(frame) & self._active_bid_boards_for(gid, seller)):
                 return False, fail("kyosai_frame_not_leaf")
             if not frame.visible_to(buyer):
                 return False, fail("kyosai_frame_not_found")

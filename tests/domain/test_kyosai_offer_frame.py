@@ -21,6 +21,7 @@ def _frame(
     expiration: float = NOW + 24 * HOUR,
     parent_id: int | None = None,
     children: tuple[OfferFrame, ...] = (),
+    auction: bool = False,
 ) -> OfferFrame:
     return OfferFrame(
         id=fid,
@@ -31,6 +32,7 @@ def _frame(
         expiration=expiration,
         parent_id=parent_id,
         children=children,
+        auction=auction,
     )
 
 
@@ -203,6 +205,7 @@ def test_build_offer_forest_excludes_expired_parents_and_their_children():
             "expiration": NOW - 1,  # 親が失効
             "status": "active",
             "created_at": NOW - 100,
+            "auction": 0,
         },
         {
             "id": 2,
@@ -216,6 +219,7 @@ def test_build_offer_forest_excludes_expired_parents_and_their_children():
             "expiration": NOW + 100,
             "status": "active",
             "created_at": NOW - 50,
+            "auction": 0,
         },
         {
             "id": 3,
@@ -229,8 +233,142 @@ def test_build_offer_forest_excludes_expired_parents_and_their_children():
             "expiration": NOW + 500,
             "status": "active",
             "created_at": NOW - 10,
+            "auction": 1,
         },
     ]
     forest = kyosai.build_offer_forest(rows, NOW)
     assert [f.id for f in forest] == [3]
+    assert forest[0].auction is True
     assert kyosai.find_frame_chain(forest, 2, NOW) is None
+
+
+def test_auction_flag_inheritance_override_and_auto_start_price():
+    # ルート省略時は auction=False
+    ok, root = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        now=NOW,
+        parent=None,
+        parent_effective_units=None,
+        units=10,
+        unit_price=100,
+        target=None,
+        expiration=None,
+    )
+    assert ok and not isinstance(root, Failure) and root.auction is False
+
+    # 親が auction=True なら子で省略しても auction=True を継承
+    auc_parent = _frame(1, units=10, unit_price=100, target=kyosai.PRIVATE_TARGET, auction=True)
+    ok_c1, c1 = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        now=NOW,
+        parent=auc_parent,
+        parent_effective_units=10,
+        units=None,
+        unit_price=None,
+        target=kyosai.user_target(B),
+        expiration=None,
+    )
+    assert ok_c1 and not isinstance(c1, Failure) and c1.auction is True and c1.unit_price == 100
+
+    # 親=競り / 子=定価（即決バイアウト）の明示上書きと単価自動算出 (10*100)/4 = 250
+    ok_c2, c2 = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        now=NOW,
+        parent=auc_parent,
+        parent_effective_units=10,
+        units=4,
+        unit_price=None,
+        target=kyosai.user_target(B),
+        expiration=None,
+        auction=False,
+    )
+    assert ok_c2 and not isinstance(c2, Failure) and c2.auction is False and c2.unit_price == 250
+
+    # 親=定価 / 子=競り で単価省略時は (親残口数 × 親単価) ÷ 指定口数 を開始単価にする
+    fixed_parent = _frame(2, units=8, unit_price=150, target=kyosai.PUBLIC_TARGET, auction=False)
+    ok_c3, c3 = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=8,
+        now=NOW,
+        parent=fixed_parent,
+        parent_effective_units=8,
+        units=3,
+        unit_price=None,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=None,
+        auction=True,
+    )
+    assert ok_c3 and not isinstance(c3, Failure) and c3.auction is True and c3.unit_price == 400
+
+
+def test_auction_parent_child_topologies_integrated_buyout_and_fixed_parent():
+    # 1) 公開競り + 子枠（バイアウト定価 + 限定競り子枠）の並立
+    buyout_b = _frame(
+        2, units=4, unit_price=500, target=kyosai.user_target(B), expiration=NOW + 12 * HOUR, parent_id=1, auction=False
+    )
+    vip_auc_c = _frame(
+        3, units=6, unit_price=150, target=kyosai.user_target(C), expiration=NOW + 12 * HOUR, parent_id=1, auction=True
+    )
+    pub_auc_root = _frame(
+        1,
+        units=10,
+        unit_price=200,
+        target=kyosai.PUBLIC_TARGET,
+        children=(buyout_b, vip_auc_c),
+        auction=True,
+    )
+
+    # B には公開親競り(#1)と即決バイアウト(#2)の両方が提示される
+    offers_b = pub_auc_root.collect_available_offers(B, 10, NOW)
+    assert [
+        (o.frame.id, o.board.id if o.board else None, o.buyout_of.id if o.buyout_of else None) for o in offers_b
+    ] == [
+        (1, 1, None),
+        (2, None, 1),
+    ]
+    # C には公開親競り(#1)と親競り#1に統合された子枠(#3)の両方が提示される
+    offers_c = pub_auc_root.collect_available_offers(C, 10, NOW)
+    assert [(o.frame.id, o.board.id if o.board else None, o.effective_units) for o in offers_c] == [
+        (1, 1, 10),
+        (3, 1, 6),
+    ]
+
+    # 2) 非公開親競り + 子競り0個なら非表示、子競り追加で親盤に統合
+    priv_auc_empty = _frame(10, units=10, unit_price=100, target=kyosai.PRIVATE_TARGET, auction=True)
+    assert priv_auc_empty.collect_available_offers(B, 10, NOW) == []
+
+    # 3) 親=定価 / 子=競り は親が非表示になり、子競り失効後に親定価がフォールバック復活
+    child_auc = _frame(
+        21, units=5, unit_price=200, target=kyosai.PUBLIC_TARGET, expiration=NOW + 6 * HOUR, parent_id=20, auction=True
+    )
+    fixed_root = _frame(20, units=10, unit_price=300, target=kyosai.PUBLIC_TARGET, children=(child_auc,), auction=False)
+    during = fixed_root.collect_available_offers(B, 10, NOW)
+    assert len(during) == 1 and during[0].frame.id == 21 and during[0].board is child_auc
+    after = fixed_root.collect_available_offers(B, 10, NOW + 6 * HOUR + 1)
+    assert len(after) == 1 and after[0].frame.id == 20 and after[0].board is None
+
+
+def test_pure_multi_unit_bid_allocation_outbid_and_fifo():
+    node_caps = {1: 10, 2: 5, 3: 8}
+    bids = [
+        kyosai.AuctionBidInput(1, B, 200, 5, (1, 2)),
+        kyosai.AuctionBidInput(2, C, 200, 6, (1, 3)),
+        kyosai.AuctionBidInput(3, 4, 150, 4, (1,)),
+    ]
+    # 200@5 (FIFO先着で5口) + 200@6 (残5口に部分約定) で枠1(10口)が埋まり、150@4 は即時落選確定
+    assert kyosai.min_required_bid_price(100, (1,), node_caps, bids) == 201
+    assert kyosai.find_outbid_ids(node_caps, bids) == [3]
+
+    allocs, consumed = kyosai.allocate_auction_bids(
+        seller_units=8,
+        node_caps=node_caps,
+        active_bids=bids,
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    assert by_id[1].won_units == 5 and by_id[1].refund_amount == 0 and by_id[1].status == "won"
+    assert by_id[2].won_units == 3 and by_id[2].refund_amount == 3 * 200 and by_id[2].status == "partial"
+    assert by_id[3].won_units == 0 and by_id[3].refund_amount == 4 * 150 and by_id[3].status == "lost"
+    assert consumed == {1: 8, 2: 5, 3: 3}

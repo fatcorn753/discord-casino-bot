@@ -9,7 +9,7 @@ from domain.ports.contracts import KyosaiMotionProposeRow, KyosaiMotionRow, Kyos
 from infra.db.discord_posts import set_discord_message
 from infra.db.sql_loader import sql
 
-from .offers import KyosaiRepo as Base
+from .offer_auctions import KyosaiRepo as Base
 
 
 class KyosaiRepo(Base):

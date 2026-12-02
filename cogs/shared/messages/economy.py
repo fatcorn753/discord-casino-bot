@@ -63,9 +63,12 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_gate_locked": lambda p: (
         "いまは口の売買が止まっています（帝愛銀行の準備率が低いか、破産猶予中の人がいます）。"
     ),
-    "kyosai_katagi_only": lambda p: "オファー枠の作成・編集・購入ができるのは、借金も延滞もないカタギだけです。",
+    "kyosai_katagi_only": lambda p: "オファー枠の作成・編集・購入・入札ができるのは、借金も延滞もないカタギだけです。",
     "kyosai_frame_not_found": lambda p: "そのオファー枠は見つかりません（期限切れか、削除されたか、購入対象外です）。",
     "kyosai_frame_not_leaf": lambda p: "この枠には子枠があるため直接買えません。配下の子枠から選んで購入してください。",
+    "kyosai_frame_is_auction": lambda p: "この枠は競り形式です。`/共済 状況` の「🔨 競りに入札」から入札してください。",
+    "kyosai_frame_not_auction": lambda p: "この枠は定価オファーです。「🛒 購入する」から購入してください。",
+    "kyosai_frame_has_bids": lambda p: "すでに入札が付いている競り枠のため、条件の編集・手動削除はできません。",
     "kyosai_frame_price_required": lambda p: "ルート枠を作成するときは単価の指定が必要です。",
     "kyosai_frame_units_exceeded": lambda p: f"指定できる口数は親枠の残口数（{p['limit']:,}口）までです。",
     "kyosai_frame_bad_expiration": lambda p: "有効期限は現在時刻より先を指定してください。",
@@ -76,6 +79,9 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_frame_max_active": lambda p: f"同時に保有できる有効なオファー枠は {p['max']}件 までです。",
     "kyosai_frame_sold_out": lambda p: "このオファー枠は現在購入できる口が残っていません。",
     "kyosai_frame_buy_limit": lambda p: f"この枠から買えるのは最大 {p['max_units']:,}口 までです。",
+    "kyosai_frame_bid_limit": lambda p: f"この競り枠に入札できるのは最大 {p['max_units']:,}口 までです。",
+    "kyosai_offer_bid_low": lambda p: f"入札単価は最低開始単価（{p['need']:,}ペリカ/口）以上にしてください。",
+    "kyosai_offer_bid_outbid": lambda p: f"この競り枠では単価 {p['need']:,}ペリカ/口 以上の入札が必要です。",
     "kyosai_bad_premium": lambda p: f"上乗せ金利は 0%/日 より大きく、{p['max_pct']:g}%/日 以下で指定してください。",
     "kyosai_no_units": lambda p: "共済の口を持っている人だけができます。",
     "kyosai_motion_units": lambda p: (

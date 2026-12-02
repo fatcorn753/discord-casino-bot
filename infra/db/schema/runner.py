@@ -24,8 +24,9 @@ from infra.db.schema.migrations_v7 import migrate_v6_to_v7
 from infra.db.schema.migrations_v8 import migrate_v7_to_v8
 from infra.db.schema.migrations_v9 import migrate_v8_to_v9
 from infra.db.schema.migrations_v10 import migrate_v9_to_v10
+from infra.db.schema.migrations_v11 import migrate_v10_to_v11
 
-CURRENT_SCHEMA_VERSION = 10
+CURRENT_SCHEMA_VERSION = 11
 
 
 @dataclass(frozen=True)
@@ -108,6 +109,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=10,
         name="v9_to_v10_kyosai_offer_frames",
         fn=migrate_v9_to_v10,
+    ),
+    MigrationStep(
+        version=11,
+        name="v10_to_v11_kyosai_offer_auctions",
+        fn=migrate_v10_to_v11,
     ),
 )
 

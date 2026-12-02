@@ -354,6 +354,17 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
             ),
         ),
     ),
+    ("kyosai_offer_frames_count", (("kyosai_offer_frames", (), "COUNT(*)"),)),
+    (
+        "kyosai_offer_bids_active_escrow_sum",
+        (
+            (
+                "kyosai_offer_bids",
+                ("escrow", "status"),
+                "COALESCE(SUM(CASE WHEN status='active' THEN escrow ELSE 0 END), 0)",
+            ),
+        ),
+    ),
 )
 
 

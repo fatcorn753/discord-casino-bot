@@ -10,7 +10,7 @@
   賛成・反対を口数で数え、賛成が反対より多く、かつ賛成が流通口数の一定割合以上なら可決。締めた順に後勝ちで決まる
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from domain import yield_curve
@@ -61,6 +61,31 @@ class ResolvedOfferSpec:
     unit_price: int
     target: OfferTarget
     expiration: float
+    auction: bool = False
+
+
+@dataclass(frozen=True)
+class AuctionBidInput:
+    """オファー競りの純粋配分・足切り判定に使う入札入力。"""
+
+    bid_id: int
+    bidder: int
+    unit_price: int
+    units: int
+    chain_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True)
+class BidAllocation:
+    """締切配分後の各入札の約定結果。"""
+
+    bid_id: int
+    bidder: int
+    unit_price: int
+    requested_units: int
+    won_units: int
+    refund_amount: int
+    status: str  # won / partial / lost
 
 
 def split(amount: int, holdings: list[tuple[int, int]]) -> dict[int, int]:
@@ -151,6 +176,7 @@ def _build_node(
         expiration=row["expiration"],
         parent_id=row["parent_id"],
         children=children,
+        auction=bool(row["auction"]),
     )
 
 
@@ -159,6 +185,16 @@ def build_offer_forest(rows: Sequence[KyosaiOfferFrameRow], now: float) -> list[
     by_parent: dict[int | None, list[KyosaiOfferFrameRow]] = {}
     for r in sorted(rows, key=lambda x: x["id"]):
         if r["status"] != "active" or r["expiration"] <= now:
+            continue
+        by_parent.setdefault(r["parent_id"], []).append(r)
+    return [_build_node(root, by_parent) for root in by_parent.get(None, [])]
+
+
+def build_offer_forest_all(rows: Sequence[KyosaiOfferFrameRow]) -> list[OfferFrame]:
+    """DB 行の並びから status='active' の OfferFrame ツリーの森を構築する（期限切れ判定なし）。"""
+    by_parent: dict[int | None, list[KyosaiOfferFrameRow]] = {}
+    for r in sorted(rows, key=lambda x: x["id"]):
+        if r["status"] != "active":
             continue
         by_parent.setdefault(r["parent_id"], []).append(r)
     return [_build_node(root, by_parent) for root in by_parent.get(None, [])]
@@ -176,6 +212,16 @@ def _find_in_tree(frame: OfferFrame, frame_id: int, now: float) -> list[OfferFra
     return None
 
 
+def _find_in_tree_any(frame: OfferFrame, frame_id: int) -> list[OfferFrame] | None:
+    if frame.id == frame_id:
+        return [frame]
+    for child in frame.children:
+        sub = _find_in_tree_any(child, frame_id)
+        if sub is not None:
+            return [frame, *sub]
+    return None
+
+
 def find_frame_chain(forest: Sequence[OfferFrame], frame_id: int, now: float) -> list[OfferFrame] | None:
     """森の中から指定 ID の有効な枠を探し、ルートからその枠までの祖先チェーンを返す。"""
     for root in forest:
@@ -183,6 +229,25 @@ def find_frame_chain(forest: Sequence[OfferFrame], frame_id: int, now: float) ->
         if chain is not None:
             return chain
     return None
+
+
+def find_frame_chain_any(forest: Sequence[OfferFrame], frame_id: int) -> list[OfferFrame] | None:
+    """森の中から指定 ID の枠を探し、期限を問わずルートからその枠までの祖先チェーンを返す。"""
+    for root in forest:
+        chain = _find_in_tree_any(root, frame_id)
+        if chain is not None:
+            return chain
+    return None
+
+
+def find_auction_board_chain(chain: Sequence[OfferFrame]) -> list[OfferFrame] | None:
+    """競り枠の祖先チェーンから、入札盤を統合する最上位の連続 auction 親枠チェーンを返す。"""
+    if not chain or not chain[-1].auction:
+        return None
+    idx = len(chain) - 1
+    while idx > 0 and chain[idx - 1].auction:
+        idx -= 1
+    return list(chain[: idx + 1])
 
 
 def effective_units_of_chain(chain: Sequence[OfferFrame], seller_units: int) -> int:
@@ -256,6 +321,7 @@ def resolve_offer_frame_spec(
     unit_price: int | None,
     target: OfferTarget | None,
     expiration: float | None,
+    auction: bool | None = None,
     max_unit_price: int | None = None,
 ) -> Outcome[ResolvedOfferSpec]:
     """オファー枠（ルート/子）の作成仕様を、省略時の継承・自動算出ルールに従って解決する。"""
@@ -288,7 +354,8 @@ def resolve_offer_frame_spec(
         assert isinstance(resolved_exp, Failure)
         return False, resolved_exp
 
-    return True, ResolvedOfferSpec(resolved_units, resolved_price, resolved_target, resolved_exp)
+    resolved_auction = (parent.auction if parent is not None else False) if auction is None else auction
+    return True, ResolvedOfferSpec(resolved_units, resolved_price, resolved_target, resolved_exp, resolved_auction)
 
 
 def resolve_offer_frame_edit(
@@ -302,6 +369,7 @@ def resolve_offer_frame_edit(
     unit_price: int | None,
     target: OfferTarget | None,
     expiration: float | None,
+    auction: bool | None = None,
     max_unit_price: int | None = None,
 ) -> Outcome[ResolvedOfferSpec]:
     """既存オファー枠の編集仕様を検証・解決する（None の項目は現在値を維持）。"""
@@ -328,4 +396,102 @@ def resolve_offer_frame_edit(
         assert isinstance(resolved_exp, Failure)
         return False, resolved_exp
 
-    return True, ResolvedOfferSpec(resolved_units, resolved_price, resolved_target, resolved_exp)
+    resolved_auction = frame.auction if auction is None else auction
+    return True, ResolvedOfferSpec(resolved_units, resolved_price, resolved_target, resolved_exp, resolved_auction)
+
+
+def min_required_bid_price(
+    entry_min_price: int,
+    entry_chain_ids: tuple[int, ...],
+    node_caps: Mapping[int, int],
+    active_bids: Sequence[AuctionBidInput],
+) -> int:
+    """枠の設定上限から直ちに落選しないために必要な最低入札単価を算出する。"""
+    rem = dict(node_caps)
+    exhaust_price: dict[int, int] = {}
+    for bid in sorted(active_bids, key=lambda b: (-b.unit_price, b.bid_id)):
+        avail = min((rem.get(nid, 0) for nid in bid.chain_ids), default=0)
+        won = min(bid.units, max(0, avail))
+        if won <= 0:
+            continue
+        for nid in bid.chain_ids:
+            rem[nid] = rem.get(nid, 0) - won
+            if rem[nid] <= 0 and nid not in exhaust_price:
+                exhaust_price[nid] = bid.unit_price
+    bottlenecks = [exhaust_price[nid] for nid in entry_chain_ids if rem.get(nid, 0) <= 0 and nid in exhaust_price]
+    if not bottlenecks:
+        return entry_min_price
+    return max(entry_min_price, max(bottlenecks) + 1)
+
+
+def find_outbid_ids(
+    node_caps: Mapping[int, int],
+    active_bids: Sequence[AuctionBidInput],
+) -> list[int]:
+    """高単価（同単価先着）の上位入札だけで枠の設定上限に達し、落選が確定した下位入札 ID を返す。"""
+    rem = dict(node_caps)
+    outbid: list[int] = []
+    for bid in sorted(active_bids, key=lambda b: (-b.unit_price, b.bid_id)):
+        avail = min((rem.get(nid, 0) for nid in bid.chain_ids), default=0)
+        won = min(bid.units, max(0, avail))
+        if won <= 0:
+            outbid.append(bid.bid_id)
+            continue
+        for nid in bid.chain_ids:
+            rem[nid] = rem.get(nid, 0) - won
+    return outbid
+
+
+def _bid_won_units(
+    bid: AuctionBidInput,
+    seller_rem: int,
+    rem: Mapping[int, int],
+    room: Mapping[int, int] | None,
+    eligible_bidders: frozenset[int] | None,
+) -> int:
+    if eligible_bidders is not None and bid.bidder not in eligible_bidders:
+        return 0
+    cap = min(bid.units, seller_rem, *(rem.get(nid, 0) for nid in bid.chain_ids))
+    if cap <= 0:
+        return 0
+    if room is not None and bid.unit_price > 0:
+        cap = min(cap, max(0, room.get(bid.bidder, 0)) // bid.unit_price)
+    return max(0, cap)
+
+
+def allocate_auction_bids(
+    seller_units: int,
+    node_caps: Mapping[int, int],
+    active_bids: Sequence[AuctionBidInput],
+    *,
+    bidder_pelica_room: Mapping[int, int] | None = None,
+    eligible_bidders: frozenset[int] | None = None,
+) -> tuple[list[BidAllocation], dict[int, int]]:
+    """締切時の実有効口数の範囲で高単価順（同単価先着）配分と返金額を算出する。"""
+    seller_rem = max(0, seller_units)
+    rem = dict(node_caps)
+    room = dict(bidder_pelica_room) if bidder_pelica_room is not None else None
+    consumed: dict[int, int] = {}
+    allocations: list[BidAllocation] = []
+    for bid in sorted(active_bids, key=lambda b: (-b.unit_price, b.bid_id)):
+        won = _bid_won_units(bid, seller_rem, rem, room, eligible_bidders)
+        seller_rem -= won
+        for nid in bid.chain_ids:
+            rem[nid] = rem.get(nid, 0) - won
+            consumed[nid] = consumed.get(nid, 0) + won
+        if room is not None and won > 0 and bid.unit_price > 0:
+            room[bid.bidder] = room.get(bid.bidder, 0) - won * bid.unit_price
+        refund = (bid.units - won) * bid.unit_price
+        status = "won" if won == bid.units else ("partial" if won > 0 else "lost")
+        allocations.append(
+            BidAllocation(
+                bid_id=bid.bid_id,
+                bidder=bid.bidder,
+                unit_price=bid.unit_price,
+                requested_units=bid.units,
+                won_units=won,
+                refund_amount=refund,
+                status=status,
+            )
+        )
+    return allocations, consumed

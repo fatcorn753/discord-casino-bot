@@ -24,7 +24,13 @@ from cogs.shared.bridges import IKyosaiVoteBridge, NoOpKyosaiVoteBridge
 from cogs.shared.messages import format_failure
 from domain import kyosai, p2p
 from domain.errors import Failure
-from domain.ports.contracts import KyosaiAuctionRow, KyosaiBuyableOffer, KyosaiStatus
+from domain.ports.contracts import (
+    KyosaiAuctionRow,
+    KyosaiBuyableOffer,
+    KyosaiOfferAuctionResult,
+    KyosaiOfferBidResult,
+    KyosaiStatus,
+)
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
 
@@ -37,6 +43,30 @@ _log = logging.getLogger(__name__)
 def _need_yes(circulating: int) -> int:
     """可決に要る賛成の口数の下限（流通口数 × 最低賛成率。切り上げ）。"""
     return math.ceil(circulating * kyosai.MOTION_MIN_YES_SHARE)
+
+
+def _format_offer_line(o: KyosaiBuyableOffer) -> str:
+    badge = "🎯 あなた宛て" if o["target_kind"] == kyosai.TARGET_USER else "🌐 全員公開"
+    if not o["auction"]:
+        tag = "⚡即決バイアウト・" if o["buyout_of_id"] is not None else ""
+        return (
+            f"📥 オファー #{o['id']}（{tag}{badge}）: <@{o['seller']}> から 最大 **{o['effective_units']:,}口** ・"
+            f"単価 {ui.pelica(o['unit_price'])}（期限 <t:{int(o['expiration'])}:R>・下の「購入する」から）"
+        )
+    board_note = f"・親競り盤 #{o['board_id']}" if o["board_id"] is not None and o["board_id"] != o["id"] else ""
+    if o["top_bids"]:
+        tops = " / ".join(f"{b['unit_price']:,}×{b['units']:,}口" for b in o["top_bids"][:3])
+        bid_note = f"　入札 {o['bid_count']}件（上位: {tops}）"
+    else:
+        bid_note = "　まだ入札なし"
+    req_note = f"・最低入札 {ui.pelica(o['min_bid_unit_price'])}" if o["min_bid_unit_price"] > o["unit_price"] else ""
+    exp_note = f"締切 <t:{int(o['board_expiration'])}:R>" + (
+        f"（枠受付 <t:{int(o['expiration'])}:R>）" if o["expiration"] < o["board_expiration"] else ""
+    )
+    return (
+        f"🔨 競りオファー #{o['id']}（{badge}{board_note}）: <@{o['seller']}> から 最大 **{o['effective_units']:,}口** ・"
+        f"最低単価 {ui.pelica(o['unit_price'])}{req_note}{bid_note}（{exp_note}・下の「競りに入札」から）"
+    )
 
 
 def status_embed(s: KyosaiStatus, buyable: Sequence[KyosaiBuyableOffer], own_frame_count: int = 0) -> discord.Embed:
@@ -67,11 +97,7 @@ def status_embed(s: KyosaiStatus, buyable: Sequence[KyosaiBuyableOffer], own_fra
     if own_frame_count > 0:
         lines.append(f"📤 あなたのオファー枠: **{own_frame_count}件**（`/共済 オファー` で追加・編集・削除）")
     for o in buyable:
-        badge = "🎯 あなた宛て" if o["target_kind"] == kyosai.TARGET_USER else "🌐 全員公開"
-        lines.append(
-            f"📥 オファー #{o['id']}（{badge}）: <@{o['seller']}> から 最大 **{o['effective_units']:,}口** ・"
-            f"単価 {ui.pelica(o['unit_price'])}（期限 <t:{int(o['expiration'])}:R>・下の「購入する」から）"
-        )
+        lines.append(_format_offer_line(o))
     embed = ui.embed("🏛️ 帝愛共済", "\n".join(lines))
     embed.set_footer(
         text="共済は帝愛銀行の最後の砦です。平時は余剰から配当を受け、信託でも払えない損失が出たときは口数に応じて負担します（足りなければ借金）。"
@@ -196,6 +222,28 @@ def auction_post(event: Mapping[str, Any]) -> tuple[str, str] | None:
     return None
 
 
+def offer_auction_post(event: KyosaiOfferAuctionResult) -> tuple[str, str] | None:
+    """オファー枠競りの締切精算・自動取消の告知メッセージを組み立てる。"""
+    if event["status"] == "settled":
+        winners = "、".join(
+            f"<@{w['buyer']}> {w['units']:,}口（単価 {ui.pelica(w['unit_price'])}）" for w in event["winners"][:5]
+        )
+        if len(event["winners"]) > 5:
+            winners += f" ほか {len(event['winners']) - 5}名"
+        return (
+            "🔨 共済オファー競りの結果",
+            f"<@{event['seller']}> のオファー競り **#{event['frame_id']}** で合計 **{event['sold_units']:,}口** "
+            f"（総額 {ui.pelica(event['total'])}）が約定しました。\n落札者: {winners}",
+        )
+    if event["status"] == "cancelled" and event["refunded_bids"] > 0 and event["target_kind"] == kyosai.TARGET_PUBLIC:
+        return (
+            "⚠️ 共済オファー競りの中止",
+            f"<@{event['seller']}> のオファー競り **#{event['frame_id']}** は有効残口数が 0口 となったため自動取り消しとなりました"
+            "（全入札者の預かり金を全額返金済み）。",
+        )
+    return None
+
+
 class BidModal(discord.ui.Modal):
     """帝愛の競りへの入札額の入力。"""
 
@@ -237,11 +285,43 @@ class BuyOfferModal(discord.ui.Modal):
         await self.panel.do_buy(interaction, self.offer["id"], qty)
 
 
+class BidOfferModal(discord.ui.Modal):
+    """競りオファー枠への（単価 × 希望口数）入札入力。"""
+
+    def __init__(self, panel: "KyosaiPanel", offer: KyosaiBuyableOffer):
+        super().__init__(title=f"🔨 競りオファー #{offer['id']} に入札")
+        self.panel = panel
+        self.offer = offer
+        self.unit_price: discord.ui.TextInput[BidOfferModal] = discord.ui.TextInput(
+            label=f"入札単価（{offer['min_bid_unit_price']:,}ペリカ/口 以上）",
+            default=str(offer["min_bid_unit_price"]),
+            required=True,
+            max_length=12,
+        )
+        self.units: discord.ui.TextInput[BidOfferModal] = discord.ui.TextInput(
+            label=f"希望口数（1〜{offer['effective_units']:,}口）",
+            default=str(offer["effective_units"]),
+            required=False,
+            max_length=10,
+        )
+        self.add_item(self.unit_price)
+        self.add_item(self.units)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        unit_price = typed_amount(self.unit_price.value)
+        ok_u, units = optional_amount(self.units.value or "")
+        if unit_price is None or not ok_u:
+            await reject_bad_amount(interaction)
+            return
+        qty = self.offer["effective_units"] if units is None else units
+        await self.panel.do_bid_offer(interaction, self.offer["id"], unit_price, qty)
+
+
 class KyosaiPanel(ui.OwnerView):
     """`/共済 状況` のパネルの下の部品（押せるのはコマンドを使った本人だけ）。
 
     競りが出ていれば「入札する」（モーダルで金額）、投票中の動議があれば動議を選んで「賛成・反対」で即投票、
-    自分が買えるオファー枠があれば選んで「購入する」（モーダルで分割購入）。ID を手で打つ必要はない。
+    自分が買える/入札できるオファー枠があれば選んで「購入する」または「競りに入札」。ID を手で打つ必要はない。
     """
 
     def __init__(self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int):
@@ -258,6 +338,9 @@ class KyosaiPanel(ui.OwnerView):
         self.offer_id: int | None = None
         self._motion_select: discord.ui.Select[Any] | None = None
         self._offer_select: discord.ui.Select[Any] | None = None
+        self._offers_by_id: dict[int, KyosaiBuyableOffer] = {}
+        self._buy_btn: discord.ui.Button[Any] | None = None
+        self._offer_bid_btn: discord.ui.Button[Any] | None = None
         s = svc.status(guild_id, uid)
         if s["auction"] is not None:
             bid = discord.ui.Button(label="🔨 入札する", style=discord.ButtonStyle.success, row=0)
@@ -294,9 +377,11 @@ class KyosaiPanel(ui.OwnerView):
                 self.add_item(button)
         buyable = svc.buyable_offers(guild_id, uid)
         if buyable:
-            self.offer_id = buyable[0]["id"]
+            self._offers_by_id = {o["id"]: o for o in buyable}
+            first = buyable[0]
+            self.offer_id = first["id"]
             offer_select = discord.ui.Select(
-                placeholder="購入するオファーを選ぶ",
+                placeholder="購入・入札するオファーを選ぶ",
                 options=[
                     discord.SelectOption(
                         label=self._offer_label(o)[:100], value=str(o["id"]), default=o["id"] == self.offer_id
@@ -308,15 +393,30 @@ class KyosaiPanel(ui.OwnerView):
             offer_select.callback = self._on_pick_offer
             self.add_item(offer_select)
             self._offer_select = offer_select
-            buy = discord.ui.Button(label="🛒 購入する", style=discord.ButtonStyle.success, row=4)
-            buy.callback = self._on_buy
-            self.add_item(buy)
+            if any(not o["auction"] for o in buyable):
+                buy = discord.ui.Button(
+                    label="🛒 購入する", style=discord.ButtonStyle.success, disabled=first["auction"], row=4
+                )
+                buy.callback = self._on_buy
+                self.add_item(buy)
+                self._buy_btn = buy
+            if any(o["auction"] for o in buyable):
+                offer_bid = discord.ui.Button(
+                    label="🔨 競りに入札", style=discord.ButtonStyle.primary, disabled=not first["auction"], row=4
+                )
+                offer_bid.callback = self._on_bid_offer
+                self.add_item(offer_bid)
+                self._offer_bid_btn = offer_bid
         refresh = discord.ui.Button(label="🔄 更新", style=discord.ButtonStyle.secondary, row=0)
         refresh.callback = self._on_refresh
         self.add_item(refresh)
 
     def _offer_label(self, o: KyosaiBuyableOffer) -> str:
-        mark = "🎯" if o["target_kind"] == kyosai.TARGET_USER else "🌐"
+        if o["auction"]:
+            mark = "🎯" if o["target_kind"] == kyosai.TARGET_USER else "🌐"
+            top = o["top_bids"][0]["unit_price"] if o["top_bids"] else o["unit_price"]
+            return f"🔨{mark} #{o['id']} 最大{o['effective_units']:,}口 最低@{o['min_bid_unit_price']:,} (最高@{top:,})"
+        mark = "⚡" if o["buyout_of_id"] is not None else ("🎯" if o["target_kind"] == kyosai.TARGET_USER else "🌐")
         return f"{mark} #{o['id']} 最大 {o['effective_units']:,}口 単価 {ui.pelica(o['unit_price'])}"
 
     def _rebuild(self) -> "KyosaiPanel":
@@ -384,6 +484,12 @@ class KyosaiPanel(ui.OwnerView):
         if self._offer_select is not None:
             for opt in self._offer_select.options:
                 opt.default = opt.value == str(self.offer_id)
+        picked = self._offers_by_id.get(self.offer_id)
+        if picked is not None:
+            if self._buy_btn is not None:
+                self._buy_btn.disabled = picked["auction"]
+            if self._offer_bid_btn is not None:
+                self._offer_bid_btn.disabled = not picked["auction"]
         await interaction.response.edit_message(view=self)
 
     def _make_vote(self, yes: bool):
@@ -421,7 +527,37 @@ class KyosaiPanel(ui.OwnerView):
                 "そのオファー枠はもう見つかりません（期限切れか、売り切れか、取り消されました）。",
                 title="購入できません",
             )
+        if offer["auction"]:
+            return await ui.reply_error(
+                interaction,
+                "この枠は競り形式です。「🔨 競りに入札」ボタンから入札してください。",
+                title="購入できません",
+            )
         await interaction.response.send_modal(BuyOfferModal(self, offer))
+
+    async def _on_bid_offer(self, interaction: discord.Interaction) -> None:
+        if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
+            return
+        if self.offer_id is None:
+            return await ui.reply_error(
+                interaction, "先に競りオファーを選択肢から選んでください。", title="選んでください"
+            )
+        gid = ui.guild_id_of(interaction)
+        target_id = self.offer_id
+        offer = next((o for o in self.svc.buyable_offers(gid, self.uid) if o["id"] == target_id), None)
+        if offer is None:
+            return await ui.reply_error(
+                interaction,
+                "そのオファー枠はもう見つかりません（期限切れか、残口0か、取り消されました）。",
+                title="入札できません",
+            )
+        if not offer["auction"]:
+            return await ui.reply_error(
+                interaction,
+                "この枠は定価オファーです。「🛒 購入する」ボタンから購入してください。",
+                title="入札できません",
+            )
+        await interaction.response.send_modal(BidOfferModal(self, offer))
 
     async def do_buy(self, interaction: discord.Interaction, frame_id: int, units: int) -> None:
         """モーダルから渡された口数でオファー枠から分割購入する。"""
@@ -435,6 +571,58 @@ class KyosaiPanel(ui.OwnerView):
             f"（単価 {ui.pelica(result['unit_price'])}・売り手の手数料 {ui.pelica(result['fee'])}）。",
             title="🛒 購入完了",
         )
+
+    async def do_bid_offer(self, interaction: discord.Interaction, frame_id: int, unit_price: int, units: int) -> None:
+        """モーダルから渡された（単価 × 希望口数）で競りオファー枠へ入札する。"""
+        ok, result = self.svc.bid_offer(ui.guild_id_of(interaction), interaction.user.id, frame_id, unit_price, units)
+        if not ok:
+            return await ui.reply_error(interaction, format_failure(result), title="入札できません")
+        assert not isinstance(result, Failure)
+        pruned_note = (
+            f"\n下回られた {result['pruned_count']}件 の下位入札は自動返金されました。"
+            if result["pruned_count"]
+            else ""
+        )
+        await ui.reply_ok(
+            interaction,
+            f"<@{result['seller']}> のオファー競り盤 **#{result['board_id']}**（枠 #{result['frame_id']}）へ "
+            f"単価 **{ui.pelica(result['unit_price'])} × {result['units']:,}口** で入札しました。\n"
+            f"仮預かり金: **{ui.pelica(result['escrow'])}**（締切 <t:{int(result['board_expiration'])}:R>）。"
+            f"{pruned_note}",
+            title="🔨 オファー競りに入札しました",
+        )
+        await self._announce_offer_bid(interaction, result)
+
+    async def _announce_offer_bid(self, interaction: discord.Interaction, bid: KyosaiOfferBidResult) -> None:
+        """全員公開の競り枠への入札を、告知チャンネルに知らせる（相手を限った競りは、関係のない人に見せない）。"""
+        guild = interaction.guild
+        if guild is None:
+            return
+        gid = ui.guild_id_of(interaction)
+        stack, board = list(self.svc.offer_frames(gid, bid["seller"])), None
+        while stack and board is None:  # 競り盤は子枠のこともあるので、木をたどって探す
+            f = stack.pop()
+            board = f if f.id == bid["board_id"] else None
+            stack.extend(f.children)
+        if board is None or board.target.kind != kyosai.TARGET_PUBLIC:
+            return
+        channel = announce_channel(guild, self._guild_repo)
+        if channel is None:
+            return
+        try:
+            await ui.send_channel(
+                channel,
+                embed=ui.embed(
+                    "🔨 共済オファー競りに入札がありました",
+                    f"<@{bid['seller']}> のオファー競り **#{bid['board_id']}** に、<@{bid['bidder']}> が "
+                    f"単価 **{ui.pelica(bid['unit_price'])} × {bid['units']:,}口** で入札しました"
+                    f"（締切 <t:{int(bid['board_expiration'])}:R>）。\n"
+                    "`/共済 状況` のパネルの「🔨 競りに入札」から、もっと高い単価で入札できます。",
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as exc:
+            logthrottle.warn(("kyosai-offer-bid", gid), f"共済オファー競りの入札を告知できません: guild={gid}: {exc!r}")
 
     async def _on_refresh(self, interaction: discord.Interaction) -> None:
         await self._redraw(interaction)

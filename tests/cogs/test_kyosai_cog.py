@@ -67,6 +67,9 @@ class Channel:
     def get_partial_message(self, mid):
         return self.msg if mid == MSG else None
 
+    def permissions_for(self, _member):
+        return SimpleNamespace(view_channel=True, send_messages=True, embed_links=True)
+
     async def send(self, content=None, **kw):
         self.sent.append(kw["embed"])
 
@@ -364,3 +367,112 @@ def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
 def test_embed_of_an_open_motion_still_shows_the_deadline():
     m = {"id": 1, "proposer": A, "premium": 0.005, "closes": 100, "status": "open", "yes": 1, "no": 0}
     assert "締切 <t:100:R>" in must(motion_embed(m).description)
+
+
+def test_offer_panel_auction_mode_toggle_announcement_and_bid_lock_ui(tmp_path, monkeypatch):
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    guild.system_channel = ch
+    guild.me = SimpleNamespace()
+    give(bot, A, 50)
+    bot.repos.for_guild(G).wallet.balance(B)
+    set_test_balance(bot.repos, B, 100_000, guild_id=G)
+
+    # /共済 オファー の「➕ 追加」→「🔨 競り」トグル →「🌐 全員公開」→ モーダル送信で競り枠作成 & 告知投稿
+    panel = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G)
+    add_btn = next(b for b in buttons(panel) if b.label == "➕ 追加")
+    it_add = interaction(A, guild, ch)
+    asyncio.run(invoke(add_btn, as_interaction(it_add)))
+    picker = it_add.response.sent[0]["view"]
+    auc_btn = next(b for b in buttons(picker) if b.label == "🔨 競り")
+    it_mode = interaction(A, guild, ch)
+    asyncio.run(invoke(auc_btn, as_interaction(it_mode)))
+    assert picker.auction_mode is True and it_mode.response.edited
+
+    pub_btn = next(b for b in buttons(picker) if b.label == "🌐 全員公開")
+    it_pub = interaction(A, guild, ch)
+    asyncio.run(invoke(pub_btn, as_interaction(it_pub)))
+    modal = it_pub.response.modals[-1]
+    modal.units._value = "10"
+    modal.unit_price._value = "200"
+    modal.duration._value = "2時間"
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "競り" in must(it_sub.response.sent[0]["embed"].description)
+    assert ch.sent and "競り開始" in must(ch.sent[-1].title)
+
+    auc = cog._kyosai.offer_frames(G, A)[0]
+    assert auc.auction is True
+
+    # 入札 0 件の間は編集ピッカーを開いて「🏷️ 定価にする」で切り替えられる
+    panel2 = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G, selected_id=auc.id)
+    edit_btn = next(b for b in buttons(panel2) if b.label == "✏️ 編集")
+    it_edit = interaction(A, guild, ch)
+    asyncio.run(invoke(edit_btn, as_interaction(it_edit)))
+    edit_view = it_edit.response.sent[0]["view"]
+    to_fixed_btn = next(b for b in buttons(edit_view) if b.label == "🏷️ 定価にする")
+    it_toggle = interaction(A, guild, ch)
+    asyncio.run(invoke(to_fixed_btn, as_interaction(it_toggle)))
+    assert edit_view.auction_mode is False
+
+    # 1 件入札が付くと編集・削除ボタンがブロックされる
+    assert cog._kyosai.bid_offer(G, B, auc.id, 250, 4)[0]
+    panel3 = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G, selected_id=auc.id)
+    it_edit_blocked = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel3) if b.label == "✏️ 編集"), as_interaction(it_edit_blocked)))
+    assert "編集できません" in must(it_edit_blocked.response.sent[0]["embed"].title)
+    it_del_blocked = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel3) if b.label == "🗑️ 削除"), as_interaction(it_del_blocked)))
+    assert "削除できません" in must(it_del_blocked.response.sent[0]["embed"].title)
+
+
+def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(tmp_path, monkeypatch):
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    guild.system_channel = ch
+    guild.me = SimpleNamespace()
+    give(bot, A, 20)
+    bot.repos.for_guild(G).wallet.balance(B)
+    set_test_balance(bot.repos, B, 100_000, guild_id=G)
+
+    ok_auc, auc = cog._kyosai.create_offer_frame(
+        G, A, units=10, unit_price=100, target=kyosai.PUBLIC_TARGET, auction=True
+    )
+    assert ok_auc and not isinstance(auc, kyosai.Failure)
+    ok_buyout, buyout = cog._kyosai.create_offer_frame(
+        G, A, parent_id=auc.id, units=4, unit_price=500, target=kyosai.user_target(B), auction=False
+    )
+    assert ok_buyout and not isinstance(buyout, kyosai.Failure)
+
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    buy_btn = next(b for b in buttons(panel_b) if b.label == "🛒 購入する")
+    bid_btn = next(b for b in buttons(panel_b) if b.label == "🔨 競りに入札")
+    # 既定選択が個人バイアウト子枠(定価) -> 購入有効・競り入札無効
+    assert buy_btn.disabled is False and bid_btn.disabled is True
+
+    # 選択肢を親競り枠へ切り替えるとボタン状態が反転する
+    it_pick = interaction(B, guild, ch)
+    it_pick.data = {"values": [str(auc.id)]}
+    asyncio.run(panel_b._on_pick_offer(as_interaction(it_pick)))
+    assert buy_btn.disabled is True and bid_btn.disabled is False
+
+    # 「🔨 競りに入札」→ BidOfferModal 送信で預かり金が確保される
+    it_bid = interaction(B, guild, ch)
+    asyncio.run(invoke(bid_btn, as_interaction(it_bid)))
+    modal = it_bid.response.modals[-1]
+    modal.unit_price._value = "200"
+    modal.units._value = "5"
+    it_sub = interaction(B, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー競りに入札しました" in must(it_sub.response.sent[0]["embed"].title)
+    assert bot.repos.for_guild(G).wallet.balance(B) == 100_000 - 1_000
+    # 全員公開の競りへの入札は、告知チャンネルにも出る（パネルは本人にしか見えないため）
+    bid_post = ch.sent[-1]
+    assert "入札がありました" in must(bid_post.title) and f"<@{B}>" in must(bid_post.description)
+
+    # 締切到達後 _tick_guild で精算され、告知チャンネルへ結果が投稿される
+    with bot.repos.db.tx():
+        bot.repos.db.conn.execute("UPDATE kyosai_offer_frames SET expiration=0 WHERE id=?", (auc.id,))
+    asyncio.run(cog._tick_guild(as_guild(guild)))
+    assert cog._kyosai.status(G, B)["units"] == 5
+    assert any("共済オファー競りの結果" in must(e.title) for e in ch.sent)

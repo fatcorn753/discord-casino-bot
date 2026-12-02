@@ -19,7 +19,7 @@ class OfferTarget:
 
 @dataclass(frozen=True)
 class OfferFrame:
-    """Composite パターンによるネスト可能なオファー枠ノード（#193）。"""
+    """Composite パターンによるネスト可能なオファー枠ノード（#193・#194）。"""
 
     id: int
     seller: int
@@ -29,6 +29,7 @@ class OfferFrame:
     expiration: float
     parent_id: int | None = None
     children: tuple["OfferFrame", ...] = ()
+    auction: bool = False
 
     def is_active(self, now: float) -> bool:
         """現在時刻 now において有効期限内か。"""
@@ -43,12 +44,96 @@ class OfferFrame:
         return len(self.active_children(now)) == 0
 
     def visible_to(self, buyer_id: int) -> bool:
-        """買い手 buyer_id に提示・購入可能か（非公開枠・出品者本人は不可）。"""
+        """買い手 buyer_id に提示・購入・入札可能か（非公開枠・出品者本人は不可）。"""
         if self.target.kind == "private" or buyer_id == self.seller:
             return False
         if self.target.kind == "public":
             return True
         return self.target.user_id == buyer_id
+
+    def collect_available_offers(
+        self,
+        buyer_id: int,
+        seller_units: int,
+        now: float,
+        *,
+        ceiling: int | None = None,
+        board: "OfferFrame | None" = None,
+        board_cap: int | None = None,
+        buyout_of: "OfferFrame | None" = None,
+    ) -> list["AvailableOffer"]:
+        """買い手に見えるオファー（定価・即決バイアウト・競り参加枠）を収集する。
+
+        - auction=False（定価）: 有効な子枠を持つ間は中間ノードとして隠れ、末端枠のみ提示する（子0件なら復活）。
+        - auction=True（競り）: 自身が非公開でなければ公開競り/直接入札枠として有効にしつつ、
+          配下の子枠が auction=True なら親競り盤（board）へ統合し、auction=False なら即決バイアウト定価枠として並立させる。
+        """
+        if not self.is_active(now):
+            return []
+        cap = min(self.units, seller_units) if ceiling is None else min(ceiling, self.units, seller_units)
+        children = self.active_children(now)
+        if self.auction:
+            return self._collect_auction_offers(
+                buyer_id,
+                seller_units,
+                now,
+                cap=cap,
+                children=children,
+                board=board,
+                board_cap=board_cap,
+            )
+        if children:
+            found: list[AvailableOffer] = []
+            for child in children:
+                next_buyout = None if child.auction else buyout_of
+                found.extend(
+                    child.collect_available_offers(
+                        buyer_id,
+                        seller_units,
+                        now,
+                        ceiling=cap,
+                        board=None,
+                        board_cap=None,
+                        buyout_of=next_buyout,
+                    )
+                )
+            return found
+        if cap <= 0 or not self.visible_to(buyer_id):
+            return []
+        return [AvailableOffer(self, None, cap, cap, buyout_of)]
+
+    def _collect_auction_offers(
+        self,
+        buyer_id: int,
+        seller_units: int,
+        now: float,
+        *,
+        cap: int,
+        children: tuple["OfferFrame", ...],
+        board: "OfferFrame | None",
+        board_cap: int | None,
+    ) -> list["AvailableOffer"]:
+        cur_board = self if board is None else board
+        cur_board_cap = cap if board is None else (board_cap if board_cap is not None else cap)
+        found: list[AvailableOffer] = []
+        if cap > 0 and self.visible_to(buyer_id):
+            found.append(AvailableOffer(self, cur_board, cap, cur_board_cap, None))
+        for child in children:
+            next_board = cur_board if child.auction else None
+            next_board_cap = cur_board_cap if child.auction else None
+            next_buyout = None if child.auction else cur_board
+            found.extend(
+                child.collect_available_offers(
+                    buyer_id,
+                    seller_units,
+                    now,
+                    ceiling=cap,
+                    board=next_board,
+                    board_cap=next_board_cap,
+                    buyout_of=next_buyout,
+                )
+            )
+        return found
 
     def collect_buyable_leaves(
         self,
@@ -58,23 +143,12 @@ class OfferFrame:
         *,
         ceiling: int | None = None,
     ) -> list[tuple["OfferFrame", int]]:
-        """買い手に見える末端枠と実効購入可能上限を収集する。
-
-        中間ノード（有効な子枠を1つでも持つ親枠）は表示せず、子枠へ伝播する。
-        子枠が 0 件のときは非公開なら隠れたまま、公開/特定ユーザーなら親枠自身が末端として復活する。
-        """
-        if not self.is_active(now):
-            return []
-        cap = min(self.units, seller_units) if ceiling is None else min(ceiling, self.units, seller_units)
-        children = self.active_children(now)
-        if children:
-            found: list[tuple[OfferFrame, int]] = []
-            for child in children:
-                found.extend(child.collect_buyable_leaves(buyer_id, seller_units, now, ceiling=cap))
-            return found
-        if cap <= 0 or not self.visible_to(buyer_id):
-            return []
-        return [(self, cap)]
+        """買い手に見える定価末端枠（即決バイアウト含む）と実効購入可能上限を収集する。"""
+        return [
+            (offer.frame, offer.effective_units)
+            for offer in self.collect_available_offers(buyer_id, seller_units, now, ceiling=ceiling)
+            if offer.board is None
+        ]
 
     def flatten(
         self,
@@ -93,6 +167,17 @@ class OfferFrame:
         for child in children:
             rows.extend(child.flatten(seller_units, now, depth=depth + 1, ceiling=cap))
         return rows
+
+
+@dataclass(frozen=True)
+class AvailableOffer:
+    """買い手に提示可能なオファー（定価・即決バイアウト・競り参加枠の統一表現。#194）。"""
+
+    frame: OfferFrame
+    board: OfferFrame | None
+    effective_units: int
+    board_effective_units: int
+    buyout_of: OfferFrame | None = None
 
 
 class KyosaiAuctionRow(TypedDict):
@@ -121,10 +206,37 @@ class KyosaiOfferFrameRow(TypedDict):
     expiration: float
     status: str  # active / deleted / expired
     created_at: float
+    auction: int
+
+
+class KyosaiOfferBidRow(TypedDict):
+    """オファー枠競りの入札行（kyosai_offer_bids 表の行）。"""
+
+    id: int
+    guild_id: int
+    board_frame_id: int
+    entry_frame_id: int
+    bidder: int
+    unit_price: int
+    units: int
+    escrow: int
+    won_units: int
+    status: str  # active / won / partial / lost / outbid / cancelled
+    created_at: float
+    settled_at: float | None
+
+
+class KyosaiOfferBidSummary(TypedDict):
+    """表示用の上位入札サマリ。"""
+
+    id: int
+    bidder: int
+    unit_price: int
+    units: int
 
 
 class KyosaiBuyableOffer(TypedDict):
-    """買い手に見える末端オファー（購入 UI 表示用）。"""
+    """買い手に見えるオファー（定価・バイアウト・競り参加枠。購入・入札 UI 表示用）。"""
 
     id: int
     seller: int
@@ -134,6 +246,15 @@ class KyosaiBuyableOffer(TypedDict):
     target_kind: OfferTargetKind
     target_user_id: int | None
     expiration: float
+    auction: bool
+    board_id: int | None
+    board_units: int
+    board_effective_units: int
+    board_expiration: float
+    buyout_of_id: int | None
+    min_bid_unit_price: int
+    bid_count: int
+    top_bids: list[KyosaiOfferBidSummary]
 
 
 class KyosaiOfferPurchaseResult(TypedDict):
@@ -147,6 +268,54 @@ class KyosaiOfferPurchaseResult(TypedDict):
     total: int
     fee: int
     remaining_effective_units: int
+
+
+class KyosaiOfferBidResult(TypedDict):
+    """オファー枠競りへの入札結果（kyosai_offer_bid の成功ペイロード）。"""
+
+    bid_id: int
+    frame_id: int
+    board_id: int
+    seller: int
+    bidder: int
+    unit_price: int
+    units: int
+    escrow: int
+    board_expiration: float
+    pruned_count: int
+
+
+class KyosaiOfferAuctionWinner(TypedDict):
+    """オファー枠競りの落札者1名分の約定詳細。"""
+
+    buyer: int
+    units: int
+    unit_price: int
+    total: int
+    fee: int
+
+
+class KyosaiOfferAuctionResult(TypedDict):
+    """オファー枠競りの締切精算・自動取消結果（kyosai_settle_offer_auctions の要素）。"""
+
+    frame_id: int
+    seller: int
+    target_kind: OfferTargetKind
+    status: str  # settled / unsold / cancelled
+    available_units: int
+    sold_units: int
+    total: int
+    fee: int
+    refunded_bids: int
+    winners: list[KyosaiOfferAuctionWinner]
+
+
+class KyosaiOfferBoardStatus(TypedDict):
+    """出品者パネル向けのオファー枠入札状態サマリ。"""
+
+    bid_count: int
+    top_unit_price: int | None
+    locked: bool
 
 
 class KyosaiMotionRow(TypedDict):

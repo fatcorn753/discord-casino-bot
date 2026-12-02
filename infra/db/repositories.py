@@ -336,6 +336,7 @@ def open_repositories(
         labor_asset_collector(db),
         horse_asset_collector(db, horses.horse_worth),
         p2p_asset_collector(db, horses.horse_worth),
+        valuation_source_collector("escrow", kyosai.collect_bid_escrow),
         loan_asset_collector(db, loans),
     )
     asset_collector = compose_asset_collectors((cash_and_debt_collector(db), *balance_sheet_collectors))
