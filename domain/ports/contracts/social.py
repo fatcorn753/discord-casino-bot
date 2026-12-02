@@ -165,7 +165,10 @@ class ProfileRow(TypedDict):
     card_color: str | None
     card_icon: str | None
     skin_dice: str | None
-    skin_table: str | None
+    skin_pachinko: str | None
+    skin_blackjack: str | None
+    skin_slot: str | None
+    skin_roulette: str | None
     daily_boost: int
     insurance: int
 
@@ -293,7 +296,10 @@ class ProfileView(TypedDict):
     card_color: str | None
     card_icon: str | None
     skin_dice: str | None
-    skin_table: str | None
+    skin_pachinko: str | None
+    skin_blackjack: str | None
+    skin_slot: str | None
+    skin_roulette: str | None
     daily_boost: int
     insurance: int
     status: str  # 身分（カタギ・借金など）

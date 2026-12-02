@@ -86,13 +86,18 @@ def _migrate_profile_table(conn: sqlite3.Connection) -> None:
     if not _table_exists(conn, "profile"):
         return
     cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(profile)")}
+    # user_equipment が v13 以降の定義（枠がゲームごと）で作られていると、旧 skin_table の枠は CHECK で弾かれて
+    # INSERT OR IGNORE で黙って消える。その場合は v13 の移行と同じく skin_pachinko へ入れる
+    ddl = conn.execute("SELECT sql FROM sqlite_master WHERE name='user_equipment'").fetchone()
+    new_slots = ddl is not None and "'skin_table'" not in str(ddl[0])
     for slot in _PROFILE_SLOTS:
         if slot in cols:
+            target = "skin_pachinko" if new_slots and slot == "skin_table" else slot
             conn.execute(
                 f"INSERT OR IGNORE INTO user_equipment (guild_id, user_id, slot, item_id) "
                 f"SELECT guild_id, user_id, ?, {slot} FROM profile "
                 f"WHERE {slot} IS NOT NULL AND {slot} != ''",
-                (slot,),
+                (target,),
             )
     for buff in _PROFILE_BUFFS:
         if buff in cols:

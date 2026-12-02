@@ -21,7 +21,7 @@ from infra.db.profile import ProfileCore
 class ShopRepo(ScopedRepo, IShopRepo):
     """ショップの持ち物・装備・消耗品。"""
 
-    SLOTS = ("title", "card_color", "card_icon", "skin_dice", "skin_table")
+    SLOTS = shop_mod.EQUIP_SLOTS
 
     def __init__(
         self,

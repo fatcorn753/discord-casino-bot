@@ -1,8 +1,10 @@
 # ゲーム演出の変更品（スキン）の見た目定義
 slot_of_game:
   チンチロ: skin_dice
-  パチンコ: skin_table
-  ブラックジャック: skin_table
+  パチンコ: skin_pachinko
+  ブラックジャック: skin_blackjack
+  スロット: skin_slot
+  ルーレット: skin_roulette
 
 skins:
   - item_id: skin_kuro
@@ -74,7 +76,7 @@ skins:
     roll_mark: "🩸"
 
   - item_id: skin_vip
-    games: ["パチンコ", "ブラックジャック"]
+    games: ["パチンコ"]
     title_prefix: "🥀 "
     start_line: "黒薔薇のシートに、深く腰を沈める…"
     win_line: "黒薔薇が、静かに祝福している…"
@@ -152,7 +154,7 @@ skins:
     chain_wait: ["ワインが、注がれる…", "…まだ、咲くか…？", "はら… 次の花は…！？"]
 
   - item_id: skin_meme
-    games: ["パチンコ", "ブラックジャック"]
+    games: ["パチンコ"]
     title_prefix: "🐸 "
     start_line: "全裸待機で台に向かう… 今日のワイは ひと味ちがうで…"
     win_line: "ｷﾀ━━━(ﾟ∀ﾟ)━━━!! ワイ、勝ったでｗｗｗ"

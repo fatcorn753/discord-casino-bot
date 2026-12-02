@@ -26,8 +26,9 @@ from infra.db.schema.migrations_v9 import migrate_v8_to_v9
 from infra.db.schema.migrations_v10 import migrate_v9_to_v10
 from infra.db.schema.migrations_v11 import migrate_v10_to_v11
 from infra.db.schema.migrations_v12 import migrate_v11_to_v12
+from infra.db.schema.migrations_v13 import migrate_v12_to_v13
 
-CURRENT_SCHEMA_VERSION = 12
+CURRENT_SCHEMA_VERSION = 13
 
 
 @dataclass(frozen=True)
@@ -120,6 +121,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=12,
         name="v11_to_v12_raffle_bingo",
         fn=migrate_v11_to_v12,
+    ),
+    MigrationStep(
+        version=13,
+        name="v12_to_v13_skin_slot_per_game",
+        fn=migrate_v12_to_v13,
     ),
 )
 

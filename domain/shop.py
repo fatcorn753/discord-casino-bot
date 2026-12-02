@@ -7,7 +7,20 @@ from domain.ports import get_catalogs
 
 TITLE, CARD_COLOR, CARD_ICON, CONSUMABLE, COLOR_ROLE = "title", "card_color", "card_icon", "consumable", "color_role"
 RACING = "racing"  # 競馬の品（購入券・にんじん）。買うと持ち物に増え、`/競馬 厩舎` で使う（枚数が増える品なので、消耗品と同じ扱い）
-SKIN_DICE, SKIN_TABLE, COLLECTION = "skin_dice", "skin_table", "collection"
+SKIN_DICE, SKIN_PACHINKO, COLLECTION = "skin_dice", "skin_pachinko", "collection"
+SKIN_KINDS = (SKIN_DICE, SKIN_PACHINKO)  # 演出の変更品の種類。種類の名前が、そのまま装備の枠の名前
+# 装備の枠。演出はゲームごとに1枠（どのゲームがどの枠かは catalogs/skins.yaml の slot_of_game）。
+# ブラックジャック・スロット・ルーレットの枠は、まだ商品が無いが、表の制約を作り直さずに足せるよう先に用意している
+EQUIP_SLOTS = (
+    "title",
+    "card_color",
+    "card_icon",
+    "skin_dice",
+    "skin_pachinko",
+    "skin_blackjack",
+    "skin_slot",
+    "skin_roulette",
+)
 RELIC = "relic"  # 発掘品（作業員が、鉱石を掘るときに、まれに見つける）。買えない。持っているだけで飾りになり、競売の画面で売り買いする
 MARKET = "market"  # 帝愛市の品（裏情報メモなど）。持ち物には増えず、買うと、その場で効果が出る
 

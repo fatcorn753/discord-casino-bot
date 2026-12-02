@@ -46,7 +46,7 @@ SLOT_OF_KIND = {
     shop.CARD_COLOR: "card_color",
     shop.CARD_ICON: "card_icon",
     shop.SKIN_DICE: "skin_dice",
-    shop.SKIN_TABLE: "skin_table",
+    shop.SKIN_PACHINKO: "skin_pachinko",
 }
 EFFECT_OF_ITEM = dict(eco_types.CONSUMABLE_EFFECTS)
 
