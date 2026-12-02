@@ -117,7 +117,7 @@ def render_teiai_panel_embed(
             )
     if debt:
         me.append(
-            f"帝愛への借金: **{ui.pelica(debt)}**（利息: 1日 {teiai.DEBT_RATE_PER_DAY:.0%}・元本の{teiai.DEBT_INTEREST_CAP_MULT:g}倍まで）"
+            f"帝愛への借金: **{ui.pelica(debt)}**（利息: 1日 {teiai.DEBT_RATE_PER_DAY:.0%}の日次複利・元本の{teiai.DEBT_INTEREST_CAP_MULT:g}倍まで）"
         )
     if grace_until is not None:
         me.append(
