@@ -164,7 +164,7 @@ class TableView(discord.ui.View):
     """座る前の投稿のボタン。座る・立つ・始める（始めるは卓を立てた人だけ）。投稿の書き換えは TablePost。"""
 
     def __init__(self, table: ChinchiroTable):
-        super().__init__(timeout=engine.JOIN_SECONDS + 30)
+        super().__init__(timeout=table.join_seconds + 30)
         self.table = table
 
     @discord.ui.button(label="🪑 座る", style=discord.ButtonStyle.success)
@@ -206,13 +206,17 @@ class RollView(discord.ui.View):
             await _say(interaction, reason)
 
 
-async def open_table(interaction: discord.Interaction, deps: CasinoDeps, bet: int) -> ChinchiroTable | None:
-    """卓を立て、立てた人が最初の席に座る。締切で自動的に始める。"""
-    closes_at = deps.casino.clock.now().timestamp() + engine.JOIN_SECONDS
+async def open_table(
+    interaction: discord.Interaction, deps: CasinoDeps, bet: int, join_seconds: int | None = None
+) -> ChinchiroTable | None:
+    """卓を立て、立てた人が最初の席に座る。締切（join_seconds 秒後）で自動的に始める。"""
+    if join_seconds not in engine.JOIN_CHOICES:  # 選ばない・選べない値なら、いつもの長さ
+        join_seconds = engine.JOIN_SECONDS
+    closes_at = deps.casino.clock.now().timestamp() + join_seconds
     ctx = await start_game(interaction, deps, bet, engine.GAME)
     if ctx is None:
         return None
-    table = ChinchiroTable(deps, ctx.guild_id, bet, interaction.user.id, closes_at)
+    table = ChinchiroTable(deps, ctx.guild_id, bet, interaction.user.id, closes_at, join_seconds)
     table.seat_host(ctx)
     post = TablePost(table)
     try:

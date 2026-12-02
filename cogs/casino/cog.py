@@ -6,6 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from cogs.casino import chinchiro_engine
 from cogs.casino.blackjack import play_blackjack
 from cogs.casino.chinchiro import play_chinchiro
 from cogs.casino.chinchiro_table import open_table
@@ -56,13 +57,24 @@ class Casino(commands.Cog):
         await play_chinchiro(interaction, self._deps, bet)
 
     @casino.command(
-        name="チンチロ卓", description="🎲 チンチロの卓を立てる。みんなで振って、いちばん強い役が総取り（60秒で締切）"
+        name="チンチロ卓", description="🎲 チンチロの卓を立てる。みんなで振って、いちばん強い役が総取り（締切は選べる）"
     )
-    @app_commands.rename(bet="賭け金")
-    @app_commands.describe(bet="1人あたりの賭け金（座る人は全員この額）")
+    @app_commands.rename(bet="賭け金", join="募集時間")
+    @app_commands.describe(bet="1人あたりの賭け金（座る人は全員この額）", join="座れる時間（省略で1分）")
+    @app_commands.choices(
+        join=[
+            app_commands.Choice(name=f"{s}秒" if s < 60 else f"{s // 60}分", value=s)
+            for s in chinchiro_engine.JOIN_CHOICES
+        ]
+    )
     @app_commands.autocomplete(bet=_bet_autocomplete)
-    async def chinchiro_table(self, interaction: discord.Interaction, bet: app_commands.Range[int, MIN_BET]):
-        await open_table(interaction, self._deps, bet)
+    async def chinchiro_table(
+        self,
+        interaction: discord.Interaction,
+        bet: app_commands.Range[int, MIN_BET],
+        join: app_commands.Choice[int] | None = None,
+    ):
+        await open_table(interaction, self._deps, bet, join.value if join else None)
 
     @casino.command(name="パチンコ", description="🎰 玉を打ち出して、入った数だけ回転。当たれば連チャン")
     @app_commands.rename(bet="賭け金", sets="回数")
