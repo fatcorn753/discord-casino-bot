@@ -32,10 +32,10 @@ def test_non_skin_items_have_no_sample():
 def test_slot_sample_shows_which_symbol_each_new_one_replaces():
     """スロットの演出のサンプルには、差し替えた絵柄と元の絵柄の対応表と、揃ったラインの元の絵柄が出る。"""
     text = must(must(skin_preview("skin_gaishutsu")).description)
-    assert "絵柄: 🥜=🍒 🍢=🍋 🍺=🍇 🥩=🔔 🎟️=💎 👑=7️⃣" in text
-    assert "横・上段 👑👑👑（7️⃣）" in text
+    assert "絵柄: 🥜=🍒 🍢=🍋 🍻=🍇 🥩=🔔 🎟️=💎 🍺=7️⃣" in text
+    assert "横・上段 🍺🍺🍺（7️⃣）" in text
 
 
 def test_pachinko_sample_shows_which_symbol_each_new_one_replaces():
     text = must(must(skin_preview("skin_vip")).description)
-    assert "絵柄: 💜=1️⃣ ♦️=2️⃣ 🍇=3️⃣ ♥️=4️⃣ 🥀=5️⃣ 💎=6️⃣ 🔮=7️⃣ 🌹=🔥" in text
+    assert "絵柄: 💜=1️⃣ ♦️=2️⃣ 🍇=3️⃣ ♥️=4️⃣ 🌹=5️⃣ 💎=6️⃣ 🔮=7️⃣ 🥀=🔥" in text

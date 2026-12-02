@@ -141,13 +141,13 @@ def test_slot_skin_swaps_only_the_symbols_and_never_the_payout(bot, monkeypatch,
     text = _slot_texts(it)
     assert bot.repos.wallet.balance(1) == before - 100 + int(100 * simple.slot.multiplier(grid))  # 配当は同じ
     if equipped:
-        assert "👑👑👑" in text and "🥜" in text and "🎟️" in text  # 盤面・役・ラインの絵柄が差し替わる
+        assert "🍺🍺🍺" in text and "🥜" in text and "🎟️" in text  # 盤面・役・ラインの絵柄が差し替わる
         board = "\n".join(line for line in text.split("\n") if line.startswith("┃"))
         assert not any(s in board for s in ("7️⃣", "🍒", "🍋", "🍇", "🔔", "💎"))  # 盤面には、元の絵柄を出さない
-        assert "横・上段 👑👑👑（7️⃣）" in text  # 揃ったラインには、元の絵柄を添える
+        assert "横・上段 🍺🍺🍺（7️⃣）" in text  # 揃ったラインには、元の絵柄を添える
         # 盤面が出るすべての表示の下に、元の絵柄との対応表を小さく出す
         footers = {m["embed"].footer.text for m in it.sent + it.edits if m.get("embed")}
-        assert footers == {"絵柄: 🥜=🍒 🍢=🍋 🍺=🍇 🥩=🔔 🎟️=💎 👑=7️⃣"}
+        assert footers == {"絵柄: 🥜=🍒 🍢=🍋 🍻=🍇 🥩=🔔 🎟️=💎 🍺=7️⃣"}
         assert "地上の空気だ" in text and "大当たり" in text  # 大当たりの見出し
     else:
         assert "7️⃣7️⃣7️⃣" in text and "🥜" not in text and "地上の空気だ" not in text
@@ -1014,7 +1014,7 @@ def test_pachinko_with_a_skin_changes_only_the_look(bot, monkeypatch):
     assert skins.SKINS["skin_vip"].start_line in skinned.sent[0]["embed"].description  # 始まりの地の文
     # 装備中は、すべての表示の下に元の絵柄との対応表を出す。装備なしは出さない
     footers = lambda it: {m["embed"].footer.text for m in it.sent + it.edits if m.get("embed")}  # noqa: E731
-    assert footers(skinned) == {"絵柄: 💜=1️⃣ ♦️=2️⃣ 🍇=3️⃣ ♥️=4️⃣ 🥀=5️⃣ 💎=6️⃣ 🔮=7️⃣ 🌹=🔥"}
+    assert footers(skinned) == {"絵柄: 💜=1️⃣ ♦️=2️⃣ 🍇=3️⃣ ♥️=4️⃣ 🌹=5️⃣ 💎=6️⃣ 🔮=7️⃣ 🥀=🔥"}
     assert footers(plain) == {None}
 
 
