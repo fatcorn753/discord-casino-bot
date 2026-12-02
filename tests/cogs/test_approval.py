@@ -644,7 +644,9 @@ def make_announce(tmp_path, monkeypatch, guild_ids=(5, 6), no_channel=(), fail=(
     for gid in guild_ids:
         guilds[gid] = SimpleNamespace(id=gid, name=f"鯖{gid}", members=[])
     cog, eco, _, bot = make_admin(tmp_path, guilds=guilds)
-    monkeypatch.setattr("cogs.admin.views.announce_channel", lambda g, e: None if g.id in no_channel else Chan(g.id))
+    monkeypatch.setattr(
+        "cogs.admin.broadcast.announce_channel", lambda g, e: None if g.id in no_channel else Chan(g.id)
+    )
     monkeypatch.setattr("domain.approval.is_allowed", lambda e, c, gid, uid: gid != 6 or uid != 0)
     return cog, guilds, posts
 

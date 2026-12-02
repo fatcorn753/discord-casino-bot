@@ -22,7 +22,7 @@
 | パス | 内容 |
 |---|---|
 | `main.py` | Composition Root（Bot 起動点）。設定を読み、`infra` と `services` を組み立て、`cogs/loader.py` で Cog を読み込む |
-| `manage.py` | Composition Root（持ち主向け CLI 管理ツール）。`grant` でペリカ付与、`servers` で許可状況参照、`migrate [--db PATH] [--check] [--legacy-guild-id ID]` でスキーマ移行・事前検証（`discord.py` 非依存） |
+| `manage.py` | Composition Root（持ち主向け CLI 管理ツール）。`grant` でペリカ付与、`servers` で許可状況参照、`migrate [--db PATH] [--check] [--legacy-guild-id ID]` でスキーマ移行・事前検証（ここまでは `discord.py` 非依存）、`announce 本文.txt [--title] [--guild] [--send]` で Bot と同じトークンで一時接続してお知らせを告知チャンネルへ出す |
 | `config.example.json` | 設定ファイルの見本（トークンなどは空）。`config.json` を作るときのひな形 |
 | `config.json` | 実際の設定（Bot のトークンなど）。**秘匿情報なので Git に入れない**（`.gitignore` 済み） |
 | `config.json.migrated-to-server` | 古い設定ファイルの控え。`config.json.*` として Git に入れない |
@@ -65,7 +65,7 @@
 | `raffle/` | 抽選。参加費を預かり、締切で 1 人に全額を渡す（`cog.py`・`embeds.py`・`views.py`） |
 | `event/` | 突発イベントの告知（`cog.py`・`texts.py`、1 日 1 回、30 分だけ勝ち分が増える） |
 | `weekly/` | 週間ランキングの自動発表（毎週月曜 0 時）と限定称号の付与（`cog.py`・`embeds.py`） |
-| `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`） |
+| `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（お知らせの一斉送信は `broadcast.py` で、`manage.py announce` と共有。ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`） |
 | `help/` | `/help`。カテゴリ別の案内（`cog.py`・`texts.py`） |
 | `stream/` | `/配信`。誰かの配信へのスパチャ（送金と同じ規則）と、配信者の勝敗への山分け賭け（`cog.py`・`views.py`） |
 | `activity/` | Discord Activity（アプリ内で開く Web 画面）のサーバー。コマンドは持たず、`config.json` に `activity` 項目があるときだけ起動（`cog.py`・`server.py`・`auth.py`）。同じチャンネルのチンチロ卓を `web/activity/` の画面と共有する |

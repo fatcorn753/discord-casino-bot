@@ -52,5 +52,7 @@
 ```bash
 uv run manage.py grant サーバーID ユーザーID 金額 [理由]   # ペリカを付与（1〜10,000,000）
 uv run manage.py servers                               # サーバーの許可状況
+uv run manage.py announce 本文.txt [--title 見出し] [--guild サーバーID] [--send]
+    # お知らせを告知チャンネルへ出す（/運営 お知らせ と同じ見た目・送り先）。--send なしは送り先の確認だけ
 ```
 ※ pip / venv 環境の場合は `uv run` を `.venv/bin/python` に置き換えてください。
