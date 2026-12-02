@@ -26,7 +26,7 @@ from cogs.shared.messages import format_failure
 from cogs.shared.tasks import run_for_allowed_guilds
 from domain import kyosai, p2p
 from domain.errors import Failure
-from domain.ports.contracts import KyosaiOfferRow, KyosaiStatus
+from domain.ports.contracts import KyosaiAuctionRow, KyosaiOfferRow, KyosaiStatus
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
 
@@ -177,6 +177,27 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
             "入札額は預かります。ほかの人に上回られたら、手元に戻ります。",
             title="🔨 入札しました",
         )
+        await self._announce_bid(interaction, result, amount)
+
+    async def _announce_bid(self, interaction: discord.Interaction, auction: KyosaiAuctionRow, amount: int) -> None:
+        """入札を、告知チャンネルに知らせる（コマンドの応答は本人にしか見えないので、ほかの人が競りに気づけるように）。"""
+        guild = interaction.guild
+        channel = announce_channel(guild, self._guild_repo) if guild is not None else None
+        if guild is None or channel is None:
+            return
+        try:
+            await ui.send_channel(
+                channel,
+                embed=ui.embed(
+                    "🔨 帝愛共済の競りに入札がありました",
+                    f"共済の口 **{auction['units']:,}口** に、<@{interaction.user.id}> が **{ui.pelica(amount)}** で入札しました"
+                    f"（締切 <t:{int(auction['ends'])}:R>）。\n"
+                    "`/共済 入札` で、もっと高く入札できます。",
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as exc:
+            logthrottle.warn(("kyosai-bid", guild.id), f"共済の入札を告知できません: guild={guild.id}: {exc!r}")
 
     @group.command(name="譲渡", description="自分の口を、値段をつけて相手へ譲る申し出をする（相手が受けると成立）")
     @app_commands.rename(member="相手", units="口数", price="値段")
