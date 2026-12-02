@@ -16,6 +16,13 @@ from tests.support import make_casino_deps, make_economy_cog, make_shop_cog, mak
 
 U, G = 7, 10
 
+PACHINKO_TEXT_SKINS = (
+    "skin_vip",
+    "skin_meme",
+    "skin_numa",
+    "skin_gaishutsu_pachinko",
+)  # パチンコの演出の文言まで変わるもの
+
 pytestmark = pytest.mark.real_scope  # サーバーごとの記録を、本物の for_guild で扱う
 
 
@@ -62,6 +69,7 @@ def test_catalog_has_the_new_titles_collection_and_skins_with_the_agreed_prices(
         "skin_vip": 15_000,
         "skin_meme": 11_451,
         "skin_numa": 30_000,
+        "skin_gaishutsu_pachinko": 500_000,
     }
     assert {i.id: i.price for i in shop.of_kind(shop.SKIN_SLOT)} == {"skin_gaishutsu": 500_000}  # 原作の外出券の値段
     assert len({i.id for i in shop.CATALOG}) == len(shop.CATALOG)  # 商品の番号は重ならない
@@ -131,7 +139,12 @@ def active(eco, game, **equipped):
 
 def test_a_skin_only_works_in_the_games_it_is_for(eco):
     assert must(active(eco, skins.CHINCHIRO, skin_dice="skin_gold_dice")).item_id == "skin_gold_dice"
-    for item in ("skin_vip", "skin_meme", "skin_numa"):  # どれもパチンコ専用。ブラックジャックには効かない
+    for item in (
+        "skin_vip",
+        "skin_meme",
+        "skin_numa",
+        "skin_gaishutsu_pachinko",
+    ):  # どれもパチンコ専用。ブラックジャックには効かない
         assert active(eco, skins.PACHINKO, skin_pachinko=item)
         assert active(eco, skins.BLACKJACK, skin_pachinko=item) is None
         assert active(eco, skins.BLACKJACK, skin_blackjack=item) is None  # 枠に紛れ込んでいても効かない
@@ -303,10 +316,11 @@ def _graphemes(text: str) -> int:
     return len(text.replace("️", "").replace("‍", ""))
 
 
-def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash():
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko"])
+def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash(skin_id):
     from domain.games import pachinko
 
-    vip = skins.SKINS["skin_vip"]
+    vip = skins.SKINS[skin_id]
     assert vip.reel_symbols and vip.frame_deco
     assert set(pachinko.REEL_SYMBOLS) <= set(vip.reel_symbols)  # 既定のどの絵柄にも飾りがある
     assert all(_graphemes(v) == 1 for v in vip.reel_symbols.values())  # リールの幅が崩れない
@@ -371,10 +385,11 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
 
 
 # ----------------------------- VIP黒薔薇: パチンコの演出の文言 ----------------------------- #
-def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit():
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko"])
+def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit(skin_id):
     from cogs.casino import texts
 
-    vip = skins.SKINS["skin_vip"]
+    vip = skins.SKINS[skin_id]
     # 長さが違うと rng.choice の結果が変わり、乱数列がずれる
     assert {k: len(v) for k, v in must(vip.stories).items()} == {k: len(v) for k, v in texts.PACHINKO_STORIES.items()}
     assert set(must(vip.omen_text)) == set(texts.PACHINKO_OMEN_TEXT)
@@ -400,7 +415,7 @@ def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit():
 
 def test_other_skins_and_seasons_have_no_pachinko_text_override():
     texts_fields = ("stories", "omen_text", "step_text", "cutin", "whispers", "revive_text", "chain_wait")
-    others = [s for s in skins.SKINS.values() if s.item_id not in ("skin_vip", "skin_meme", "skin_numa")]
+    others = [s for s in skins.SKINS.values() if s.item_id not in PACHINKO_TEXT_SKINS]
     others += [s for season in skins.SEASONS for s in season.skins]
     for s in others:
         assert all(getattr(s, f) is None for f in texts_fields) and not s.reach_text and not s.pseudo_text, s.item_id
@@ -472,7 +487,7 @@ def test_vip_pachinko_pseudo_and_revive_texts_use_black_rose_wording():
     assert not any(line in text for line, _ in texts.PACHINKO_REVIVE_TEXT)
 
 
-@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_meme", "skin_numa"])
+@pytest.mark.parametrize("skin_id", PACHINKO_TEXT_SKINS)
 def test_vip_pachinko_screens_do_not_repeat_the_same_emoji_too_often(skin_id):
     """同じ絵文字が1画面に並びすぎると安っぽい。リール行と保留行を除いて、1コマで同じ絵文字は2回まで。"""
     import random
@@ -527,3 +542,21 @@ def test_slot_skin_symbols_are_distinct_and_cover_every_slot_symbol():
     shown = set(table.values())
     assert len(shown) == len(table) and not shown & (set(slot.SYMBOLS) | {"🌀"})  # 重ならず、元の絵柄・回転中とも別
     assert skins.SKINS["skin_gaishutsu"].games == ("スロット",)
+
+
+def test_gaishutsu_pachinko_changes_the_look_without_touching_the_spin():
+    """パチンコ版の「地下の一日外出」は、絵柄・飾り・文言だけが地上の外出になり、乱数とコマ数は変わらない。"""
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    skin = skins.SKINS["skin_gaishutsu_pachinko"]
+    assert skin.games == (skins.PACHINKO,) and shop.BY_ID[skin.item_id].kind == shop.SKIN_PACHINKO
+    spin = pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (30, 2), 0.2)
+    plain = play_pa.hit_scene(random.Random(3), spin, "1回転目")
+    dressed = play_pa.hit_scene(random.Random(3), spin, "1回転目", skin=skin)
+    assert [f.mood for f in plain] == [f.mood for f in dressed] and len(plain) == len(dressed)
+    text = "\n".join(f.text for f in dressed)
+    assert "🍻" in text and "プシュッ" in text and "1️⃣" not in text and "7️⃣" not in text
+    assert not any(b in text for b in "🖤♠♣⚫🌑🕳")  # 暗い背景で見えにくい黒は使わない
