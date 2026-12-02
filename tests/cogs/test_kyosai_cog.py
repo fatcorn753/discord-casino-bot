@@ -238,6 +238,23 @@ def test_panel_bid_button_opens_the_modal_and_escrows_the_amount(tmp_path):
     assert bot.repos.for_guild(G).wallet.balance(A) == 100_000 - 1000  # 入札額は預かり
 
 
+def test_panel_bid_is_announced_in_the_channel_without_pinging(tmp_path, monkeypatch):
+    """パネルは本人にしか見えないので、入札は告知チャンネルに新しい投稿で知らせる（メンションは鳴らさない）。"""
+    import cogs.kyosai.panel as panel_mod
+
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    monkeypatch.setattr(panel_mod, "announce_channel", lambda g, repo: ch)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+    cog._kyosai.tick(G)  # 競りを出す
+    panel = KyosaiPanel(cog._kyosai, bot.repos.guild, A, G)
+    asyncio.run(panel.do_bid(as_interaction(interaction(A, guild, ch)), 1000))
+    post = ch.sent[-1]  # この偽チャンネルは Embed だけを覚える
+    assert "入札" in must(post.title) and f"<@{A}>" in must(post.description) and "1,000" in must(post.description)
+    before = len(ch.sent)
+    asyncio.run(panel.do_bid(as_interaction(interaction(A, guild, ch)), 10))  # 足りない入札は、告知しない
+    assert len(ch.sent) == before
+
+
 def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 100)
@@ -449,6 +466,9 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
     asyncio.run(modal.on_submit(as_interaction(it_sub)))
     assert "オファー競りに入札しました" in must(it_sub.response.sent[0]["embed"].title)
     assert bot.repos.for_guild(G).wallet.balance(B) == 100_000 - 1_000
+    # 全員公開の競りへの入札は、告知チャンネルにも出る（パネルは本人にしか見えないため）
+    bid_post = ch.sent[-1]
+    assert "入札がありました" in must(bid_post.title) and f"<@{B}>" in must(bid_post.description)
 
     # 締切到達後 _tick_guild で精算され、告知チャンネルへ結果が投稿される
     with bot.repos.db.tx():

@@ -19,11 +19,18 @@ import discord
 
 from cogs.shared import approval_guard, logthrottle, ui
 from cogs.shared.amount import optional_amount, reject_bad_amount, typed_amount
+from cogs.shared.announce import announce_channel
 from cogs.shared.bridges import IKyosaiVoteBridge, NoOpKyosaiVoteBridge
 from cogs.shared.messages import format_failure
 from domain import kyosai, p2p
 from domain.errors import Failure
-from domain.ports.contracts import KyosaiBuyableOffer, KyosaiOfferAuctionResult, KyosaiStatus
+from domain.ports.contracts import (
+    KyosaiAuctionRow,
+    KyosaiBuyableOffer,
+    KyosaiOfferAuctionResult,
+    KyosaiOfferBidResult,
+    KyosaiStatus,
+)
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
 
@@ -443,6 +450,27 @@ class KyosaiPanel(ui.OwnerView):
             "入札額は預かります。ほかの人に上回られたら、手元に戻ります。",
             title="🔨 入札しました",
         )
+        await self._announce_bid(interaction, result, amount)
+
+    async def _announce_bid(self, interaction: discord.Interaction, auction: KyosaiAuctionRow, amount: int) -> None:
+        """入札を、告知チャンネルに知らせる（パネルは本人にしか見えないので、ほかの人が競りに気づけるように）。"""
+        guild = interaction.guild
+        channel = announce_channel(guild, self._guild_repo) if guild is not None else None
+        if guild is None or channel is None:
+            return
+        try:
+            await ui.send_channel(
+                channel,
+                embed=ui.embed(
+                    "🔨 帝愛共済の競りに入札がありました",
+                    f"共済の口 **{auction['units']:,}口** に、<@{interaction.user.id}> が **{ui.pelica(amount)}** で入札しました"
+                    f"（締切 <t:{int(auction['ends'])}:R>）。\n"
+                    "`/共済 状況` のパネルの「入札する」ボタンで、もっと高く入札できます。",
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as exc:
+            logthrottle.warn(("kyosai-bid", guild.id), f"共済の入札を告知できません: guild={guild.id}: {exc!r}")
 
     async def _on_pick_motion(self, interaction: discord.Interaction) -> None:
         self.motion_id = int(ui.selected_values(interaction)[0])
@@ -563,6 +591,38 @@ class KyosaiPanel(ui.OwnerView):
             f"{pruned_note}",
             title="🔨 オファー競りに入札しました",
         )
+        await self._announce_offer_bid(interaction, result)
+
+    async def _announce_offer_bid(self, interaction: discord.Interaction, bid: KyosaiOfferBidResult) -> None:
+        """全員公開の競り枠への入札を、告知チャンネルに知らせる（相手を限った競りは、関係のない人に見せない）。"""
+        guild = interaction.guild
+        if guild is None:
+            return
+        gid = ui.guild_id_of(interaction)
+        stack, board = list(self.svc.offer_frames(gid, bid["seller"])), None
+        while stack and board is None:  # 競り盤は子枠のこともあるので、木をたどって探す
+            f = stack.pop()
+            board = f if f.id == bid["board_id"] else None
+            stack.extend(f.children)
+        if board is None or board.target.kind != kyosai.TARGET_PUBLIC:
+            return
+        channel = announce_channel(guild, self._guild_repo)
+        if channel is None:
+            return
+        try:
+            await ui.send_channel(
+                channel,
+                embed=ui.embed(
+                    "🔨 共済オファー競りに入札がありました",
+                    f"<@{bid['seller']}> のオファー競り **#{bid['board_id']}** に、<@{bid['bidder']}> が "
+                    f"単価 **{ui.pelica(bid['unit_price'])} × {bid['units']:,}口** で入札しました"
+                    f"（締切 <t:{int(bid['board_expiration'])}:R>）。\n"
+                    "`/共済 状況` のパネルの「🔨 競りに入札」から、もっと高い単価で入札できます。",
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as exc:
+            logthrottle.warn(("kyosai-offer-bid", gid), f"共済オファー競りの入札を告知できません: guild={gid}: {exc!r}")
 
     async def _on_refresh(self, interaction: discord.Interaction) -> None:
         await self._redraw(interaction)

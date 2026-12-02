@@ -127,6 +127,31 @@ class P2PCog(commands.Cog, IP2PNavigationBridge):
                 guild.id, listing_id
             )  # 終わった出品は、書き換えを1回で済ませる（チャンネルや投稿がなくても、くり返さない）
 
+    async def announce_bid(
+        self, guild: discord.Guild | None, listing_id: int, bidder_id: int, label: str, amount: int, ends: float
+    ) -> None:
+        """入札を、告知チャンネルに新しい投稿で知らせる。
+
+        出品の投稿の書き換えだけでは、流れた投稿に誰も気づかないため、入札のたびに新しく出す（メンションは鳴らさない）。
+        """
+        channel = announce_channel(guild, self._guild_repo) if guild is not None else None
+        if guild is None or channel is None:
+            return
+        try:
+            await ui.send_channel(
+                channel,
+                embed=ui.embed(
+                    "🔨 競りに入札がありました",
+                    f"**{label}** に、<@{bidder_id}> が **{ui.pelica(amount)}** で入札しました。締切 {when(ends)}\n"
+                    "下のボタンから、もっと高く入札できます。",
+                    ui.GOLD,
+                ),
+                view=listing_view(listing_id),
+                allowed_mentions=NONE,
+            )
+        except discord.HTTPException as exc:
+            logthrottle.warn(("p2p-bid-announce", guild.id), f"入札の告知に失敗: guild={guild.id}: {exc!r}")
+
     # ------------------------------ 買う・入札 ------------------------------ #
     async def _trade_listing(
         self,
@@ -143,6 +168,7 @@ class P2PCog(commands.Cog, IP2PNavigationBridge):
         ok_title: str,
         execute,
         ok_body,
+        after=None,
     ) -> None:
         gid = ui.guild_id_of(interaction)
         row = self.p2p.get(gid, listing_id)
@@ -177,6 +203,8 @@ class P2PCog(commands.Cog, IP2PNavigationBridge):
                 ephemeral=True,
             )
             await self.refresh_post(getattr(interaction, "guild", None), listing_id)
+            if after is not None:
+                await after(getattr(interaction, "guild", None), uid, label, result)
 
     async def do_buy(self, interaction: discord.Interaction, listing_id: int) -> None:
         if not await approval_guard.client_feature_guard(interaction, "p2p"):
@@ -214,6 +242,7 @@ class P2PCog(commands.Cog, IP2PNavigationBridge):
             ok_title="入札しました",
             execute=lambda gid, uid: self.p2p.bid(gid, uid, listing_id, amount),
             ok_body=lambda label, result: f"**{label}** に **{ui.pelica(amount)}** で入札しました。締切 {when(result)}",
+            after=lambda guild, uid, label, ends: self.announce_bid(guild, listing_id, uid, label, amount, ends),
         )
 
     # ------------------------------ 画面（競売の画面から開く） ------------------------------ #
