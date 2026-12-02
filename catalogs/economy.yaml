@@ -57,8 +57,10 @@ raffle:
   min_fee: 500
   random_fee_range: [500, 3000]
   default_minutes: 60
-  max_minutes: 1440
   shown_entrants: 20
+  schedule_open_hour: 9    # 自動開催の募集開始（現地時刻）。毎日、くじとビンゴを交互に出す
+  schedule_close_hour: 21  # 自動開催の締切（現地時刻）
+  bingo_frame_seconds: 3   # ビンゴの実況で、投稿を書き換える間隔（秒）
 
 weekly:
   min_plays: 5

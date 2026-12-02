@@ -132,6 +132,8 @@ class IRaffleAdminBridge:
         minutes: int = 60,
         channel: discord.abc.Messageable | None = None,
         rng: random.Random | None = None,
+        kind: str = "lottery",
+        closes: float | None = None,
     ) -> tuple[bool, str]:
         raise NotImplementedError
 

@@ -41,7 +41,13 @@ if TYPE_CHECKING:
 
 
 class IRaffleRepo(IGuildScopedRepo):
-    def raffle_open(self, host_id: int, fee: int, closes: float, channel_id: int) -> Outcome[str]:
+    def raffle_open(
+        self, host_id: int, fee: int, closes: float, channel_id: int, kind: str = "lottery"
+    ) -> Outcome[str]:
+        raise NotImplementedError
+
+    def raffle_scheduled_exists(self, closes: float) -> bool:
+        """この締切の自動開催を、すでに出したか（中止・終了したものも含む）。"""
         raise NotImplementedError
 
     def raffle_get(self) -> RaffleView | None:
@@ -50,7 +56,7 @@ class IRaffleRepo(IGuildScopedRepo):
     def raffle_set_message(self, raffle_id: int, message_id: int, channel_id: int | None = None) -> None:
         raise NotImplementedError
 
-    def raffle_join(self, user_id: int, now: float) -> Outcome[str]:
+    def raffle_join(self, user_id: int, now: float, rng: random.Random | None = None) -> Outcome[str]:
         raise NotImplementedError
 
     def raffle_close(self, rng: random.Random | None = None, cancel: bool = False) -> RaffleResult | None:
