@@ -50,6 +50,10 @@ class Skin:
     reach_text: str = ""  # リーチの見出し（「リーチ！」の代わり。空なら、いつもの文）
     pseudo_text: str = ""  # 擬似連の呼び名（空なら、いつもの「擬似連」）
     pseudo_line: str = ""  # 擬似連の「止まったように見える」コマの一言（{name} {n} を使える。空なら、いつもの文）
+    # パチンコ: コマの色合いごとの色（#RRGGBB の並び。コマごとに順に回して点滅させる。なければ、いつもの色）
+    mood_colors: dict | None = None
+    # パチンコ: 場面（SKIN_EXTRA_HOOKS）ごとに足すコマ [(文, 色合い), ...]。乱数は使わないので、当たりと乱数の並びは変わらない
+    extra_frames: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,10 @@ def _skin(s: SkinContract) -> Skin:
         reach_text=s.reach_text,
         pseudo_text=s.pseudo_text,
         pseudo_line=s.pseudo_line,
+        mood_colors=({k: tuple(v) for k, v in s.mood_colors.items()} if s.mood_colors is not None else None),
+        extra_frames=(
+            {k: tuple((t, m) for t, m in v) for k, v in s.extra_frames.items()} if s.extra_frames is not None else None
+        ),
     )
 
 

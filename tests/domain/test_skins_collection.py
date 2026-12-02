@@ -573,6 +573,7 @@ def test_every_skin_keeps_the_plain_hold_ball_white():
 def test_dopagaki_uses_big_multi_line_headlines_and_keeps_the_spin():
     """ドパガキ仕様は、大当たり・激アツの見出しが複数行の大見出しになる。乱数とコマ数は変わらない。"""
     import random
+    from dataclasses import replace
 
     from cogs.casino import pachinko as play_pa
     from domain.games import pachinko
@@ -583,13 +584,70 @@ def test_dopagaki_uses_big_multi_line_headlines_and_keeps_the_spin():
     assert not any(k in h for k in must(skin.frame_deco) for h in (skin.banner, skin.banner_big))
     spin = pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (30, 10, 2), 0.2)
     plain = play_pa.hit_scene(random.Random(4), spin, "1回転目")
+    no_extra = play_pa.hit_scene(random.Random(4), spin, "1回転目", skin=replace(skin, extra_frames=None))
     dressed = play_pa.hit_scene(random.Random(4), spin, "1回転目", skin=skin)
-    assert [f.mood for f in plain] == [f.mood for f in dressed] and len(plain) == len(dressed)
+    assert [f.mood for f in plain] == [f.mood for f in no_extra]  # 足すコマ以外は、乱数もコマも同じ
+    # 足すコマ: 群予告 2・カウントダウン 3・ブラックアウト 1（プレミアム・激アツ確変の当たり。この乱数では予告は赤止まり）
+    assert len(dressed) == len(plain) + 6
+    moods = [f.mood for f in dressed]
+    assert "black" in moods and any("3️⃣" in f.text for f in dressed) and any("群 予 告" in f.text for f in dressed)
+    # 金予告で当たる回転だけ、保留が虹に昇格する（外れには出さない）
+    gold = play_pa.Staging("gold", pachinko.PREMIUM)
+    upgraded = play_pa.spin_frames(random.Random(4), spin, "1回転目", gold, skin=skin)
+    assert any("🌈 虹 昇 格" in f.text for f in upgraded)
+    miss = pachinko.SpinInfo("gold", pachinko.SUPER, False, (), 0.2)
+    missed = play_pa.spin_frames(random.Random(4), miss, "1回転目", play_pa.Staging("gold", pachinko.SUPER), skin=skin)
+    assert not any("昇 格" in f.text for f in missed)
     text = "\n".join(f.text for f in dressed)
     assert "脳汁 ドバドバ 確定" in text and "ﾋﾟｺﾝ" in text and "🤯" in text
     # 決まり文句も大見出しになり、元の小さい見出しは残らない
     assert "# 🤯 全 回 転 ！！ 🤯" in text or "# ‼️ カットイン！！ ‼️" in text
     assert not any(k in text for k in ("**全回転！！**", "**カットイン！**", "**【予告】**", "**連チャン終了**"))
     # 文字のあるコマには、どれも見出し（# / ##）が1つ以上ある（リールだけのコマは、差し替える文字がない）
-    worded = [f.text.split("\n") for f in dressed if not f.text.startswith("┃") or "\n" in f.text]
+    # ブラックアウトは、わざと文字を出さない暗転のコマなので除く
+    worded = [
+        f.text.split("\n") for f in dressed if f.mood != "black" and (not f.text.startswith("┃") or "\n" in f.text)
+    ]
     assert all(any(line.startswith("#") for line in lines) for lines in worded)
+
+
+def test_dopagaki_colors_cycle_per_frame_and_other_skins_keep_the_mood_color():
+    """ドパガキ仕様は、同じ色合いでもコマごとに色が変わる（虹色の点滅）。ほかの見た目は色合いの固定色のまま。"""
+    from cogs.casino import pachinko as play_pa
+
+    skin = skins.SKINS["skin_dopagaki"]
+    frame = play_pa.Frame("x", "gold")
+    colors = [play_pa.frame_color(frame, i, skin) for i in range(len(must(skin.mood_colors)["gold"]))]
+    assert len(set(colors)) == len(colors) >= 7
+    assert play_pa.frame_color(frame, 0, skin) == play_pa.frame_color(frame, len(colors), skin)  # 一周したら戻る
+    assert play_pa.frame_color(frame, 3) == play_pa.frame_color(frame, 0) == play_pa.MOOD_COLOR["gold"]
+    assert play_pa.frame_color(play_pa.Frame("x", "black"), 0) != 0  # 0 は Discord で「色なし」になる
+
+
+def test_skin_staging_rejects_unknown_moods_hooks_and_bad_colors():
+    """演出の追加（色・コマ）は、書き間違いを読み込み時に止める。"""
+    from pydantic import TypeAdapter
+
+    from infra.catalogs.shop import SkinConfig
+
+    base = {
+        "item_id": "x",
+        "games": ("パチンコ",),
+        "title_prefix": "",
+        "start_line": "",
+        "win_line": "",
+        "lose_line": "",
+    }
+    TypeAdapter(SkinConfig).validate_python(
+        {**base, "mood_colors": {"gold": ("#ff0000",)}, "extra_frames": {"pre_reveal": (("3", "red"),)}}
+    )
+    for bad in (
+        {"mood_colors": {"purple": ("#ff0000",)}},
+        {"mood_colors": {"gold": ("red",)}},
+        {"mood_colors": {"gold": ()}},
+        {"extra_frames": {"somewhere": (("3", "red"),)}},
+        {"extra_frames": {"pre_reveal": (("3", "purple"),)}},
+        {"extra_frames": {"pre_reveal": (("", "red"),)}},
+    ):
+        with pytest.raises(ValueError):
+            TypeAdapter(SkinConfig).validate_python({**base, **bad})
