@@ -5,10 +5,10 @@ from typing import TYPE_CHECKING, Any
 
 import discord
 
+from cogs.admin.broadcast import broadcast
 from cogs.admin.embeds import announce_embed
 from cogs.admin.purge import PurgeResult, delete_own_messages
 from cogs.shared import ui
-from cogs.shared.announce import announce_channel
 from cogs.shared.bridges import IApprovalBridge, IQuizAdminBridge, NoOpApprovalBridge, resolve_bridge
 from domain import approval
 
@@ -71,25 +71,15 @@ class AnnounceConfirm(ui.OwnerView):
             attachments=[],
             view=None,
         )
-        done, failed = [], []
-        for guild in self.guilds:
-            channel = self.channel or announce_channel(guild, self.cog._guild_repo.for_guild(guild.id))
-            if channel is None:
-                failed.append(f"{guild.name}（投稿できるチャンネルがありません）")
-                continue
-            try:
-                file = (
-                    discord.File(io.BytesIO(self.data), filename=self.filename) if self.data else discord.utils.MISSING
-                )
-                await ui.send_channel(
-                    channel,
-                    embed=announce_embed(self.title, self.body, self.filename if self.data else ""),
-                    file=file,
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
-                done.append(guild.name)
-            except discord.HTTPException as exc:
-                failed.append(f"{guild.name}（{exc}）")
+        done, failed = await broadcast(
+            self.guilds,
+            self.cog._guild_repo,
+            self.title,
+            self.body,
+            filename=self.filename,
+            data=self.data,
+            channel=self.channel,
+        )
         lines = [f"✅ {len(done)}サーバーに送りました" + (f": {', '.join(done)}" if done else "")]
         if failed:
             lines.append(f"⚠️ {len(failed)}サーバーには送れませんでした: " + " / ".join(failed))

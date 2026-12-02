@@ -4,11 +4,14 @@
   .venv/bin/python manage.py grant <サーバーID> <ユーザーID> <金額> [理由]   ペリカを付与する
   .venv/bin/python manage.py servers                                    サーバーの許可状況を見る
   .venv/bin/python manage.py migrate [--db PATH] [--check] [--legacy-guild-id ID]  スキーマ移行・検証
+  .venv/bin/python manage.py announce 本文.txt [--title 見出し] [--guild ID] [--send]
+      お知らせを許可済みの全サーバー（--guild なら1つ）の告知チャンネルへ出す。--send なしは送り先の確認だけ
 
 Bot の起動中に実行しても安全（SQLite の同じ DB に、トランザクションで書き込む）。
 """
 
 import argparse
+import json
 import os
 import sqlite3
 import sys
@@ -22,8 +25,10 @@ from domain import approval  # noqa: E402
 from domain.ports.repos import IGuildRepo, IWalletRepo  # noqa: E402
 from infra.db.repositories import open_repositories  # noqa: E402
 from infra.db.schema import CURRENT_SCHEMA_VERSION, MigrationReport, initialize_db  # noqa: E402
+from infra.paths import CONFIG_PATH as _CONFIG_PATH  # noqa: E402
 from infra.paths import DB_PATH as _DB_PATH  # noqa: E402
 
+CONFIG_PATH = str(_CONFIG_PATH)
 DB_PATH = str(_DB_PATH)
 LABEL = {approval.APPROVED: "許可", approval.PENDING: "承認待ち", approval.DENIED: "断った"}
 
@@ -114,6 +119,71 @@ def cmd_migrate(args: argparse.Namespace, target_db: str) -> int:
         return 1
 
 
+ANNOUNCE_BODY_MAX = 4000  # 埋め込みの本文の上限 4096 字に収める
+
+
+def _read_config() -> dict:
+    with open(CONFIG_PATH, encoding="utf-8") as f:
+        return json.load(f)
+
+
+async def _announce_on_ready(client, guild_repo: IGuildRepo, config: dict, args, body: str) -> int:
+    """接続後に送り先を決めて、--send なら送る。/運営 お知らせ と同じ送り先・見た目にする。"""
+    import discord
+
+    from cogs.admin.broadcast import broadcast, destination
+    from cogs.shared.tasks import allowed_guilds
+
+    guilds = allowed_guilds(client, guild_repo, config)
+    if args.guild is not None:
+        guilds = [g for g in guilds if g.id == args.guild]
+    if not guilds:
+        print(
+            "エラー: 送り先のサーバーがありません（許可済みで、Bot が参加しているサーバーだけ送れます）。",
+            file=sys.stderr,
+        )
+        return 1
+    for g in guilds:
+        ch = destination(g, guild_repo)
+        print(
+            f"送り先: {g.name}（{g.id}） → {'#' + ch.name if isinstance(ch, discord.abc.GuildChannel) else 'チャンネルなし'}"
+        )
+    if not args.send:
+        print("確認だけです。送るときは --send を付けてください。")
+        return 0
+    done, failed = await broadcast(guilds, guild_repo, args.title.strip()[:200], body)
+    print(f"送りました: {len(done)}サーバー {', '.join(done)}")
+    for f in failed:
+        print(f"送れませんでした: {f}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def cmd_announce(guild_repo: IGuildRepo, args) -> int:
+    """Bot と同じトークンで一時的に接続して、お知らせを出す（起動中の Bot は止めなくてよい）。"""
+    import asyncio
+
+    import discord
+
+    with open(args.body_file, encoding="utf-8") as f:
+        body = f.read().strip()
+    if not body or len(body) > ANNOUNCE_BODY_MAX:
+        print(f"エラー: 本文は 1〜{ANNOUNCE_BODY_MAX:,} 字にしてください（いま {len(body):,} 字）。", file=sys.stderr)
+        return 2
+    config = _read_config()
+    client = discord.Client(intents=discord.Intents(guilds=True))
+    result = {"rc": 1}
+
+    @client.event
+    async def on_ready():
+        try:
+            result["rc"] = await _announce_on_ready(client, guild_repo, config, args, body)
+        finally:
+            await client.close()
+
+    asyncio.run(client.start((config.get("token") or "").strip()))
+    return result["rc"]
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="カジノBot の管理ツール")
     sub = p.add_subparsers(dest="command", required=True)
@@ -127,6 +197,11 @@ def main(argv=None) -> int:
     m.add_argument("--db", default=None, help="対象の SQLite DB ファイルパス")
     m.add_argument("--check", action="store_true", help="元 DB を変更せず一時コピーで移行・整合性を検証する")
     m.add_argument("--legacy-guild-id", type=int, default=None, help="旧DBの引き継ぎ先サーバーID")
+    a = sub.add_parser("announce", help="お知らせを告知チャンネルへ出す")
+    a.add_argument("body_file", help="本文のテキストファイル（UTF-8）")
+    a.add_argument("--title", default="", help="見出し（空なら「📢 お知らせ」）")
+    a.add_argument("--guild", type=int, default=None, help="1つのサーバーだけに送る（サーバーID）")
+    a.add_argument("--send", action="store_true", help="実際に送る（なしなら送り先の確認だけ）")
     args = p.parse_args(argv)
     if args.command == "migrate":
         target_db = args.db or DB_PATH
@@ -144,6 +219,8 @@ def main(argv=None) -> int:
     try:
         if args.command == "grant":
             return cmd_grant(repos.wallet, args)
+        if args.command == "announce":
+            return cmd_announce(repos.guild, args)
         return cmd_servers(repos.guild, args)
     finally:
         repos.close()

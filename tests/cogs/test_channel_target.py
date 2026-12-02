@@ -159,7 +159,7 @@ def test_announce_goes_to_the_chosen_channel_only(tmp_path, monkeypatch):
     guild, chans = make_guild()
     other, other_chans = make_guild(6, "鯖6")
     cog, eco, bot = make_admin(tmp_path, [guild, other])
-    monkeypatch.setattr("cogs.admin.views.announce_channel", lambda g, e: (chans if g.id == 5 else other_chans)[10])
+    monkeypatch.setattr("cogs.admin.broadcast.announce_channel", lambda g, e: (chans if g.id == 5 else other_chans)[10])
     shown, edits = run_announce(cog, [guild], chans[11])
     assert "#クイズ部屋" in shown["embeds"][0].description  # プレビューに送り先が出る
     assert len(chans[11].sent) == 1 and chans[10].sent == [] and other_chans[10].sent == []
