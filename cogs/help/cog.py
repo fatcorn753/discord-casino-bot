@@ -17,10 +17,10 @@ HOME = "home"
 HOME_LABEL = "🏠 はじめに"
 
 
-def page_embed(key: str) -> discord.Embed:
+def page_embed(key: str, version: str = "") -> discord.Embed:
     if key == HOME:
         e = ui.embed(HOME_TITLE, HOME_DESCRIPTION, ui.GOLD)
-        e.set_footer(text=home_footer(MIN_BET))
+        e.set_footer(text=home_footer(MIN_BET, version))
         return e
     page = PAGES[key]
     e = ui.embed(page.title, page.intro, ui.GOLD)
@@ -40,8 +40,9 @@ def _split_label(label: str) -> tuple[str, str]:
 class HelpView(discord.ui.View):
     """項目を選ぶ選択肢（名前とひとことの説明つき）と、はじめに戻るボタン。"""
 
-    def __init__(self, current: str = HOME, timeout: float = 180):
+    def __init__(self, current: str = HOME, timeout: float = 180, version: str = ""):
         super().__init__(timeout=timeout)
+        self.version = version
         options = []
         for key, page in PAGES.items():
             emoji, name = _split_label(page.label)
@@ -64,20 +65,26 @@ class HelpView(discord.ui.View):
 
     async def _pick(self, interaction: discord.Interaction) -> None:
         key = self.pages.values[0]
-        await interaction.response.edit_message(embed=page_embed(key), view=HelpView(key))
+        await interaction.response.edit_message(
+            embed=page_embed(key, self.version), view=HelpView(key, version=self.version)
+        )
 
     async def _home(self, interaction: discord.Interaction) -> None:
-        await interaction.response.edit_message(embed=page_embed(HOME), view=HelpView(HOME))
+        await interaction.response.edit_message(
+            embed=page_embed(HOME, self.version), view=HelpView(HOME, version=self.version)
+        )
 
 
 class Help(commands.Cog):
-    def __init__(self) -> None:
-        pass
+    def __init__(self, version: str = "") -> None:
+        self.version = version
 
     @app_commands.command(name="help", description="📖 はじめての人向けの案内（項目を選ぶと、くわしい説明）")
     async def help(self, interaction: discord.Interaction):
-        await interaction.response.send_message(embed=page_embed(HOME), view=HelpView(), ephemeral=True)
+        await interaction.response.send_message(
+            embed=page_embed(HOME, self.version), view=HelpView(version=self.version), ephemeral=True
+        )
 
 
 async def setup(bot: "CasinoBot") -> None:
-    await bot.add_cog(Help())
+    await bot.add_cog(Help(bot.version))

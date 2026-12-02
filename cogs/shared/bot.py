@@ -22,6 +22,7 @@ class CasinoBot(commands.Bot):
     sessions: ISessionGuard
     services: ServiceRegistry
     bridges: BotBridges
+    version: str
 
     def __init__(
         self,
@@ -31,6 +32,7 @@ class CasinoBot(commands.Bot):
         sessions: ISessionGuard,
         services: ServiceRegistry | None = None,
         bridges: BotBridges | None = None,
+        version: str = "dev",
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -39,3 +41,4 @@ class CasinoBot(commands.Bot):
         self.sessions = sessions
         self.services = services if services is not None else build_services(config, repos, sessions)
         self.bridges = bridges if bridges is not None else BotBridges()
+        self.version = version

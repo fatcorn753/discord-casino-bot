@@ -171,6 +171,7 @@
 | `paths.py` | ルート・`catalogs/`・`config.json`・`data/casino.db` の基準パス解決 |
 | `catalogs/` | `catalogs/*.yaml` を責務別に読み込み・Pydantic 型検証・キャッシュするパッケージ（`loader.py`・`shop.py`・`economy.py`・`games.py`・`market.py`・`arena.py`・`company.py`、`YamlCatalogs(ICatalogs)`） |
 | `clock.py` | `ConfigClock(IClock)` とタイムゾーンに基づく現在時刻・日付の取得 |
+| `version.py` | `read_version()`。デプロイ時にタグから書き出す `VERSION` を読む（無ければ `dev`）。`main.py` が `CasinoBot.version` へ渡し、`/help` と起動ログに出す |
 
 ### `infra/db/` — SQLite 永続化・独立リポジトリ群
 

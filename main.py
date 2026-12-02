@@ -25,6 +25,7 @@ from infra.clock import ConfigClock  # noqa: E402
 from infra.db.repositories import open_repositories  # noqa: E402
 from infra.paths import CONFIG_PATH as _CONFIG_PATH  # noqa: E402
 from infra.paths import DB_PATH as _DB_PATH  # noqa: E402
+from infra.version import read_version  # noqa: E402
 from services import Sessions, build_services  # noqa: E402
 
 _log = logging.getLogger(__name__)
@@ -120,6 +121,7 @@ bot = CasinoBot(
     repos=_repos,
     sessions=_sessions,
     services=build_services(config, _repos, _sessions, _clock),
+    version=read_version(),
     command_prefix=commands.when_mentioned,
     intents=intents,
     help_command=None,
@@ -183,6 +185,7 @@ async def on_ready():
     _log.info("=" * 50)
     uid = bot.user.id if bot.user is not None else "?"
     _log.info(f"ログイン: {bot.user} (ID: {uid})")
+    _log.info(f"版: {bot.version}")
     _log.info(f"参加サーバー数: {len(bot.guilds)}")
     allowed = bot.config.get("allowed_guild_ids") or []
     _log.info(f"許可サーバー: {allowed if allowed else '制限なし（どのサーバーでも遊べます）'}")

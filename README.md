@@ -115,6 +115,7 @@ https://discord.com/oauth2/authorize?client_id=CLIENT_ID&scope=bot+applications.
 ## 運用
 - 常時動かす場合は、`systemd` などで自動起動・自動再起動にします（管理補助bot と同じ要領）。**同じトークンで2か所から起動しないでください。**
 - データのバックアップは、Bot を止めてから `data/` をコピーします。
+- **版**: デプロイのたびに日付のタグ（例: `2026.12.2`、同じ日の2回目は `2026.12.2.1`）を打ち、`git describe --tags > VERSION` で書き出してから一緒に送ります。版は `/help` の最初の画面の下と、起動ログの「版:」に出ます。`VERSION` が無いときは「開発版」と出ます。DB の版（`pragma user_version`）とは別の数え方です。
 - トークンを漏らしたら、すぐ Developer Portal で再発行して `config.json` を差し替えてください。`config.json` と `data/` は `.gitignore` 済みです。
 
 ## テスト

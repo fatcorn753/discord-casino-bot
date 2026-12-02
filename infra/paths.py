@@ -7,3 +7,5 @@ CATALOGS_DIR = ROOT_DIR / "catalogs"
 CONFIG_PATH = ROOT_DIR / "config.json"
 DATA_DIR = ROOT_DIR / "data"
 DB_PATH = DATA_DIR / "casino.db"
+# デプロイ時に git のタグから書き出す（リポジトリには入れない）。本番には .git が無いため
+VERSION_PATH = ROOT_DIR / "VERSION"
