@@ -63,6 +63,7 @@ def test_catalog_has_the_new_titles_collection_and_skins_with_the_agreed_prices(
         "skin_meme": 11_451,
         "skin_numa": 30_000,
     }
+    assert {i.id: i.price for i in shop.of_kind(shop.SKIN_SLOT)} == {"skin_gaishutsu": 500_000}  # 原作の外出券の値段
     assert len({i.id for i in shop.CATALOG}) == len(shop.CATALOG)  # 商品の番号は重ならない
     assert all(len(shop.of_kind(k)) <= 25 for k in shop.KIND_LABEL)  # 選択メニューは25個まで
     assert all(i.value for i in shop.of_kind(shop.COLLECTION))  # コレクションは絵文字を持つ
@@ -89,8 +90,8 @@ def test_skins_are_equipped_one_slot_per_game_and_collection_is_not_equipped(eco
     assert not eco.shop.equip(U, "skin_dice", "skin_gold_dice")  # 持っていないものは装備できない
     assert eco.shop.equip(U, "skin_dice", None) and eco.shop.get_profile(U)["skin_dice"] is None
     assert shop.COLLECTION not in SLOT_OF_KIND  # コレクションに、装備の枠はない
-    assert set(shop_slots()) == {"title", "card_color", "card_icon", "skin_dice", "skin_pachinko"}
-    assert set(UNEQUIP_NAMES) >= {"skin_dice", "skin_pachinko"}
+    assert set(shop_slots()) == {"title", "card_color", "card_icon", "skin_dice", "skin_pachinko", "skin_slot"}
+    assert set(UNEQUIP_NAMES) >= {"skin_dice", "skin_pachinko", "skin_slot"}
     # 演出の枠はゲームごと。商品の種類の名前が、そのまま枠の名前
     assert set(skins.SLOT_OF_GAME.values()) <= set(shop.EQUIP_SLOTS)
     assert all(SLOT_OF_KIND[k] == k for k in shop.SKIN_KINDS)
@@ -516,3 +517,13 @@ def test_meme_skin_changes_pachinko_look_without_touching_default():
         f.text for f in play_pa.hit_scene(random.Random(3), spin, "1回転目", skin=skins.SKINS["skin_numa"])
     )
     assert "ざわ" in numa and "🐊" in numa and not any(b in numa for b in "🖤♠♣⚫🌑🕳")
+
+
+def test_slot_skin_symbols_are_distinct_and_cover_every_slot_symbol():
+    from domain.games import slot
+
+    table = skins.SKINS["skin_gaishutsu"].reel_symbols or {}
+    assert set(table) == set(slot.SYMBOLS)  # 全部の絵柄を差し替える（混ざると役が読めない）
+    shown = set(table.values())
+    assert len(shown) == len(table) and not shown & (set(slot.SYMBOLS) | {"🌀"})  # 重ならず、元の絵柄・回転中とも別
+    assert skins.SKINS["skin_gaishutsu"].games == ("スロット",)

@@ -88,12 +88,14 @@ p2p:
     - card_icon
     - skin_dice
     - skin_pachinko
+    - skin_slot
     - color_role
   slot_of_kind:
     card_color: card_color
     card_icon: card_icon
     skin_dice: skin_dice
     skin_pachinko: skin_pachinko
+    skin_slot: skin_slot
 
 # 投票（/投票）。誰でも作れる賛成・反対の二択
 poll:

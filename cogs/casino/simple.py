@@ -60,10 +60,23 @@ def _start(ctx) -> str:
 
 
 # ---------------------------- スロット ---------------------------- #
-def _slot_board(grid: tuple[str, ...], stopped: int) -> str:
-    """3×3 の盤面。左から stopped 列までが止まっていて、残りは回転中（🌀）。"""
+def _slot_symbols(ctx) -> dict[str, str]:
+    """演出の変更品の絵柄の差し替え表（元の絵柄 → 飾りの絵柄）。装備なし・差し替えなしなら空。"""
+    return dict(ctx.skin.reel_symbols or {}) if ctx.skin else {}
+
+
+def _swap_symbols(text: str, table: dict[str, str]) -> str:
+    """文中の絵柄を差し替える（見た目だけ。役の判定と配当は、元の絵柄で済んでいる）。"""
+    for old, new in table.items():
+        text = text.replace(old, new)
+    return text
+
+
+def _slot_board(grid: tuple[str, ...], stopped: int, table: dict[str, str] | None = None) -> str:
+    """3×3 の盤面。左から stopped 列までが止まっていて、残りは回転中（🌀）。table があれば絵柄を差し替える。"""
+    table = table or {}
     return "\n".join(
-        "┃ " + " ┃ ".join(cell if col < stopped else "🌀" for col, cell in enumerate(row)) + " ┃"
+        "┃ " + " ┃ ".join(table.get(cell, cell) if col < stopped else "🌀" for col, cell in enumerate(row)) + " ┃"
         for row in slot.rows(grid)
     )
 
@@ -77,8 +90,15 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         payout = int(bet * slot.multiplier(grid))  # 端数は切り捨て
         net = ctx.settle(payout, keep_session=True)
         title = game_title("🎰 スロット", ctx)
-        lines = slot.hit_lines(grid)
-        body = _slot_board(grid, slot.SIZE) + f"\n**{slot.label(grid)}**" + ("\n" + "\n".join(lines) if lines else "")
+        table = _slot_symbols(ctx)
+        lines = [_swap_symbols(line, table) for line in slot.hit_lines(grid)]
+        jackpot = ctx.skin.banner if ctx.skin and ctx.skin.banner and slot.is_jackpot(grid) else ""
+        body = (
+            (jackpot + "\n" if jackpot else "")
+            + _slot_board(grid, slot.SIZE, table)
+            + f"\n**{_swap_symbols(slot.label(grid), table)}**"
+            + ("\n" + "\n".join(lines) if lines else "")
+        )
         final = ui.embed(
             f"{title} — {signed(net)}ペリカ",
             result_lines(ctx, payout, net, body),
@@ -86,8 +106,8 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         )
         await show(
             interaction,
-            ui.embed(title, _slot_board(grid, 0) + _start(ctx), ui.GOLD),
-            [ui.embed(title, _slot_board(grid, stopped), ui.GOLD) for stopped in range(1, slot.SIZE)],
+            ui.embed(title, _slot_board(grid, 0, table) + _start(ctx), ui.GOLD),
+            [ui.embed(title, _slot_board(grid, stopped, table), ui.GOLD) for stopped in range(1, slot.SIZE)],
             final,
             ReplayView(deps, ctx.user_id, bet, lambda it, b: play_slot(it, deps, b)),
             game="スロット",

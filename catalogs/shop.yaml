@@ -20,6 +20,7 @@ kind_labels:
   color_role: "🌈 名前の色（ロール）"
   skin_dice: "🎲 演出（チンチロ用）"
   skin_pachinko: "🌀 演出（パチンコ用）"
+  skin_slot: "🎰 演出（スロット用）"
   collection: "🏆 コレクション"
 
 stock_rules:
@@ -254,6 +255,12 @@ items:
     price: 30000
     desc: "パチンコが、沼の演出になる"
     mark: "🐊"
+  - id: skin_gaishutsu
+    name: "地下の一日外出"
+    kind: skin_slot
+    price: 500000
+    desc: "スロットの絵柄が、地上のつまみとビールになる"
+    mark: "🍺"
 
   # コレクション
   - id: col_beer
