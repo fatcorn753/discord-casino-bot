@@ -36,7 +36,7 @@ def balance_embed(card: BalanceCard, name: str, avatar_url: str) -> discord.Embe
         e.add_field(
             name="帝愛への借金",
             value=f"{ui.pelica(s['debt'])}（収入の{int(teiai.REPAY_RATE * 100)}%が天引きで返済されます。`/ペリカ 返済` で自分から返せます）\n"
-            f"⏳ 帝愛の利息（トイチ）: 1日ごとに借金の{teiai.DEBT_RATE_PER_DAY:.0%}が加わります（元本の{teiai.DEBT_INTEREST_CAP_MULT:g}倍まで）",
+            f"⏳ 帝愛の利息（トイチ・日次複利）: 1日ごとに借金の{teiai.DEBT_RATE_PER_DAY:.0%}が加わります（元本の{teiai.DEBT_INTEREST_CAP_MULT:g}倍まで）",
             inline=False,
         )
     if card.rank:

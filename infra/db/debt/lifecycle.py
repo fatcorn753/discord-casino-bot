@@ -61,8 +61,7 @@ class DebtRepo(Base):
         days = int(max(0.0, now - since) // 86400)
         if days <= 0:
             return 0
-        cap = teiai.debt_interest_cap(principal)
-        add = max(0, min(int(debt * teiai.DEBT_RATE_PER_DAY * days), cap - debt))
+        add = teiai.compound_debt_interest(debt, principal, days)
         new_since = since + days * 86400.0
         new_debt = debt + add
         # 差し押さえフック内で debt() が再帰的に呼ばれても days == 0 に収束するよう先に更新する
@@ -82,7 +81,7 @@ class DebtRepo(Base):
             user_id,
             0,
             balance,
-            f"帝愛の利息（トイチ・日利{teiai.DEBT_RATE_PER_DAY:.0%}・{days}日分）+{add:,}",
+            f"帝愛の利息（トイチ・日利{teiai.DEBT_RATE_PER_DAY:.0%}の日次複利・{days}日分）+{add:,}",
             kind="debt_interest_memo",
         )
         self._notices.note_for(guild_id, user_id, "debt_interest", add=add, rate=teiai.DEBT_RATE_PER_DAY)

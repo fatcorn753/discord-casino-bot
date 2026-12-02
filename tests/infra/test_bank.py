@@ -214,9 +214,9 @@ def test_grace_penalty_and_a1_work_together_in_strict_guild_scope(eco):
     with eco.db.tx():
         set_test_balance(eco, A, 1_000, guild_id=G)
         set_test_debt(eco, A, start, principal=start, interest_at=NOW, guild_id=G)
-    # 2日後の定期更新: 利息で猶予ラインを超える → A-1 で現金 1,000 + 預金 4,000 を回収し、猶予回避
+    # 2日後の定期更新: 日次複利利息で猶予ラインを超える → A-1 で現金 1,000 + 預金 4,000 を回収し、猶予回避
     eco.debt.accrue_all_debt_interest(NOW + 2 * 86400 + 1)
-    assert eco.debt.debt_for(G, A) == start + int(start * teiai.DEBT_RATE_PER_DAY * 2) - 5_000
+    assert eco.debt.debt_for(G, A) == start + teiai.compound_debt_interest(start, start, 2) - 5_000
     assert eco.bank.grace_until(A) is None
     # 再び借金して猶予へ入ると初回 24時間、抜けてすぐ再突入すると 12時間に短縮
     with eco.db.tx():

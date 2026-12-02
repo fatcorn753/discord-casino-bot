@@ -128,6 +128,22 @@ def debt_interest_cap(principal: int) -> int:
     return int(max(0, principal) * DEBT_INTEREST_CAP_MULT)
 
 
+def compound_debt_interest(debt: int, principal: int, days: int) -> int:
+    """日次複利（1日ごとに残債の DEBT_RATE_PER_DAY）で days 日分の加算利息を返す（総額は元本上限まで）。"""
+    if debt <= 0 or days <= 0:
+        return 0
+    cap = debt_interest_cap(principal)
+    cur = debt
+    for _ in range(days):
+        if cur >= cap:
+            break
+        step = min(int(cur * DEBT_RATE_PER_DAY), cap - cur)
+        if step <= 0:
+            break
+        cur += step
+    return cur - debt
+
+
 def decay_grace_penalty(penalty: float, elapsed_days: float) -> float:
     """経過日数に応じて破産猶予ペナルティを指数減衰させた値を返す。"""
     return max(0.0, penalty) * (0.5 ** (max(0.0, elapsed_days) / GRACE_PENALTY_HALF_LIFE_DAYS))

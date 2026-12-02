@@ -739,7 +739,8 @@ def test_debt_grows_by_daily_interest_only_after_each_full_day(eco, monkeypatch)
     now[0] += 120
     assert eco.debt.debt(U) == 5_000 + 50  # 1日ぶん: 日利1%
     now[0] += 3 * DAY
-    assert eco.debt.debt(U) == 5_050 + int(5_050 * 0.01 * 3)  # 3日ぶん。端数の時刻は、失われない
+    # 日次複利: 5,050 → 5,100 → 5,151 → 5,202（1日ずつ更新した場合と一致）
+    assert eco.debt.debt(U) == 5_050 + teiai.compound_debt_interest(5_050, 5_000, 3) == 5_202
     assert any(
         "帝愛の利息" in r["reason"] for r in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))
     )
@@ -750,9 +751,17 @@ def test_interest_accrues_all_elapsed_days_up_to_twice_the_principal(eco, monkey
     _interest_clock(monkeypatch, eco, now)
     indebt(eco, U, debt=2_000)
     eco.debt.debt(U)
-    now[0] += 90 * DAY  # 10日打ち止め廃止: 90日分まるごと単利で加算される
-    assert eco.debt.debt(U) == 2_000 + int(2_000 * 0.01 * 90)
-    now[0] += 30 * DAY  # 元本の2倍（4,000）が上限
+    now[0] += 40 * DAY  # 10日打ち止め廃止: 40日分まとめても日次複利で計算される
+    expected_40 = 2_000 + teiai.compound_debt_interest(2_000, 2_000, 40)
+    assert eco.debt.debt(U) == expected_40
+    # 1日ずつ40回更新した場合と完全に一致する
+    indebt(eco, A, debt=2_000)
+    eco.debt.debt(A)
+    for _ in range(40):
+        now[0] += DAY
+        eco.debt.debt(A)
+    assert eco.debt.debt(A) == expected_40
+    now[0] += 50 * DAY  # 元本の2倍（4,000）が上限
     assert eco.debt.debt(U) == teiai.debt_interest_cap(2_000) == 4_000
     now[0] += 30 * DAY
     assert eco.debt.debt(U) == 4_000
@@ -768,18 +777,18 @@ def test_principal_excludes_existing_interest_and_updates_on_partial_repayment(e
     # owe_for 時点では黒リスト外なので種銭 3,000 が追加され、元本は 6,000 ではなく明示的に 3,000 で試す
     eco.wallet.set_balance(U, -3_000, "テスト")
     assert eco.debt.debt(U) == 3_000
-    now[0] += 20 * DAY  # 利息 +600 → 借金 3,600（元本 3,000 のまま）
-    assert eco.debt.debt(U) == 3_600
+    now[0] += 20 * DAY  # 日次複利利息 +651 → 借金 3,651（元本 3,000 のまま）
+    assert eco.debt.debt(U) == 3_651
     with eco.db.tx():
         set_test_balance(eco, U, 0)
         eco.debt.owe_for(0, U, 2_000, "追加借入")  # 追加 2,000（種銭 3,000 も乗らないよう残高を戻す前）
-    # balance=0 なので種銭 3,000 が追加 → 追加元本は 2,000 + 3,000 = 5,000、元本合計 8,000・借金 8,600
+    # balance=0 なので種銭 3,000 が追加 → 追加元本は 2,000 + 3,000 = 5,000、元本合計 8,000・借金 8,651
     row = eco.db.conn.execute("SELECT debt, principal FROM teiai_debts WHERE user_id=?", (U,)).fetchone()
-    assert row["debt"] == 8_600 and row["principal"] == 8_000  # 既発生利息 600 は元本に組み込まれない
+    assert row["debt"] == 8_651 and row["principal"] == 8_000  # 既発生利息 651 は元本に組み込まれない
     eco.wallet.credit(U, 10_000, "テスト")
     assert eco.debt.repay_debt(U, 300) == (True, 300)  # 利息分の一部返済では元本は減らない
     assert eco.db.conn.execute("SELECT principal FROM teiai_debts WHERE user_id=?", (U,)).fetchone()[0] == 8_000
-    assert eco.debt.repay_debt(U, 3_300) == (True, 3_300)  # 残高 5,000 < 旧元本 8,000 → 元本も 5,000 へ縮む
+    assert eco.debt.repay_debt(U, 3_351) == (True, 3_351)  # 残高 5,000 < 旧元本 8,000 → 元本も 5,000 へ縮む
     assert eco.db.conn.execute("SELECT principal FROM teiai_debts WHERE user_id=?", (U,)).fetchone()[0] == 5_000
     assert eco.debt.repay_debt(U) == (True, 5_000)
     assert (
@@ -868,9 +877,11 @@ def test_interest_auto_seizure_enters_grace_when_exhausted_and_skips_when_alread
     with eco.db.tx():
         set_test_balance(eco, U, 100)
         set_test_debt(eco, U, start, principal=start, interest_at=now[0])
-    now[0] += 2 * DAY + 1  # 利息 2日分。手元 100 全額差し押さえても GRACE_DEBT 以上 → 猶予入り
+    now[0] += 2 * DAY + 1  # 日次複利 2日分。手元 100 全額差し押さえても GRACE_DEBT 以上 → 猶予入り
     eco.debt.accrue_all_debt_interest(now[0])
-    assert eco.wallet.balance(U) == 0 and eco.debt.debt(U) == start + int(start * teiai.DEBT_RATE_PER_DAY * 2) - 100
+    assert (
+        eco.wallet.balance(U) == 0 and eco.debt.debt(U) == start + teiai.compound_debt_interest(start, start, 2) - 100
+    )
     assert eco.bank.grace_until(U) is not None
     # すでに猶予中の場合、手元に現金があっても A-1 は不発で、CDS 発火と干渉しない
     eco.wallet.credit(U, 5_000, "付与")
@@ -973,10 +984,12 @@ def test_ui_embeds_and_messages_reflect_principal_cap_and_safety_notices(eco):
     panel = panel_embed(bot.services.teiai, 0, U)
     you_field = next(f for f in panel.fields if f.name == "あなた").value
     assert f"元本の{teiai.DEBT_INTEREST_CAP_MULT:g}倍まで" in must(you_field)
+    assert "日次複利" in must(you_field)
     card = must(bot.services.economy.balance_card(0, U, U))
     bal_e = balance_embed(card, "たつ", "https://example.com/a.png")
     debt_field = next(f for f in bal_e.fields if f.name == "帝愛への借金").value
     assert f"元本の{teiai.DEBT_INTEREST_CAP_MULT:g}倍まで" in must(debt_field)
+    assert "日次複利" in must(debt_field)
     assert "ブラックリスト" in format_failure(fail("seed_blacklisted"))
     assert "ブラックリスト" in format_failure(fail("credit_blacklisted"))
     notice_text = format_notice(notice("debt_auto_seized", seized=5_000, debt=10_049))
@@ -991,7 +1004,7 @@ def test_net_worth_ranking_accrues_untouched_debt_interest_so_it_matches_the_bal
     now[0] += 3 * DAY  # 本人は、しばらく残高を見ていない
     rank = eco.wallet.rank_of(U)
     assert rank is not None
-    expected_debt = 5_000 + int(5_000 * 0.01 * 3)  # 3日ぶんの利息（日利1%）
+    expected_debt = 5_000 + teiai.compound_debt_interest(5_000, 5_000, 3)  # 3日ぶんの日次複利利息（日利1%）
     assert rank[1] == eco.wallet.balance(U) - expected_debt  # 利息を加える前の、古い借金で計算していない
     assert eco.debt.debt(U) == expected_debt  # 残高表示側（/ペリカ 残高）と、二重に利息を付けていない
 
