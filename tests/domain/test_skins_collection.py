@@ -377,10 +377,8 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
     staging = play_pa.Staging("gold", "premium")
     plain = play_pa.spin_frames(random.Random(2), spin, staging=staging)
     dressed = play_pa.spin_frames(random.Random(2), spin, staging=staging, skin=vip)
-    assert "保留: ⚪🔵⚪⚪" in plain[0].text and "保留: 🟣🍷🟣🟣" in dressed[0].text
-    assert "⚪" not in "".join(f.text for f in dressed) and "🌀" in "".join(
-        f.text for f in dressed
-    )  # 回転中の絵柄は、いつものまま
+    assert "保留: ⚪🔵⚪⚪" in plain[0].text and "保留: ⚪🍷⚪⚪" in dressed[0].text
+    assert "🌀" in "".join(f.text for f in dressed)  # 回転中の絵柄は、いつものまま
     assert play_pa.skin_frames(plain, None) is plain  # 装備なしは、同じものをそのまま返す
 
 
@@ -560,3 +558,9 @@ def test_gaishutsu_pachinko_changes_the_look_without_touching_the_spin():
     text = "\n".join(f.text for f in dressed)
     assert "🍻" in text and "プシュッ" in text and "1️⃣" not in text and "7️⃣" not in text
     assert not any(b in text for b in "🖤♠♣⚫🌑🕳")  # 暗い背景で見えにくい黒は使わない
+
+
+def test_every_skin_keeps_the_plain_hold_ball_white():
+    """保留のまだ色の付いていない玉は、どのスキンでも ⚪ のまま（色の玉だけが変わる）。"""
+    assert all("⚪" not in (s.frame_deco or {}) for s in skins.SKINS.values())
+    assert all("⚪" not in (s.frame_deco or {}) for season in skins.SEASONS for s in season.skins)
