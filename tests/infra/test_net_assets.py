@@ -244,7 +244,7 @@ def test_net_ranking_counts_unbooked_debt_interest(eco):
     two_days_ago = time.time() - 2 * 86400 - 60
     set_test_debt(eco, A, 1000, interest_at=two_days_ago, guild_id=G)
     eco.db.conn.commit()
-    want = 1000 + int(1000 * teiai.DEBT_RATE_PER_DAY * 2)  # 2日分のトイチが、負債に入ってから並ぶ
+    want = 1000 + teiai.compound_debt_interest(1000, 1000, 2)  # 2日分の日次複利トイチが、負債に入ってから並ぶ
     (_uid, _net, g) = next(t for t in make_ranking_repos(eco).ranked_assets("net") if t[0] == A)
     assert g["liabilities"] == want
 
