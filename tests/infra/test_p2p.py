@@ -607,6 +607,28 @@ def test_listing_is_announced_in_the_channel_and_the_post_follows_bids_and_the_s
     assert "売れました" in kw["embed"].title and kw["view"] is None  # 売れたら、結果に書き換わり、ボタンが外れる
 
 
+def test_each_bid_is_announced_as_a_new_post_with_the_bid_button(cog, eco, monkeypatch):
+    """出品の投稿の書き換えだけでは流れて気づかれないので、入札のたびに新しく投稿する（メンションは鳴らさない）。"""
+    chan = PostChan()
+    monkeypatch.setattr(p2p_cog, "announce_channel", lambda g, e: chan)
+    give(eco, S, CARROT, 2)
+    _, lid = eco.p2p.p2p_list(S, "item", CARROT, 2, "auction", 1_000, 6, NOW)
+    it = It(B)
+    setattr(it, "guild", _guild(chan))  # noqa: B010  入札の告知だけ、サーバーを持たせる
+    asyncio.run(cog.do_bid(it, lid, 1_200))
+    post = chan.sent[-1]
+    assert (
+        "入札" in post["embed"].title
+        and f"<@{B}>" in post["embed"].description
+        and "1,200" in post["embed"].description
+    )
+    assert post["view"].children[0].custom_id == f"p2p:open:{lid}"  # その場で入札できるボタン
+    assert post["allowed_mentions"].users is False
+    before = len(chan.sent)
+    asyncio.run(cog.do_bid(it, lid, 1_000))  # 上回らない入札は、告知しない
+    assert len(chan.sent) == before
+
+
 def test_cancelled_and_expired_posts_are_rewritten_and_missing_channels_are_ignored(cog, eco, monkeypatch):
     chan = PostChan()
     monkeypatch.setattr(p2p_cog, "announce_channel", lambda g, e: chan)
