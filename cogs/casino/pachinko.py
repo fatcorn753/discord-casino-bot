@@ -89,13 +89,32 @@ from domain.games import pachinko, rtplevel
 _log = logging.getLogger(__name__)
 
 RNG = random.SystemRandom()
-MOOD_COLOR = {"normal": ui.DARK, "blue": ui.INFO, "red": ui.ERROR, "gold": ui.GOLD}  # 演出の色合い → 色
+MOOD_COLOR = {
+    "normal": ui.DARK,
+    "blue": ui.INFO,
+    "red": ui.ERROR,
+    "gold": ui.GOLD,
+    "black": 0x050505,  # ブラックアウト（0 は Discord で「色なし」になるので避ける）
+}  # 演出の色合い → 色
 
 
 @dataclass(frozen=True)
 class Frame:
     text: str
-    mood: str = "normal"  # 表示の色合い（normal / blue / red / gold）
+    mood: str = "normal"  # 表示の色合い（normal / blue / red / gold / black）
+
+
+def frame_color(frame: Frame, index: int, skin=None) -> int:
+    """コマの色。変更品が色合いごとの色（mood_colors）を持っていれば、コマの番号で順に回して点滅させる。"""
+    palette = (skin.mood_colors or {}).get(frame.mood) if skin is not None else None
+    if palette:
+        return int(palette[index % len(palette)][1:], 16)
+    return MOOD_COLOR[frame.mood]
+
+
+def extra_frames(skin, hook: str) -> list[Frame]:
+    """変更品が、その場面（hook）に足すコマ（なければ空）。乱数は使わない。"""
+    return [Frame(text, mood) for text, mood in ((skin.extra_frames or {}).get(hook, ()) if skin else ())]
 
 
 def banner_for(top: int, skin=None) -> str:
@@ -270,6 +289,8 @@ def _spin_frames(
         mood = ("blue", "red", "gold")[k]
         text = f"**【予告】** {omen_text[omen]}" if k + 1 == STEPS_OF[omen] else f"**【予告】** {step_text[k]}"
         frames.append(Frame((head if k == 0 else "") + hold_row(k) + "\n" + text, mood))
+    if omen == "gold" and spin.hit:
+        frames += extra_frames(skin, "omen_upgrade")  # 昇格演出は、当たる回転だけ（外れに確定の見た目を出さない）
     frames.append(_text_frame(head if not omen else "", (SPINNING,) * 3, "回転中…"))  # ② 回転
     # リーチなしで、突然3つ揃う「サプライズ当たり」（出玉の小さい当たりだけ）。揃う直前まで、3つとも回っている
     if not tier:
@@ -296,6 +317,8 @@ def _spin_frames(
             frames += _revive_frames(rng, sym, texts=revive_texts)
     else:
         frames.append(_text_frame(f"{title}\n", (sym, sym, SPINNING), sub, "red"))  # 発展
+        if tier == pachinko.PREMIUM:
+            frames += extra_frames(skin, "premium_rush")  # 群予告
         if rng.random() < 0.7:  # カットインは、ある回とない回がある
             frames.append(
                 _text_frame("🗯️ **カットイン！** 🗯️\n" + rng.choice(cutin[tier]) + "\n", (sym, sym, SPINNING), "", mood)
@@ -339,7 +362,8 @@ def _reveal_frames(
     chain_wait = _pick(skin, "chain_wait", CHAIN_WAIT)
     rounds = spin.rounds
     n, first = len(rounds), rounds[0]
-    frames = [Frame(banner_for(first, skin) or "# 🎉 当たり！！ 🎉", _size_mood(first))]
+    frames = extra_frames(skin, "pre_reveal") + (extra_frames(skin, "pre_reveal_big") if first >= 30 else [])
+    frames.append(Frame(banner_for(first, skin) or "# 🎉 当たり！！ 🎉", _size_mood(first)))
     total = 0
     for k, r in enumerate(rounds[:limit], start=1):
         total += r
@@ -570,7 +594,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                 await asyncio.sleep(STEP)
                 step = f"途中のコマ {i}/{len(frames)}"
                 await interaction.edit_original_response(
-                    embed=ui.embed(game_title(TITLE, ctx), head + frame.text, MOOD_COLOR[frame.mood])
+                    embed=ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin))
                 )
             await asyncio.sleep(STEP)
             step = "結果の表示"

@@ -35,6 +35,14 @@ class ShopCatalogContract:
     status_nick_per_guild: int
 
 
+# パチンコの演出のコマの色合い（black はブラックアウト用）
+SKIN_MOODS = ("normal", "blue", "red", "gold", "black")
+# スキンが演出のコマを足せる場面
+# omen_upgrade: 金の予告で当たる回転の、予告のあと（昇格演出）／premium_rush: プレミアムのリーチ発展のあと（群予告）
+# pre_reveal: 当たりの見出しの前（カウントダウン）／pre_reveal_big: 激アツ確変（30倍〜）の見出しの前（ブラックアウト）
+SKIN_EXTRA_HOOKS = ("omen_upgrade", "premium_rush", "pre_reveal", "pre_reveal_big")
+
+
 @dataclass(frozen=True)
 class SkinContract:
     item_id: str
@@ -62,6 +70,8 @@ class SkinContract:
     reach_text: str = ""
     pseudo_text: str = ""
     pseudo_line: str = ""
+    mood_colors: Mapping[str, Sequence[str]] | None = None
+    extra_frames: Mapping[str, Sequence[Sequence[str]]] | None = None
 
 
 @dataclass(frozen=True)

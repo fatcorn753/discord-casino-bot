@@ -1,6 +1,7 @@
 """ショップ・スキン・発掘品カタログの Pydantic スキーマ。"""
 
 import datetime
+import re
 from collections.abc import Mapping
 from functools import lru_cache
 from typing import Self
@@ -9,6 +10,8 @@ from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from domain.ports.catalog_types.shop import (
+    SKIN_EXTRA_HOOKS,
+    SKIN_MOODS,
     RelicBuffContract,
     RelicsCatalogContract,
     SeasonContract,
@@ -102,6 +105,28 @@ class SkinConfig(SkinContract):
     reach_text: str = ""
     pseudo_text: str = ""
     pseudo_line: str = ""
+    mood_colors: Mapping[str, tuple[str, ...]] | None = None
+    extra_frames: Mapping[str, tuple[tuple[str, str], ...]] | None = None
+
+    @model_validator(mode="after")
+    def _check_staging(self) -> Self:
+        for mood, colors in (self.mood_colors or {}).items():
+            if mood not in SKIN_MOODS:
+                raise ValueError(f"{self.item_id}: mood_colors の色合い {mood} は {SKIN_MOODS} のどれかにしてください")
+            if not colors or not all(_HEX.fullmatch(c) for c in colors):
+                raise ValueError(f"{self.item_id}: mood_colors.{mood} は #RRGGBB の色を1つ以上並べてください")
+        for hook, frames in (self.extra_frames or {}).items():
+            if hook not in SKIN_EXTRA_HOOKS:
+                raise ValueError(
+                    f"{self.item_id}: extra_frames の場面 {hook} は {SKIN_EXTRA_HOOKS} のどれかにしてください"
+                )
+            for text, mood in frames:
+                if not text or mood not in SKIN_MOODS:
+                    raise ValueError(f"{self.item_id}: extra_frames.{hook} のコマは [文, 色合い] にしてください")
+        return self
+
+
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
 
 
 def _aware(text: str) -> datetime.datetime:
