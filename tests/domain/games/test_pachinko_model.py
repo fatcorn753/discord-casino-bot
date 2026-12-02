@@ -514,3 +514,20 @@ def test_small_wins_never_get_the_revival_scene():
         for _ in range(300):
             frames = play_pa.spin_frames(rng, hit_spin(tier, rounds=(2,)), "", play_pa.Staging("", tier))
             assert not any("復活" in f.text for f in frames)  # 2倍の当たりを、復活で大げさに見せない
+
+
+@pytest.mark.parametrize(
+    ("omen", "rows"),
+    [
+        ("blue", ["⚪🔵⚪⚪"]),
+        ("red", ["⚪🔵⚪⚪", "⚪🔵🔴⚪"]),
+        ("gold", ["⚪🔵⚪⚪", "⚪🔵🔴⚪", "⚪🔵🔴🟡"]),
+    ],
+)
+def test_hold_row_stacks_the_omen_colours_and_keeps_four_balls(omen, rows):
+    """予告の段が上がるごとに、色の玉が2番目から積み上がる。前の段の色は残り、玉はいつも4つ。"""
+    frames = play_pa.spin_frames(
+        random.Random(1), pachinko.SpinInfo(omen, "", True, (2,), 0.1), "", play_pa.Staging(omen, "")
+    )
+    shown = [line.removeprefix("保留: ") for f in frames for line in f.text.split("\n") if line.startswith("保留: ")]
+    assert shown == rows
