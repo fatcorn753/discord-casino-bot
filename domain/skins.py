@@ -25,6 +25,9 @@ class Skin:
     win_line: str  # 勝ったときの一言
     lose_line: str  # 負けたときの一言
     dice_mark: str = ""  # チンチロ: サイコロ1つごとに付ける飾り
+    dice_mark_once: bool = (
+        False  # チンチロ: 飾りを最左のサイコロだけに付ける（色の玉でない飾りは、全部に付けると見づらい）
+    )
     role_win: dict | None = (
         None  # チンチロ: 自分の役ごとの、勝ったときの地の文（なければ、いつもの文）。hifumi は親のヒフミで勝ったときの文
     )
@@ -80,6 +83,7 @@ def _skin(s: SkinContract) -> Skin:
         s.win_line,
         s.lose_line,
         dice_mark=s.dice_mark,
+        dice_mark_once=s.dice_mark_once,
         role_win=dict(s.role_win) if s.role_win is not None else None,
         role_lose=dict(s.role_lose) if s.role_lose is not None else None,
         roll_speaker=s.roll_speaker,

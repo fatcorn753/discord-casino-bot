@@ -11,7 +11,7 @@ from cogs.casino import chinchiro_engine as engine
 from cogs.casino.chinchiro import roll_comment
 from cogs.casino.chinchiro_engine import ChinchiroTable
 from cogs.casino.common import BeginFailure, CasinoDeps, signed, start_game
-from cogs.casino.texts import CHINCHIRO_TITLE, dice_text
+from cogs.casino.texts import CHINCHIRO_TITLE, skin_dice_text
 from cogs.shared import ui
 from domain.games import chinchiro as rules
 
@@ -27,8 +27,9 @@ def _title(table: ChinchiroTable, suffix: str = "") -> str:
 
 def _hand_line(rolls: engine.Rolls, skin=None) -> str:
     """振った目を1行で（目なしの振り直しも並べる）。変更品があれば、サイコロの飾りと実況が付く。"""
-    mark = skin.dice_mark if skin else ""
-    return " → ".join(f"{dice_text(dice, mark)} **{hand.name}**{roll_comment(skin, hand.name)}" for dice, hand in rolls)
+    return " → ".join(
+        f"{skin_dice_text(dice, skin)} **{hand.name}**{roll_comment(skin, hand.name)}" for dice, hand in rolls
+    )
 
 
 def _skin_line(table: ChinchiroTable, r: engine.SeatResult, best_kind: str) -> str:

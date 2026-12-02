@@ -73,6 +73,7 @@ class SkinContract:
     pseudo_line: str = ""
     mood_colors: Mapping[str, Sequence[str]] | None = None
     extra_frames: Mapping[str, Sequence[Sequence[str]]] | None = None
+    dice_mark_once: bool = False
 
 
 @dataclass(frozen=True)
