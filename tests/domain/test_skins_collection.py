@@ -709,3 +709,5 @@ def test_representative_emoji_is_the_top_paying_symbol():
         if skin is None or top is None or not skin.reel_symbols:
             continue
         assert skin.reel_symbols[top] == skin.title_prefix.strip(), item.id
+        # いちばん上の見出し（パチンコは激アツ、スロットは大当たり）にも、代表の絵文字を出す
+        assert skin.title_prefix.strip() in (skin.banner_big or skin.banner), item.id
