@@ -246,3 +246,25 @@ def test_purchase_button_is_disabled_until_something_is_picked_and_resets_on_scr
     assert not btn.disabled and view.picked == ("shop", shop.INSURANCE)
     run(view._make_tab("title")(as_interaction(It())))
     assert view.picked is None
+
+
+def test_picking_a_skin_offers_a_private_sample_without_buying(cog, eco):
+    """演出を選ぶと「👀 サンプル」が出る。押すと本人にだけ静止画のサンプルが出て、買いはしない。"""
+    from cogs.shop.cog import tab_items
+
+    view = ShopView(cog, 1, 0)
+    run(view._make_tab("style")(as_interaction(It())))
+    assert "👀 サンプル" not in buttons(view)  # 選ぶ前は出ない
+    for item in (i for i in shop.CATALOG if i.kind.startswith("skin_")):
+        run(view._on_buy(as_interaction(It(values=[item.id]))))
+        sample = buttons(view)["👀 サンプル"]
+        it = It()
+        run(must(sample.callback)(as_interaction(it)))
+        sent = it.sent[-1]
+        assert sent["ephemeral"] is True and sent["embed"].title.startswith("👀 サンプル")
+        assert "一部" in must(sent["embed"].footer.text)
+    assert not any(k.startswith("skin_") for k in eco.shop.inventory(1))  # 見るだけで、買わない
+    # 演出でない景品には、サンプルを出さない
+    other = next(i for i in tab_items("style") if not i.kind.startswith("skin_"))
+    run(view._on_buy(as_interaction(It(values=[other.id]))))
+    assert "👀 サンプル" not in buttons(view)

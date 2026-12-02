@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 import discord
 
+from cogs.casino.skin_preview import skin_preview
 from cogs.shared import ui
 from cogs.shared.bridges import IP2PNavigationBridge, resolve_bridge
 from cogs.shop import actions
@@ -177,6 +178,17 @@ class ShopView(ui.OwnerView):
         )
         btn.callback = self._on_purchase
         self.add_item(btn)
+        if self._picked_skin() is not None:  # 演出は、買う前にサンプルを見られる
+            sample = discord.ui.Button(label="👀 サンプル", style=discord.ButtonStyle.secondary, row=4)
+            sample.callback = self._on_sample
+            self.add_item(sample)
+
+    def _picked_skin(self) -> str | None:
+        """選んでいる景品が演出（スキン）なら、その id。"""
+        if self.picked is None or self.picked[0] != "shop":
+            return None
+        item = shop.BY_ID.get(self.picked[1])
+        return item.id if item is not None and item.kind.startswith("skin_") else None
 
     def _picked_name(self) -> str:
         assert self.picked is not None
@@ -421,6 +433,14 @@ class ShopView(ui.OwnerView):
     async def _on_buy(self, interaction: discord.Interaction):
         self.picked = ("shop", ui.selected_values(interaction)[0])
         await self._redraw(interaction)
+
+    async def _on_sample(self, interaction: discord.Interaction):
+        """選んでいる演出のサンプルを、押した本人にだけ見せる（静止画。買わない）。"""
+        item_id = self._picked_skin()
+        embed = skin_preview(item_id) if item_id else None
+        if embed is None:
+            return await ui.reply_error(interaction, "演出を選んでから押してください。", title="サンプルがありません")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     async def _on_buy_horse(self, interaction: discord.Interaction):
         self.picked = ("horse", ui.selected_values(interaction)[0])
