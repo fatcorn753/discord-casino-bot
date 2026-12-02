@@ -7,7 +7,7 @@
 import asyncio
 import logging
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import discord
 
@@ -102,6 +102,7 @@ MOOD_COLOR = {
 class Frame:
     text: str
     mood: str = "normal"  # 表示の色合い（normal / blue / red / gold / black）
+    push: bool = False  # このコマで PUSH ボタンを出して、押されるか時間切れまで待つ
 
 
 def frame_color(frame: Frame, index: int, skin=None) -> int:
@@ -115,6 +116,14 @@ def frame_color(frame: Frame, index: int, skin=None) -> int:
 def extra_frames(skin, hook: str) -> list[Frame]:
     """変更品が、その場面（hook）に足すコマ（なければ空）。乱数は使わない。"""
     return [Frame(text, mood) for text, mood in ((skin.extra_frames or {}).get(hook, ()) if skin else ())]
+
+
+def push_frames(skin) -> list[Frame]:
+    """リーチの出目の直前に足すコマ。最後のコマで PUSH ボタンを出す（押しても押さなくても、出目は決まっている）。"""
+    frames = extra_frames(skin, "push")
+    if frames:
+        frames[-1] = replace(frames[-1], push=True)
+    return frames
 
 
 def banner_for(top: int, skin=None) -> str:
@@ -252,12 +261,12 @@ def skin_frames(frames: list, skin) -> list:
     if skin is None or not (skin.reel_symbols or skin.frame_deco):
         return frames
     return [
-        Frame(
-            "\n".join(
+        replace(
+            f,
+            text="\n".join(
                 _swap(line, skin.reel_symbols if line.startswith("┃") else skin.frame_deco)
                 for line in f.text.split("\n")
             ),
-            f.mood,
         )
         for f in frames
     ]
@@ -332,6 +341,7 @@ def _spin_frames(
             )  # 全回転のあとは、すぐ出目
         else:
             frames.append(_text_frame("⚡ スローになった… ⚡\n", (sym, sym, SPINNING), "…ここで決まる…！", mood))
+    frames += push_frames(skin)  # PUSH ボタン（当たりでも外れでも出す。ボタンで出目が変わらないようにする）
     if not spin.hit:  # ⑤ 外れ: 3つ目がずれて止まる
         frames.append(_text_frame(head, reels, "…**ハズレ**…" + (f"\n{skin.lose_line}" if skin else "")))
         return frames
@@ -536,6 +546,45 @@ def result_body(ctx, results: list, payout: int, net: int) -> str:
     return "\n".join(x for x in lines if x is not None)
 
 
+PUSH_SECONDS = 5  # PUSH ボタンを待つ長さ。押さなくても、時間が来たら先へ進む
+PUSH_MAX = 3  # 1回の遊びで PUSH を待つ回数の上限（それより後の PUSH のコマは、ボタンなしで流す）
+
+
+def _pushed_embed(ctx, head: str, index: int) -> discord.Embed | None:
+    """PUSH を押したときに出すコマ（変更品の pushed の先頭。なければ、押してもコマは変えない）。"""
+    frames = skin_frames(extra_frames(ctx.skin, "pushed")[:1], ctx.skin)
+    if not frames:
+        return None
+    return ui.embed(game_title(TITLE, ctx), head + frames[0].text, frame_color(frames[0], index, ctx.skin))
+
+
+class PushView(ui.OwnerView):
+    """リーチの PUSH ボタン。押した本人の画面がすぐ変わるだけで、出目はもう決まっている。"""
+
+    def __init__(self, user_id: int, pushed: discord.Embed | None):
+        super().__init__(user_id, timeout=PUSH_SECONDS + 30, owner_message="PUSH できるのは、回している本人だけです。")
+        self.pushed = pushed
+        self.pressed = False
+
+    @discord.ui.button(label="👇 PUSH！！", style=discord.ButtonStyle.danger)
+    async def push(self, interaction: discord.Interaction, button: discord.ui.Button):
+        self.pressed = True
+        if self.pushed is not None:
+            await interaction.response.edit_message(embed=self.pushed, view=None)
+        else:
+            await interaction.response.edit_message(view=None)
+        self.stop()
+
+    async def wait_press(self, tick: float = 0.25) -> bool:
+        """押されるか、PUSH_SECONDS 経つまで待つ。押されたら True。"""
+        for _ in range(int(PUSH_SECONDS / tick)):
+            if self.pressed:
+                break
+            await asyncio.sleep(tick)
+        self.stop()
+        return self.pressed
+
+
 class PachinkoView(ReplayView):
     """結果の下のボタン: もう一度・倍にして・×5連続（または×10連続）。"""
 
@@ -590,12 +639,19 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                     ui.DARK,
                 )
             )
+            pushes = 0  # PUSH で待った回数（連続のセットで待ちすぎないように、PUSH_MAX まで）
             for i, frame in enumerate(frames, start=1):
                 await asyncio.sleep(STEP)
                 step = f"途中のコマ {i}/{len(frames)}"
+                waits = pushes < PUSH_MAX and frame.push
+                push = PushView(ctx.user_id, _pushed_embed(ctx, head, i)) if waits else None
+                pushes += waits
                 await interaction.edit_original_response(
-                    embed=ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin))
+                    embed=ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin)),
+                    view=push,
                 )
+                if push is not None:
+                    await push.wait_press()
             await asyncio.sleep(STEP)
             step = "結果の表示"
             view = PachinkoView(deps, ctx.user_id, bet, sets, lambda it, b: play_pachinko(it, deps, b // sets, sets))

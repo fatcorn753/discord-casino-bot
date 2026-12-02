@@ -587,8 +587,8 @@ def test_dopagaki_uses_big_multi_line_headlines_and_keeps_the_spin():
     no_extra = play_pa.hit_scene(random.Random(4), spin, "1回転目", skin=replace(skin, extra_frames=None))
     dressed = play_pa.hit_scene(random.Random(4), spin, "1回転目", skin=skin)
     assert [f.mood for f in plain] == [f.mood for f in no_extra]  # 足すコマ以外は、乱数もコマも同じ
-    # 足すコマ: 群予告 2・カウントダウン 3・ブラックアウト 1（プレミアム・激アツ確変の当たり。この乱数では予告は赤止まり）
-    assert len(dressed) == len(plain) + 6
+    # 足すコマ: 群予告 2・PUSH 1・カウントダウン 3・ブラックアウト 1（プレミアム・激アツ確変の当たり。この乱数では予告は赤止まり）
+    assert len(dressed) == len(plain) + 7
     moods = [f.mood for f in dressed]
     assert "black" in moods and any("3️⃣" in f.text for f in dressed) and any("群 予 告" in f.text for f in dressed)
     # 金予告で当たる回転だけ、保留が虹に昇格する（外れには出さない）
@@ -651,3 +651,51 @@ def test_skin_staging_rejects_unknown_moods_hooks_and_bad_colors():
     ):
         with pytest.raises(ValueError):
             TypeAdapter(SkinConfig).validate_python({**base, **bad})
+
+
+def test_dopagaki_reach_waits_on_push_right_before_the_result():
+    """ドパガキ仕様は、リーチの出目の直前に PUSH のコマを出す（当たりでも外れでも）。ほかの見た目には出ない。"""
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    skin = skins.SKINS["skin_dopagaki"]
+    for hit, rounds in ((True, (10,)), (False, ())):
+        spin = pachinko.SpinInfo("", pachinko.SUPER, hit, rounds, 0.2)
+        frames = play_pa.spin_frames(random.Random(1), spin, "1回転目", play_pa.Staging("", pachinko.SUPER), skin=skin)
+        pushes = [i for i, f in enumerate(frames) if f.push]
+        assert pushes == [len(frames) - 2] and "P U S H" in frames[-2].text  # 出目のコマの1つ前
+    plain = play_pa.spin_frames(random.Random(1), spin, "", play_pa.Staging("", pachinko.SUPER))
+    assert not any(f.push for f in plain)
+    # リーチなしの突然の当たりには出さない
+    sudden = pachinko.SpinInfo("", "", True, (2,), 0.2)
+    assert not any(
+        f.push for f in play_pa.spin_frames(random.Random(1), sudden, "", play_pa.Staging("", ""), skin=skin)
+    )
+
+
+def test_push_button_shows_the_pushed_frame_and_the_wait_ends_on_its_own(monkeypatch):
+    """PUSH を押すと、押したコマに変わって待ちが終わる。押さなくても、時間が来たら先へ進む。"""
+    import asyncio
+
+    from cogs.casino import pachinko as play_pa
+
+    monkeypatch.setattr(play_pa, "PUSH_SECONDS", 0.05)
+
+    async def scenario():
+        edits = []
+
+        async def edit_message(**kw):
+            edits.append(kw)
+
+        pushed = play_pa.ui.embed("t", "💥")
+        view = play_pa.PushView(1, pushed)
+        it = SimpleNamespace(response=SimpleNamespace(edit_message=edit_message))
+        await view.push.callback(as_interaction(it))
+        assert await view.wait_press(0.01) is True
+        assert edits == [{"embed": pushed, "view": None}]
+        idle = play_pa.PushView(1, None)
+        assert await idle.wait_press(0.01) is False
+
+    asyncio.run(scenario())
