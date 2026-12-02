@@ -255,6 +255,12 @@ items:
     price: 30000
     desc: "パチンコが、沼の演出になる"
     mark: "🐊"
+  - id: skin_gaishutsu_pachinko
+    name: "地下の一日外出"
+    kind: skin_pachinko
+    price: 500000
+    desc: "パチンコが、地上の一日外出の演出になる"
+    mark: "🍺"
   - id: skin_gaishutsu
     name: "地下の一日外出"
     kind: skin_slot
