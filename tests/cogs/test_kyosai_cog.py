@@ -1,6 +1,7 @@
 """帝愛共済（/共済 状況・/共済 オファー のパネルと /共済 動議 の動議の投稿）: 投稿を覚え、締めたら結果に書き換えてボタンを外す。
 
 入札・投票・購入は `/共済 状況` のパネル、オファー枠の追加・編集・削除は `/共済 オファー` のパネルから操作する（#191・#193）。
+どちらのパネルも、操作が終わると元のパネルを描き直し、更新ボタンは持たない（#241）。
 """
 
 import asyncio
@@ -197,7 +198,8 @@ def test_status_command_sends_the_panel_with_the_action_buttons(tmp_path):
     sent = it.response.sent[0]
     assert sent["ephemeral"] is True and sent["view"] is not None
     labels = [b.label for b in buttons(sent["view"])]
-    assert "🔨 入札する" in labels and "🔄 更新" in labels
+    assert "🔨 入札する" in labels and "📥 買う板" in labels and "📤 売る板" in labels
+    assert "🔄 更新" not in labels  # 更新ボタンはなく、選んでいるタブをもう一度押すと描き直す（#241）
     assert "賛成" not in labels and "反対" not in labels  # 投票は、動議を選ぶと開く画面でする
 
 
@@ -271,7 +273,11 @@ def test_panel_bid_button_opens_the_modal_and_escrows_the_amount(tmp_path):
     modal.amount._value = "1000"
     it2 = interaction(A, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it2)))
-    assert "入札しました" in must(it2.response.sent[0]["embed"].title)
+    # 元のパネルを最新の最高値で描き直し、結果は本人だけに知らせる
+    redrawn = it2.response.edited[0]
+    assert isinstance(redrawn["view"], KyosaiPanel) and "1,000" in must(redrawn["embed"].description)
+    notice = it2.followup.sent[0][1]
+    assert notice["ephemeral"] is True and "入札しました" in must(notice["embed"].title)
     assert bot.repos.for_guild(G).wallet.balance(A) == 100_000 - 1000  # 入札額は預かり
 
 
@@ -309,7 +315,10 @@ def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     modal.units._value = "40"
     it2 = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it2)))
-    assert "購入完了" in must(it2.response.sent[0]["embed"].title)
+    redrawn = it2.response.edited[0]  # 元のパネルを、買ったあとの口数と残りで描き直す
+    assert "40口" in must(redrawn["embed"].description) and "最大 **60口**" in must(redrawn["embed"].description)
+    assert redrawn["view"]._offers_by_id[frame.id]["effective_units"] == 60
+    assert "購入完了" in must(it2.followup.sent[0][1]["embed"].title)
     assert cog._kyosai.status(G, B)["units"] == 40
     assert cog._kyosai.buyable_offers(G, B)[0]["effective_units"] == 60
 
@@ -323,19 +332,21 @@ def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, mo
         G, A, units=20, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
     )
     assert ok and not isinstance(saved, kyosai.Failure) and saved.fills == ()
-    # 口を持たない人には「売る」側への切替ボタンがない
+    # 口を持たない人には「売る板」のタブがない（「買う板」のタブは、押すと描き直す用に残す）
     panel_none = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    assert not [b for b in buttons(panel_none) if "売る" in (b.label or "")]
+    assert [b.label for b in buttons(panel_none) if "板" in (b.label or "")] == ["📥 買う板"]
 
     give(bot, B, 30)
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    switch = next(b for b in buttons(panel_b) if b.label == "📤 売る（買い枠の一覧）")
+    tab = next(b for b in buttons(panel_b) if b.label == "📤 売る板")
+    assert tab.style == discord.ButtonStyle.secondary  # 選んでいないタブ
     it = interaction(B, guild, ch)
-    asyncio.run(invoke(switch, as_interaction(it)))
+    asyncio.run(invoke(tab, as_interaction(it)))
     view = it.response.edited[0]["view"]
     assert view.side == kyosai.SIDE_SELL and view.offer_id == saved.frame.id
     labels = [b.label for b in buttons(view)]
-    assert "📥 買う（売り枠の一覧）" in labels and "🏷️ 売却する" in labels and "🛒 購入する" not in labels
+    assert "📥 買う板" in labels and "🏷️ 売却する" in labels and "🛒 購入する" not in labels
+    assert next(b for b in buttons(view) if b.label == "📤 売る板").style == discord.ButtonStyle.primary
 
     sell_btn = next(b for b in buttons(view) if b.label == "🏷️ 売却する")
     it2 = interaction(B, guild, ch)
@@ -345,8 +356,27 @@ def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, mo
     modal.units._value = "5"
     it3 = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it3)))
-    assert "売却完了" in must(it3.response.sent[0]["embed"].title)
+    redrawn = it3.response.edited[0]  # 売る板のまま、売ったあとの状況で描き直す
+    assert redrawn["view"].side == kyosai.SIDE_SELL and "25口" in must(redrawn["embed"].description)
+    assert "売却完了" in must(it3.followup.sent[0][1]["embed"].title)
     assert cog._kyosai.status(G, B)["units"] == 25 and cog._kyosai.status(G, A)["units"] == 5
+
+
+def test_pressing_the_selected_tab_again_redraws_with_the_latest_offers(tmp_path):
+    """更新ボタンの代わりに、選んでいるタブをもう一度押すと、ほかの人のあとからの出品も取り込んで描き直す（#241）。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 100)
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)  # 開いた時点では、オファーはない
+    assert panel_b.offer_id is None
+    ok, saved = cog._kyosai.create_offer_frame(G, A, units=10, unit_price=50, target=kyosai.PUBLIC_TARGET)
+    assert ok and not isinstance(saved, kyosai.Failure)
+    tab = next(b for b in buttons(panel_b) if b.label == "📥 買う板")
+    assert tab.style == discord.ButtonStyle.primary  # 選んでいるタブ
+    it = interaction(B, guild, ch)
+    asyncio.run(invoke(tab, as_interaction(it)))
+    redrawn = it.response.edited[0]
+    assert redrawn["view"].side == kyosai.SIDE_BUY and redrawn["view"].offer_id == saved.frame.id
+    assert f"#{saved.frame.id}" in must(redrawn["embed"].description)
 
 
 def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path):
@@ -359,11 +389,15 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     assert sent["ephemeral"] is True and isinstance(sent["view"], OfferFramePanel)
     panel = sent["view"]
 
+    # 更新ボタンはなく、Row 1 は ➕追加 ✏️編集 🗑️削除 の3つ（#241）
+    assert [b.label for b in buttons(panel)] == ["➕ 追加", "✏️ 編集", "🗑️ 削除"]
+
     # ルート選択状態で「➕ 追加」→ 📤 売りオファー → 全員公開 → モーダル送信
     add_btn = next(b for b in buttons(panel) if b.label == "➕ 追加")
     it_add = interaction(A, guild, ch)
     asyncio.run(invoke(add_btn, as_interaction(it_add)))
-    side_picker = it_add.response.sent[0]["view"]
+    assert it_add.response.deferred and not it_add.origin_edits  # パネルはまだ変えない
+    side_picker = it_add.followup.sent[0][1]["view"]
     sell_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("📤 売りオファー"))
     it_side = interaction(A, guild, ch)
     asyncio.run(invoke(sell_btn, as_interaction(it_side)))
@@ -378,10 +412,15 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     modal.duration._value = ""
     it_sub = interaction(A, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it_sub)))
-    assert "オファー枠を追加しました" in must(it_sub.response.sent[0]["embed"].title)
+    closed = it_sub.response.edited[0]  # ピッカーの画面は、結果の知らせに置き換えて閉じる
+    assert closed["view"] is None and "オファー枠を追加しました" in must(closed["embed"].title)
 
     roots = cog._kyosai.offer_frames(G, A)
     assert len(roots) == 1 and roots[0].units == 100
+    # 「➕ 追加」を押したときの操作（origin）から、元の管理パネルを描き直す。選択はルートのまま
+    redrawn = it_add.origin_edits[0]
+    assert isinstance(redrawn["view"], OfferFramePanel) and redrawn["view"].selected_id is None
+    assert f"#{roots[0].id}" in must(redrawn["embed"].description)
 
     # 作成したルート枠を選択して UserSelect で B 宛ての子枠（口数・単価省略で継承）を追加
     panel2 = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G)
@@ -394,7 +433,7 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     add_btn2 = next(b for b in buttons(panel3) if b.label == "➕ 追加")
     it_add2 = interaction(A, guild, ch)
     asyncio.run(invoke(add_btn2, as_interaction(it_add2)))
-    picker2 = it_add2.response.sent[0]["view"]
+    picker2 = it_add2.followup.sent[0][1]["view"]
     picker2._user_select._values = [SimpleNamespace(id=B, bot=False)]
     it_user = interaction(A, guild, ch)
     asyncio.run(picker2._on_pick_user(as_interaction(it_user)))
@@ -404,9 +443,12 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     modal2.duration._value = "12時間"
     it_sub2 = interaction(A, guild, ch)
     asyncio.run(modal2.on_submit(as_interaction(it_sub2)))
-    assert "オファー枠を追加しました" in must(it_sub2.response.sent[0]["embed"].title)
+    assert "オファー枠を追加しました" in must(it_sub2.response.edited[0]["embed"].title)
     roots_after = cog._kyosai.offer_frames(G, A)
     assert len(roots_after[0].children) == 1
+    child_id = roots_after[0].children[0].id
+    redrawn2 = it_add2.origin_edits[0]  # 親枠を選んだまま、子枠の増えたツリーで描き直す
+    assert redrawn2["view"].selected_id == roots[0].id and f"#{child_id}" in must(redrawn2["embed"].description)
     assert roots_after[0].children[0].target == kyosai.user_target(B)
     assert roots_after[0].children[0].unit_price == 50
 
@@ -424,7 +466,8 @@ def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
     edit_btn = next(b for b in buttons(panel) if b.label == "✏️ 編集")
     it_edit = interaction(A, guild, ch)
     asyncio.run(invoke(edit_btn, as_interaction(it_edit)))
-    edit_view = it_edit.response.sent[0]["view"]
+    assert it_edit.response.deferred and not it_edit.origin_edits
+    edit_view = it_edit.followup.sent[0][1]["view"]
     pub_btn = next(b for b in buttons(edit_view) if b.label == "🌐 全員公開にして編集")
     it_pub = interaction(A, guild, ch)
     asyncio.run(invoke(pub_btn, as_interaction(it_pub)))
@@ -432,15 +475,51 @@ def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
     modal.unit_price._value = "120"
     it_sub = interaction(A, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it_sub)))
-    assert "オファー枠を更新しました" in must(it_sub.response.sent[0]["embed"].title)
+    closed = it_sub.response.edited[0]
+    assert closed["view"] is None and "オファー枠を更新しました" in must(closed["embed"].title)
     assert cog._kyosai.offer_frames(G, A)[0].unit_price == 120
     assert cog._kyosai.offer_frames(G, A)[0].target == kyosai.PUBLIC_TARGET
+    redrawn = it_edit.origin_edits[0]  # 直した枠を選んだまま、元の管理パネルを描き直す
+    assert redrawn["view"].selected_id == parent.id and "🌐 全員公開" in must(redrawn["embed"].description)
 
     del_btn = next(b for b in buttons(panel) if b.label == "🗑️ 削除")
     it_del = interaction(A, guild, ch)
     asyncio.run(invoke(del_btn, as_interaction(it_del)))
     assert "削除しました" in it_del.followup.sent[0][0][0]
     assert cog._kyosai.offer_frames(G, A) == []
+    after_del = it_del.response.edited[0]  # 削除のあとは、ルートを選んだ状態で描き直す
+    assert after_del["view"].selected_id is None and "まだオファー枠はありません" in must(
+        after_del["embed"].description
+    )
+
+
+def test_offer_panel_survives_when_the_origin_panel_can_no_longer_be_edited(tmp_path):
+    """パネルを開いてから時間が経って元のパネルを直せなくても、枠の追加は済み、結果は知らせる。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 100)
+    panel = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G)
+    it_add = interaction(A, guild, ch)
+
+    async def expired(**kw):
+        raise discord.HTTPException(
+            cast(Any, SimpleNamespace(status=401, reason="Unauthorized")), "Invalid Webhook Token"
+        )
+
+    it_add.edit_original_response = expired
+    asyncio.run(invoke(next(b for b in buttons(panel) if b.label == "➕ 追加"), as_interaction(it_add)))
+    side_picker = it_add.followup.sent[0][1]["view"]
+    it_side = interaction(A, guild, ch)
+    sell_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("📤 売りオファー"))
+    asyncio.run(invoke(sell_btn, as_interaction(it_side)))
+    picker = it_side.response.edited[0]["view"]
+    it_pub = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🔒 非公開（下書き）"), as_interaction(it_pub)))
+    modal = it_pub.response.modals[-1]
+    modal.units._value, modal.unit_price._value, modal.duration._value = "10", "50", ""
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー枠を追加しました" in must(it_sub.response.edited[0]["embed"].title)
+    assert len(cog._kyosai.offer_frames(G, A)) == 1
 
 
 def test_embed_of_an_open_motion_still_shows_the_deadline():
@@ -462,7 +541,7 @@ def test_offer_panel_auction_mode_toggle_announcement_and_bid_lock_ui(tmp_path, 
     add_btn = next(b for b in buttons(panel) if b.label == "➕ 追加")
     it_add = interaction(A, guild, ch)
     asyncio.run(invoke(add_btn, as_interaction(it_add)))
-    side_picker = it_add.response.sent[0]["view"]
+    side_picker = it_add.followup.sent[0][1]["view"]
     sell_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("📤 売りオファー"))
     it_side = interaction(A, guild, ch)
     asyncio.run(invoke(sell_btn, as_interaction(it_side)))
@@ -481,7 +560,7 @@ def test_offer_panel_auction_mode_toggle_announcement_and_bid_lock_ui(tmp_path, 
     modal.duration._value = "2時間"
     it_sub = interaction(A, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it_sub)))
-    assert "競り" in must(it_sub.response.sent[0]["embed"].description)
+    assert "競り" in must(it_sub.response.edited[0]["embed"].description)
     assert ch.sent and "競り開始" in must(ch.sent[-1].title)
 
     auc = cog._kyosai.offer_frames(G, A)[0]
@@ -492,7 +571,7 @@ def test_offer_panel_auction_mode_toggle_announcement_and_bid_lock_ui(tmp_path, 
     edit_btn = next(b for b in buttons(panel2) if b.label == "✏️ 編集")
     it_edit = interaction(A, guild, ch)
     asyncio.run(invoke(edit_btn, as_interaction(it_edit)))
-    edit_view = it_edit.response.sent[0]["view"]
+    edit_view = it_edit.followup.sent[0][1]["view"]
     to_fixed_btn = next(b for b in buttons(edit_view) if b.label == "🏷️ 定価にする")
     it_toggle = interaction(A, guild, ch)
     asyncio.run(invoke(to_fixed_btn, as_interaction(it_toggle)))
@@ -549,7 +628,9 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
     modal.units._value = "5"
     it_sub = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it_sub)))
-    assert "オファー競りに入札しました" in must(it_sub.response.sent[0]["embed"].title)
+    assert "オファー競りに入札しました" in must(it_sub.followup.sent[0][1]["embed"].title)
+    redrawn = it_sub.response.edited[0]["view"]  # 元のパネルを、入札が載った状態で描き直す
+    assert "最高@200" in next(o.label for o in must(redrawn._offer_select).options if o.value == str(auc.id))
     assert bot.repos.for_guild(G).wallet.balance(B) == 100_000 - 1_000
     # 全員公開の競りへの入札は、告知チャンネルにも出る（パネルは本人にしか見えないため）
     bid_post = ch.sent[-1]

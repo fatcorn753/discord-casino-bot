@@ -3,8 +3,10 @@
 - パネル（`KyosaiPanel`）: 状況の Embed の下に、帝愛の競りへの入札（ボタン → 金額モーダル）・投票中の動議への
   賛成/反対（動議を選ぶと、ボタンつきの画面が開く）・買えるオファー枠からの分割購入（選択肢 + ボタン → 口数モーダル）を出し、
   ID の手打ちなしでその場から操作できる（`/ペリカ 帝愛` の TeiaiPanel と同じ使い勝手。#191・#193）
-- 半板（#234）: 「📥 買う」（売り枠の一覧）と「📤 売る」（買い枠の一覧）をボタンで切り替え、片側だけを出す。
-  口を持っていない人には「売る」側がないので、切替ボタンを出さない
+- 半板（#234）: 「📥 買う板」（売り枠の一覧）と「📤 売る板」（買い枠の一覧）のタブで切り替え、片側だけを出す。
+  口を持っていない人には「売る」側がないので、「📤 売る板」のタブを出さない
+- 自動の描き直し（#241）: 入札・購入・売却・投票・タブ切替が終わると、パネルを最新の状況で描き直す（更新ボタンはない）。
+  ほかの人の出品や入札を取り込みたいときは、選んでいるタブをもう一度押す
 - 告知投稿（`motion_embed` / `motion_view` / `MotionButton`）: 動議を出したときの賛成・反対ボタンつき投稿。
   再起動しても動くよう、動議の番号を custom_id に入れている
 
@@ -451,18 +453,18 @@ class KyosaiPanel(ui.OwnerView):
             self._add_sell_side(svc.sellable_offers(guild_id, uid))
         else:
             self._add_buy_side(svc.buyable_offers(guild_id, uid))
-        refresh = discord.ui.Button(label="🔄 更新", style=discord.ButtonStyle.secondary, row=0)
-        refresh.callback = self._on_refresh
-        self.add_item(refresh)
-        if s["units"] > 0:
-            to_sell = self.side == kyosai.SIDE_BUY
-            switch = discord.ui.Button(
-                label="📤 売る（買い枠の一覧）" if to_sell else "📥 買う（売り枠の一覧）",
-                style=discord.ButtonStyle.secondary,
+        tabs: tuple[tuple[OfferSide, str], ...] = ((kyosai.SIDE_BUY, "📥 買う板"), (kyosai.SIDE_SELL, "📤 売る板"))
+        for tab_side, label in tabs:
+            if tab_side == kyosai.SIDE_SELL and s["units"] <= 0:
+                continue  # 口がなければ売れないので、売る板のタブは出さない
+            selected = tab_side == self.side
+            tab = discord.ui.Button(
+                label=label,
+                style=discord.ButtonStyle.primary if selected else discord.ButtonStyle.secondary,
                 row=0,
             )
-            switch.callback = self._on_switch
-            self.add_item(switch)
+            tab.callback = self._make_tab(tab_side)
+            self.add_item(tab)
 
     def _add_sell_side(self, sellable: list[KyosaiSellableOffer]) -> None:
         """売り手向けの半板: 買いオファーの選択肢と「売却する」ボタン。"""
@@ -537,13 +539,16 @@ class KyosaiPanel(ui.OwnerView):
     def _rebuild(self) -> "KyosaiPanel":
         return KyosaiPanel(self.svc, self._guild_repo, self.uid, self.guild_id, self.side)
 
-    async def _redraw(self, interaction: discord.Interaction, *, note: str | None = None) -> None:
-        """パネルを最新の状況で描き直す（note があれば本人だけに知らせる）。"""
+    async def _redraw(self, interaction: discord.Interaction, *, notice: discord.Embed | None = None) -> None:
+        """パネルを最新の状況で描き直す（notice があれば本人だけに知らせる）。
+
+        パネルのボタンや、パネルのボタンから開いたモーダルの送信から呼ぶ（どちらも edit_message でパネルを直せる）。
+        """
         gid = ui.guild_id_of(interaction)
         rebuilt = self._rebuild()
         await interaction.response.edit_message(embed=panel_embed(self.svc, gid, self.uid, rebuilt.side), view=rebuilt)
-        if note is not None:
-            await interaction.followup.send(note, ephemeral=True)
+        if notice is not None:
+            await interaction.followup.send(embed=notice, ephemeral=True)
 
     async def _on_bid(self, interaction: discord.Interaction) -> None:
         if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
@@ -560,11 +565,13 @@ class KyosaiPanel(ui.OwnerView):
         if not ok:
             return await ui.reply_error(interaction, format_failure(result), title="入札できません")
         assert not isinstance(result, Failure)
-        await ui.reply_ok(
+        await self._redraw(
             interaction,
-            f"共済の口 **{result['units']:,}口** に {ui.pelica(amount)} で入札しました（締切 <t:{int(result['ends'])}:R>）。\n"
-            "入札額は預かります。ほかの人に上回られたら、手元に戻ります。",
-            title="🔨 入札しました",
+            notice=ui.ok_embed(
+                "🔨 入札しました",
+                f"共済の口 **{result['units']:,}口** に {ui.pelica(amount)} で入札しました（締切 <t:{int(result['ends'])}:R>）。\n"
+                "入札額は預かります。ほかの人に上回られたら、手元に戻ります。",
+            ),
         )
         await self._announce_bid(interaction, result, amount)
 
@@ -684,11 +691,13 @@ class KyosaiPanel(ui.OwnerView):
         if not ok:
             return await ui.reply_error(interaction, format_failure(result), title="購入できません")
         assert not isinstance(result, Failure)
-        await ui.reply_ok(
+        await self._redraw(
             interaction,
-            f"<@{result['seller']}> から **{result['units']:,}口** を {ui.pelica(result['total'])} で購入しました"
-            f"（単価 {ui.pelica(result['unit_price'])}・売り手の手数料 {ui.pelica(result['fee'])}）。",
-            title="🛒 購入完了",
+            notice=ui.ok_embed(
+                "🛒 購入完了",
+                f"<@{result['seller']}> から **{result['units']:,}口** を {ui.pelica(result['total'])} で購入しました"
+                f"（単価 {ui.pelica(result['unit_price'])}・売り手の手数料 {ui.pelica(result['fee'])}）。",
+            ),
         )
 
     async def do_bid_offer(self, interaction: discord.Interaction, frame_id: int, unit_price: int, units: int) -> None:
@@ -702,13 +711,15 @@ class KyosaiPanel(ui.OwnerView):
             if result["pruned_count"]
             else ""
         )
-        await ui.reply_ok(
+        await self._redraw(
             interaction,
-            f"<@{result['seller']}> のオファー競り盤 **#{result['board_id']}**（枠 #{result['frame_id']}）へ "
-            f"単価 **{ui.pelica(result['unit_price'])} × {result['units']:,}口** で入札しました。\n"
-            f"仮預かり金: **{ui.pelica(result['escrow'])}**（締切 <t:{int(result['board_expiration'])}:R>）。"
-            f"{pruned_note}",
-            title="🔨 オファー競りに入札しました",
+            notice=ui.ok_embed(
+                "🔨 オファー競りに入札しました",
+                f"<@{result['seller']}> のオファー競り盤 **#{result['board_id']}**（枠 #{result['frame_id']}）へ "
+                f"単価 **{ui.pelica(result['unit_price'])} × {result['units']:,}口** で入札しました。\n"
+                f"仮預かり金: **{ui.pelica(result['escrow'])}**（締切 <t:{int(result['board_expiration'])}:R>）。"
+                f"{pruned_note}",
+            ),
         )
         await self._announce_offer_bid(interaction, result)
 
@@ -743,13 +754,13 @@ class KyosaiPanel(ui.OwnerView):
         except discord.HTTPException as exc:
             logthrottle.warn(("kyosai-offer-bid", gid), f"共済オファー競りの入札を告知できません: guild={gid}: {exc!r}")
 
-    async def _on_refresh(self, interaction: discord.Interaction) -> None:
-        await self._redraw(interaction)
+    def _make_tab(self, side: OfferSide):
+        async def callback(interaction: discord.Interaction) -> None:
+            """半板のタブ。選んでいるタブをもう一度押したときも、最新の状況で描き直す（更新ボタンの代わり）。"""
+            self.side = side
+            await self._redraw(interaction)
 
-    async def _on_switch(self, interaction: discord.Interaction) -> None:
-        """「📥 買う」と「📤 売る」の半板を切り替える。"""
-        self.side = kyosai.SIDE_SELL if self.side == kyosai.SIDE_BUY else kyosai.SIDE_BUY
-        await self._redraw(interaction)
+        return callback
 
     async def _on_sell(self, interaction: discord.Interaction) -> None:
         if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
@@ -776,10 +787,12 @@ class KyosaiPanel(ui.OwnerView):
         if not ok:
             return await ui.reply_error(interaction, format_failure(result), title="売却できません")
         assert not isinstance(result, Failure)
-        await ui.reply_ok(
+        await self._redraw(
             interaction,
-            f"<@{result['buyer']}> へ **{result['units']:,}口** を {ui.pelica(result['total'])} で売りました"
-            f"（単価 {ui.pelica(result['unit_price'])}・手数料 {ui.pelica(result['fee'])}・"
-            f"受け取り {ui.pelica(result['total'] - result['fee'])}）。",
-            title="🏷️ 売却完了",
+            notice=ui.ok_embed(
+                "🏷️ 売却完了",
+                f"<@{result['buyer']}> へ **{result['units']:,}口** を {ui.pelica(result['total'])} で売りました"
+                f"（単価 {ui.pelica(result['unit_price'])}・手数料 {ui.pelica(result['fee'])}・"
+                f"受け取り {ui.pelica(result['total'] - result['fee'])}）。",
+            ),
         )
