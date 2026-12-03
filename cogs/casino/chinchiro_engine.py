@@ -1,8 +1,8 @@
 """チンチロの卓の進め方（座る・立つ・始める・振る・精算）。Discord の投稿にも、Activity の画面にも依存しない。
 
 卓を立てた人が最初の席に座り、ほかの人が同じ賭け金を出して座る。締切（JOIN_SECONDS）か、卓を立てた人の
-「始める」で勝負が始まり、座った人がそれぞれ振る（ROLL_SECONDS のうちに振らなかった人は、自動で振る）。
-全員が振ったら、いちばん強い役の人が、負けた人の賭け金から場代を引いた分を受け取る（domain/games/chinchiro.py の
+「始める」で勝負が始まる。振る順はランダムに決め、1人ずつ順番に振る（自分の番で ROLL_SECONDS のうちに振らなければ、
+自動で振る）。振るときは ROLL_ANIM_SECONDS の間「振っている」を見せてから、出目を出す。全員が振ったら、いちばん強い役の人が、負けた人の賭け金から場代を引いた分を受け取る（domain/games/chinchiro.py の
 pot_payouts）。1人ずつ別の GameContext で預かり・精算するので、途中で Bot が落ちても、預かった賭け金は起動時に全額返る。
 
 見せ方は、listeners に登録した関数が受け持つ。卓の状態が変わるたびに、変わったあとの卓を渡して呼ぶ
@@ -24,7 +24,8 @@ RNG = random.SystemRandom()
 
 JOIN_SECONDS = 60  # 座れる時間（卓を立てた人が選ばなければ、これ）
 JOIN_CHOICES = (30, 60, 120, 180, 300)  # 卓を立てた人が選べる、座れる時間（秒）
-ROLL_SECONDS = 45  # 振れる時間（過ぎたら、まだの人は自動で振る）
+ROLL_SECONDS = 60  # 1人の持ち時間（過ぎたら、その人の分を自動で振って、次の人に移る）
+ROLL_ANIM_SECONDS = 1.5  # 振っている様子を見せる時間（押してから出目が出るまで）
 MAX_SEATS = 6
 MIN_SEATS = 2  # 総取りなので、1人では勝負にならない
 GAME = "チンチロ"
@@ -75,6 +76,8 @@ class ChinchiroTable:
         self.skin: Any = None  # 卓の見た目: 卓を立てた人の、装備中の変更品（卓の全員に見える。席を立っても変わらない）
         self.seats: dict[int, GameContext] = {}
         self.rolls: dict[int, Rolls] = {}
+        self.order: list[int] = []  # 振る順（始まったときにランダムに決める）
+        self.rolling_uid: int | None = None  # いま振っている最中の人（出目はまだ見せない）
         self.phase = LOBBY
         self.results: list[SeatResult] = []  # 精算したら、強い順（同じ強さは座った順）
         self.listeners: list[Listener] = []
@@ -93,6 +96,13 @@ class ChinchiroTable:
     def finished(self) -> bool:
         """精算した（または卓をたたんだ）。"""
         return self.phase in (FOLDED, DONE, FAILED)
+
+    @property
+    def current_uid(self) -> int | None:
+        """いま振る番の人（振る順のうち、まだ振っていない先頭）。振る段階でなければ None。"""
+        if self.phase != ROLLING:
+            return None
+        return next((uid for uid in self.order if uid not in self.rolls), None)
 
     @property
     def all_rolled(self) -> bool:
@@ -165,6 +175,8 @@ class ChinchiroTable:
                 for ctx in self.seats.values():
                     ctx.abort()  # 1人きりなら、賭け金を全額返す
             else:
+                self.order = list(self.seats)
+                RNG.shuffle(self.order)
                 self.phase = ROLLING
         if self._task and self._task is not asyncio.current_task():
             self._task.cancel()
@@ -172,14 +184,24 @@ class ChinchiroTable:
         if self.phase != ROLLING:
             return
 
+        self._arm_deadline()
+
+    def _arm_deadline(self) -> None:
+        """いまの番の持ち時間を計り直す。過ぎたら、その人の分を自動で振る。"""
+        if self._roll_task and self._roll_task is not asyncio.current_task():
+            self._roll_task.cancel()  # 時間切れの自動の振りから呼ばれたときは、自分を止めない
+        uid = self.current_uid
+        if uid is None:
+            return
+
         async def roll_deadline() -> None:
             await asyncio.sleep(ROLL_SECONDS)
-            await self.finish()
+            await self._roll_turn(uid)
 
         self._roll_task = asyncio.get_running_loop().create_task(roll_deadline())
 
     async def roll(self, uid: int) -> str | None:
-        """uid の人が振る。振れなかった理由を返す。振れたら None。全員が振ったら、そのまま精算する。"""
+        """uid の人が振る。振れなかった理由を返す。振れたら None（出目は少し間を置いて出る）。"""
         async with self._lock:
             if uid not in self.seats:
                 return "この卓に座っていません。"
@@ -189,16 +211,38 @@ class ChinchiroTable:
                 return "まだ始まっていません。"
             if uid in self.rolls:
                 return "もう振りました。"
+            if self.rolling_uid is not None:
+                return "いま、ほかの人が振っています。"
+            if uid != self.current_uid:
+                return f"いまは {self.name_of(self.current_uid or uid)} の番です。順番を待ってください。"
+        await self._roll_turn(uid)
+        return None
+
+    async def _roll_turn(self, uid: int) -> None:
+        """uid の番を振る。振っている様子を見せてから出目を出し、次の人に移る（全員が振ったら精算する）。"""
+        async with self._lock:
+            if self.phase != ROLLING or uid != self.current_uid or self.rolling_uid is not None:
+                return  # 時間切れとボタンが重なった、など
+            self.rolling_uid = uid
+        if self._roll_task and self._roll_task is not asyncio.current_task():
+            self._roll_task.cancel()  # 持ち時間は、振り始めたら止める
+        await self._notify()
+        await asyncio.sleep(ROLL_ANIM_SECONDS)
+        async with self._lock:
+            if self.phase != ROLLING:
+                self.rolling_uid = None
+                return
             self.rolls[uid] = rules.play_hand(RNG)
+            self.rolling_uid = None
             everyone = self.all_rolled
         if everyone:
             await self.finish()
         else:
+            self._arm_deadline()
             await self._notify()
-        return None
 
     async def finish(self) -> None:
-        """まだ振っていない人を自動で振り、総取りで精算する。二度呼んでも一度だけ。"""
+        """まだ振っていない人がいれば自動で振り、総取りで精算する。二度呼んでも一度だけ。"""
         async with self._lock:
             if self.phase != ROLLING:
                 return

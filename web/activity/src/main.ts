@@ -173,7 +173,7 @@ class App {
     const t = this.table;
     const el = $("#clock");
     if (!t || t.phase !== "lobby") {
-      el.textContent = t?.phase === "rolling" ? `${t.roll_seconds}秒で、まだの人は自動で振ります` : "";
+      el.textContent = t?.phase === "rolling" ? `振る順はランダム。自分の番に${t.roll_seconds}秒たつと、自動で振ります` : "";
       return;
     }
     const left = Math.max(0, Math.round(t.closes_at - Date.now() / 1000));
@@ -230,7 +230,8 @@ class App {
     }
     if (t.phase === "rolling" && seated) {
       const mine = t.seats.find((s) => s.id === this.me);
-      if (mine && !mine.rolls.length) return b("roll", "振る", true);
+      if (mine && !mine.rolls.length && !t.rolling && (t.turn === undefined || t.turn === this.me))
+        return b("roll", "振る", true);
     }
     return "";
   }

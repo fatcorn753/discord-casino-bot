@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import random
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -18,6 +19,11 @@ G, C = 10, 77  # サーバーとチャンネル
 CODES = {"code-1": ("tok-1", 1, "u1"), "code-2": ("tok-2", 2, "u2")}
 
 
+class OrderedRng(random.Random):
+    def shuffle(self, x) -> None:
+        pass
+
+
 @pytest.fixture
 def bot(tmp_path):
     b = make_test_bot(str(tmp_path / "t.db"))
@@ -31,6 +37,8 @@ def clean_registry(monkeypatch):
     monkeypatch.setattr(engine, "_HOOKS", [])
     monkeypatch.setattr(engine, "JOIN_SECONDS", 3600)  # 締切のタスクは走らせない
     monkeypatch.setattr(engine, "ROLL_SECONDS", 3600)
+    monkeypatch.setattr(engine, "ROLL_ANIM_SECONDS", 0)
+    monkeypatch.setattr(engine, "RNG", OrderedRng(0))  # 振る順は座った順にそろえる
 
 
 async def exchange(code):
@@ -143,8 +151,10 @@ def test_two_players_play_a_table_over_websocket(bot, monkeypatch):
             assert (await recv(b, "error"))["text"] == "始められるのは、卓を立てた人だけです。"
             await a.send_str(json.dumps({"op": "start"}))
             assert (await recv(b, "state"))["table"]["phase"] == engine.ROLLING
-            for ws in (a, b):
-                await ws.send_str(json.dumps({"op": "roll"}))
+            await a.send_str(json.dumps({"op": "roll"}))  # 振る順は 1 → 2
+            while len((await recv(a, "state"))["table"]["seats"][0]["rolls"]) < 1:
+                pass
+            await b.send_str(json.dumps({"op": "roll"}))
             while (state := (await recv(a, "state"))["table"])["phase"] != engine.DONE:
                 pass
             must(engine.table_at(G, C)).close()
