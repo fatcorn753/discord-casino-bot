@@ -104,8 +104,8 @@ fatigue_max: 0.22
 noise: 0.03
 luck: 0.03
 
-weekday_hours: [9, 12, 15, 18, 21]
-weekend_hours: [9, 13, 17, 21]
+weekday_hours: [12, 18, 21]
+weekend_hours: [13, 17, 21]
 entry_open_min: 120
 entry_lead_min: 60
 bet_lead_sec: 120
