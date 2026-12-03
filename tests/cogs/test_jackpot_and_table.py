@@ -370,23 +370,21 @@ def test_calls_follow_the_situation(bot, monkeypatch):
     )
     deps = make_casino_deps(bot)
 
-    async def call():
+    def call(table):
         return must(chinchiro_table.table_embed(table).description)
 
     async def scenario():
-        nonlocal table
         table = engine_table(deps)
         assert await table.sit(2, "u2") is None and await table.sit(3, "u3") is None
         await table.play()
         await table.roll(1)
-        assert "ノーカン！ノーカン！" in await call()  # 目なしの1回目
+        assert "ノーカン！ノーカン！" in call(table)  # 目なしの1回目
         await table.roll(1)
-        assert "2回目でやっと" in await call() and "これが基準" in await call()  # 最初に役が決まった人
+        assert "2回目でやっと" in call(table) and "これが基準" in call(table)  # 最初に役が決まった人
         await table.roll(2)
-        assert "トップに立った" in await call() and "まだ1人" in await call()
+        assert "トップに立った" in call(table) and "まだ1人" in call(table)
         table.close()
 
-    table = None
     run(scenario())
 
 
