@@ -54,6 +54,14 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
         f"🔨 共済オファー競り #{p['frame_id']} が締切となり、**{p['units']:,}口** が合計 {p['total']:,}ペリカ で約定しました"
         f"（手数料 {p['fee']:,}ペリカ・受け取り {p['net']:,}ペリカ）。"
     ),
+    "kyosai_offer_bought": lambda p: (
+        f"📥 共済の買いオファー #{p['frame_id']} で **{p['units']:,}口** を単価 {p['unit_price']:,}ペリカ"
+        f"（総額 {p['total']:,}ペリカ）で買いました。"
+    ),
+    "kyosai_offer_sold": lambda p: (
+        f"📤 共済の売りオファー #{p['frame_id']} で **{p['units']:,}口** が単価 {p['unit_price']:,}ペリカ"
+        f"（総額 {p['total']:,}ペリカ・手数料を引いて受け取り済み）で売れました。"
+    ),
     "kyosai_offer_auction_cancelled": lambda p: (
         f"⚠️ 共済オファー競り #{p['frame_id']} が取り消されたため、預かっていた {p['refund']:,}ペリカ を返金しました。"
     ),

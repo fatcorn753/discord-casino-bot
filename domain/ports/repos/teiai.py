@@ -28,13 +28,16 @@ from domain.ports.contracts import (
     KyosaiOfferAuctionResult,
     KyosaiOfferBidResult,
     KyosaiOfferBoardStatus,
+    KyosaiOfferFill,
     KyosaiOfferPurchaseResult,
+    KyosaiSellableOffer,
     KyosaiStatus,
     LoanBook,
     LoanCollectRow,
     LoanCredit,
     LoanRow,
     OfferFrame,
+    OfferSide,
     OfferTarget,
     TrustAccountStatus,
     TrustWithdrawPreview,
@@ -236,6 +239,7 @@ class IKyosaiRepo(IGuildScopedRepo):
         target: OfferTarget | None = None,
         expiration: float | None = None,
         auction: bool | None = None,
+        side: OfferSide | None = None,
     ) -> Outcome[OfferFrame]:
         raise NotImplementedError
 
@@ -266,6 +270,17 @@ class IKyosaiRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def kyosai_offer_buy(self, buyer: int, frame_id: int, units: int, now: float) -> Outcome[KyosaiOfferPurchaseResult]:
+        raise NotImplementedError
+
+    def kyosai_sellable_offers(self, seller: int, now: float) -> list[KyosaiSellableOffer]:
+        raise NotImplementedError
+
+    def kyosai_offer_sell(
+        self, seller: int, frame_id: int, units: int, now: float
+    ) -> Outcome[KyosaiOfferPurchaseResult]:
+        raise NotImplementedError
+
+    def kyosai_offer_cross(self, owner: int, frame_id: int, now: float) -> list[KyosaiOfferFill]:
         raise NotImplementedError
 
     def kyosai_offer_bid(

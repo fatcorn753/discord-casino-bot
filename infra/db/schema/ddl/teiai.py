@@ -282,7 +282,7 @@ KYOSAI_OFFER_FRAMES_V10_DDL = """
     )"""
 
 KYOSAI_OFFER_FRAMES_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194）
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194・#234）
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id       INTEGER NOT NULL,
         seller         INTEGER NOT NULL CHECK (seller > 0),
@@ -295,12 +295,19 @@ KYOSAI_OFFER_FRAMES_DDL = """
         status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
         created_at     REAL    NOT NULL DEFAULT 0,
         auction        INTEGER NOT NULL DEFAULT 0 CHECK (auction IN (0, 1)),
+        side           TEXT    NOT NULL DEFAULT 'sell'
+                               CHECK (side IN ('sell', 'buy') AND (side = 'sell' OR auction = 0)), -- v14（#234）。買いは定価だけ
         CHECK (
             (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
             OR (target_kind IN ('public', 'private') AND target_user_id IS NULL)
         ),
         FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""
+
+KYOSAI_OFFER_FRAMES_SIDE_COLUMN_DDL = (
+    "ALTER TABLE kyosai_offer_frames ADD COLUMN side TEXT NOT NULL DEFAULT 'sell' "
+    "CHECK (side IN ('sell', 'buy') AND (side = 'sell' OR auction = 0))"
+)
 
 KYOSAI_OFFER_FRAMES_ACTIVE_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_active

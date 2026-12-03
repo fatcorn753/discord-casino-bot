@@ -206,6 +206,7 @@ def test_build_offer_forest_excludes_expired_parents_and_their_children():
             "status": "active",
             "created_at": NOW - 100,
             "auction": 0,
+            "side": "sell",
         },
         {
             "id": 2,
@@ -220,6 +221,7 @@ def test_build_offer_forest_excludes_expired_parents_and_their_children():
             "status": "active",
             "created_at": NOW - 50,
             "auction": 0,
+            "side": "sell",
         },
         {
             "id": 3,
@@ -234,6 +236,7 @@ def test_build_offer_forest_excludes_expired_parents_and_their_children():
             "status": "active",
             "created_at": NOW - 10,
             "auction": 1,
+            "side": "sell",
         },
     ]
     forest = kyosai.build_offer_forest(rows, NOW)
