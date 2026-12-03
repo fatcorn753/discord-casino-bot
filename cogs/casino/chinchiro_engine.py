@@ -2,7 +2,8 @@
 
 卓を立てた人が最初の席に座り、ほかの人が同じ賭け金を出して座る。締切（JOIN_SECONDS）か、卓を立てた人の
 「始める」で勝負が始まる。振る順はランダムに決め、1人ずつ順番に振る（自分の番で ROLL_SECONDS のうちに振らなければ、
-自動で振る）。振るときは ROLL_ANIM_SECONDS の間「振っている」を見せてから、出目を出す。全員が振ったら、いちばん強い役の人が、負けた人の賭け金から場代を引いた分を受け取る（domain/games/chinchiro.py の
+自動で振る）。1回ボタンを押すと1回だけ振り（目が出なければ最大3回、そのたびに押す）、ROLL_ANIM_SECONDS の間
+「振っている」を見せてから出目を出す。全員の役が決まったら、いちばん強い役の人が、負けた人の賭け金から場代を引いた分を受け取る（domain/games/chinchiro.py の
 pot_payouts）。1人ずつ別の GameContext で預かり・精算するので、途中で Bot が落ちても、預かった賭け金は起動時に全額返る。
 
 見せ方は、listeners に登録した関数が受け持つ。卓の状態が変わるたびに、変わったあとの卓を渡して呼ぶ
@@ -75,7 +76,9 @@ class ChinchiroTable:
         self.channel_id = 0  # 卓のあるチャンネル（register で決まる。Activity はこのチャンネルの卓を見せる）
         self.skin: Any = None  # 卓の見た目: 卓を立てた人の、装備中の変更品（卓の全員に見える。席を立っても変わらない）
         self.seats: dict[int, GameContext] = {}
-        self.rolls: dict[int, Rolls] = {}
+        self.rolls: dict[int, Rolls] = {}  # 見せた分の出目（1回ずつ増える）
+        self._plan: dict[int, Rolls] = {}  # 始まったときに決めた、各席の最終までの出目（見せるのは1回ずつ）
+        self.last_thrown: tuple[int, rules.Hand] | None = None  # 直前に出た目（実況用）
         self.order: list[int] = []  # 振る順（始まったときにランダムに決める）
         self.rolling_uid: int | None = None  # いま振っている最中の人（出目はまだ見せない）
         self.phase = LOBBY
@@ -102,11 +105,25 @@ class ChinchiroTable:
         """いま振る番の人（振る順のうち、まだ振っていない先頭）。振る段階でなければ None。"""
         if self.phase != ROLLING:
             return None
-        return next((uid for uid in self.order if uid not in self.rolls), None)
+        return next((uid for uid in self.order if not self.is_done(uid)), None)
+
+    def is_done(self, uid: int) -> bool:
+        """uid の役が決まった（出目を最後まで見せた）。"""
+        plan = self._plan.get(uid)
+        return plan is not None and len(self.rolls.get(uid, [])) >= len(plan)
 
     @property
     def all_rolled(self) -> bool:
-        return set(self.rolls) >= set(self.seats)
+        return all(self.is_done(uid) for uid in self.seats)
+
+    @property
+    def leaders(self) -> list[int]:
+        """いま役が決まっている人のうち、いちばん強い役の人（同じ強さは全員）。誰も決まっていなければ空。"""
+        hands = {uid: self.rolls[uid][-1][1] for uid in self.seats if self.is_done(uid) and self.rolls.get(uid)}
+        if not hands:
+            return []
+        top = max(h.strength for h in hands.values())
+        return [uid for uid, h in hands.items() if h.strength == top]
 
     def name_of(self, uid: int) -> str:
         return self.seats[uid].name or f"<@{uid}>"
@@ -177,6 +194,8 @@ class ChinchiroTable:
             else:
                 self.order = list(self.seats)
                 RNG.shuffle(self.order)
+                for uid in self.order:
+                    self._plan[uid] = rules.play_hand(RNG)
                 self.phase = ROLLING
         if self._task and self._task is not asyncio.current_task():
             self._task.cancel()
@@ -187,7 +206,7 @@ class ChinchiroTable:
         self._arm_deadline()
 
     def _arm_deadline(self) -> None:
-        """いまの番の持ち時間を計り直す。過ぎたら、その人の分を自動で振る。"""
+        """いまの番（1回振る分）の持ち時間を計り直す。過ぎたら、その人の残りを自動で振る。"""
         if self._roll_task and self._roll_task is not asyncio.current_task():
             self._roll_task.cancel()  # 時間切れの自動の振りから呼ばれたときは、自分を止めない
         uid = self.current_uid
@@ -196,12 +215,18 @@ class ChinchiroTable:
 
         async def roll_deadline() -> None:
             await asyncio.sleep(ROLL_SECONDS)
-            await self._roll_turn(uid)
+            while self.current_uid == uid and self.phase == ROLLING:  # 放置された人は、役が決まるまで自動で振る
+                before = len(self.rolls.get(uid, []))
+                await self._roll_turn(uid, auto=True)
+                if len(self.rolls.get(uid, [])) == before:
+                    return
+            if self.phase == ROLLING:
+                self._arm_deadline()
 
         self._roll_task = asyncio.get_running_loop().create_task(roll_deadline())
 
     async def roll(self, uid: int) -> str | None:
-        """uid の人が振る。振れなかった理由を返す。振れたら None（出目は少し間を置いて出る）。"""
+        """uid の人が1回振る。振れなかった理由を返す。振れたら None（出目は少し間を置いて出る）。"""
         async with self._lock:
             if uid not in self.seats:
                 return "この卓に座っていません。"
@@ -209,7 +234,7 @@ class ChinchiroTable:
                 return "もう決着しています。"
             if not self.started:
                 return "まだ始まっていません。"
-            if uid in self.rolls:
+            if self.is_done(uid):
                 return "もう振りました。"
             if self.rolling_uid is not None:
                 return "いま、ほかの人が振っています。"
@@ -218,8 +243,8 @@ class ChinchiroTable:
         await self._roll_turn(uid)
         return None
 
-    async def _roll_turn(self, uid: int) -> None:
-        """uid の番を振る。振っている様子を見せてから出目を出し、次の人に移る（全員が振ったら精算する）。"""
+    async def _roll_turn(self, uid: int, auto: bool = False) -> None:
+        """uid が1回振る。振っている様子を見せてから出目を1つ出す（全員の役が決まったら精算する）。"""
         async with self._lock:
             if self.phase != ROLLING or uid != self.current_uid or self.rolling_uid is not None:
                 return  # 時間切れとボタンが重なった、など
@@ -229,17 +254,19 @@ class ChinchiroTable:
         await self._notify()
         await asyncio.sleep(ROLL_ANIM_SECONDS)
         async with self._lock:
-            if self.phase != ROLLING:
-                self.rolling_uid = None
-                return
-            self.rolls[uid] = rules.play_hand(RNG)
             self.rolling_uid = None
+            if self.phase != ROLLING:
+                return
+            shown = self.rolls.setdefault(uid, [])
+            shown.append(self._plan[uid][len(shown)])
+            self.last_thrown = (uid, shown[-1][1])
             everyone = self.all_rolled
         if everyone:
             await self.finish()
-        else:
+            return
+        if not auto:
             self._arm_deadline()
-            await self._notify()
+        await self._notify()
 
     async def finish(self) -> None:
         """まだ振っていない人がいれば自動で振り、総取りで精算する。二度呼んでも一度だけ。"""
@@ -247,8 +274,7 @@ class ChinchiroTable:
             if self.phase != ROLLING:
                 return
             for uid in self.seats:
-                if uid not in self.rolls:
-                    self.rolls[uid] = rules.play_hand(RNG)
+                self.rolls[uid] = self._plan.get(uid) or rules.play_hand(RNG)  # 残りは最後まで一度に出す
             try:
                 self._settle()
                 self.phase = DONE

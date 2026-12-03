@@ -332,6 +332,52 @@ def test_idle_player_is_rolled_automatically_one_turn_at_a_time(bot, monkeypatch
     run(scenario())
 
 
+def test_each_press_throws_once_and_menashi_needs_another_press(bot, monkeypatch):
+    # 1 は 目なし → 目なし → 4の目（3回）、2 は 嵐。押すたびに1回ずつ出て、役が決まるまで同じ人の番が続く
+    menashi = ((1, 2, 4), rules.Hand(rules.MENASHI))
+    first = [menashi, menashi, ((4, 4, 2), rules.Hand(rules.ME, 2))]
+    patch_table(monkeypatch, [first, hand(rules.ARASHI, 4)])
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        table = engine_table(deps)
+        assert await table.sit(2, "u2") is None
+        await table.play()
+        assert await table.roll(1) is None
+        assert len(table.rolls[1]) == 1 and table.current_uid == 1  # 目なし: 1 の番のまま
+        assert "2回目を振る番" in must(chinchiro_table.table_embed(table).description)  # 次は同じ人の2回目
+        assert "ノーカン" in must(chinchiro_table.table_embed(table).description)  # 目なしの実況
+        assert "の番です" in must(await table.roll(2))
+        assert await table.roll(1) is None
+        assert await table.roll(1) is None
+        assert len(table.rolls[1]) == 3 and table.is_done(1) and table.current_uid == 2
+        assert table.leaders == [1]
+        mid = must(chinchiro_table.table_embed(table).description)
+        assert "👑 1. **u1**" in mid and "いまの最強" in mid
+        assert await table.roll(2) is None
+        assert table.phase == chinchiro_engine.DONE and table.winners == [2]
+        table.close()
+
+    run(scenario())
+
+
+def test_idle_player_is_auto_rolled_until_the_hand_is_decided(bot, monkeypatch):
+    menashi = ((1, 2, 4), rules.Hand(rules.MENASHI))
+    patch_table(monkeypatch, [[menashi, ((4, 4, 2), rules.Hand(rules.ME, 2))], hand(rules.ME, 1)])
+    monkeypatch.setattr(chinchiro_engine, "ROLL_SECONDS", 0.05)
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        table = engine_table(deps)
+        assert await table.sit(2, "u2") is None
+        await table.play()
+        await asyncio.sleep(0.05 + 0.15)
+        assert table.phase == chinchiro_engine.DONE and len(table.rolls[1]) == 2
+        table.close()
+
+    run(scenario())
+
+
 def test_rolling_embed_shows_turn_and_waiting(bot, monkeypatch):
     patch_table(monkeypatch, [hand(rules.ME, 2), hand(rules.ME, 5)])
     deps = make_casino_deps(bot)

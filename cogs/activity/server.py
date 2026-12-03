@@ -47,6 +47,7 @@ def table_state(table: ChinchiroTable | None) -> dict[str, Any] | None:
         "roll_seconds": engine.ROLL_SECONDS,
         "order": [str(uid) for uid in table.order],  # 振る順
         "turn": None if table.current_uid is None else str(table.current_uid),  # いま振る番の人
+        "leaders": [str(uid) for uid in table.leaders],  # いま役が決まっている人のうち、いちばん強い人
         "rolling": None if table.rolling_uid is None else str(table.rolling_uid),  # 振っている最中の人
         "max_seats": engine.MAX_SEATS,
         "min_seats": engine.MIN_SEATS,
