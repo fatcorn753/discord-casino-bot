@@ -361,6 +361,35 @@ def test_each_press_throws_once_and_menashi_needs_another_press(bot, monkeypatch
     run(scenario())
 
 
+def test_calls_follow_the_situation(bot, monkeypatch):
+    # 1: 目なし → 5の目。2: 6の目（トップに立つ）。3: 2の目（届かない）。
+    menashi = ((1, 2, 4), rules.Hand(rules.MENASHI))
+    patch_table(
+        monkeypatch,
+        [[menashi, ((5, 5, 2), rules.Hand(rules.ME, 2))], hand(rules.ME, 6), hand(rules.ME, 2)],
+    )
+    deps = make_casino_deps(bot)
+
+    async def call():
+        return must(chinchiro_table.table_embed(table).description)
+
+    async def scenario():
+        nonlocal table
+        table = engine_table(deps)
+        assert await table.sit(2, "u2") is None and await table.sit(3, "u3") is None
+        await table.play()
+        await table.roll(1)
+        assert "ノーカン！ノーカン！" in await call()  # 目なしの1回目
+        await table.roll(1)
+        assert "2回目でやっと" in await call() and "これが基準" in await call()  # 最初に役が決まった人
+        await table.roll(2)
+        assert "トップに立った" in await call() and "まだ1人" in await call()
+        table.close()
+
+    table = None
+    run(scenario())
+
+
 def test_idle_player_is_auto_rolled_until_the_hand_is_decided(bot, monkeypatch):
     menashi = ((1, 2, 4), rules.Hand(rules.MENASHI))
     patch_table(monkeypatch, [[menashi, ((4, 4, 2), rules.Hand(rules.ME, 2))], hand(rules.ME, 1)])
