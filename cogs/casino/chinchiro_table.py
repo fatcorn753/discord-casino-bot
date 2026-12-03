@@ -23,10 +23,10 @@ LEADER_MARK = "👑"
 def _call(table: ChinchiroTable) -> str:
     """直前の出目への実況。出目だけでなく、何回目か・いま誰が最強か・残りの人数に合わせて変える。
 
-    変更品に実況（話者・飾り）があるときは、それがサイコロの行に出るので、ここは空。実況のない変更品なら、これが出る。
+    変更品に話者つきの実況があるときは、それがサイコロの行に出るので、ここは空。飾り（🔔 など）だけの変更品や、季節演出なら、これも出る。
     """
     skin = table.skin
-    if table.last_thrown is None or (skin is not None and (skin.roll_speaker or skin.roll_mark)):
+    if table.last_thrown is None or (skin is not None and skin.roll_speaker):
         return ""
     uid, hand = table.last_thrown
     who = table.name_of(uid)
