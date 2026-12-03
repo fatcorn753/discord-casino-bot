@@ -138,7 +138,16 @@ def test_pot_payouts_go_to_the_strongest_hand_minus_the_rake():
     assert sum(p.values()) <= 3 * bet and sum(tie.values()) <= 3 * bet
 
 
+class OrderedRng(random.Random):
+    """振る順を決める shuffle を、何もしない（座った順のまま）にした乱数。"""
+
+    def shuffle(self, x) -> None:
+        pass
+
+
 def patch_table(monkeypatch, hands):
+    monkeypatch.setattr(chinchiro_engine, "RNG", OrderedRng(0))
+    monkeypatch.setattr(chinchiro_engine, "ROLL_ANIM_SECONDS", 0)  # 振っている演出の待ちは、テストでは省く
     monkeypatch.setattr(chinchiro_engine, "_TABLES", {})  # 卓の台帳を、テストごとに空にする
     monkeypatch.setattr(chinchiro_engine, "JOIN_SECONDS", 3600)  # 締切のタスクは走らせない
     monkeypatch.setattr(chinchiro_engine, "ROLL_SECONDS", 3600)
@@ -151,8 +160,8 @@ def cancel(table):
 
 
 def test_table_pot_goes_to_the_strongest_roller(bot, monkeypatch):
-    # 座る順: 1, 2（3 は立つ）。振る順: 2 が嵐、1 が目。2 が総取りする
-    patch_table(monkeypatch, [hand(rules.ARASHI, 4), hand(rules.ME, 6)])
+    # 座る順: 1, 2（3 は立つ）。振る順は座った順（1 が目、2 が嵐）。2 が総取りする
+    patch_table(monkeypatch, [hand(rules.ME, 6), hand(rules.ARASHI, 4)])
     deps, msg = make_casino_deps(bot), Message()
     eco = bot.repos.for_guild(G)
 
@@ -167,10 +176,11 @@ def test_table_pot_goes_to_the_strongest_roller(bot, monkeypatch):
         await table.play()  # 二度目は何もしない
         assert await table.sit(4, "u4") == "もう始まっています。"
         assert await table.roll(4) == "この卓に座っていません。"
-        assert await table.roll(2) is None
-        assert await table.roll(2) == "もう振りました。"
+        assert "の番です" in must(await table.roll(2))  # 1 の番なので、2 はまだ振れない
+        assert await table.roll(1) is None
+        assert await table.roll(1) == "もう振りました。"
         assert not table.all_rolled
-        assert await table.roll(1) is None  # 全員が振ったので、そのまま精算する
+        assert await table.roll(2) is None  # 全員が振ったので、そのまま精算する
         assert table.all_rolled and table.phase == chinchiro_engine.DONE
         await table.finish()  # 二度目は何もしない
         cancel(table)
@@ -267,9 +277,75 @@ def test_engine_runs_without_discord_and_tells_listeners(bot, monkeypatch):
 
     table = run(scenario())
     e = chinchiro_engine
-    assert seen == [(e.LOBBY, 2, 0), (e.ROLLING, 2, 0), (e.ROLLING, 2, 1), (e.DONE, 2, 2)]
+    # 1人ごとに「振っている」→「出目が出た」と2回知らせる（最後の人は、出目が出たら精算まで進む）
+    assert seen == [
+        (e.LOBBY, 2, 0),
+        (e.ROLLING, 2, 0),
+        (e.ROLLING, 2, 0),
+        (e.ROLLING, 2, 1),
+        (e.ROLLING, 2, 1),
+        (e.DONE, 2, 2),
+    ]
     assert table.winners == [2] and table.results[0].user_id == 2
     assert table.results[0].net == int(1_000 * (1 - rules.TABLE_RAKE)) and table.results[1].net == -1_000
+
+
+def test_roll_order_is_shuffled_and_only_the_current_player_can_roll(bot, monkeypatch):
+    patch_table(monkeypatch, [hand(rules.ME, 2), hand(rules.ME, 3), hand(rules.ME, 4)])
+
+    class Reversed(random.Random):
+        def shuffle(self, x) -> None:
+            x.reverse()
+
+    monkeypatch.setattr(chinchiro_engine, "RNG", Reversed(0))
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        table = engine_table(deps)
+        assert await table.sit(2, "u2") is None
+        assert await table.sit(3, "u3") is None
+        await table.play()
+        assert table.order == [3, 2, 1] and table.current_uid == 3
+        assert "u3" in must(await table.roll(1))
+        assert await table.roll(3) is None
+        assert table.current_uid == 2
+        table.close()
+        return table
+
+    run(scenario())
+
+
+def test_idle_player_is_rolled_automatically_one_turn_at_a_time(bot, monkeypatch):
+    patch_table(monkeypatch, [hand(rules.ME, 2), hand(rules.ME, 5)])
+    monkeypatch.setattr(chinchiro_engine, "ROLL_SECONDS", 0.05)  # 放置されたら、持ち時間で自動で振る
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        table = engine_table(deps)
+        assert await table.sit(2, "u2") is None
+        await table.play()
+        await asyncio.sleep(0.05 + 0.1)
+        assert table.phase == chinchiro_engine.DONE and set(table.rolls) == {1, 2}  # 誰も押さなくても決着する
+        table.close()
+        return table
+
+    run(scenario())
+
+
+def test_rolling_embed_shows_turn_and_waiting(bot, monkeypatch):
+    patch_table(monkeypatch, [hand(rules.ME, 2), hand(rules.ME, 5)])
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        table = engine_table(deps)
+        assert await table.sit(2, "u2") is None
+        await table.play()
+        embed = chinchiro_table.table_embed(table)
+        table.close()
+        return embed
+
+    text = must(run(scenario()).description)
+    assert "▶ 1. **u1**" in text and "順番待ち" in text and "振る順はランダム" in text
 
 
 def test_engine_keeps_going_when_a_listener_fails(bot, monkeypatch):

@@ -26,6 +26,9 @@ export interface Table {
   host: string;
   closes_at: number;
   roll_seconds: number;
+  order?: string[]; // 振る順（始まったとき、ランダムに決まる）
+  turn?: string | null; // いま振る番の人
+  rolling?: string | null; // 振っている最中の人
   max_seats: number;
   min_seats: number;
   rake: number;

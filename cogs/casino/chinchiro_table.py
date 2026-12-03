@@ -63,15 +63,27 @@ def lobby_embed(table: ChinchiroTable) -> discord.Embed:
 
 
 def rolling_embed(table: ChinchiroTable) -> discord.Embed:
+    """振る順に1人ずつ。いま振っている人は「カラカラ…」、番が来ていない人は「待ち」。"""
     lines = []
-    for uid in table.seats:
+    current = table.current_uid
+    for n, uid in enumerate(table.order, 1):
         rolls = table.rolls.get(uid)
-        lines.append(f"**{table.name_of(uid)}**　{_hand_line(rolls, table.skin) if rolls else '…まだ振っていません'}")
+        if rolls:
+            state = _hand_line(rolls, table.skin)
+        elif uid == table.rolling_uid:
+            state = f"{skin_dice_text([engine.RNG.randint(1, 6) for _ in range(3)], table.skin)}　カラカラカラ…"
+        elif uid == current:
+            state = "🎲 振る番"
+        else:
+            state = "…順番待ち"
+        mark = "▶" if uid == current else "　"
+        lines.append(f"{mark} {n}. **{table.name_of(uid)}**　{state}")
+    turn = f"**{table.name_of(current)}** の番です。「🎲 振る」を押してください" if current is not None else ""
     return ui.embed(
         _title(table),
-        f"{_pot_text(table)}　{len(table.seats)}人\n\n"
+        f"{_pot_text(table)}　{len(table.seats)}人　振る順はランダムです\n\n"
         + "\n".join(lines)
-        + f"\n\n座っている人は「🎲 振る」を押してください（{engine.ROLL_SECONDS}秒で、まだの人は自動で振ります）。",
+        + f"\n\n{turn}（{engine.ROLL_SECONDS}秒で、自動で振ります）。",
         ui.DARK,
     )
 
@@ -192,10 +204,10 @@ class TableView(discord.ui.View):
 
 
 class RollView(discord.ui.View):
-    """勝負中の投稿のボタン。座っている人が、それぞれ振る。"""
+    """勝負中の投稿のボタン。振る順の人が、自分の番に振る。"""
 
     def __init__(self, table: ChinchiroTable):
-        super().__init__(timeout=engine.ROLL_SECONDS + 30)
+        super().__init__(timeout=engine.ROLL_SECONDS * engine.MAX_SEATS + 30)  # 全員が持ち時間を使い切っても足りる
         self.table = table
 
     @discord.ui.button(label="🎲 振る", style=discord.ButtonStyle.success)
