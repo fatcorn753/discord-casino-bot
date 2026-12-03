@@ -388,6 +388,30 @@ def test_calls_follow_the_situation(bot, monkeypatch):
     run(scenario())
 
 
+def test_call_shows_on_the_result_and_with_a_skin_that_has_no_commentary(bot, monkeypatch):
+    patch_table(monkeypatch, [hand(rules.ME, 6), hand(rules.ME, 2)])
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        table = engine_table(deps)
+        assert await table.sit(2, "u2") is None
+        await table.play()
+        await table.roll(1)
+        table.skin = SimpleNamespace(roll_speaker="", roll_mark="", title_prefix="")  # 実況のない変更品
+        assert "「" in chinchiro_table._call(table)
+        table.skin = SimpleNamespace(
+            roll_speaker="黒服", roll_mark="", title_prefix=""
+        )  # 実況のある変更品は、そちらを出す
+        assert chinchiro_table._call(table) == ""
+        table.skin = None
+        await table.roll(2)
+        table.close()
+        return table
+
+    final = must(chinchiro_table.result_embed(run(scenario())).description)
+    assert "u2「" in final and "に負けた" in final  # 最後に振った人への実況も、結果に出る
+
+
 def test_idle_player_is_auto_rolled_until_the_hand_is_decided(bot, monkeypatch):
     menashi = ((1, 2, 4), rules.Hand(rules.MENASHI))
     patch_table(monkeypatch, [[menashi, ((4, 4, 2), rules.Hand(rules.ME, 2))], hand(rules.ME, 1)])
