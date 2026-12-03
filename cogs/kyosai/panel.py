@@ -1,7 +1,7 @@
 """`/共済 状況` のパネルと、動議の告知投稿の画面部品（cogs/kyosai/cog.py から使う）。
 
 - パネル（`KyosaiPanel`）: 状況の Embed の下に、帝愛の競りへの入札（ボタン → 金額モーダル）・投票中の動議への
-  賛成/反対（選択肢 + ボタン）・買えるオファー枠からの分割購入（選択肢 + ボタン → 口数モーダル）を出し、
+  賛成/反対（動議を選ぶと、ボタンつきの画面が開く）・買えるオファー枠からの分割購入（選択肢 + ボタン → 口数モーダル）を出し、
   ID の手打ちなしでその場から操作できる（`/ペリカ 帝愛` の TeiaiPanel と同じ使い勝手。#191・#193）
 - 半板（#234）: 「📥 買う」（売り枠の一覧）と「📤 売る」（買い枠の一覧）をボタンで切り替え、片側だけを出す。
   口を持っていない人には「売る」側がないので、切替ボタンを出さない
@@ -112,7 +112,7 @@ def status_embed(
     for m in s["motions"]:
         lines.append(
             f"🗳️ 動議 #{m['id']}: 上乗せ金利を **1日 {m['premium']:.2%}** にする　賛成 {m['yes']:,}口 / 反対 {m['no']:,}口"
-            f"（可決には賛成 {_need_yes(s['circulating']):,}口 以上も必要。締切 <t:{int(m['closes'])}:R>。下のボタンで投票できます）"
+            f"（可決には賛成 {_need_yes(s['circulating']):,}口 以上も必要。締切 <t:{int(m['closes'])}:R>。下の選択肢から動議を選ぶと投票できます）"
         )
     if own_frame_count > 0:
         lines.append(f"📤 あなたのオファー枠: **{own_frame_count}件**（`/共済 オファー` で追加・編集・削除）")
@@ -370,10 +370,38 @@ class BidOfferModal(discord.ui.Modal):
         await self.panel.do_bid_offer(interaction, self.offer["id"], unit_price, qty)
 
 
+class MotionVoteView(ui.OwnerView):
+    """動議を選んだあとに開く、本人だけの賛成・反対の画面（Modal はボタンを持てないので ephemeral の View にする）。"""
+
+    def __init__(self, panel: "KyosaiPanel", origin: discord.Interaction, motion_id: int):
+        super().__init__(
+            panel.uid,
+            timeout=120,
+            owner_message="この画面を使えるのは、コマンドを使った本人だけです。",
+        )
+        self.panel, self.origin, self.motion_id = panel, origin, motion_id
+        for yes in (True, False):
+            button: discord.ui.Button[MotionVoteView] = discord.ui.Button(
+                label="賛成" if yes else "反対",
+                emoji="👍" if yes else "👎",
+                style=discord.ButtonStyle.success if yes else discord.ButtonStyle.danger,
+            )
+            button.callback = self._make_vote(yes)
+            self.add_item(button)
+
+    def _make_vote(self, yes: bool):
+        async def callback(interaction: discord.Interaction) -> None:
+            if not await approval_guard.feature_guard(interaction, self.panel._guild_repo, "kyosai"):
+                return
+            await self.panel.do_vote(interaction, self.origin, self.motion_id, yes)
+
+        return callback
+
+
 class KyosaiPanel(ui.OwnerView):
     """`/共済 状況` のパネルの下の部品（押せるのはコマンドを使った本人だけ）。
 
-    競りが出ていれば「入札する」（モーダルで金額）、投票中の動議があれば動議を選んで「賛成・反対」で即投票、
+    競りが出ていれば「入札する」（モーダルで金額）、投票中の動議があれば動議を選ぶと開く画面の「賛成・反対」で投票、
     自分が買える/入札できるオファー枠があれば選んで「購入する」または「競りに入札」。ID を手で打つ必要はない。
     """
 
@@ -389,9 +417,7 @@ class KyosaiPanel(ui.OwnerView):
         self._guild_repo = guild_repo
         self.uid = uid
         self.guild_id = guild_id
-        self.motion_id: int | None = None
         self.offer_id: int | None = None
-        self._motion_select: discord.ui.Select[Any] | None = None
         self._offer_select: discord.ui.Select[Any] | None = None
         self._offers_by_id: dict[int, KyosaiBuyableOffer] = {}
         self._buy_btn: discord.ui.Button[Any] | None = None
@@ -406,16 +432,14 @@ class KyosaiPanel(ui.OwnerView):
             self.add_item(bid)
         motions = s["motions"]
         if motions:
-            self.motion_id = motions[0]["id"]
             motion_select = discord.ui.Select(
-                placeholder="投票する動議を選ぶ",
+                placeholder="動議を選ぶと、投票の画面が開きます",
                 options=[
                     discord.SelectOption(
                         label=f"🗳️ 動議 #{m['id']}: 上乗せ金利 1日 {m['premium']:.2%}（賛成 {m['yes']:,} / 反対 {m['no']:,}口）"[
                             :100
                         ],
                         value=str(m["id"]),
-                        default=m["id"] == self.motion_id,
                     )
                     for m in motions[:25]
                 ],
@@ -423,16 +447,6 @@ class KyosaiPanel(ui.OwnerView):
             )
             motion_select.callback = self._on_pick_motion
             self.add_item(motion_select)
-            self._motion_select = motion_select
-            for yes in (True, False):
-                button = discord.ui.Button(
-                    label="賛成" if yes else "反対",
-                    emoji="👍" if yes else "👎",
-                    style=discord.ButtonStyle.success if yes else discord.ButtonStyle.danger,
-                    row=2,
-                )
-                button.callback = self._make_vote(yes)
-                self.add_item(button)
         if self.side == kyosai.SIDE_SELL:
             self._add_sell_side(svc.sellable_offers(guild_id, uid))
         else:
@@ -575,11 +589,35 @@ class KyosaiPanel(ui.OwnerView):
             logthrottle.warn(("kyosai-bid", guild.id), f"共済の入札を告知できません: guild={guild.id}: {exc!r}")
 
     async def _on_pick_motion(self, interaction: discord.Interaction) -> None:
-        self.motion_id = int(ui.selected_values(interaction)[0])
-        if self._motion_select is not None:
-            for opt in self._motion_select.options:
-                opt.default = opt.value == str(self.motion_id)
-        await interaction.response.edit_message(view=self)
+        """動議を選んだ瞬間に、その動議の賛成・反対ボタンつきの画面を本人だけに開く（パネルは動かさない）。"""
+        if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
+            return
+        motion_id = int(ui.selected_values(interaction)[0])
+        m = self.svc.motion(ui.guild_id_of(interaction), motion_id)
+        if m is None or m["status"] != "open":
+            return await ui.reply_error(interaction, "その動議はもう締め切られています。", title="投票できません")
+        await interaction.response.defer()  # パネルの選択状態は変えず、あとで元のパネルを描き直せるようにする
+        await interaction.followup.send(
+            embed=motion_embed(m), view=MotionVoteView(self, interaction, motion_id), ephemeral=True
+        )
+
+    async def do_vote(self, popup: discord.Interaction, origin: discord.Interaction, motion_id: int, yes: bool) -> None:
+        """投票画面のボタンから呼ばれる。告知の投稿と元のパネルを最新の票数に直し、投票画面は閉じる。"""
+        gid = ui.guild_id_of(popup)
+        ok, result = self.svc.vote(gid, popup.user.id, yes, motion_id)
+        if not ok:
+            return await ui.reply_error(popup, format_failure(result), title="投票できません")
+        assert not isinstance(result, Failure)
+        m = self.svc.motion(gid, result)
+        if m is not None and popup.guild is not None:
+            await _edit_open_post(popup.guild, m)  # 告知の投稿も最新の票数に書き換える（ボタンは残す）
+        rebuilt = self._rebuild()
+        await origin.edit_original_response(embed=panel_embed(self.svc, gid, self.uid, rebuilt.side), view=rebuilt)
+        await popup.response.edit_message(
+            content=f"動議 #{result} に **{'賛成' if yes else '反対'}** を入れました（締切のときの口数で数えます）。",
+            embed=None,
+            view=None,
+        )
 
     async def _on_pick_offer(self, interaction: discord.Interaction) -> None:
         self.offer_id = int(ui.selected_values(interaction)[0])
@@ -593,27 +631,6 @@ class KyosaiPanel(ui.OwnerView):
             if self._offer_bid_btn is not None:
                 self._offer_bid_btn.disabled = not picked["auction"]
         await interaction.response.edit_message(view=self)
-
-    def _make_vote(self, yes: bool):
-        async def callback(interaction: discord.Interaction) -> None:
-            if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
-                return
-            if self.motion_id is None:
-                return await ui.reply_error(interaction, "先に動議を選択肢から選んでください。", title="選んでください")
-            gid = ui.guild_id_of(interaction)
-            ok, result = self.svc.vote(gid, interaction.user.id, yes, self.motion_id)
-            if not ok:
-                return await ui.reply_error(interaction, format_failure(result), title="投票できません")
-            assert not isinstance(result, Failure)
-            m = self.svc.motion(gid, result)
-            if m is not None and interaction.guild is not None:
-                await _edit_open_post(interaction.guild, m)  # 告知の投稿も最新の票数に書き換える（ボタンは残す）
-            await self._redraw(
-                interaction,
-                note=f"動議 #{result} に **{'賛成' if yes else '反対'}** を入れました（締切のときの口数で数えます）。",
-            )
-
-        return callback
 
     async def _on_buy(self, interaction: discord.Interaction) -> None:
         if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):

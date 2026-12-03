@@ -26,13 +26,16 @@ pytestmark = pytest.mark.real_scope
 
 class Response:
     def __init__(self):
-        self.sent, self.edited, self.modals = [], [], []
+        self.sent, self.edited, self.modals, self.deferred = [], [], [], False
 
     async def send_message(self, *args, **kw):
         self.sent.append(kw)
 
     async def edit_message(self, **kw):
         self.edited.append(kw)
+
+    async def defer(self, **kw):
+        self.deferred = True
 
     async def send_modal(self, modal):
         self.modals.append(modal)
@@ -87,6 +90,11 @@ def interaction(uid, guild, ch):
     async def original_response():
         return ch.msg
 
+    origin_edits = []
+
+    async def edit_original_response(**kw):
+        origin_edits.append(kw)
+
     return SimpleNamespace(
         guild_id=G,
         guild=guild,
@@ -96,6 +104,8 @@ def interaction(uid, guild, ch):
         response=Response(),
         followup=Followup(),
         original_response=original_response,
+        edit_original_response=edit_original_response,
+        origin_edits=origin_edits,
     )
 
 
@@ -187,38 +197,65 @@ def test_status_command_sends_the_panel_with_the_action_buttons(tmp_path):
     sent = it.response.sent[0]
     assert sent["ephemeral"] is True and sent["view"] is not None
     labels = [b.label for b in buttons(sent["view"])]
-    assert "🔨 入札する" in labels and "賛成" in labels and "反対" in labels and "🔄 更新" in labels
+    assert "🔨 入札する" in labels and "🔄 更新" in labels
+    assert "賛成" not in labels and "反対" not in labels  # 投票は、動議を選ぶと開く画面でする
 
 
-def test_panel_vote_updates_the_announcement_post_and_the_panel(tmp_path):
-    """パネルの賛成・反対ボタンで投票したときも、告知の投稿が最新の票数の Embed に書き換わり、ボタン（view）は渡されない。"""
-    cog, ch, guild, bot = setup_cog(tmp_path)
-    give(bot, A, 5000)
-    give(bot, B, 100)
-    mid = propose(cog, ch, guild)
-    panel = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    assert panel.motion_id == mid  # 動議が1件なら最初から選ばれている
-    no_btn = next(b for b in buttons(panel) if b.label == "反対")
-    it = interaction(B, guild, ch)
-    asyncio.run(invoke(no_btn, as_interaction(it)))
-    edit = ch.msg.edits[-1]
-    assert "view" not in edit  # 告知のボタンは残す
-    assert "反対 **100口**" in must(edit["embed"].description)  # 最新の票数に書き換わる
-    assert it.response.edited and it.response.edited[0].get("view") is not None  # パネルは最新の状況で描き直す
-    assert "反対" in it.followup.sent[0][0][0]
+def pick_motion(panel, uid, guild, ch, motion_id):
+    """動議の選択肢を選び、開いた投票画面（View）と、そのときの interaction を返す。"""
+    it = interaction(uid, guild, ch)
+    it.data = {"values": [str(motion_id)]}
+    asyncio.run(panel._on_pick_motion(as_interaction(it)))
+    sent = it.followup.sent[0][1]
+    return it, sent
 
 
-def test_panel_motion_select_changes_the_target(tmp_path):
+def test_panel_motion_select_opens_the_vote_popup_without_touching_the_panel(tmp_path):
+    """動議を選ぶと、その動議の詳細と賛成・反対ボタンつきの画面を本人だけに開く。パネル自体は書き換えない。"""
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 5000)
     give(bot, B, 200)
     mid_a = propose(cog, ch, guild, uid=A)
     propose(cog, ch, guild, uid=B)
     panel = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    it = interaction(B, guild, ch)
-    it.data = {"values": [str(mid_a)]}
-    asyncio.run(panel._on_pick_motion(as_interaction(it)))
-    assert panel.motion_id == mid_a and it.response.edited
+    it, sent = pick_motion(panel, B, guild, ch, mid_a)
+    assert it.response.deferred and not it.response.edited
+    assert sent["ephemeral"] is True and f"#{mid_a}" in must(sent["embed"].title)
+    assert [b.label for b in buttons(sent["view"])] == ["賛成", "反対"]
+
+
+def test_vote_popup_updates_the_announcement_post_and_the_panel(tmp_path):
+    """投票画面で投票すると、告知の投稿は最新の票数の Embed（ボタンは渡さない）に、元のパネルは最新の状況に直り、投票画面は閉じる。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 5000)
+    give(bot, B, 100)
+    mid = propose(cog, ch, guild)
+    panel = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    origin, sent = pick_motion(panel, B, guild, ch, mid)
+    no_btn = next(b for b in buttons(sent["view"]) if b.label == "反対")
+    popup = interaction(B, guild, ch)
+    asyncio.run(invoke(no_btn, as_interaction(popup)))
+    edit = ch.msg.edits[-1]
+    assert "view" not in edit  # 告知のボタンは残す
+    assert "反対 **100口**" in must(edit["embed"].description)  # 最新の票数に書き換わる
+    assert origin.origin_edits and origin.origin_edits[0].get("view") is not None  # 元のパネルを描き直す
+    closed = popup.response.edited[0]
+    assert closed["view"] is None and "反対" in closed["content"]  # 投票画面は閉じ、結果を知らせる
+
+
+def test_vote_popup_reports_failure_without_redrawing_the_panel(tmp_path):
+    """口を持たない人の投票は、理由を知らせるだけで、告知もパネルも変えない。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 5000)
+    mid = propose(cog, ch, guild)
+    panel = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)  # B は口を持っていない
+    origin, sent = pick_motion(panel, B, guild, ch, mid)
+    yes_btn = next(b for b in buttons(sent["view"]) if b.label == "賛成")
+    edits_before = len(ch.msg.edits)
+    popup = interaction(B, guild, ch)
+    asyncio.run(invoke(yes_btn, as_interaction(popup)))
+    assert popup.response.sent and not popup.response.edited
+    assert len(ch.msg.edits) == edits_before and not origin.origin_edits
 
 
 def test_panel_bid_button_opens_the_modal_and_escrows_the_amount(tmp_path):
