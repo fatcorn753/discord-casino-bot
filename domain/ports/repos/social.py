@@ -8,6 +8,7 @@ from domain.ports.contracts import (
     AuctionListing,
     CompanyBankrupt,
     CompanyShipResult,
+    CompanyValuation,
     CompanyView,
     LaborClick,
     LaborClickHourRow,
@@ -416,6 +417,9 @@ class ICompanyRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def stake_holdings(self, investor_id: int, now: float) -> list[StakeHolding]:
+        raise NotImplementedError
+
+    def company_valuation(self, user_id: int) -> CompanyValuation:
         raise NotImplementedError
 
     def company_set_dividend(self, user_id: int, rate: float, now: float) -> Outcome[float]:

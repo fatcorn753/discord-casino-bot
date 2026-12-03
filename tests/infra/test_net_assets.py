@@ -115,6 +115,22 @@ def test_net_ranking_and_breakdown_embeds(eco):
     assert "発掘品" in must(d) and "総資産" in must(d)
 
 
+def test_breakdown_shows_company_funds_build_cost_and_stakes_only_when_staked(eco):
+    """出資を受けた社長の「会社」の行には、内訳（会社資金＋建設費−出資）が付く。出資がなければ1つの数字のまま。"""
+    owner, investor = A, B
+    now = 1_700_000_000.0
+    for uid in (owner, investor):
+        eco.wallet.credit(uid, 1_000_000, "テスト")
+    assert eco.company.company_found(owner, "テスト商事", "mine", now)[0]
+    repos = make_ranking_repos(eco)
+    plain = must(ranking.build_breakdown_embed(repos, owner, "o").description)
+    assert "会社（会社資金＋事業所の建設費）" in plain and "└" not in plain
+    assert eco.company.stake_invest(investor, owner, 50_000, now)[0]
+    text = must(ranking.build_breakdown_embed(repos, owner, "o").description)
+    assert "└ 会社資金 50,000" in text and "建設費 100,000" in text and "出資の合計 50,000" in text
+    assert "└ 他社への出資 50,000" in must(ranking.build_breakdown_embed(repos, investor, "i").description)
+
+
 def test_ranking_view_switches_through_the_4_tabs(eco):
     import asyncio
     from types import SimpleNamespace

@@ -71,6 +71,32 @@ def build_embed(
     return e
 
 
+def company_notes(v) -> list[str]:
+    """資産の内訳の「🏢 会社」の行の下に添える、内訳の行。出資のやりとりがなければ空（行は1つの数字のまま）。"""
+    notes = []
+    if v["stakes_total"]:
+        notes.append(
+            f"　└ 会社資金 {ui.pelica(v['funds'])} ＋ 建設費 {ui.pelica(v['invested'])}"
+            f" − 出資の合計 {ui.pelica(v['stakes_total'])}（出資者の分）"
+        )
+    if v["held"]:
+        shrunk = f"（目減り後 {ui.pelica(v['held_value'])}）" if v["held_value"] != v["held"] else ""
+        notes.append(f"　└ 他社への出資 {ui.pelica(v['held'])}{shrunk}")
+    return notes
+
+
+def section_lines(repos: RankingService, user_id: int, parts: dict[str, int], keys, negate: bool = False) -> list[str]:
+    """区分ごとの行。「会社」の行には、出資があれば内訳を添える。"""
+    out: list[str] = []
+    for k in keys:
+        if not parts.get(k):
+            continue
+        out.append(f"{PART_LABELS[k]}: **{ui.pelica(-parts[k] if negate else parts[k])}**")
+        if k == "company":
+            out += company_notes(repos.company_valuation(user_id))
+    return out
+
+
 def build_breakdown_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:
     """その人の総資産の、おおまかな内訳（貸借対照表の区分: 流動資産／固定資産／負債／純資産）。"""
     from domain.types import FIXED_KEYS, LIABILITY_KEYS, LIQUID_KEYS, asset_groups
@@ -82,7 +108,7 @@ def build_breakdown_embed(repos: RankingService, user_id: int, name: str) -> dis
     g = asset_groups(parts)
 
     def section(keys, negate=False):
-        return [f"{PART_LABELS[k]}: **{ui.pelica(-parts[k] if negate else parts[k])}**" for k in keys if parts.get(k)]
+        return section_lines(repos, user_id, parts, keys, negate)
 
     lines = ["**💧 流動資産**"] + (section(LIQUID_KEYS) or ["（なし）"])
     lines.append("\n**🏛️ 固定資産**")

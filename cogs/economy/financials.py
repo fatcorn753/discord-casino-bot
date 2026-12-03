@@ -13,7 +13,7 @@ import logging
 import discord
 
 from cogs.shared import ui
-from cogs.shared.texts import PART_LABELS
+from cogs.shared.ranking import section_lines
 from domain import financials as fin
 from domain.types import FIXED_KEYS, LIABILITY_KEYS, LIQUID_KEYS, asset_groups
 from services.financials import CashFlowReport, FinancialsService, ProfitLossReport
@@ -149,7 +149,7 @@ def bs_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:
     g = asset_groups(parts)
 
     def section(keys: tuple[str, ...], negate: bool = False) -> list[str]:
-        return [f"{PART_LABELS[k]}: **{ui.pelica(-parts[k] if negate else parts[k])}**" for k in keys if parts.get(k)]
+        return section_lines(repos, user_id, parts, keys, negate)
 
     lines = ["**💧 流動資産**"] + (section(LIQUID_KEYS) or ["（なし）"])
     lines.append("\n**🏛️ 固定資産**")

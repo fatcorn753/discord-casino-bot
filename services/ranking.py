@@ -1,18 +1,26 @@
 """ランキング（`/ペリカ ランキング`・掲示板・週間発表）の読み取り専用の問い合わせ。"""
 
-from domain.ports.repos import IAssetRepo, IWalletRepo
+from domain.ports.contracts import CompanyValuation
+from domain.ports.repos import IAssetRepo, ICompanyRepo, IWalletRepo
 from domain.types import asset_groups
 
 
 class RankingService:
     """ランキングの描画に要る値だけを読む（書き込みは持たない）。for_guild でサーバーを絞る。"""
 
-    def __init__(self, wallet: IWalletRepo, assets: IAssetRepo) -> None:
+    def __init__(self, wallet: IWalletRepo, assets: IAssetRepo, company: ICompanyRepo) -> None:
         self._wallet = wallet
         self._assets = assets
+        self._company = company
 
     def for_guild(self, guild_id: int) -> "RankingService":
-        return RankingService(self._wallet.for_guild(guild_id), self._assets.for_guild(guild_id))
+        return RankingService(
+            self._wallet.for_guild(guild_id), self._assets.for_guild(guild_id), self._company.for_guild(guild_id)
+        )
+
+    def company_valuation(self, user_id: int) -> CompanyValuation:
+        """資産の内訳の「会社」の行に添える、会社資金・建設費・出資の内訳。"""
+        return self._company.company_valuation(user_id)
 
     def wealthy_ids(self) -> set[int]:
         return self._wallet.wealthy_ids()
