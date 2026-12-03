@@ -2,6 +2,9 @@
 
 出品者向けの枠作成（ルート／子枠）・編集・削除（配下含む）・競り（auction）切り替えを提供する（#193・#194）。
 ルート枠は売り（📤）か買い（📥。定価だけ）を選び、選んだ直後の画面に反対側の今の枠（半板）を参考として出す（#234）。
+追加・編集・削除・枠の選択が終わると、管理パネルを最新の状況で描き直す（更新ボタンはない。#241）。
+追加・編集は本人だけに見える別の画面（ピッカー）からモーダルを開くので、パネルを開いた操作（origin）を持ち回り、
+origin.edit_original_response でパネルを直す。
 数字と継承ルールは domain/kyosai.py、処理は services/kyosai.py。ここは画面の部品だけ。
 """
 
@@ -256,6 +259,7 @@ class OfferFrameModal(discord.ui.Modal):
     def __init__(
         self,
         panel: "OfferFramePanel",
+        origin: discord.Interaction,
         parent: OfferFrame | None,
         target: OfferTarget | None,
         *,
@@ -267,7 +271,7 @@ class OfferFrameModal(discord.ui.Modal):
         kind_word = "買い" if resolved_side == kyosai.SIDE_BUY else ("競り" if resolved_auc else "")
         title = f"➕ {kind_word}ルート枠を追加" if parent is None else f"➕ 枠 #{parent.id} に{kind_word}子枠を追加"
         super().__init__(title=title)
-        self.panel = panel
+        self.panel, self.origin = panel, origin
         self.parent = parent
         self.target = target
         self.auction = auction
@@ -332,13 +336,16 @@ class OfferFrameModal(discord.ui.Modal):
             return
         assert isinstance(result, OfferFrameSaved)
         frame = result.frame
-        await ui.reply_ok(
-            interaction,
-            f"枠 **#{frame.id}**（{_saved_tag(frame)}）を作成しました（残り **{frame.units:,}口**・{_price_head(frame)} "
-            f"{ui.pelica(frame.unit_price)}・{format_target(frame.target)}・期限 <t:{int(frame.expiration)}:R>）。"
-            f"{fills_note(result.fills)}",
-            title="➕ オファー枠を追加しました",
+        await interaction.response.edit_message(  # ピッカーの画面を、結果の知らせに置き換えて閉じる
+            embed=ui.ok_embed(
+                "➕ オファー枠を追加しました",
+                f"枠 **#{frame.id}**（{_saved_tag(frame)}）を作成しました（残り **{frame.units:,}口**・{_price_head(frame)} "
+                f"{ui.pelica(frame.unit_price)}・{format_target(frame.target)}・期限 <t:{int(frame.expiration)}:R>）。"
+                f"{fills_note(result.fills)}",
+            ),
+            view=None,
         )
+        await self.panel.redraw_origin(self.origin, selected_id=parent_id)
         await self.panel.announce_public_auction(interaction, frame)
 
 
@@ -348,13 +355,14 @@ class OfferEditModal(discord.ui.Modal):
     def __init__(
         self,
         panel: "OfferFramePanel",
+        origin: discord.Interaction,
         frame: OfferFrame,
         target: OfferTarget | None,
         *,
         auction: bool | None = None,
     ):
         super().__init__(title=f"✏️ 枠 #{frame.id} を編集")
-        self.panel = panel
+        self.panel, self.origin = panel, origin
         self.frame = frame
         self.target = target
         self.auction = auction
@@ -410,13 +418,16 @@ class OfferEditModal(discord.ui.Modal):
             return
         assert isinstance(result, OfferFrameSaved)
         frame = result.frame
-        await ui.reply_ok(
-            interaction,
-            f"枠 **#{frame.id}**（{_saved_tag(frame)}）を更新しました（残り **{frame.units:,}口**・{_price_head(frame)} "
-            f"{ui.pelica(frame.unit_price)}・{format_target(frame.target)}・期限 <t:{int(frame.expiration)}:R>）。"
-            f"{fills_note(result.fills)}",
-            title="✏️ オファー枠を更新しました",
+        await interaction.response.edit_message(  # ピッカーの画面を、結果の知らせに置き換えて閉じる
+            embed=ui.ok_embed(
+                "✏️ オファー枠を更新しました",
+                f"枠 **#{frame.id}**（{_saved_tag(frame)}）を更新しました（残り **{frame.units:,}口**・{_price_head(frame)} "
+                f"{ui.pelica(frame.unit_price)}・{format_target(frame.target)}・期限 <t:{int(frame.expiration)}:R>）。"
+                f"{fills_note(result.fills)}",
+            ),
+            view=None,
         )
+        await self.panel.redraw_origin(self.origin, selected_id=frame.id)
         was_pub_auc = self.frame.auction and self.frame.target.kind == kyosai.TARGET_PUBLIC
         if not was_pub_auc:
             await self.panel.announce_public_auction(interaction, frame)
@@ -432,13 +443,19 @@ def _picked_target_user_id(user_select: discord.ui.UserSelect[Any], owner_id: in
 class OfferTargetPickerView(ui.OwnerView):
     """枠追加時の対象・方式（定価/競り）選択（UserSelect / 全員公開 / 非公開 / 親から継承）。"""
 
-    def __init__(self, panel: "OfferFramePanel", parent: OfferFrame | None, side: OfferSide = kyosai.SIDE_SELL):
+    def __init__(
+        self,
+        panel: "OfferFramePanel",
+        origin: discord.Interaction,
+        parent: OfferFrame | None,
+        side: OfferSide = kyosai.SIDE_SELL,
+    ):
         super().__init__(
             panel.uid,
             timeout=120,
             owner_message="この画面を使えるのは、コマンドを使った本人だけです。",
         )
-        self.panel = panel
+        self.panel, self.origin = panel, origin
         self.parent = parent
         self.side: OfferSide = parent.side if parent is not None else side
         self.auction_mode: bool | None = None
@@ -505,13 +522,20 @@ class OfferTargetPickerView(ui.OwnerView):
             await ui.reply_error(interaction, "自分や Bot は対象に選べません。", title="選べません")
             return
         await interaction.response.send_modal(
-            OfferFrameModal(self.panel, self.parent, kyosai.user_target(uid), auction=self.auction_mode, side=self.side)
+            OfferFrameModal(
+                self.panel,
+                self.origin,
+                self.parent,
+                kyosai.user_target(uid),
+                auction=self.auction_mode,
+                side=self.side,
+            )
         )
 
     def _make_preset(self, target: OfferTarget | None):
         async def callback(interaction: discord.Interaction) -> None:
             await interaction.response.send_modal(
-                OfferFrameModal(self.panel, self.parent, target, auction=self.auction_mode, side=self.side)
+                OfferFrameModal(self.panel, self.origin, self.parent, target, auction=self.auction_mode, side=self.side)
             )
 
         return callback
@@ -539,13 +563,13 @@ def target_picker_embed(svc: KyosaiService, guild_id: int, uid: int, parent: Off
 class OfferSidePickerView(ui.OwnerView):
     """ルート枠の追加で、売り（📤）か買い（📥）かを選ぶ画面。選ぶと、反対側の今の枠（半板）を添えて対象選びへ進む。"""
 
-    def __init__(self, panel: "OfferFramePanel"):
+    def __init__(self, panel: "OfferFramePanel", origin: discord.Interaction):
         super().__init__(
             panel.uid,
             timeout=120,
             owner_message="この画面を使えるのは、コマンドを使った本人だけです。",
         )
-        self.panel = panel
+        self.panel, self.origin = panel, origin
         choices: tuple[tuple[OfferSide, str, discord.ButtonStyle], ...] = (
             (kyosai.SIDE_SELL, "📤 売りオファー（口を売る）", discord.ButtonStyle.primary),
             (kyosai.SIDE_BUY, "📥 買いオファー（口を買う）", discord.ButtonStyle.success),
@@ -560,7 +584,7 @@ class OfferSidePickerView(ui.OwnerView):
             gid = ui.guild_id_of(interaction)
             await interaction.response.edit_message(
                 embed=target_picker_embed(self.panel.svc, gid, self.panel.uid, None, side),
-                view=OfferTargetPickerView(self.panel, None, side),
+                view=OfferTargetPickerView(self.panel, self.origin, None, side),
             )
 
         return callback
@@ -569,13 +593,13 @@ class OfferSidePickerView(ui.OwnerView):
 class OfferEditTargetView(ui.OwnerView):
     """枠編集時の対象・方式（定価/競り）変更またはそのまま編集への導線 View。"""
 
-    def __init__(self, panel: "OfferFramePanel", frame: OfferFrame):
+    def __init__(self, panel: "OfferFramePanel", origin: discord.Interaction, frame: OfferFrame):
         super().__init__(
             panel.uid,
             timeout=120,
             owner_message="この画面を使えるのは、コマンドを使った本人だけです。",
         )
-        self.panel = panel
+        self.panel, self.origin = panel, origin
         self.frame = frame
         self.auction_mode: bool | None = None
         user_select: discord.ui.UserSelect[OfferEditTargetView] = discord.ui.UserSelect(
@@ -635,20 +659,20 @@ class OfferEditTargetView(ui.OwnerView):
             await ui.reply_error(interaction, "自分や Bot は対象に選べません。", title="選べません")
             return
         await interaction.response.send_modal(
-            OfferEditModal(self.panel, self.frame, kyosai.user_target(uid), auction=self.auction_mode)
+            OfferEditModal(self.panel, self.origin, self.frame, kyosai.user_target(uid), auction=self.auction_mode)
         )
 
     def _make_preset(self, target: OfferTarget | None):
         async def callback(interaction: discord.Interaction) -> None:
             await interaction.response.send_modal(
-                OfferEditModal(self.panel, self.frame, target, auction=self.auction_mode)
+                OfferEditModal(self.panel, self.origin, self.frame, target, auction=self.auction_mode)
             )
 
         return callback
 
 
 class OfferFramePanel(ui.OwnerView):
-    """`/共済 オファー` のツリー操作パネル（Select + 追加・編集・削除・更新）。"""
+    """`/共済 オファー` のツリー操作パネル（Select + 追加・編集・削除）。"""
 
     def __init__(
         self,
@@ -722,10 +746,6 @@ class OfferFramePanel(ui.OwnerView):
         del_btn.callback = self._on_delete
         self.add_item(del_btn)
 
-        refresh_btn = discord.ui.Button(label="🔄 更新", style=discord.ButtonStyle.secondary, row=1)
-        refresh_btn.callback = self._on_refresh
-        self.add_item(refresh_btn)
-
     async def announce_public_auction(self, interaction: discord.Interaction, frame: OfferFrame) -> None:
         if not frame.auction or frame.target.kind != kyosai.TARGET_PUBLIC or interaction.guild is None:
             return
@@ -746,6 +766,22 @@ class OfferFramePanel(ui.OwnerView):
 
     def _rebuild(self) -> "OfferFramePanel":
         return OfferFramePanel(self.svc, self._guild_repo, self.uid, self.guild_id, selected_id=self.selected_id)
+
+    async def redraw_origin(self, origin: discord.Interaction, *, selected_id: int | None) -> None:
+        """ピッカー（別の ephemeral 画面）から出たモーダルの送信のあとに、元の管理パネルを描き直す。
+
+        origin はパネルのボタンを押した操作。そのとき defer だけしているので、元の応答＝パネルのメッセージになる。
+        パネルを開いてから時間が経つと直せないことがあるが、操作自体は済んでいるので記録だけ残す。
+        """
+        rebuilt = OfferFramePanel(self.svc, self._guild_repo, self.uid, self.guild_id, selected_id=selected_id)
+        try:
+            await origin.edit_original_response(
+                embed=offer_panel_embed(self.svc, self.guild_id, self.uid, rebuilt.selected_id), view=rebuilt
+            )
+        except discord.HTTPException as exc:
+            logthrottle.warn(
+                ("kyosai-offer-panel", self.guild_id), f"共済オファーのパネルを描き直せません: uid={self.uid}: {exc!r}"
+            )
 
     async def _redraw(self, interaction: discord.Interaction, *, note: str | None = None) -> None:
         gid = ui.guild_id_of(interaction)
@@ -773,20 +809,21 @@ class OfferFramePanel(ui.OwnerView):
                 interaction, "選択中の枠が見つかりません（期限切れか削除済みです）。", title="追加できません"
             )
             return
+        await interaction.response.defer()  # パネルは変えず、枠を作ったあとで元のパネルを描き直せるようにする
         if parent is None:
-            await interaction.response.send_message(
+            await interaction.followup.send(
                 embed=ui.embed(
                     "🌳 新しいルート枠の向きを選んでください",
                     "📤 売りオファーは口を売る枠（定価 / 競り）、📥 買いオファーは口を買う枠（定価だけ）です。\n"
                     "選ぶと、反対側でいま出ている枠（半板）を参考に見ながら、対象を選べます。",
                 ),
-                view=OfferSidePickerView(self),
+                view=OfferSidePickerView(self, interaction),
                 ephemeral=True,
             )
             return
-        await interaction.response.send_message(
+        await interaction.followup.send(
             embed=target_picker_embed(self.svc, gid, self.uid, parent, parent.side),
-            view=OfferTargetPickerView(self, parent),
+            view=OfferTargetPickerView(self, interaction, parent),
             ephemeral=True,
         )
 
@@ -806,13 +843,14 @@ class OfferFramePanel(ui.OwnerView):
             await ui.reply_error(interaction, format_failure(fail("kyosai_frame_has_bids")), title="編集できません")
             return
         mode_str = _saved_tag(frame)
-        await interaction.response.send_message(
+        await interaction.response.defer()  # パネルは変えず、枠を直したあとで元のパネルを描き直せるようにする
+        await interaction.followup.send(
             embed=ui.embed(
                 f"✏️ 枠 #{frame.id} の公開対象・方式・条件を編集",
                 f"現在: **{mode_str}**・**{frame.units:,}口**・単価 {ui.pelica(frame.unit_price)}・{format_target(frame.target)}。\n"
                 "方式（定価/競り）と相手を選び、「対象そのまま編集」等で口数・単価・有効期限を変更できます。",
             ),
-            view=OfferEditTargetView(self, frame),
+            view=OfferEditTargetView(self, interaction, frame),
             ephemeral=True,
         )
 
@@ -828,6 +866,3 @@ class OfferFramePanel(ui.OwnerView):
         assert not isinstance(result, Failure)
         self.selected_id = None
         await self._redraw(interaction, note=f"枠 #{target_id}（配下含め {result}件）を削除しました。")
-
-    async def _on_refresh(self, interaction: discord.Interaction) -> None:
-        await self._redraw(interaction)
