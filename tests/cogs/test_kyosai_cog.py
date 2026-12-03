@@ -262,6 +262,7 @@ def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     set_test_balance(bot.repos, B, 100_000, guild_id=G)
     ok, frame = cog._kyosai.create_offer_frame(G, A, units=100, unit_price=50, target=kyosai.user_target(B))
     assert ok and not isinstance(frame, kyosai.Failure)
+    frame = frame.frame
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
     assert panel_b.offer_id == frame.id
     buy_btn = next(b for b in buttons(panel_b) if b.label == "🛒 購入する")
@@ -276,6 +277,41 @@ def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     assert cog._kyosai.buyable_offers(G, B)[0]["effective_units"] == 60
 
 
+def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, monkeypatch):
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 10_000, guild_id=G)
+    ok, saved = cog._kyosai.create_offer_frame(
+        G, A, units=20, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+    )
+    assert ok and not isinstance(saved, kyosai.Failure) and saved.fills == ()
+    # 口を持たない人には「売る」側への切替ボタンがない
+    panel_none = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    assert not [b for b in buttons(panel_none) if "売る" in (b.label or "")]
+
+    give(bot, B, 30)
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    switch = next(b for b in buttons(panel_b) if b.label == "📤 売る（買い枠の一覧）")
+    it = interaction(B, guild, ch)
+    asyncio.run(invoke(switch, as_interaction(it)))
+    view = it.response.edited[0]["view"]
+    assert view.side == kyosai.SIDE_SELL and view.offer_id == saved.frame.id
+    labels = [b.label for b in buttons(view)]
+    assert "📥 買う（売り枠の一覧）" in labels and "🏷️ 売却する" in labels and "🛒 購入する" not in labels
+
+    sell_btn = next(b for b in buttons(view) if b.label == "🏷️ 売却する")
+    it2 = interaction(B, guild, ch)
+    asyncio.run(invoke(sell_btn, as_interaction(it2)))
+    modal = it2.response.modals[-1]
+    assert modal.max_units == 20
+    modal.units._value = "5"
+    it3 = interaction(B, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it3)))
+    assert "売却完了" in must(it3.response.sent[0]["embed"].title)
+    assert cog._kyosai.status(G, B)["units"] == 25 and cog._kyosai.status(G, A)["units"] == 5
+
+
 def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path):
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 100)
@@ -286,11 +322,16 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     assert sent["ephemeral"] is True and isinstance(sent["view"], OfferFramePanel)
     panel = sent["view"]
 
-    # ルート選択状態で「➕ 追加」→ 全員公開 → モーダル送信
+    # ルート選択状態で「➕ 追加」→ 📤 売りオファー → 全員公開 → モーダル送信
     add_btn = next(b for b in buttons(panel) if b.label == "➕ 追加")
     it_add = interaction(A, guild, ch)
     asyncio.run(invoke(add_btn, as_interaction(it_add)))
-    picker = it_add.response.sent[0]["view"]
+    side_picker = it_add.response.sent[0]["view"]
+    sell_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("📤 売りオファー"))
+    it_side = interaction(A, guild, ch)
+    asyncio.run(invoke(sell_btn, as_interaction(it_side)))
+    picker = it_side.response.edited[0]["view"]
+    assert "いま出ている買いオファー" in must(it_side.response.edited[0]["embed"].description)
     pub_btn = next(b for b in buttons(picker) if b.label == "🌐 全員公開")
     it_pub = interaction(A, guild, ch)
     asyncio.run(invoke(pub_btn, as_interaction(it_pub)))
@@ -338,6 +379,7 @@ def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
     give(bot, A, 50)
     ok_p, parent = cog._kyosai.create_offer_frame(G, A, units=50, unit_price=100, target=kyosai.PRIVATE_TARGET)
     assert ok_p and not isinstance(parent, kyosai.Failure)
+    parent = parent.frame
     ok_c, _ = cog._kyosai.create_offer_frame(G, A, parent_id=parent.id, units=10, unit_price=80)
     assert ok_c
 
@@ -383,7 +425,11 @@ def test_offer_panel_auction_mode_toggle_announcement_and_bid_lock_ui(tmp_path, 
     add_btn = next(b for b in buttons(panel) if b.label == "➕ 追加")
     it_add = interaction(A, guild, ch)
     asyncio.run(invoke(add_btn, as_interaction(it_add)))
-    picker = it_add.response.sent[0]["view"]
+    side_picker = it_add.response.sent[0]["view"]
+    sell_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("📤 売りオファー"))
+    it_side = interaction(A, guild, ch)
+    asyncio.run(invoke(sell_btn, as_interaction(it_side)))
+    picker = it_side.response.edited[0]["view"]
     auc_btn = next(b for b in buttons(picker) if b.label == "🔨 競り")
     it_mode = interaction(A, guild, ch)
     asyncio.run(invoke(auc_btn, as_interaction(it_mode)))
@@ -439,10 +485,12 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
         G, A, units=10, unit_price=100, target=kyosai.PUBLIC_TARGET, auction=True
     )
     assert ok_auc and not isinstance(auc, kyosai.Failure)
+    auc = auc.frame
     ok_buyout, buyout = cog._kyosai.create_offer_frame(
         G, A, parent_id=auc.id, units=4, unit_price=500, target=kyosai.user_target(B), auction=False
     )
     assert ok_buyout and not isinstance(buyout, kyosai.Failure)
+    buyout = buyout.frame
 
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
     buy_btn = next(b for b in buttons(panel_b) if b.label == "🛒 購入する")

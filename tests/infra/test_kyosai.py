@@ -964,3 +964,248 @@ def test_offer_auction_katagi_pair_limit_and_lifecycle_cancels_and_pullback(eco)
     eco.kyosai.kyosai_daily(t3)
     d_res = eco.kyosai.kyosai_daily(t3 + DAY)
     assert d_res is not None and d_res["recovered"] == 3 and eco.wallet.balance(C) == c_before3
+
+
+# ----------------------------- 買いオファー・半板・交差の自動約定（#234） ----------------------------- #
+D = 4
+
+
+def _bal(eco, uid, amount):
+    eco.wallet.balance(uid)
+    with eco.db.tx():
+        set_test_balance(eco, uid, amount, guild_id=G)
+
+
+def _notice_codes(eco, uid):
+    return [n.code for n in eco.notices.take_notices(uid)]
+
+
+def test_buy_offer_root_and_child_inherit_side_fixed_price_only_and_unit_limit(eco):
+    _bal(eco, A, 10_000)
+    give(eco, A, 100)
+    ok, root = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, units=50, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+    )
+    assert ok and root.side == kyosai.SIDE_BUY and root.auction is False
+    # 子枠は親の向きを継ぎ、口数だけ指定すると (親残口数 × 親単価) ÷ 口数 で単価を自動算出する
+    ok_c, child = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, parent_id=root.id, units=10, target=kyosai.user_target(B)
+    )
+    assert ok_c and child.side == kyosai.SIDE_BUY and child.unit_price == 500
+    ok_m, why_m = eco.kyosai.kyosai_offer_frame_create(A, NOW, parent_id=root.id, units=5, side=kyosai.SIDE_SELL)
+    assert not ok_m and why_m.code == "kyosai_frame_side_mismatch"
+    # 買いは定価だけ（作成・編集とも競りにできない）
+    ok_a, why_a = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, units=1, unit_price=100, auction=True, side=kyosai.SIDE_BUY
+    )
+    assert not ok_a and why_a.code == "kyosai_buy_no_auction"
+    ok_ea, why_ea = eco.kyosai.kyosai_offer_frame_edit(A, root.id, NOW, auction=True)
+    assert not ok_ea and why_ea.code == "kyosai_buy_no_auction"
+    # ルート枠の口数は「総口数 − 自分の保有口数」まで
+    limit = TOTAL - 100
+    ok_l, why_l = eco.kyosai.kyosai_offer_frame_create(A, NOW, units=limit + 1, unit_price=1, side=kyosai.SIDE_BUY)
+    assert not ok_l and why_l.code == "kyosai_buy_units_too_many" and why_l.params["limit"] == limit
+    ok_e, edited = eco.kyosai.kyosai_offer_frame_edit(A, root.id, NOW, unit_price=120)
+    assert ok_e and edited.unit_price == 120 and edited.side == kyosai.SIDE_BUY
+    # 買い枠は買い手向けの一覧（売り枠）には出ず、売り枠として買うこともできない
+    give(eco, C, 1)
+    assert eco.kyosai.kyosai_buyable_offers(C, NOW) == []
+    ok_b, why_b = eco.kyosai.kyosai_offer_buy(C, root.id, 1, NOW)
+    assert not ok_b and why_b.code == "kyosai_frame_not_found"
+    # 売り・買い合算で1人24枠まで（ここでは削除で配下ごと消えることを確認）
+    assert eco.kyosai.kyosai_offer_frame_delete(A, root.id, NOW) == (True, 2)
+
+
+def test_sell_into_buy_offer_with_dynamic_budget_fee_and_notice(eco):
+    _bal(eco, A, 1_000)
+    ok, frame = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, units=50, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+    )
+    assert ok
+    # 口を持たない人には売り手向けの半板が出ない
+    eco.wallet.balance(B)
+    assert eco.kyosai.kyosai_sellable_offers(B, NOW) == []
+    give(eco, B, 30)
+    offers = eco.kyosai.kyosai_sellable_offers(B, NOW)
+    assert [(o["id"], o["buyer"], o["effective_units"]) for o in offers] == [(frame.id, A, 10)]  # 残高 1,000 ÷ 100
+    ok_x, why_x = eco.kyosai.kyosai_offer_sell(B, frame.id, 11, NOW)
+    assert not ok_x and why_x.code == "kyosai_frame_sell_limit" and why_x.params["max_units"] == 10
+
+    b0 = eco.wallet.balance(B)
+    ok_s, res = eco.kyosai.kyosai_offer_sell(B, frame.id, 4, NOW)
+    fee = p2p.fee_of(400)
+    assert ok_s and res["buyer"] == A and res["seller"] == B and res["total"] == 400 and res["fee"] == fee
+    assert res["remaining_effective_units"] == 6
+    assert units(eco, A) == 4 and units(eco, B) == 26
+    assert eco.wallet.balance(A) == 600 and eco.wallet.balance(B) == b0 + 400 - fee
+    assert "kyosai_offer_bought" in _notice_codes(eco, A)
+    assert eco.kyosai.kyosai_offer_frames_of(A, NOW)[0].units == 46
+
+    # 残高が減ると実効口数も同時に縮み、0 口になると半板から消えて売れない（ロックしない）
+    _bal(eco, A, 250)
+    assert eco.kyosai.kyosai_sellable_offers(B, NOW)[0]["effective_units"] == 2
+    _bal(eco, A, 0)
+    assert eco.kyosai.kyosai_sellable_offers(B, NOW) == []
+    ok_0, why_0 = eco.kyosai.kyosai_offer_sell(B, frame.id, 1, NOW)
+    assert not ok_0 and why_0.code == "kyosai_buy_frame_exhausted"
+    # 自分の買い枠には売れない
+    ok_self, why_self = eco.kyosai.kyosai_offer_sell(A, frame.id, 1, NOW)
+    assert not ok_self and why_self.code == "kyosai_bad_buyer"
+
+
+def test_sell_into_buy_offer_respects_pair_limit_katagi_and_gate(eco):
+    _bal(eco, A, 1_000_000)
+    give(eco, B, 10)
+    ok, frame = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, units=5, unit_price=p2p.PAIR_DAILY_LIMIT, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+    )
+    assert ok
+    assert eco.kyosai.kyosai_offer_sell(B, frame.id, 1, NOW)[0]
+    ok_p, why_p = eco.kyosai.kyosai_offer_sell(B, frame.id, 1, NOW)
+    assert not ok_p and why_p.code == "p2p_pair_limit"
+    # 借金のある人は売れず、買い手がカタギでなくなると枠は半板から消える
+    give(eco, C, 5)
+    with eco.db.tx():
+        set_test_debt(eco, C, 100, guild_id=G)
+    ok_k, why_k = eco.kyosai.kyosai_offer_sell(C, frame.id, 1, NOW)
+    assert not ok_k and why_k.code == "kyosai_katagi_only"
+    with eco.db.tx():
+        set_test_debt(eco, C, 0, guild_id=G)
+        set_test_debt(eco, A, 100, guild_id=G)
+    assert eco.kyosai.kyosai_sellable_offers(C, NOW) == []
+    with eco.db.tx():
+        set_test_debt(eco, A, 0, guild_id=G)
+        eco.wallet.balance(D)
+        set_test_debt(eco, D, 100_000, guild_id=G)
+        set_test_grace(eco, D, NOW + DAY, guild_id=G)
+    ok_g, why_g = eco.kyosai.kyosai_offer_sell(C, frame.id, 1, NOW)
+    assert not ok_g and why_g.code == "kyosai_gate_locked"
+
+
+def test_sellable_offers_put_user_targeted_first_then_higher_price(eco):
+    give(eco, B, 10)
+    for uid in (A, C):
+        _bal(eco, uid, 100_000)
+    ok1, low = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, units=5, unit_price=100, target=kyosai.PUBLIC_TARGET, side="buy"
+    )
+    ok2, high = eco.kyosai.kyosai_offer_frame_create(
+        C, NOW, units=5, unit_price=300, target=kyosai.PUBLIC_TARGET, side="buy"
+    )
+    ok3, mine = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, units=5, unit_price=50, target=kyosai.user_target(B), side="buy"
+    )
+    ok4, _priv = eco.kyosai.kyosai_offer_frame_create(
+        C, NOW, units=5, unit_price=999, target=kyosai.PRIVATE_TARGET, side="buy"
+    )
+    assert ok1 and ok2 and ok3 and ok4
+    assert [o["id"] for o in eco.kyosai.kyosai_sellable_offers(B, NOW)] == [mine.id, high.id, low.id]
+    # ほかの人宛ての枠は見えない
+    give(eco, D, 1)
+    assert [o["id"] for o in eco.kyosai.kyosai_sellable_offers(D, NOW)] == [high.id, low.id]
+
+
+def test_new_buy_offer_crosses_public_fixed_sell_offers_at_maker_price_in_price_time_order(eco):
+    give(eco, B, 30)
+    give(eco, C, 10)
+    _bal(eco, A, 10_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, s1 = create(B, NOW, units=5, unit_price=120, target=kyosai.PUBLIC_TARGET)
+    _, s2 = create(C, NOW, units=5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    _, s3 = create(B, NOW, units=5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    _, s4 = create(B, NOW, units=5, unit_price=50, target=kyosai.user_target(A))  # あなた宛ては対象外
+    _, s5 = create(B, NOW, units=5, unit_price=10, target=kyosai.PUBLIC_TARGET, auction=True)  # 競りも対象外
+    _, s6 = create(C, NOW, units=5, unit_price=121, target=kyosai.PUBLIC_TARGET)  # 交差しない
+    ok, buy = create(A, NOW, units=12, unit_price=120, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    assert ok
+    fills = eco.kyosai.kyosai_offer_cross(A, buy.id, NOW)
+    assert [(f["maker_frame_id"], f["units"], f["unit_price"]) for f in fills] == [
+        (s2.id, 5, 100),
+        (s3.id, 5, 100),
+        (s1.id, 2, 120),
+    ]
+    assert all(f["taker_frame_id"] == buy.id and f["buyer"] == A for f in fills)
+    assert units(eco, A) == 12 and eco.wallet.balance(A) == 10_000 - 500 - 500 - 240
+    frames_b = {f.id: f.units for f in eco.kyosai.kyosai_offer_frames_of(B, NOW)}
+    assert frames_b[s1.id] == 3 and frames_b[s3.id] == 0 and frames_b[s4.id] == 5 and frames_b[s5.id] == 5
+    assert eco.kyosai.kyosai_offer_frames_of(A, NOW)[0].units == 0
+    assert {f.id: f.units for f in eco.kyosai.kyosai_offer_frames_of(C, NOW)}[s6.id] == 5
+    assert "kyosai_offer_sold" in _notice_codes(eco, B) and "kyosai_offer_sold" in _notice_codes(eco, C)
+    # 取引は先に出ていた枠の番号で記録され、手数料は帝愛銀行の収入になる
+    trades = eco.db.conn.execute("SELECT frame_id, fee FROM kyosai_offer_trades ORDER BY id").fetchall()
+    assert [t["frame_id"] for t in trades] == [s2.id, s3.id, s1.id]
+    assert sum(t["fee"] for t in trades) == p2p.fee_of(500) * 2 + p2p.fee_of(240)
+
+
+def test_new_sell_offer_crosses_buy_offers_within_budget_and_skips_self_and_non_katagi(eco):
+    give(eco, B, 20)
+    _bal(eco, C, 600)  # 単価 200 なら 3 口ぶん
+    _bal(eco, D, 100_000)
+    _bal(eco, A, 100_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, c_buy = create(C, NOW, units=10, unit_price=200, target=kyosai.PUBLIC_TARGET, side="buy")
+    _, a_buy = create(A, NOW, units=10, unit_price=180, target=kyosai.PUBLIC_TARGET, side="buy")
+    _, d_buy = create(D, NOW, units=10, unit_price=150, target=kyosai.PUBLIC_TARGET, side="buy")
+    _, b_buy = create(B, NOW, units=10, unit_price=170, target=kyosai.PUBLIC_TARGET, side="buy")  # 自分の枠
+    with eco.db.tx():
+        set_test_debt(eco, A, 100, guild_id=G)  # カタギでない買い手は飛ばす
+    ok, sell = create(B, NOW, units=8, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    assert ok
+    fills = eco.kyosai.kyosai_offer_cross(B, sell.id, NOW)
+    assert [(f["maker_frame_id"], f["buyer"], f["units"], f["unit_price"]) for f in fills] == [
+        (c_buy.id, C, 3, 200),
+        (d_buy.id, D, 5, 150),
+    ]
+    assert units(eco, B) == 12 and units(eco, C) == 3 and units(eco, D) == 5 and units(eco, A) == 0
+    assert eco.wallet.balance(C) == 0
+    assert "kyosai_offer_bought" in _notice_codes(eco, D)
+    assert {f.id: f.units for f in eco.kyosai.kyosai_offer_frames_of(B, NOW)}[b_buy.id] == 10
+    assert a_buy.units == 10
+
+
+def test_crossing_skips_non_public_frames_and_waits_while_gate_is_locked(eco):
+    give(eco, B, 10)
+    _bal(eco, A, 100_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, sell = create(B, NOW, units=5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    # あなた宛て（相対）の買い枠は交差しても自動では約定しない
+    _, to_b = create(A, NOW, units=5, unit_price=200, target=kyosai.user_target(B), side="buy")
+    assert eco.kyosai.kyosai_offer_cross(A, to_b.id, NOW) == []
+    _, pub = create(A, NOW, units=5, unit_price=200, target=kyosai.PUBLIC_TARGET, side="buy")
+    with eco.db.tx():
+        eco.wallet.balance(D)
+        set_test_debt(eco, D, 100_000, guild_id=G)
+        set_test_grace(eco, D, NOW + DAY, guild_id=G)
+    assert eco.kyosai.kyosai_offer_cross(A, pub.id, NOW) == []
+    with eco.db.tx():
+        set_test_grace(eco, D, None, guild_id=G)
+        set_test_debt(eco, D, 0, guild_id=G)
+    fills = eco.kyosai.kyosai_offer_cross(A, pub.id, NOW)
+    assert [(f["maker_frame_id"], f["units"], f["unit_price"]) for f in fills] == [(sell.id, 5, 100)]
+
+
+def test_buy_offers_without_units_are_cancelled_on_enforcement_bankruptcy_and_dormancy(eco):
+    create = eco.kyosai.kyosai_offer_frame_create
+    eco.wallet.credit(A, 5_000, "テスト")
+    ok, _ = create(A, NOW, units=5, unit_price=100, target=kyosai.PUBLIC_TARGET, side="buy")
+    assert ok
+    with eco.db.tx():
+        eco.debt.owe_for(G, A, 10_000, "テスト強制執行")
+    assert eco.kyosai.kyosai_offer_frames_of(A, NOW) == []
+
+    eco.wallet.credit(B, 5_000, "テスト")
+    ok2, why2 = create(B, NOW, units=5, unit_price=100, target=kyosai.PUBLIC_TARGET, side="buy")
+    assert ok2, why2
+    with eco.db.tx():
+        set_test_debt(eco, B, 50_000, guild_id=G)
+    assert eco.debt.bankrupt(B)[0]
+    assert eco.kyosai.kyosai_offer_frames_of(B, NOW) == []
+
+    # 口を 0 口しか持たない人でも、買い枠があれば休眠回収で取り消される
+    eco.wallet.credit(C, 5_000, "テスト")
+    ok3, _ = create(C, NOW, units=5, unit_price=100, target=kyosai.PUBLIC_TARGET, side="buy")
+    assert ok3 and units(eco, C) == 0
+    _age_ledger(eco, C, NOW - (kyosai.DORMANT_DAYS + 1) * DAY)
+    eco.kyosai.kyosai_daily(NOW)
+    eco.kyosai.kyosai_daily(NOW + DAY)
+    assert eco.kyosai.kyosai_offer_frames_of(C, NOW + DAY) == []

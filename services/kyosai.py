@@ -13,8 +13,11 @@ from domain.ports.contracts import (
     KyosaiOfferBidResult,
     KyosaiOfferBoardStatus,
     KyosaiOfferPurchaseResult,
+    KyosaiSellableOffer,
     KyosaiStatus,
     OfferFrame,
+    OfferFrameSaved,
+    OfferSide,
     OfferTarget,
 )
 from domain.ports.repos import IKyosaiRepo
@@ -45,6 +48,25 @@ class KyosaiService:
     def buyable_offers(self, guild_id: int, buyer: int) -> list[KyosaiBuyableOffer]:
         return self._kyosai.for_guild(guild_id).kyosai_buyable_offers(buyer, self._now())
 
+    def sellable_offers(self, guild_id: int, seller: int) -> list[KyosaiSellableOffer]:
+        """口を持つ人に見える買いオファー（売り手向けの半板）。"""
+        return self._kyosai.for_guild(guild_id).kyosai_sellable_offers(seller, self._now())
+
+    def _saved_with_fills(self, guild_id: int, owner: int, frame: OfferFrame) -> OfferFrameSaved:
+        """保存した枠が反対側の公開の定価枠と交差していれば自動で約定させ、約定後の枠と約定の一覧を返す（#234）。"""
+        repo = self._kyosai.for_guild(guild_id)
+        now = self._now()
+        fills = repo.kyosai_offer_cross(owner, frame.id, now)
+        if fills:
+            stack = list(repo.kyosai_offer_frames_of(owner, now))
+            while stack:
+                f = stack.pop()
+                if f.id == frame.id:
+                    frame = f
+                    break
+                stack.extend(f.children)
+        return OfferFrameSaved(frame, tuple(fills))
+
     def create_offer_frame(
         self,
         guild_id: int,
@@ -56,8 +78,10 @@ class KyosaiService:
         target: OfferTarget | None = None,
         expiration: float | None = None,
         auction: bool | None = None,
-    ) -> Outcome[OfferFrame]:
-        return self._kyosai.for_guild(guild_id).kyosai_offer_frame_create(
+        side: OfferSide | None = None,
+    ) -> Outcome[OfferFrameSaved]:
+        """枠を作り、交差していればその場で自動約定させる。"""
+        ok, frame = self._kyosai.for_guild(guild_id).kyosai_offer_frame_create(
             seller,
             self._now(),
             parent_id=parent_id,
@@ -66,7 +90,12 @@ class KyosaiService:
             target=target,
             expiration=expiration,
             auction=auction,
+            side=side,
         )
+        if not ok or not isinstance(frame, OfferFrame):
+            assert not isinstance(frame, OfferFrame)
+            return False, frame
+        return True, self._saved_with_fills(guild_id, seller, frame)
 
     def edit_offer_frame(
         self,
@@ -79,8 +108,9 @@ class KyosaiService:
         target: OfferTarget | None = None,
         expiration: float | None = None,
         auction: bool | None = None,
-    ) -> Outcome[OfferFrame]:
-        return self._kyosai.for_guild(guild_id).kyosai_offer_frame_edit(
+    ) -> Outcome[OfferFrameSaved]:
+        """枠を直し、交差していればその場で自動約定させる。"""
+        ok, frame = self._kyosai.for_guild(guild_id).kyosai_offer_frame_edit(
             seller,
             frame_id,
             self._now(),
@@ -90,12 +120,20 @@ class KyosaiService:
             expiration=expiration,
             auction=auction,
         )
+        if not ok or not isinstance(frame, OfferFrame):
+            assert not isinstance(frame, OfferFrame)
+            return False, frame
+        return True, self._saved_with_fills(guild_id, seller, frame)
 
     def delete_offer_frame(self, guild_id: int, seller: int, frame_id: int) -> Outcome[int]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_frame_delete(seller, frame_id, self._now())
 
     def buy_offer(self, guild_id: int, buyer: int, frame_id: int, units: int) -> Outcome[KyosaiOfferPurchaseResult]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_buy(buyer, frame_id, units, self._now())
+
+    def sell_offer(self, guild_id: int, seller: int, frame_id: int, units: int) -> Outcome[KyosaiOfferPurchaseResult]:
+        """買いオファーへ口を売る。"""
+        return self._kyosai.for_guild(guild_id).kyosai_offer_sell(seller, frame_id, units, self._now())
 
     def bid_offer(
         self, guild_id: int, buyer: int, frame_id: int, unit_price: int, units: int

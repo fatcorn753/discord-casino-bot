@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Literal, TypedDict
 
 OfferTargetKind = Literal["public", "private", "user"]
+OfferSide = Literal["sell", "buy"]  # 売りオファー（口を売る）/ 買いオファー（口を買う。#234）
 
 
 @dataclass(frozen=True)
@@ -30,6 +31,7 @@ class OfferFrame:
     parent_id: int | None = None
     children: tuple["OfferFrame", ...] = ()
     auction: bool = False
+    side: OfferSide = "sell"  # 列名 seller は枠の作成者（買いオファーでは買い手）を表す
 
     def is_active(self, now: float) -> bool:
         """現在時刻 now において有効期限内か。"""
@@ -170,6 +172,14 @@ class OfferFrame:
 
 
 @dataclass(frozen=True)
+class OfferFrameSaved:
+    """枠の作成・編集の結果（交差して自動で約定した分を含む。#234）。"""
+
+    frame: OfferFrame
+    fills: tuple["KyosaiOfferFill", ...] = ()
+
+
+@dataclass(frozen=True)
 class AvailableOffer:
     """買い手に提示可能なオファー（定価・即決バイアウト・競り参加枠の統一表現。#194）。"""
 
@@ -207,6 +217,7 @@ class KyosaiOfferFrameRow(TypedDict):
     status: str  # active / deleted / expired
     created_at: float
     auction: int
+    side: OfferSide
 
 
 class KyosaiOfferBidRow(TypedDict):
@@ -255,6 +266,32 @@ class KyosaiBuyableOffer(TypedDict):
     min_bid_unit_price: int
     bid_count: int
     top_bids: list[KyosaiOfferBidSummary]
+
+
+class KyosaiSellableOffer(TypedDict):
+    """口を持つ人に見える買いオファー（売り手向けの半板。#234）。"""
+
+    id: int
+    buyer: int
+    units: int
+    effective_units: int  # 枠と祖先枠の残口数、買い手の残高 // 単価 のうち最小
+    unit_price: int
+    target_kind: OfferTargetKind
+    target_user_id: int | None
+    expiration: float
+
+
+class KyosaiOfferFill(TypedDict):
+    """公開の定価オファーどうしが交差して自動で約定した1件（#234）。"""
+
+    maker_frame_id: int  # 先に出ていた枠（約定単価はこの枠の単価）
+    taker_frame_id: int  # 作成・編集で交差させた枠
+    seller: int
+    buyer: int
+    units: int
+    unit_price: int
+    total: int
+    fee: int
 
 
 class KyosaiOfferPurchaseResult(TypedDict):
@@ -447,3 +484,4 @@ class KyosaiStatus(TypedDict):
     premium: float  # 信託のプレミアム
     circulating: int  # 流通している口数
     motions: list[KyosaiMotionRow]  # 開いている動議（集計ずみ）
+    balance: int  # 自分の手元の残高（買いオファーの実効口数を出すため。#234）

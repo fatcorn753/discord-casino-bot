@@ -48,4 +48,5 @@ class KyosaiRepo(Base):
                 "premium": self._bank.trust_premium_for(gid),
                 "circulating": self._circulating_for(gid),
                 "motions": motions,
+                "balance": self._account.raw_balance(gid, user_id),
             }

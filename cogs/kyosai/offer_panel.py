@@ -1,6 +1,7 @@
 """`/共済 オファー` の Composite オファー枠ツリー管理 UI（cogs/kyosai/cog.py から使う）。
 
 出品者向けの枠作成（ルート／子枠）・編集・削除（配下含む）・競り（auction）切り替えを提供する（#193・#194）。
+ルート枠は売り（📤）か買い（📥。定価だけ）を選び、選んだ直後の画面に反対側の今の枠（半板）を参考として出す（#234）。
 数字と継承ルールは domain/kyosai.py、処理は services/kyosai.py。ここは画面の部品だけ。
 """
 
@@ -16,7 +17,14 @@ from cogs.shared.messages import format_failure
 from domain import kyosai
 from domain.duration import parse_duration
 from domain.errors import Failure, fail
-from domain.ports.contracts import KyosaiOfferBoardStatus, OfferFrame, OfferTarget
+from domain.ports.contracts import (
+    KyosaiOfferBoardStatus,
+    KyosaiOfferFill,
+    OfferFrame,
+    OfferFrameSaved,
+    OfferSide,
+    OfferTarget,
+)
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
 
@@ -38,7 +46,14 @@ def _format_target_short(target: OfferTarget) -> str:
     return f"🎯ユーザー({target.user_id})"
 
 
+def side_label(side: OfferSide) -> str:
+    """枠の向きの表示（📤 売り / 📥 買い）。"""
+    return "📥 買い" if side == kyosai.SIDE_BUY else "📤 売り"
+
+
 def _frame_mode_badge(frame: OfferFrame, parent_auction: bool) -> str:
+    if frame.side == kyosai.SIDE_BUY:
+        return "📥 買い・🏷️ 定価"
     if frame.auction:
         return "🔨 親競りへ統合" if parent_auction else "🔨 競り"
     return "⚡ 即決バイアウト" if parent_auction else "🏷️ 定価"
@@ -52,7 +67,7 @@ def _frame_state_label(frame: OfferFrame, eff: int, is_leaf: bool) -> str:
             return "🔨 親競り盤(限定)"
         return "📝 下書き(非表示)"
     if eff <= 0:
-        return "⚪ 売切/残0"
+        return "⚪ 残0（残高不足を含む）" if frame.side == kyosai.SIDE_BUY else "⚪ 売切/残0"
     return "🟢 公開中"
 
 
@@ -76,9 +91,22 @@ def _bid_status_note(frame: OfferFrame, st: KyosaiOfferBoardStatus | None) -> st
     return ""
 
 
+def _flatten_root(
+    root: OfferFrame, seller_units: int, balance: int, now: float
+) -> list[tuple[OfferFrame, int, int, bool]]:
+    """ツリーを (枠, 深さ, 実効口数, 末端か) に展開する。買いの実効口数は、枠の残口数と「残高 // 単価」の小さいほう。"""
+    if root.side != kyosai.SIDE_BUY:
+        return root.flatten(seller_units, now)
+    return [
+        (f, depth, kyosai.buy_effective_units(eff, balance, f.unit_price), leaf)
+        for f, depth, eff, leaf in root.flatten(kyosai.TOTAL_UNITS, now)
+    ]
+
+
 def _tree_lines(
     frames: Sequence[OfferFrame],
     seller_units: int,
+    balance: int,
     now: float,
     selected_id: int | None,
     statuses: dict[int, KyosaiOfferBoardStatus],
@@ -86,7 +114,7 @@ def _tree_lines(
     parent_auc = _parent_auction_map(frames)
     lines: list[str] = []
     for root in frames:
-        for frame, depth, eff, is_leaf in root.flatten(seller_units, now):
+        for frame, depth, eff, is_leaf in _flatten_root(root, seller_units, balance, now):
             mark = "👉 " if frame.id == selected_id else ""
             indent = "　" * depth
             mode = _frame_mode_badge(frame, parent_auc.get(frame.id, False))
@@ -103,11 +131,11 @@ def _tree_lines(
 
 
 def _flatten_active(
-    frames: Sequence[OfferFrame], seller_units: int, now: float
+    frames: Sequence[OfferFrame], seller_units: int, balance: int, now: float
 ) -> list[tuple[OfferFrame, int, int, bool]]:
     out: list[tuple[OfferFrame, int, int, bool]] = []
     for root in frames:
-        out.extend(root.flatten(seller_units, now))
+        out.extend(_flatten_root(root, seller_units, balance, now))
     return out
 
 
@@ -158,16 +186,68 @@ def offer_panel_embed(svc: KyosaiService, guild_id: int, uid: int, selected_id: 
             else "🟢 作成・編集・購入・入札できます"
         ),
     ]
-    tree = _tree_lines(frames, s["units"], now, selected_id, statuses)
+    tree = _tree_lines(frames, s["units"], s["balance"], now, selected_id, statuses)
     if tree:
         body = [*header, "", "**あなたのオファー枠ツリー**", *tree]
     else:
-        body = [*header, "", "まだオファー枠はありません。「➕ 追加」からルート枠を作成できます。"]
+        body = [
+            *header,
+            "",
+            "まだオファー枠はありません。「➕ 追加」から、売り（📤）か買い（📥）のルート枠を作成できます。",
+        ]
     embed = ui.embed("📋 共済オファー枠の管理", "\n".join(body))
     embed.set_footer(
-        text="保有口数はロックされません（競り・定価とも完全競争型）。1件でも入札が付いた競り枠は編集・手動削除できません（配下のバイアウト定価子枠は独立して購入可）。"
+        text="保有口数も残高もロックされません（完全競争型）。買いオファーは定価だけで、実効口数は残高 ÷ 単価で縮みます。"
+        "全員公開の定価どうしで買い単価が売り単価以上になると、先に出ていた枠の単価で自動で約定します。"
+        "1件でも入札が付いた競り枠は編集・手動削除できません。"
     )
     return embed
+
+
+def half_board_lines(svc: KyosaiService, guild_id: int, uid: int, side: OfferSide, limit: int = 10) -> list[str]:
+    """枠を作る人に参考として見せる、反対側の今の枠（半板）。売りを作るなら買い枠、買いを作るなら売り枠。"""
+    if side == kyosai.SIDE_SELL:
+        buys = svc.sellable_offers(guild_id, uid)
+        head = "**📥 いま出ている買いオファー**（高い順・あなた宛てが先）"
+        lines = [
+            f"・#{o['id']} {'🎯' if o['target_kind'] == kyosai.TARGET_USER else '🌐'} 単価 {ui.pelica(o['unit_price'])}"
+            f" × 最大 {o['effective_units']:,}口（<@{o['buyer']}>）"
+            for o in buys[:limit]
+        ]
+    else:
+        sells = svc.buyable_offers(guild_id, uid)
+        head = "**📤 いま出ている売りオファー**（安い順・あなた宛てが先）"
+        lines = [
+            f"・#{o['id']} {'🎯' if o['target_kind'] == kyosai.TARGET_USER else '🌐'}"
+            f"{' 🔨競り 最低' if o['auction'] else ''} 単価 {ui.pelica(o['unit_price'])}"
+            f" × 最大 {o['effective_units']:,}口（<@{o['seller']}>）"
+            for o in sells[:limit]
+        ]
+    if not lines:
+        return [head, "（いまはありません）"]
+    return [head, *lines]
+
+
+def fills_note(fills: Sequence[KyosaiOfferFill]) -> str:
+    """自動で約定した分の説明（なければ空文字）。"""
+    if not fills:
+        return ""
+    lines = [
+        f"・枠 #{f['maker_frame_id']} と **{f['units']:,}口** × 単価 {ui.pelica(f['unit_price'])}"
+        f"（総額 {ui.pelica(f['total'])}・売り手の手数料 {ui.pelica(f['fee'])}）"
+        for f in fills
+    ]
+    return "\n⚡ 交差した公開の枠と自動で約定しました（先に出ていた枠の単価）:\n" + "\n".join(lines)
+
+
+def _saved_tag(frame: OfferFrame) -> str:
+    if frame.side == kyosai.SIDE_BUY:
+        return "📥 買い・🏷️ 定価"
+    return "📤 売り・🔨 競り" if frame.auction else "📤 売り・🏷️ 定価"
+
+
+def _price_head(frame: OfferFrame) -> str:
+    return "最低単価" if frame.auction else "単価"
 
 
 class OfferFrameModal(discord.ui.Modal):
@@ -180,18 +260,22 @@ class OfferFrameModal(discord.ui.Modal):
         target: OfferTarget | None,
         *,
         auction: bool | None = None,
+        side: OfferSide = kyosai.SIDE_SELL,
     ):
+        resolved_side = parent.side if parent is not None else side
         resolved_auc = parent.auction if auction is None and parent is not None else bool(auction)
-        kind_word = "競り" if resolved_auc else ""
+        kind_word = "買い" if resolved_side == kyosai.SIDE_BUY else ("競り" if resolved_auc else "")
         title = f"➕ {kind_word}ルート枠を追加" if parent is None else f"➕ 枠 #{parent.id} に{kind_word}子枠を追加"
         super().__init__(title=title)
         self.panel = panel
         self.parent = parent
         self.target = target
         self.auction = auction
+        self.side: OfferSide = resolved_side
+        buy_root = parent is None and resolved_side == kyosai.SIDE_BUY
         self.units: discord.ui.TextInput[OfferFrameModal] = discord.ui.TextInput(
-            label="口数（空欄で上限いっぱい）",
-            required=False,
+            label="買いたい口数（必須）" if buy_root else "口数（空欄で上限いっぱい）",
+            required=buy_root,
             max_length=10,
         )
         if parent is None:
@@ -241,20 +325,21 @@ class OfferFrameModal(discord.ui.Modal):
             target=self.target,
             expiration=expiration,
             auction=self.auction,
+            side=self.side if self.parent is None else None,
         )
         if not ok:
             await ui.reply_error(interaction, format_failure(result), title="追加できません")
             return
-        assert not isinstance(result, Failure)
-        mode_tag = "🔨 競り" if result.auction else "🏷️ 定価"
-        price_head = "最低単価" if result.auction else "単価"
+        assert isinstance(result, OfferFrameSaved)
+        frame = result.frame
         await ui.reply_ok(
             interaction,
-            f"枠 **#{result.id}**（{mode_tag}）を作成しました（**{result.units:,}口**・{price_head} "
-            f"{ui.pelica(result.unit_price)}・{format_target(result.target)}・期限 <t:{int(result.expiration)}:R>）。",
+            f"枠 **#{frame.id}**（{_saved_tag(frame)}）を作成しました（残り **{frame.units:,}口**・{_price_head(frame)} "
+            f"{ui.pelica(frame.unit_price)}・{format_target(frame.target)}・期限 <t:{int(frame.expiration)}:R>）。"
+            f"{fills_note(result.fills)}",
             title="➕ オファー枠を追加しました",
         )
-        await self.panel.announce_public_auction(interaction, result)
+        await self.panel.announce_public_auction(interaction, frame)
 
 
 class OfferEditModal(discord.ui.Modal):
@@ -323,18 +408,18 @@ class OfferEditModal(discord.ui.Modal):
         if not ok:
             await ui.reply_error(interaction, format_failure(result), title="編集できません")
             return
-        assert not isinstance(result, Failure)
-        mode_tag = "🔨 競り" if result.auction else "🏷️ 定価"
-        price_head = "最低単価" if result.auction else "単価"
+        assert isinstance(result, OfferFrameSaved)
+        frame = result.frame
         await ui.reply_ok(
             interaction,
-            f"枠 **#{result.id}**（{mode_tag}）を更新しました（**{result.units:,}口**・{price_head} "
-            f"{ui.pelica(result.unit_price)}・{format_target(result.target)}・期限 <t:{int(result.expiration)}:R>）。",
+            f"枠 **#{frame.id}**（{_saved_tag(frame)}）を更新しました（残り **{frame.units:,}口**・{_price_head(frame)} "
+            f"{ui.pelica(frame.unit_price)}・{format_target(frame.target)}・期限 <t:{int(frame.expiration)}:R>）。"
+            f"{fills_note(result.fills)}",
             title="✏️ オファー枠を更新しました",
         )
         was_pub_auc = self.frame.auction and self.frame.target.kind == kyosai.TARGET_PUBLIC
         if not was_pub_auc:
-            await self.panel.announce_public_auction(interaction, result)
+            await self.panel.announce_public_auction(interaction, frame)
 
 
 def _picked_target_user_id(user_select: discord.ui.UserSelect[Any], owner_id: int) -> int | None:
@@ -347,7 +432,7 @@ def _picked_target_user_id(user_select: discord.ui.UserSelect[Any], owner_id: in
 class OfferTargetPickerView(ui.OwnerView):
     """枠追加時の対象・方式（定価/競り）選択（UserSelect / 全員公開 / 非公開 / 親から継承）。"""
 
-    def __init__(self, panel: "OfferFramePanel", parent: OfferFrame | None):
+    def __init__(self, panel: "OfferFramePanel", parent: OfferFrame | None, side: OfferSide = kyosai.SIDE_SELL):
         super().__init__(
             panel.uid,
             timeout=120,
@@ -355,6 +440,7 @@ class OfferTargetPickerView(ui.OwnerView):
         )
         self.panel = panel
         self.parent = parent
+        self.side: OfferSide = parent.side if parent is not None else side
         self.auction_mode: bool | None = None
         user_select: discord.ui.UserSelect[OfferTargetPickerView] = discord.ui.UserSelect(
             placeholder="特定ユーザーを選ぶ（1名）",
@@ -383,6 +469,8 @@ class OfferTargetPickerView(ui.OwnerView):
         self.add_item(priv_btn)
 
         self._mode_buttons: list[tuple[bool | None, discord.ui.Button[OfferTargetPickerView]]] = []
+        if self.side == kyosai.SIDE_BUY:
+            return  # 買いオファーは定価だけなので、方式（定価/競り）の切替は出さない
         if parent is not None:
             m_inh: discord.ui.Button[OfferTargetPickerView] = discord.ui.Button(label="📎 親の方式を継承", row=2)
             m_inh.callback = self._make_mode(None)
@@ -417,13 +505,62 @@ class OfferTargetPickerView(ui.OwnerView):
             await ui.reply_error(interaction, "自分や Bot は対象に選べません。", title="選べません")
             return
         await interaction.response.send_modal(
-            OfferFrameModal(self.panel, self.parent, kyosai.user_target(uid), auction=self.auction_mode)
+            OfferFrameModal(self.panel, self.parent, kyosai.user_target(uid), auction=self.auction_mode, side=self.side)
         )
 
     def _make_preset(self, target: OfferTarget | None):
         async def callback(interaction: discord.Interaction) -> None:
             await interaction.response.send_modal(
-                OfferFrameModal(self.panel, self.parent, target, auction=self.auction_mode)
+                OfferFrameModal(self.panel, self.parent, target, auction=self.auction_mode, side=self.side)
+            )
+
+        return callback
+
+
+def target_picker_embed(svc: KyosaiService, guild_id: int, uid: int, parent: OfferFrame | None, side: OfferSide):
+    """枠を追加するときの画面（対象・方式の選び方と、反対側の今の枠＝半板）。"""
+    if parent is None:
+        heading = f"🌳 新しい{side_label(side)}ルート枠の対象・方式を選んでください"
+        if side == kyosai.SIDE_BUY:
+            desc = "特定ユーザー1名・「全員公開」・「非公開（下書き）」を選びます（買いオファーは 🏷️ 定価だけです）。"
+        else:
+            desc = "特定ユーザー1名・「全員公開」・「非公開（下書き）」と、方式（🏷️ 定価 / 🔨 競り）を選びます。"
+    else:
+        heading = f"➕ 枠 #{parent.id}（{side_label(parent.side)}）の子枠の対象・方式を選んでください"
+        mode_str = "🔨 競り" if parent.auction else "🏷️ 定価"
+        desc = (
+            f"親枠（{mode_str}・{parent.units:,}口・単価 {ui.pelica(parent.unit_price)}・"
+            f"{format_target(parent.target)}）から対象や方式を継承できます。子枠は親と同じ向きになります。"
+        )
+    lines = [desc, "", *half_board_lines(svc, guild_id, uid, side)]
+    return ui.embed(heading, "\n".join(lines))
+
+
+class OfferSidePickerView(ui.OwnerView):
+    """ルート枠の追加で、売り（📤）か買い（📥）かを選ぶ画面。選ぶと、反対側の今の枠（半板）を添えて対象選びへ進む。"""
+
+    def __init__(self, panel: "OfferFramePanel"):
+        super().__init__(
+            panel.uid,
+            timeout=120,
+            owner_message="この画面を使えるのは、コマンドを使った本人だけです。",
+        )
+        self.panel = panel
+        choices: tuple[tuple[OfferSide, str, discord.ButtonStyle], ...] = (
+            (kyosai.SIDE_SELL, "📤 売りオファー（口を売る）", discord.ButtonStyle.primary),
+            (kyosai.SIDE_BUY, "📥 買いオファー（口を買う）", discord.ButtonStyle.success),
+        )
+        for side, label, style in choices:
+            btn: discord.ui.Button[OfferSidePickerView] = discord.ui.Button(label=label, style=style, row=0)
+            btn.callback = self._make_side(side)
+            self.add_item(btn)
+
+    def _make_side(self, side: OfferSide):
+        async def callback(interaction: discord.Interaction) -> None:
+            gid = ui.guild_id_of(interaction)
+            await interaction.response.edit_message(
+                embed=target_picker_embed(self.panel.svc, gid, self.panel.uid, None, side),
+                view=OfferTargetPickerView(self.panel, None, side),
             )
 
         return callback
@@ -467,6 +604,8 @@ class OfferEditTargetView(ui.OwnerView):
         self.add_item(priv_btn)
 
         self._mode_buttons: list[tuple[bool, discord.ui.Button[OfferEditTargetView]]] = []
+        if frame.side == kyosai.SIDE_BUY:
+            return  # 買いオファーは定価だけ
         m_fixed: discord.ui.Button[OfferEditTargetView] = discord.ui.Button(label="🏷️ 定価にする", row=2)
         m_fixed.callback = self._make_mode(False)
         self.add_item(m_fixed)
@@ -532,7 +671,7 @@ class OfferFramePanel(ui.OwnerView):
         s = svc.status(guild_id, uid)
         frames = svc.offer_frames(guild_id, uid)
         now = svc.now_ts()
-        flat = _flatten_active(frames, s["units"], now)
+        flat = _flatten_active(frames, s["units"], s["balance"], now)
         valid_ids = {f.id for f, _, _, _ in flat}
         self.selected_id: int | None = selected_id if selected_id in valid_ids else None
 
@@ -545,9 +684,11 @@ class OfferFramePanel(ui.OwnerView):
         ]
         for frame, depth, eff, _ in flat[: kyosai.OFFER_MAX_FRAMES_PER_USER]:
             indent = "  " * min(depth, 3)
+            side_icon = "📥" if frame.side == kyosai.SIDE_BUY else "📤"
             mode_icon = "🔨" if frame.auction else "🏷️"
             label = (
-                f"{indent}{mode_icon}#{frame.id} {eff:,}口 @{frame.unit_price:,} {_format_target_short(frame.target)}"
+                f"{indent}{side_icon}{mode_icon}#{frame.id} {eff:,}口 @{frame.unit_price:,} "
+                f"{_format_target_short(frame.target)}"
             )
             options.append(
                 discord.SelectOption(
@@ -632,21 +773,19 @@ class OfferFramePanel(ui.OwnerView):
                 interaction, "選択中の枠が見つかりません（期限切れか削除済みです）。", title="追加できません"
             )
             return
-        heading = (
-            "🌳 新しいルート枠の対象・方式を選んでください"
-            if parent is None
-            else f"➕ 枠 #{parent.id} の子枠の対象・方式を選んでください"
-        )
         if parent is None:
-            desc = "特定ユーザー1名・「全員公開」・「非公開（下書き）」と、方式（🏷️ 定価 / 🔨 競り）を選びます。"
-        else:
-            mode_str = "🔨 競り" if parent.auction else "🏷️ 定価"
-            desc = (
-                f"親枠（{mode_str}・{parent.units:,}口・単価 {ui.pelica(parent.unit_price)}・"
-                f"{format_target(parent.target)}）から対象や方式を継承できます。"
+            await interaction.response.send_message(
+                embed=ui.embed(
+                    "🌳 新しいルート枠の向きを選んでください",
+                    "📤 売りオファーは口を売る枠（定価 / 競り）、📥 買いオファーは口を買う枠（定価だけ）です。\n"
+                    "選ぶと、反対側でいま出ている枠（半板）を参考に見ながら、対象を選べます。",
+                ),
+                view=OfferSidePickerView(self),
+                ephemeral=True,
             )
+            return
         await interaction.response.send_message(
-            embed=ui.embed(heading, desc),
+            embed=target_picker_embed(self.svc, gid, self.uid, parent, parent.side),
             view=OfferTargetPickerView(self, parent),
             ephemeral=True,
         )
@@ -666,7 +805,7 @@ class OfferFramePanel(ui.OwnerView):
         if st is not None and st["locked"]:
             await ui.reply_error(interaction, format_failure(fail("kyosai_frame_has_bids")), title="編集できません")
             return
-        mode_str = "🔨 競り" if frame.auction else "🏷️ 定価"
+        mode_str = _saved_tag(frame)
         await interaction.response.send_message(
             embed=ui.embed(
                 f"✏️ 枠 #{frame.id} の公開対象・方式・条件を編集",

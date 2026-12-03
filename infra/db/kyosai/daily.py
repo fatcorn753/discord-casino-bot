@@ -60,7 +60,15 @@ class KyosaiRepo(Base):
         """
         since = now - kyosai.DORMANT_DAYS * DAY
         recovered = 0
-        for user_id, _units in self._holdings_for(guild_id, with_house=False):
+        users = {user_id for user_id, _units in self._holdings_for(guild_id, with_house=False)}
+        # 口を持たずに買いオファーだけ出している人も、休眠なら枠を取り消す（#234）
+        users.update(
+            int(r["seller"])
+            for r in self._all(
+                "SELECT DISTINCT seller FROM kyosai_offer_frames WHERE guild_id=? AND status='active'", (guild_id,)
+            )
+        )
+        for user_id in sorted(users):
             last = self._scalar(sql("kyosai/daily", "select_last_activity_ts"), (guild_id, user_id))
             if last is None:
                 row = self._one(sql("kyosai/daily", "select_created_at"), (guild_id, user_id))

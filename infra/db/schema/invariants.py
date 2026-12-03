@@ -356,6 +356,14 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
     ),
     ("kyosai_offer_frames_count", (("kyosai_offer_frames", (), "COUNT(*)"),)),
     (
+        # v14 で side 列を足しても、既存の枠はすべて売りオファーのまま（#234）
+        "kyosai_offer_frames_sell_count",
+        (
+            ("kyosai_offer_frames", ("side",), "COALESCE(SUM(CASE WHEN side='sell' THEN 1 ELSE 0 END), 0)"),
+            ("kyosai_offer_frames", (), "COUNT(*)"),
+        ),
+    ),
+    (
         "kyosai_offer_bids_active_escrow_sum",
         (
             (
