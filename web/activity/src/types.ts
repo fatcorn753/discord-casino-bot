@@ -28,6 +28,7 @@ export interface Table {
   roll_seconds: number;
   order?: string[]; // 振る順（始まったとき、ランダムに決まる）
   turn?: string | null; // いま振る番の人
+  leaders?: string[]; // いちばん強い役の人（役が決まった人のうち）
   rolling?: string | null; // 振っている最中の人
   max_seats: number;
   min_seats: number;

@@ -230,7 +230,7 @@ class App {
     }
     if (t.phase === "rolling" && seated) {
       const mine = t.seats.find((s) => s.id === this.me);
-      if (mine && !mine.rolls.length && !t.rolling && (t.turn === undefined || t.turn === this.me))
+      if (mine && !t.rolling && (t.turn === undefined ? !mine.rolls.length : t.turn === this.me))
         return b("roll", "振る", true);
     }
     return "";
