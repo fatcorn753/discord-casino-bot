@@ -305,6 +305,26 @@ def test_total_asset_ranking_counts_the_company_without_crashing(eco):
 W = 3
 
 
+def test_every_kind_has_texts_and_a_net_yield_between_farm_and_mine():
+    """漁業（#258）を含め、どの業種の状態にも画面の文言があり、期待の純益は農場と採掘場の間に収まる。"""
+    from cogs.company.texts import CONDITION_TEXT, KIND_BLURB, KIND_MARK
+    from domain import company as company_mod
+
+    assert "fishery" in company_mod.KINDS and company_mod.KIND_NAMES["fishery"] == "漁業"
+
+    def net_rate(key):
+        kind = company_mod.KINDS[key]
+        total = sum(c.weight for c in kind.conditions)
+        gross = sum(c.weight * c.yield_mult * (c.price_lo + c.price_hi) / 2 for c in kind.conditions) / total
+        return kind.yield_rate * gross * (1 - company_mod.PINHANE_RATE) - company_mod.UPKEEP_RATE
+
+    for key, kind in company_mod.KINDS.items():
+        assert key in KIND_MARK and key in KIND_BLURB
+        assert all(c.key in CONDITION_TEXT for c in kind.conditions)
+    assert net_rate("farm") < net_rate("fishery") < net_rate("mine")
+    assert abs(net_rate("fishery") - 0.017) < 0.001
+
+
 def test_company_valuation_splits_funds_build_cost_and_stakes(eco):
     """資産の内訳に出す内訳: 社長の分は「会社資金 + 建設費 − 出資の合計」、出資者は出資額（目減りがあればその額）。"""
     found(eco)
