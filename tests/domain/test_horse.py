@@ -176,30 +176,30 @@ def test_favorite_and_longshot_spread_is_reasonable():
     assert 0.2 < sum(tops) / len(tops) < 0.6 and sum(bottoms) / len(bottoms) < 0.05
 
 
-def test_race_slots_are_five_a_day_on_weekdays_between_9_and_midnight_in_local_time():
+def test_race_slots_are_three_a_day_on_weekdays_in_local_time():
     tz = 9.0
-    # 2026-11-9は月曜（平日）: 9時から3時間おき
+    # 2026-11-9は月曜（平日）: 12・18・21時
     base = datetime.datetime(2026, 11, 9, 11, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=tz))).timestamp()
     slots = race_slots(base, tz)
     local = [datetime.datetime.fromtimestamp(s, datetime.timezone(datetime.timedelta(hours=tz))) for s in slots[:3]]
-    assert [(x.day, x.hour) for x in local] == [(9, 12), (9, 15), (9, 18)]
+    assert [(x.day, x.hour) for x in local] == [(9, 12), (9, 18), (9, 21)]
     day = [
         s
         for s in slots
         if datetime.datetime.fromtimestamp(s, datetime.timezone(datetime.timedelta(hours=tz))).day == 10
     ]
-    assert len(day) == 5  # 2026-11-10も火曜（平日）
+    assert len(day) == 3  # 2026-11-10も火曜（平日）
     hours = {datetime.datetime.fromtimestamp(s, datetime.timezone(datetime.timedelta(hours=tz))).hour for s in day}
-    assert hours == {9, 12, 15, 18, 21} and all(9 <= x < 24 for x in hours)  # 9時から0時までの間だけ
+    assert hours == {12, 18, 21}
 
 
-def test_race_slots_are_four_a_day_on_weekends():
+def test_race_slots_are_three_a_day_on_weekends():
     tz = 9.0
-    # 2026-11-14は土曜（休日）: 9時から4時間おき
+    # 2026-11-14は土曜（休日）: 13・17・21時
     base = datetime.datetime(2026, 11, 14, 0, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=tz))).timestamp()
     slots = race_slots(base, tz, days=0)
     hours = {datetime.datetime.fromtimestamp(s, datetime.timezone(datetime.timedelta(hours=tz))).hour for s in slots}
-    assert hours == {9, 13, 17, 21} and len(slots) == 4
+    assert hours == {13, 17, 21} and len(slots) == 3
 
 
 # ----------------------------- 馬 ----------------------------- #

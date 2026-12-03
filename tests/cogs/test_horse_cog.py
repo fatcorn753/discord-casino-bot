@@ -93,7 +93,7 @@ def test_scheduled_flow_announces_closes_with_odds_runs_animation_and_settles(se
         )
     ok, hid = eco.horses.horse_create(U, "テストホース", "栗毛", "🟥")
     assert ok
-    now = 1_700_000_000.0
+    now = 1_700_010_800.0  # 水曜 10:13（日本時間）。12時のレースの申し込み中
     freeze_time(monkeypatch, bot.services.clock, now)
     asyncio.run(cog.run_once())  # 次の定時レースを作って、申し込み開始を知らせる
     race = eco.races.race_open()[0]
@@ -525,7 +525,7 @@ def desk(eco, guild_id=0):
 def test_no_new_race_is_scheduled_while_horse_racing_is_off(setup, monkeypatch):
     eco, chan, guild, bot, cog = setup
     bot.repos.guild.set_feature(guild.id, "horse", False)
-    freeze_time(monkeypatch, bot.services.clock, 1_700_000_000.0)
+    freeze_time(monkeypatch, bot.services.clock, 1_700_010_800.0)  # 12時のレースの申し込み中
     asyncio.run(cog.run_once())
     assert eco.races.race_open() == [] and not chan.sent
     bot.repos.guild.set_feature(guild.id, "horse", True)
