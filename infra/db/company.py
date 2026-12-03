@@ -19,6 +19,7 @@ from domain.ports.bridges import (
 from domain.ports.contracts import (
     CompanyBankrupt,
     CompanyShipResult,
+    CompanyValuation,
     CompanyView,
     StakeHolding,
     StakeInvestResult,
@@ -409,6 +410,36 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             totals[r["user_id"]] = totals.get(r["user_id"], 0) + owner_value
             for uid, v in investors.items():
                 totals[uid] = totals.get(uid, 0) + v
+
+    def company_valuation(self, user_id: int) -> CompanyValuation:
+        """純資産に数える会社まわりの額の内訳（読むだけ。collect_values と同じ計算）。"""
+        gid = self._g()
+        out: CompanyValuation = {
+            "funds": 0,
+            "invested": 0,
+            "stakes_total": 0,
+            "owner_value": 0,
+            "held": 0,
+            "held_value": 0,
+        }
+        c = self._one("SELECT funds, level FROM companies WHERE guild_id=? AND user_id=?", (gid, user_id))
+        if c is not None:
+            stakes = self._stakes(gid, user_id)
+            invested = company_mod.invested(c["level"])
+            owner_value, _ = company_mod.stake_values(c["funds"] + invested, stakes)
+            out.update(funds=c["funds"], invested=invested, stakes_total=sum(stakes.values()), owner_value=owner_value)
+        for r in self._all(
+            "SELECT s.owner_id, s.amount, c.funds, c.level FROM company_stakes s "
+            "JOIN companies c ON c.guild_id=s.guild_id AND c.user_id=s.owner_id "
+            "WHERE s.guild_id=? AND s.investor_id=?",
+            (gid, user_id),
+        ):
+            _, investors = company_mod.stake_values(
+                r["funds"] + company_mod.invested(r["level"]), self._stakes(gid, r["owner_id"])
+            )
+            out["held"] += r["amount"]
+            out["held_value"] += investors.get(user_id, 0)
+        return out
 
     def _company_take_for(self, guild_id: int, user_id: int, need: int) -> int:
         """強制執行: 会社資金から need まで取り上げる。取り上げた額を返す。"""

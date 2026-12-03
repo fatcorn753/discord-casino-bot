@@ -131,6 +131,6 @@ def build_services(
         stream=StreamService(streams=repos.streams, wallet=repos.wallet, clock=clock),
         event=EventService(events=repos.events, clock=clock),
         admin=AdminService(wallet=repos.wallet, rtp=repos.rtp, pachinko=repos.pachinko),
-        ranking=RankingService(wallet=repos.wallet, assets=repos.assets),
+        ranking=RankingService(wallet=repos.wallet, assets=repos.assets, company=repos.company),
         financials=FinancialsService(wallet=repos.wallet, clock=clock),
     )

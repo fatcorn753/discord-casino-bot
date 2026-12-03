@@ -541,6 +541,17 @@ class StakeHolding(TypedDict):
     dividend_rate: float
 
 
+class CompanyValuation(TypedDict):
+    """純資産に数える、会社まわりの額の内訳（company_valuation の返り値）。資産の内訳の表示に使う。"""
+
+    funds: int  # 自分の会社の会社資金（会社がなければ 0）
+    invested: int  # 自分の会社の建設費の累計
+    stakes_total: int  # 自分の会社が受けた出資の合計
+    owner_value: int  # 自分の会社のうち、社長の資産に数える額
+    held: int  # 他社へ出資した額の合計
+    held_value: int  # 他社への出資を、資産に数える額（会社の価値が出資を下回れば目減りする）
+
+
 class CompanyBankrupt(TypedDict):
     """倒産した会社（company_settle_all の返り値の要素）。"""
 

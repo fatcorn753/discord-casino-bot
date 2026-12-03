@@ -305,6 +305,21 @@ def test_total_asset_ranking_counts_the_company_without_crashing(eco):
 W = 3
 
 
+def test_company_valuation_splits_funds_build_cost_and_stakes(eco):
+    """資産の内訳に出す内訳: 社長の分は「会社資金 + 建設費 − 出資の合計」、出資者は出資額（目減りがあればその額）。"""
+    found(eco)
+    rich(eco, V)
+    assert eco.company.company_valuation(U)["stakes_total"] == 0  # 出資がなければ、行は1つの数字のまま
+    eco.company.stake_invest(V, U, 50_000, NOON)
+    owner = eco.company.company_valuation(U)
+    assert owner["funds"] == 50_000 and owner["invested"] == co.invested(1) and owner["stakes_total"] == 50_000
+    assert owner["owner_value"] == 50_000 + co.invested(1) - 50_000  # 純資産に数える額と一致する
+    investor = eco.company.company_valuation(V)
+    assert investor["held"] == 50_000 and investor["held_value"] == 50_000 and investor["stakes_total"] == 0
+    rows = eco.assets.net_assets(None, NOON)
+    assert next(p for uid, _t, p in rows if uid == U)["company"] == owner["owner_value"]
+
+
 def test_dividend_split_and_stake_values_are_pure_math():
     assert co.dividend_split(10_000, 0.2, {V: 3000, W: 1000}) == {V: 1500, W: 500}
     assert co.dividend_split(10_000, 0.9, {V: 1}) == {V: int(10_000 * co.DIVIDEND_MAX)}  # 上限で止まる
