@@ -4,7 +4,7 @@ import pytest
 
 from domain import kyosai
 from domain.errors import Failure
-from domain.ports.contracts import KyosaiOfferFrameRow, OfferFrame
+from domain.ports.contracts import KyosaiDepthQuote, KyosaiOfferFrameRow, OfferFrame, OfferSide
 
 NOW = 1_700_000_000.0
 HOUR = 3600.0
@@ -375,3 +375,39 @@ def test_pure_multi_unit_bid_allocation_outbid_and_fifo():
     assert by_id[2].won_units == 3 and by_id[2].refund_amount == 3 * 200 and by_id[2].status == "partial"
     assert by_id[3].won_units == 0 and by_id[3].refund_amount == 4 * 150 and by_id[3].status == "lost"
     assert consumed == {1: 8, 2: 5, 3: 3}
+
+
+# ----------------------------- 気配板（#252） ----------------------------- #
+def _quote(side: OfferSide, unit_price: int, units: int, owner: int = A, frame_id: int = 0) -> KyosaiDepthQuote:
+    return {"frame_id": frame_id, "owner": owner, "side": side, "unit_price": unit_price, "units": units}
+
+
+def test_depth_board_sums_units_per_price_and_orders_each_side_from_the_best():
+    quotes = [
+        _quote("sell", 1_100, 30),
+        _quote("sell", 1_050, 15, owner=B),
+        _quote("sell", 1_050, 5),
+        _quote("buy", 900, 40, owner=B),
+        _quote("buy", 950, 10, owner=C),
+        _quote("buy", 950, 5, owner=B),
+        _quote("buy", 800, 0, owner=C),  # 実効 0口 は数えない
+    ]
+    board = kyosai.depth_board(quotes, B)
+    assert [(lv.unit_price, lv.units, lv.mine) for lv in board.asks] == [(1_050, 20, True), (1_100, 30, False)]
+    assert [(lv.unit_price, lv.units, lv.mine) for lv in board.bids] == [(950, 15, True), (900, 40, True)]
+    assert board.spread() == 100
+
+
+def test_depth_board_keeps_only_top_levels_per_side():
+    quotes = [_quote("sell", p, 1) for p in range(100, 200, 10)] + [_quote("buy", p, 1) for p in range(10, 100, 10)]
+    board = kyosai.depth_board(quotes, C, levels=3)
+    assert [lv.unit_price for lv in board.asks] == [100, 110, 120]
+    assert [lv.unit_price for lv in board.bids] == [90, 80, 70]
+    assert len(kyosai.depth_board(quotes, C).asks) == kyosai.DEPTH_LEVELS
+
+
+def test_depth_board_with_one_or_both_sides_empty_has_no_spread():
+    only_sell = kyosai.depth_board([_quote("sell", 500, 3)], C)
+    assert only_sell.bids == () and only_sell.spread() is None
+    empty = kyosai.depth_board([], C)
+    assert empty.asks == () and empty.bids == () and empty.spread() is None

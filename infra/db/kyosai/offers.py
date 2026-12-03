@@ -4,6 +4,7 @@ from domain import kyosai, p2p, teiai
 from domain.errors import Failure, Outcome, fail
 from domain.ports.contracts import (
     KyosaiBuyableOffer,
+    KyosaiDepthQuote,
     KyosaiOfferFill,
     KyosaiOfferFrameRow,
     KyosaiOfferPurchaseResult,
@@ -53,18 +54,36 @@ def _to_sellable(frame: OfferFrame, eff: int) -> KyosaiSellableOffer:
     }
 
 
+def _to_depth_quote(frame: OfferFrame, eff: int) -> KyosaiDepthQuote:
+    return {
+        "frame_id": frame.id,
+        "owner": frame.seller,
+        "side": frame.side,
+        "unit_price": frame.unit_price,
+        "units": eff,
+    }
+
+
 _PUBLIC_VIEWER = -1  # 公開の枠だけを拾うための、だれでもない見る人
+
+
+def _public_fixed_entries(forest: list[OfferFrame], owner_units: int, now: float) -> list[tuple[OfferFrame, int]]:
+    """半板に出る公開の定価末端枠と、祖先枠と owner_units で縮めた実効口数（競り盤・即決バイアウトを除く。0 口は除く）。
+
+    交差の自動約定と気配板（#252）が、同じ「公開の定価」の範囲を見るように、ここで1か所に決める。
+    """
+    out: list[tuple[OfferFrame, int]] = []
+    for root in forest:
+        for entry in root.collect_available_offers(_PUBLIC_VIEWER, owner_units, now):
+            frame = entry.frame
+            if entry.board is None and entry.buyout_of is None and frame.target.kind == kyosai.TARGET_PUBLIC:
+                out.append((frame, entry.effective_units))
+    return out
 
 
 def _public_fixed_leaves(forest: list[OfferFrame], now: float) -> list[OfferFrame]:
     """半板に出る公開の定価末端枠（競り盤・即決バイアウトを除く）。交差の自動約定の対象。"""
-    out: list[OfferFrame] = []
-    for root in forest:
-        for entry in root.collect_available_offers(_PUBLIC_VIEWER, kyosai.TOTAL_UNITS, now):
-            frame = entry.frame
-            if entry.board is None and entry.buyout_of is None and frame.target.kind == kyosai.TARGET_PUBLIC:
-                out.append(frame)
-    return out
+    return [frame for frame, _ in _public_fixed_entries(forest, kyosai.TOTAL_UNITS, now)]
 
 
 def _chain_units_cap(chain: list[OfferFrame], seller_units: int) -> int:
@@ -593,6 +612,37 @@ class KyosaiRepo(Base):
                 offers.extend(_buy_entries(kyosai.build_offer_forest(buyer_rows, now), seller, budget, now))
             offers.sort(key=lambda o: (0 if o["target_kind"] == kyosai.TARGET_USER else 1, -o["unit_price"], o["id"]))
             return offers
+
+    def kyosai_depth_quotes(self, now: float) -> list[KyosaiDepthQuote]:
+        """気配板（#252）に載せる、全員公開・定価・末端の枠と実効口数（特定ユーザー宛て・非公開・競り・子を持つ親は除く）。
+
+        実効口数は半板と同じ: 売りは min(枠と祖先枠の残口数, 出品者の保有口数)、
+        買いは min(枠と祖先枠の残口数, 買い手の残高 // 単価)。買い手がカタギでない買い枠と、実効口数 0 の枠は入れない。
+        """
+        with self._lock:
+            gid = self._g()
+            rows: list[KyosaiOfferFrameRow] = self._all(
+                "SELECT * FROM kyosai_offer_frames WHERE guild_id=? AND status='active' AND expiration>? ORDER BY id",
+                (gid, now),
+            )
+            by_owner: dict[int, list[KyosaiOfferFrameRow]] = {}
+            for r in rows:
+                by_owner.setdefault(r["seller"], []).append(r)
+            quotes: list[KyosaiDepthQuote] = []
+            for owner, owner_rows in by_owner.items():
+                forest = kyosai.build_offer_forest(owner_rows, now)
+                sells = [f for f in forest if f.side == kyosai.SIDE_SELL]
+                for frame, eff in _public_fixed_entries(sells, self.units_of_for(gid, owner), now):
+                    quotes.append(_to_depth_quote(frame, eff))
+                buys = [f for f in forest if f.side == kyosai.SIDE_BUY]
+                if not buys or not self._is_katagi_for(gid, owner, now):
+                    continue
+                budget = self._account.raw_balance(gid, owner)
+                for frame, cap in _public_fixed_entries(buys, kyosai.TOTAL_UNITS, now):
+                    eff = kyosai.buy_effective_units(cap, budget, frame.unit_price)
+                    if eff > 0:
+                        quotes.append(_to_depth_quote(frame, eff))
+            return quotes
 
     def kyosai_offer_sell(
         self, seller: int, frame_id: int, units: int, now: float

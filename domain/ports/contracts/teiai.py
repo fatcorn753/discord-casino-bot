@@ -281,6 +281,16 @@ class KyosaiSellableOffer(TypedDict):
     expiration: float
 
 
+class KyosaiDepthQuote(TypedDict):
+    """気配板に載せる1枠（全員公開・定価・末端の枠と、その実効口数。#252）。"""
+
+    frame_id: int
+    owner: int  # 枠を出した人（売りなら売り手、買いなら買い手）
+    side: OfferSide
+    unit_price: int
+    units: int  # 実効口数（売りは保有口数、買いは残高 // 単価 でも縮めた値。0 の枠は入れない）
+
+
 class KyosaiOfferFill(TypedDict):
     """公開の定価オファーどうしが交差して自動で約定した1件（#234）。"""
 

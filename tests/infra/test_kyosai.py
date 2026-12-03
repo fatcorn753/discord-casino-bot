@@ -1209,3 +1209,85 @@ def test_buy_offers_without_units_are_cancelled_on_enforcement_bankruptcy_and_do
     eco.kyosai.kyosai_daily(NOW)
     eco.kyosai.kyosai_daily(NOW + DAY)
     assert eco.kyosai.kyosai_offer_frames_of(C, NOW + DAY) == []
+
+
+# ----------------------------- 気配板（#252） ----------------------------- #
+def test_depth_quotes_take_only_public_fixed_leaves_with_effective_units(eco):
+    """気配板は全員公開・定価・末端の枠だけを、半板と同じ実効口数で拾う（宛先つき・非公開・競り・即決バイアウト・親・期限切れは除く）。"""
+    give(eco, A, 100)
+    later = NOW + 120
+
+    def sell(**kw):
+        ok, frame = eco.kyosai.kyosai_offer_frame_create(A, NOW, **kw)
+        assert ok, frame
+        return frame
+
+    sell(units=30, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    sell(units=20, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    sell(units=10, unit_price=120, target=kyosai.PUBLIC_TARGET)
+    sell(units=10, unit_price=90, target=kyosai.user_target(B))  # 特定ユーザー宛て
+    sell(units=10, unit_price=80, target=kyosai.PRIVATE_TARGET)  # 非公開
+    board = sell(units=10, unit_price=70, target=kyosai.PUBLIC_TARGET, auction=True, expiration=NOW + 3600)
+    sell(parent_id=board.id, units=5, unit_price=150, target=kyosai.PUBLIC_TARGET, auction=False)  # 即決バイアウト
+    parent = sell(units=10, unit_price=200, target=kyosai.PUBLIC_TARGET)  # 子を持つ親は隠れる
+    sell(parent_id=parent.id, units=5, unit_price=210, target=kyosai.PUBLIC_TARGET)
+    sell(units=10, unit_price=300, target=kyosai.PUBLIC_TARGET, expiration=NOW + 60)  # later には期限切れ
+
+    _bal(eco, C, 10_000)
+    _bal(eco, D, 300)
+    _bal(eco, B, 10_000)
+
+    def buy(uid, **kw):
+        ok, frame = eco.kyosai.kyosai_offer_frame_create(uid, NOW, side=kyosai.SIDE_BUY, **kw)
+        assert ok and frame.side == kyosai.SIDE_BUY, frame
+        return frame
+
+    buy(C, units=100, unit_price=50, target=kyosai.PUBLIC_TARGET)
+    buy(C, units=10, unit_price=40, target=kyosai.PUBLIC_TARGET)
+    buy(D, units=10, unit_price=50, target=kyosai.PUBLIC_TARGET)  # 残高 300 ÷ 50 = 6口
+    buy(D, units=10, unit_price=60, target=kyosai.user_target(A))  # 特定ユーザー宛て
+    buy(B, units=10, unit_price=45, target=kyosai.PUBLIC_TARGET)  # 借金でカタギでなくなる買い手
+    with eco.db.tx():
+        set_test_debt(eco, B, 100, guild_id=G)
+
+    quotes = eco.kyosai.kyosai_depth_quotes(later)
+    got = sorted((q["owner"], q["side"], q["unit_price"], q["units"]) for q in quotes)
+    assert got == sorted(
+        [
+            (A, "sell", 100, 30),
+            (A, "sell", 100, 20),
+            (A, "sell", 120, 10),
+            (A, "sell", 210, 5),
+            (C, "buy", 50, 100),
+            (C, "buy", 40, 10),
+            (D, "buy", 50, 6),
+        ]
+    )
+    depth = kyosai.depth_board(quotes, A)
+    assert [(lv.unit_price, lv.units, lv.mine) for lv in depth.asks] == [
+        (100, 50, True),
+        (120, 10, True),
+        (210, 5, True),
+    ]
+    assert [(lv.unit_price, lv.units, lv.mine) for lv in depth.bids] == [(50, 106, False), (40, 10, False)]
+
+
+def test_depth_quotes_shrink_with_holdings_and_budget_and_drop_zero(eco):
+    """売りは保有口数、買いは残高で実効口数が縮み、0 口になった枠は気配板から消える（ロックしない）。"""
+    give(eco, A, 10)
+    ok, _ = eco.kyosai.kyosai_offer_frame_create(A, NOW, units=10, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    assert ok
+    _bal(eco, C, 500)
+    ok, _ = eco.kyosai.kyosai_offer_frame_create(
+        C, NOW, units=10, unit_price=50, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+    )
+    assert ok
+    assert sorted((q["side"], q["units"]) for q in eco.kyosai.kyosai_depth_quotes(NOW)) == [("buy", 10), ("sell", 10)]
+    _bal(eco, C, 120)
+    with eco.db.tx():
+        eco.kyosai._move_units_for(G, A, B, 7, NOW)
+    assert sorted((q["side"], q["units"]) for q in eco.kyosai.kyosai_depth_quotes(NOW)) == [("buy", 2), ("sell", 3)]
+    _bal(eco, C, 0)
+    with eco.db.tx():
+        eco.kyosai._move_units_for(G, A, B, 3, NOW)
+    assert eco.kyosai.kyosai_depth_quotes(NOW) == []

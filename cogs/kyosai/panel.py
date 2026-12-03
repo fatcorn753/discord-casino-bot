@@ -5,6 +5,8 @@
   ID の手打ちなしでその場から操作できる（`/ペリカ 帝愛` の TeiaiPanel と同じ使い勝手。#191・#193）
 - 半板（#234）: 「📥 買う板」（売り枠の一覧）と「📤 売る板」（買い枠の一覧）のタブで切り替え、片側だけを出す。
   口を持っていない人には「売る」側がないので、「📤 売る板」のタブを出さない
+- 気配板（#252）: 「📊 気配板」のタブで、全員公開・定価の枠を単価ごとに合算した上下 N 本の気配を等幅で出す（操作の選択肢は出さない）。
+  サーバー共通の相場観なので、口を持っていない人にも出す
 - 自動の描き直し（#241）: 入札・購入・売却・投票・タブ切替が終わると、パネルを最新の状況で描き直す（更新ボタンはない）。
   ほかの人の出品や入札を取り込みたいときは、選んでいるタブをもう一度押す
 - 告知投稿（`motion_embed` / `motion_view` / `MotionButton`）: 動議を出したときの賛成・反対ボタンつき投稿。
@@ -17,7 +19,7 @@ import logging
 import math
 import re
 from collections.abc import Mapping, Sequence
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import discord
 
@@ -35,7 +37,6 @@ from domain.ports.contracts import (
     KyosaiOfferBidResult,
     KyosaiSellableOffer,
     KyosaiStatus,
-    OfferSide,
 )
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
@@ -44,6 +45,9 @@ if TYPE_CHECKING:
     from cogs.shared.bot import CasinoBot
 
 _log = logging.getLogger(__name__)
+
+PanelTab = Literal["buy", "sell", "depth"]  # 📥 買う板（売り枠の一覧）/ 📤 売る板（買い枠の一覧）/ 📊 気配板（#252）
+TAB_DEPTH: PanelTab = "depth"
 
 
 def _need_yes(circulating: int) -> int:
@@ -83,15 +87,43 @@ def _format_sellable_line(o: KyosaiSellableOffer) -> str:
     )
 
 
+_DEPTH_RULE = "─" * 30
+
+
+def _depth_row(ask: str, price: str, bid: str) -> str:
+    return f"{ask:>7} | {price:>10} | {bid:>7}".rstrip()
+
+
+def _depth_price(level: kyosai.DepthLevel) -> str:
+    return f"@{level.unit_price:,}" + ("*" if level.mine else " ")
+
+
+def depth_lines(board: kyosai.DepthBoard) -> list[str]:
+    """気配板（#252）の行。売りは高い順に上から並べて最良売りを区切り線の直上に、買いは最良買いを直下に置く。"""
+    if not board.asks and not board.bids:
+        return ["（いまは全員公開・定価のオファーがありません）"]
+    rows = ["```text", " 売口数 |    価格    |  買口数"]
+    rows += [_depth_row(f"{lv.units:,}", _depth_price(lv), "") for lv in reversed(board.asks)] or ["（売り気配なし）"]
+    rows.append(_DEPTH_RULE)
+    rows += [_depth_row("", _depth_price(lv), f"{lv.units:,}") for lv in board.bids] or ["（買い気配なし）"]
+    rows.append("```")
+    spread = board.spread()
+    if spread is not None:
+        best = f"最良売り @{board.asks[0].unit_price:,} ／ 最良買い @{board.bids[0].unit_price:,}"
+        rows.append(best + (f" ／ 差 {spread:,}" if spread > 0 else " ／ 交差しています"))
+    return rows
+
+
 def status_embed(
     s: KyosaiStatus,
     buyable: Sequence[KyosaiBuyableOffer],
     own_frame_count: int = 0,
     *,
-    side: OfferSide = kyosai.SIDE_BUY,
+    side: PanelTab = kyosai.SIDE_BUY,
     sellable: Sequence[KyosaiSellableOffer] = (),
+    depth: kyosai.DepthBoard | None = None,
 ) -> discord.Embed:
-    """`/共済 状況` の Embed。side が buy なら売り枠（買える枠）を、sell なら買い枠（売れる枠）を並べる。"""
+    """`/共済 状況` の Embed。side が buy なら売り枠（買える枠）を、sell なら買い枠（売れる枠）を、depth なら気配板を出す。"""
     share = s["units"] / s["total"] if s["total"] else 0.0
     lines = [
         f"あなたの口: **{s['units']:,}口**（全 {s['total']:,}口 の {share:.2%}）　持っている人 {s['holders']}人",
@@ -118,7 +150,13 @@ def status_embed(
         )
     if own_frame_count > 0:
         lines.append(f"📤 あなたのオファー枠: **{own_frame_count}件**（`/共済 オファー` で追加・編集・削除）")
-    if side == kyosai.SIDE_SELL:
+    if side == TAB_DEPTH:
+        lines.append(
+            f"**📊 気配板**（全員公開・定価の枠を単価ごとに合算。売り・買い 各{kyosai.DEPTH_LEVELS}本まで。"
+            "`*` はあなたの枠を含む単価）"
+        )
+        lines += depth_lines(depth or kyosai.DepthBoard())
+    elif side == kyosai.SIDE_SELL:
         lines.append("**📤 売る**（あなたに見える買いオファー。あなた宛てが先、その下は高い順）")
         lines += [_format_sellable_line(o) for o in sellable[:25]] or ["（いまはありません）"]
     else:
@@ -139,10 +177,12 @@ def _count_frames(frames: Sequence[kyosai.OfferFrame]) -> int:
     return total
 
 
-def panel_embed(svc: KyosaiService, guild_id: int, uid: int, side: OfferSide = kyosai.SIDE_BUY) -> discord.Embed:
+def panel_embed(svc: KyosaiService, guild_id: int, uid: int, side: PanelTab = kyosai.SIDE_BUY) -> discord.Embed:
     """`/共済 状況` の画面（値は KyosaiService から集めて Embed にする）。口がなければ「売る」側は出さない。"""
     own_count = _count_frames(svc.offer_frames(guild_id, uid))
     s = svc.status(guild_id, uid)
+    if side == TAB_DEPTH:
+        return status_embed(s, (), own_count, side=side, depth=svc.depth_board(guild_id, uid))
     if side == kyosai.SIDE_SELL and s["units"] > 0:
         return status_embed(s, (), own_count, side=side, sellable=svc.sellable_offers(guild_id, uid))
     return status_embed(s, svc.buyable_offers(guild_id, uid), own_count)
@@ -408,7 +448,7 @@ class KyosaiPanel(ui.OwnerView):
     """
 
     def __init__(
-        self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int, side: OfferSide = kyosai.SIDE_BUY
+        self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int, side: PanelTab = kyosai.SIDE_BUY
     ):
         super().__init__(
             uid,
@@ -427,7 +467,8 @@ class KyosaiPanel(ui.OwnerView):
         self._sellable_by_id: dict[int, KyosaiSellableOffer] = {}
         s = svc.status(guild_id, uid)
         self.my_units = s["units"]
-        self.side: OfferSide = side if s["units"] > 0 else kyosai.SIDE_BUY
+        # 選んでいるタブ（口がなければ売る板は選べない。気配板は口がなくても見られる）
+        self.side: PanelTab = kyosai.SIDE_BUY if side == kyosai.SIDE_SELL and s["units"] <= 0 else side
         if s["auction"] is not None:
             bid = discord.ui.Button(label="🔨 入札する", style=discord.ButtonStyle.success, row=0)
             bid.callback = self._on_bid
@@ -451,9 +492,13 @@ class KyosaiPanel(ui.OwnerView):
             self.add_item(motion_select)
         if self.side == kyosai.SIDE_SELL:
             self._add_sell_side(svc.sellable_offers(guild_id, uid))
-        else:
+        elif self.side == kyosai.SIDE_BUY:
             self._add_buy_side(svc.buyable_offers(guild_id, uid))
-        tabs: tuple[tuple[OfferSide, str], ...] = ((kyosai.SIDE_BUY, "📥 買う板"), (kyosai.SIDE_SELL, "📤 売る板"))
+        tabs: tuple[tuple[PanelTab, str], ...] = (
+            (kyosai.SIDE_BUY, "📥 買う板"),
+            (kyosai.SIDE_SELL, "📤 売る板"),
+            (TAB_DEPTH, "📊 気配板"),
+        )
         for tab_side, label in tabs:
             if tab_side == kyosai.SIDE_SELL and s["units"] <= 0:
                 continue  # 口がなければ売れないので、売る板のタブは出さない
@@ -754,9 +799,9 @@ class KyosaiPanel(ui.OwnerView):
         except discord.HTTPException as exc:
             logthrottle.warn(("kyosai-offer-bid", gid), f"共済オファー競りの入札を告知できません: guild={gid}: {exc!r}")
 
-    def _make_tab(self, side: OfferSide):
+    def _make_tab(self, side: PanelTab):
         async def callback(interaction: discord.Interaction) -> None:
-            """半板のタブ。選んでいるタブをもう一度押したときも、最新の状況で描き直す（更新ボタンの代わり）。"""
+            """半板・気配板のタブ。選んでいるタブをもう一度押したときも、最新の状況で描き直す（更新ボタンの代わり）。"""
             self.side = side
             await self._redraw(interaction)
 

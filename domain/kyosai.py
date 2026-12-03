@@ -16,7 +16,14 @@ from dataclasses import dataclass
 from domain import yield_curve
 from domain.errors import Failure, Outcome, fail
 from domain.ports import get_catalogs
-from domain.ports.contracts import KyosaiOfferFrameRow, OfferFrame, OfferSide, OfferTarget, OfferTargetKind
+from domain.ports.contracts import (
+    KyosaiDepthQuote,
+    KyosaiOfferFrameRow,
+    OfferFrame,
+    OfferSide,
+    OfferTarget,
+    OfferTargetKind,
+)
 
 _CFG = get_catalogs().teiai().kyosai
 
@@ -49,6 +56,7 @@ SIDE_SELL: OfferSide = "sell"
 SIDE_BUY: OfferSide = "buy"
 OFFER_SIDES = frozenset({SIDE_SELL, SIDE_BUY})
 OFFER_MAX_DAYS = 30
+DEPTH_LEVELS = 5  # 気配板に出す本数（売り・買いそれぞれ。#252）
 
 
 def user_target(user_id: int) -> OfferTarget:
@@ -304,6 +312,54 @@ def fill_units(
     if unit_price > 0:
         cap = min(cap, max(0, buyer_budget) // unit_price, max(0, pair_room) // unit_price)
     return max(0, cap)
+
+
+@dataclass(frozen=True)
+class DepthLevel:
+    """気配板の1本（ある単価に並ぶ実効口数の合計。#252）。"""
+
+    unit_price: int
+    units: int
+    mine: bool = False  # 見ている人の枠が、この単価に含まれるか
+
+
+@dataclass(frozen=True)
+class DepthBoard:
+    """全員公開・定価の枠を単価ごとに合算した、上下 N 本の気配板（#252）。"""
+
+    asks: tuple[DepthLevel, ...] = ()  # 売り気配。安い順（先頭が最良売り）
+    bids: tuple[DepthLevel, ...] = ()  # 買い気配。高い順（先頭が最良買い）
+
+    def spread(self) -> int | None:
+        """最良売り − 最良買い（片側でも空なら None）。0 以下なら交差している。"""
+        if not self.asks or not self.bids:
+            return None
+        return self.asks[0].unit_price - self.bids[0].unit_price
+
+
+def _depth_levels(quotes: Sequence[KyosaiDepthQuote], viewer: int) -> dict[int, DepthLevel]:
+    levels: dict[int, DepthLevel] = {}
+    for q in quotes:
+        if q["units"] <= 0:
+            continue
+        cur = levels.get(q["unit_price"], DepthLevel(q["unit_price"], 0))
+        levels[q["unit_price"]] = DepthLevel(q["unit_price"], cur.units + q["units"], cur.mine or q["owner"] == viewer)
+    return levels
+
+
+def depth_board(quotes: Sequence[KyosaiDepthQuote], viewer: int, levels: int = DEPTH_LEVELS) -> DepthBoard:
+    """全員公開・定価の末端枠を単価ごとに合算し、売りは安い順・買いは高い順に上位 levels 本ずつ返す。
+
+    どの枠を載せるか（公開・定価・末端・実効口数）は呼ぶ側で絞ってある前提。ここでは向きと単価で束ねるだけ。
+    同じ人の複数の枠は、保有口数や残高を分け合っていても、それぞれの実効口数をそのまま足す（半板の表示と同じ）。
+    """
+    n = max(0, levels)
+    asks = _depth_levels([q for q in quotes if q["side"] == SIDE_SELL], viewer)
+    bids = _depth_levels([q for q in quotes if q["side"] == SIDE_BUY], viewer)
+    return DepthBoard(
+        asks=tuple(asks[p] for p in sorted(asks)[:n]),
+        bids=tuple(bids[p] for p in sorted(bids, reverse=True)[:n]),
+    )
 
 
 def _validate_target(seller: int, target: OfferTarget) -> Outcome[OfferTarget]:

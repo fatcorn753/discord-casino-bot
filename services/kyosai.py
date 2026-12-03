@@ -1,5 +1,6 @@
 """帝愛共済（#34・#193）のアプリケーションサービス。"""
 
+from domain import kyosai as kyosai_mod
 from domain.errors import Outcome
 from domain.ports.clock import IClock
 from domain.ports.contracts import (
@@ -51,6 +52,11 @@ class KyosaiService:
     def sellable_offers(self, guild_id: int, seller: int) -> list[KyosaiSellableOffer]:
         """口を持つ人に見える買いオファー（売り手向けの半板）。"""
         return self._kyosai.for_guild(guild_id).kyosai_sellable_offers(seller, self._now())
+
+    def depth_board(self, guild_id: int, viewer: int) -> kyosai_mod.DepthBoard:
+        """全員公開・定価の枠を単価ごとに合算した上下 N 本の気配板（#252）。口が 0 の人も見られる。"""
+        quotes = self._kyosai.for_guild(guild_id).kyosai_depth_quotes(self._now())
+        return kyosai_mod.depth_board(quotes, viewer)
 
     def _saved_with_fills(self, guild_id: int, owner: int, frame: OfferFrame) -> OfferFrameSaved:
         """保存した枠が反対側の公開の定価枠と交差していれば自動で約定させ、約定後の枠と約定の一覧を返す（#234）。"""
