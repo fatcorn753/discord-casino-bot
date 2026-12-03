@@ -17,25 +17,47 @@ from domain.games import chinchiro as rules
 
 _log = logging.getLogger(__name__)
 
-# 地下チンチロの空気の実況（変更品を使っていない卓だけ。変更品があれば、その実況が出る）。役ごとに、出るたび順に回す
-_CALLS: dict[str, tuple[str, ...]] = {
-    rules.MENASHI: ("ノーカン！ノーカン！ もう一度…！", "ノーカン…！ まだ振れる…！", "ククク…目なし…！"),
-    rules.ME: ("ざわ…ざわ…", "目が立った…！", "ククク…まずまず…"),
-    rules.SHIGORO: ("シゴロ…！ ざわ…ざわ…", "4・5・6…！ 場が凍る…！"),
-    rules.ARASHI: ("嵐…！ ざわ…ざわ…ざわ…", "ゾロ目…！ 場が荒れる…！"),
-    rules.PINZORO: ("ピンゾロ…！！ ざわ…ざわ…ざわ…！！", "1・1・1…！ 場が静まり返る…！"),
-    rules.HIFUMI: ("ヒフミ…！ 地獄…！", "1・2・3…！ ざわ…ざわ…", "ヒフミ…最弱の役…！"),
-}
 LEADER_MARK = "👑"
 
 
 def _call(table: ChinchiroTable) -> str:
-    """直前の出目への実況（変更品があるときは、変更品の実況がサイコロの行に出るので、ここは空）。"""
+    """直前の出目への実況。出目だけでなく、何回目か・いま誰が最強か・残りの人数に合わせて変える。
+
+    変更品を使っている卓は、変更品の実況がサイコロの行に出るので、ここは空。
+    """
     if table.skin is not None or table.last_thrown is None:
         return ""
     uid, hand = table.last_thrown
-    lines = _CALLS[hand.kind]
-    return f"{table.name_of(uid)}「{lines[len(table.rolls.get(uid, [])) % len(lines)]}」"
+    who = table.name_of(uid)
+    n = len(table.rolls.get(uid, []))  # この人の、いまが何回目か
+    if hand.kind == rules.MENASHI:
+        if not table.is_done(uid):
+            line = "ノーカン！ノーカン！ もう一度…！" if n == 1 else "ノーカン…！ 頼む…あと1回…！"
+        else:
+            line = "目なし…確定…！ ククク…終わった…"
+        return f"{who}「{line}」"
+    if hand.kind == rules.HIFUMI:
+        return f"{who}「ヒフミ…！！ 最悪だ…地獄…！」"
+    leaders = table.leaders
+    rivals = [u for u in table.seats if u != uid and table.is_done(u)]  # もう役が決まっている、ほかの人
+    waiting = sum(1 for u in table.seats if not table.is_done(u))  # まだ決まっていない人
+    if not rivals:
+        line = "ざわ…ざわ…これが基準になる…！" if hand.kind != rules.PINZORO else "ピンゾロ…！！ 最初から場が凍る…！"
+    elif leaders == [uid]:
+        if hand.kind == rules.PINZORO:
+            line = "ピンゾロ…！！ もう誰にも負けない…！"
+        elif waiting:
+            line = f"トップに立った…！ だがまだ{waiting}人いる…ざわ…ざわ…"
+        else:
+            line = "逃げ切った…！ ククク…"
+    elif uid in leaders:
+        line = "並んだ…！ 山分けか…？"
+    else:
+        top = table.name_of(leaders[0])
+        line = f"{top}には届かない…！ 厳しい…" if waiting else f"{top}に負けた…！ ざわ……"
+    if n >= 2 and hand.kind != rules.PINZORO:
+        line = f"{n}回目でやっと…！ " + line
+    return f"{who}「{line}」"
 
 
 TITLE = f"{CHINCHIRO_TITLE}の卓"
