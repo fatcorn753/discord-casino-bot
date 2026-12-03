@@ -397,7 +397,9 @@ def test_call_shows_on_the_result_and_with_a_skin_that_has_no_commentary(bot, mo
         assert await table.sit(2, "u2") is None
         await table.play()
         await table.roll(1)
-        table.skin = SimpleNamespace(roll_speaker="", roll_mark="", title_prefix="")  # 実況のない変更品
+        table.skin = SimpleNamespace(
+            roll_speaker="", roll_mark="🔔", title_prefix=""
+        )  # 飾りだけの変更品（季節演出など）
         assert "「" in chinchiro_table._call(table)
         table.skin = SimpleNamespace(
             roll_speaker="黒服", roll_mark="", title_prefix=""
