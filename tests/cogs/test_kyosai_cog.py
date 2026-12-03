@@ -198,7 +198,8 @@ def test_status_command_sends_the_panel_with_the_action_buttons(tmp_path):
     sent = it.response.sent[0]
     assert sent["ephemeral"] is True and sent["view"] is not None
     labels = [b.label for b in buttons(sent["view"])]
-    assert "🔨 入札する" in labels and "📥 買う板" in labels and "📤 売る板" in labels
+    assert "🔨 入札する" in labels and "📥 買う板" in labels and "📤 売る板" in labels and "📊 気配板" in labels
+    assert all(b.row == 0 for b in buttons(sent["view"]) if b.label in ("🔨 入札する", "📊 気配板"))
     assert "🔄 更新" not in labels  # 更新ボタンはなく、選んでいるタブをもう一度押すと描き直す（#241）
     assert "賛成" not in labels and "反対" not in labels  # 投票は、動議を選ぶと開く画面でする
 
@@ -332,9 +333,9 @@ def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, mo
         G, A, units=20, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
     )
     assert ok and not isinstance(saved, kyosai.Failure) and saved.fills == ()
-    # 口を持たない人には「売る板」のタブがない（「買う板」のタブは、押すと描き直す用に残す）
+    # 口を持たない人には「売る板」のタブがない（「買う板」のタブは、押すと描き直す用に残す。気配板は口がなくても見られる）
     panel_none = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    assert [b.label for b in buttons(panel_none) if "板" in (b.label or "")] == ["📥 買う板"]
+    assert [b.label for b in buttons(panel_none) if "板" in (b.label or "")] == ["📥 買う板", "📊 気配板"]
 
     give(bot, B, 30)
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
@@ -377,6 +378,48 @@ def test_pressing_the_selected_tab_again_redraws_with_the_latest_offers(tmp_path
     redrawn = it.response.edited[0]
     assert redrawn["view"].side == kyosai.SIDE_BUY and redrawn["view"].offer_id == saved.frame.id
     assert f"#{saved.frame.id}" in must(redrawn["embed"].description)
+
+
+def test_depth_tab_shows_public_fixed_quotes_to_a_holder_of_no_units_and_reloads_on_press(tmp_path):
+    """気配板（#252）: 口が 0 の人も見られ、操作の選択肢は出さない。片側だけ・両側なしでも崩れず、再押しで最新に描き直す。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    bot.repos.for_guild(G).wallet.balance(B)
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    tab = next(b for b in buttons(panel_b) if b.label == "📊 気配板")
+    assert tab.row == 0 and tab.style == discord.ButtonStyle.secondary
+    it = interaction(B, guild, ch)
+    asyncio.run(invoke(tab, as_interaction(it)))
+    view, desc = it.response.edited[0]["view"], must(it.response.edited[0]["embed"].description)
+    assert view.side == "depth" and view.offer_id is None and not [c for c in view.children if c.row == 3]
+    assert next(b for b in buttons(view) if b.label == "📊 気配板").style == discord.ButtonStyle.primary
+    assert "全員公開・定価のオファーがありません" in desc and "```" not in desc
+
+    give(bot, A, 100)
+    for units, price, target in ((30, 1_100, kyosai.PUBLIC_TARGET), (20, 1_050, kyosai.PUBLIC_TARGET)):
+        ok, saved = cog._kyosai.create_offer_frame(G, A, units=units, unit_price=price, target=target)
+        assert ok and not isinstance(saved, kyosai.Failure)
+    ok, _ = cog._kyosai.create_offer_frame(G, A, units=10, unit_price=10, target=kyosai.user_target(B))
+    assert ok
+    tab = next(b for b in buttons(view) if b.label == "📊 気配板")
+    it2 = interaction(B, guild, ch)
+    asyncio.run(invoke(tab, as_interaction(it2)))  # 選んでいるタブの再押しで、あとからの出品も取り込む
+    view2, desc2 = it2.response.edited[0]["view"], must(it2.response.edited[0]["embed"].description)
+    assert view2.side == "depth"
+    assert "     30 |    @1,100  |" in desc2 and "     20 |    @1,050  |" in desc2
+    assert desc2.index("@1,100") < desc2.index("@1,050") < desc2.index("（買い気配なし）")  # 最良売りが区切り線の直上
+    assert "@10 " not in desc2  # 特定ユーザー宛ての枠は載せない
+    assert "最良売り" not in desc2  # 片側だけなら差は出さない
+
+    set_test_balance(bot.repos, B, 100_000, guild_id=G)
+    ok, _ = cog._kyosai.create_offer_frame(
+        G, B, units=15, unit_price=950, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+    )
+    assert ok
+    it3 = interaction(B, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(view2) if b.label == "📊 気配板"), as_interaction(it3)))
+    desc3 = must(it3.response.edited[0]["embed"].description)
+    assert "        |      @950* |      15" in desc3  # 自分の枠を含む単価に * を付ける
+    assert "最良売り @1,050 ／ 最良買い @950 ／ 差 100" in desc3
 
 
 def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path):

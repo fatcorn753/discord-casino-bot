@@ -23,6 +23,7 @@ from domain.ports.contracts import (
     KyosaiAuctionRow,
     KyosaiBuyableOffer,
     KyosaiDaily,
+    KyosaiDepthQuote,
     KyosaiMotionProposeRow,
     KyosaiMotionViewRow,
     KyosaiOfferAuctionResult,
@@ -273,6 +274,9 @@ class IKyosaiRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def kyosai_sellable_offers(self, seller: int, now: float) -> list[KyosaiSellableOffer]:
+        raise NotImplementedError
+
+    def kyosai_depth_quotes(self, now: float) -> list[KyosaiDepthQuote]:
         raise NotImplementedError
 
     def kyosai_offer_sell(
