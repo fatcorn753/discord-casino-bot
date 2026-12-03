@@ -23,9 +23,10 @@ LEADER_MARK = "👑"
 def _call(table: ChinchiroTable) -> str:
     """直前の出目への実況。出目だけでなく、何回目か・いま誰が最強か・残りの人数に合わせて変える。
 
-    変更品を使っている卓は、変更品の実況がサイコロの行に出るので、ここは空。
+    変更品に実況（話者・飾り）があるときは、それがサイコロの行に出るので、ここは空。実況のない変更品なら、これが出る。
     """
-    if table.skin is not None or table.last_thrown is None:
+    skin = table.skin
+    if table.last_thrown is None or (skin is not None and (skin.roll_speaker or skin.roll_mark)):
         return ""
     uid, hand = table.last_thrown
     who = table.name_of(uid)
@@ -156,7 +157,9 @@ def result_embed(table: ChinchiroTable) -> discord.Embed:
     else:
         head = f"👑 {'・'.join(f'**{w}**' for w in winners)} の山分け！"
     tail = "\n".join(_jackpot_lines(table.seats.values()))
-    body = f"{_pot_text(table)}　{len(table.results)}人\n\n{head}\n\n" + "\n\n".join(lines)
+    call = _call(table)  # 最後の1振りへの実況（最後の人の出目は、そのまま決着に進むので、ここで見せる）
+    top = "\n".join(x for x in (head, call) if x)
+    body = f"{_pot_text(table)}　{len(table.results)}人\n\n{top}\n\n" + "\n\n".join(lines)
     return ui.embed(_title(table, " — 決着"), (body + "\n\n" + tail).rstrip(), ui.GOLD)
 
 
