@@ -7,6 +7,7 @@ NoticeFormatter = MessageEntry
 
 
 NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
+    "living_cost": lambda p: f"💸 資産比例の生活費として {p['amount']:,}ペリカを帝愛物産に納めました。",
     "grace_entered": lambda p: (
         f"⚠️ 借金が {p['grace_debt']:,}ペリカ に達し、**破産猶予**に入りました。"
         f"<t:{int(p['until'])}:R> までに借金を {p['grace_debt']:,}ペリカ 未満へ戻せなければ、強制破産です。"
@@ -43,7 +44,7 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
         f"⏳ 共済オファー競り #{p['frame_id']} で単価 {p['unit_price']:,}ペリカ の入札が上位入札に押し出されました"
         f"（預かっていた {p['refund']:,}ペリカ は全額返金済みで、いまは待機中です）。"
         "枠が増えたり上位の入札が取り消されたりした場合、締切時に繰り上がって約定することがあります。"
-        "`/共済 状況` の「↩️ 待機入札を取消」からいつでも取り消せます。"
+        "`/共済 板` の「↩️ 待機入札を取消」からいつでも取り消せます。"
     ),
     "kyosai_offer_bid_won": lambda p: (
         f"🔨 共済オファー競り #{p['frame_id']} で **{p['units']:,}口** を合計 {p['total']:,}ペリカ で落札しました。"

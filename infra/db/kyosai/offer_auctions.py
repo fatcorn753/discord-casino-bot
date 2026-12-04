@@ -22,7 +22,7 @@ from domain.ports.contracts import (
     OfferFrame,
 )
 
-from .offers import KyosaiRepo as Base
+from .auction import KyosaiRepo as Base
 from .offers import _bid_summaries, _chain_ids_of, _subtree_ids, _to_bid_inputs
 
 
@@ -377,8 +377,9 @@ class KyosaiRepo(Base):
 
         used = self._pair_total_for(gid, seller, buyer, now)
         own_kept = self._seller_pair_active_reserved(gid, seller, buyer) - own_refund
-        if used + own_kept + escrow > p2p.PAIR_DAILY_LIMIT:
-            return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used + own_kept, amount=escrow)
+        limit = self._pair_limit_for(gid, buyer, now)
+        if used + own_kept + escrow > limit:
+            return False, fail("p2p_pair_limit", limit=limit, used=used + own_kept, amount=escrow)
 
         self._demote_outbid_rows_to_standby(gid, board.id, buyer, unit_price, pruned_rows, now)
         if escrow > 0:
@@ -492,14 +493,15 @@ class KyosaiRepo(Base):
 
         pruned_rows = [r for r in active_rows if r["id"] in pruned_ids]
         own_pruned_locked = sum(r["locked_units"] for r in pruned_rows if r["bidder"] == seller)
-        # 売り入札は現金エスクローなし。ペア日次上限は成立見込み額（units × ask_price）と他の active 予約額で評価
-        used = self._pair_total_for(gid, owner, seller, now)
+        # 売り入札は現金エスクローなし。ペア日次上限は支払う側（買い手=owner）の運転資本ベースで評価（相手情報は漏らさない）
+        used = self._pair_total_for(gid, seller, owner, now)
         own_kept = self._seller_pair_active_reserved(gid, owner, seller) - sum(
             r["units"] * r["unit_price"] for r in pruned_rows if r["bidder"] == seller
         )
         ask_value = ask_price * units
-        if used + own_kept + ask_value > p2p.PAIR_DAILY_LIMIT:
-            return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used + own_kept, amount=ask_value)
+        limit = self._pair_limit_for(gid, owner, now)
+        if used + own_kept + ask_value > limit:
+            return False, fail("p2p_pair_limit_counterpart")
 
         # 譲渡可能口数の検証は押し出し更新の前に行う（失敗時に他人の入札を降格させず、own_pruned_locked の二重加算も防ぐ）
         transferable_now = self.transferable_units_of_for(gid, seller) + own_pruned_locked
@@ -611,6 +613,7 @@ class KyosaiRepo(Base):
                     )
                 else:
                     results.append(self._settle_single_board(gid, int(row["id"]), int(row["seller"]), target_kind, now))
+            self._post_cross_scan_for(gid, now)  # 競り精算で口が動いて復活した待機枠の事後交差を拾う（#251）
             return results
 
     def _close_board_frames(self, gid: int, seller: int, board_id: int, new_status: str) -> None:
@@ -707,14 +710,15 @@ class KyosaiRepo(Base):
         bidders = {b["bidder"] for b in (*bids, *standby)}
         eligible = frozenset(uid for uid in bidders if self._is_katagi_for(gid, uid, now))
         pelica_room = {
-            uid: max(0, p2p.PAIR_DAILY_LIMIT - self._pair_total_for(gid, seller, uid, now)) for uid in bidders
+            uid: max(0, self._pair_limit_for(gid, uid, now) - self._pair_total_for(gid, seller, uid, now))
+            for uid in bidders
         }
         # standby の繰り上げは預かり金ゼロなので、その時点の残高と、ほかの盤に残る active 預かり金もペア上限に数える
         standby_bidders = {b["bidder"] for b in standby}
         standby_room = {
             uid: max(
                 0,
-                p2p.PAIR_DAILY_LIMIT
+                self._pair_limit_for(gid, uid, now)
                 - self._pair_total_for(gid, seller, uid, now)
                 - self._seller_pair_active_reserved_outside_board(gid, seller, uid, board_id),
             )
@@ -946,11 +950,12 @@ class KyosaiRepo(Base):
         for b in (*bids, *standby):
             own_locked[b["bidder"]] = own_locked.get(b["bidder"], 0) + int(b["locked_units"])
         transferable = {uid: self.transferable_units_of_for(gid, uid) + own_locked.get(uid, 0) for uid in bidders}
+        owner_limit = self._pair_limit_for(gid, owner, now)
         pair_room = {
             uid: max(
                 0,
-                p2p.PAIR_DAILY_LIMIT
-                - self._pair_total_for(gid, owner, uid, now)
+                owner_limit
+                - self._pair_total_for(gid, uid, owner, now)
                 - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id),
             )
             for uid in bidders

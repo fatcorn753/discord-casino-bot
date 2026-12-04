@@ -1,7 +1,8 @@
-"""帝愛共済（/共済 状況・/共済 オファー のパネルと /共済 動議 の動議の投稿）: 投稿を覚え、締めたら結果に書き換えてボタンを外す。
+"""帝愛共済（/共済 状況・/共済 板・/共済 オファー のパネルと /共済 動議 の動議の投稿）: 投稿を覚え、締めたら結果に書き換えてボタンを外す。
 
-入札・投票・購入は `/共済 状況` のパネル、オファー枠の追加・編集・削除は `/共済 オファー` のパネルから操作する（#191・#193）。
-どちらのパネルも、操作が終わると元のパネルを描き直し、更新ボタンは持たない（#241）。
+帝愛の競りへの入札・動議への投票は `/共済 状況` のパネル、P2P 売買・気配板・待機入札の取消は `/共済 板` のパネル、
+オファー枠の追加・編集・削除は `/共済 オファー` のパネルから操作する（#191・#193・#253）。
+どのパネルも、操作が終わると元のパネルを描き直し、更新ボタンは持たない（#241）。
 """
 
 import asyncio
@@ -11,9 +12,10 @@ from typing import Any, cast
 import discord
 import pytest
 
+from cogs.kyosai.board_panel import AskOfferModal, BidOfferModal, BoardPanel, BuyOfferModal, SellOfferModal, board_embed
 from cogs.kyosai.cog import KyosaiCog, motion_embed
 from cogs.kyosai.offer_panel import OfferFramePanel
-from cogs.kyosai.panel import AskOfferModal, BidOfferModal, BuyOfferModal, KyosaiPanel, SellOfferModal, panel_embed
+from cogs.kyosai.panel import KyosaiPanel, panel_embed
 from domain import kyosai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must, selects
@@ -183,12 +185,13 @@ def test_button_on_a_closed_motion_shows_the_result_and_removes_the_buttons(tmp_
     assert ch.msg.unpins == 1 and "締め切られています" in it.followup.sent[0][0][0]
 
 
-def test_group_keeps_only_status_offer_and_propose():
-    """個別の 入札・投票・受諾・取消 と旧 譲渡 コマンドはなく、/共済 は 状況・オファー・動議 に整理した（#191・#193）。"""
-    assert {c.name for c in KyosaiCog.group.commands} == {"状況", "オファー", "動議"}
+def test_group_keeps_only_status_board_offer_and_propose():
+    """個別の 入札・投票・受諾・取消 と旧 譲渡 コマンドはなく、/共済 は 状況・板・オファー・動議 に整理した（#191・#193・#253）。"""
+    assert {c.name for c in KyosaiCog.group.commands} == {"状況", "板", "オファー", "動議"}
 
 
-def test_status_command_sends_the_panel_with_the_action_buttons(tmp_path):
+def test_status_command_sends_the_governance_panel_without_the_board(tmp_path):
+    """`/共済 状況` は口座・ガバナンス専用。入札ボタンと動議 Select だけで、板のタブや売買の選択肢は出さない（#253）。"""
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 5000)
     propose(cog, ch, guild)
@@ -197,11 +200,67 @@ def test_status_command_sends_the_panel_with_the_action_buttons(tmp_path):
     asyncio.run(invoke(cog.status, cog, as_interaction(it)))
     sent = it.response.sent[0]
     assert sent["ephemeral"] is True and sent["view"] is not None
+    assert isinstance(sent["view"], KyosaiPanel)
     labels = [b.label for b in buttons(sent["view"])]
-    assert "🔨 入札する" in labels and "📥 買う板" in labels and "📤 売る板" in labels and "📊 気配板" in labels
-    assert all(b.row == 0 for b in buttons(sent["view"]) if b.label in ("🔨 入札する", "📊 気配板"))
-    assert "🔄 更新" not in labels  # 更新ボタンはなく、選んでいるタブをもう一度押すと描き直す（#241）
+    assert "🔨 入札する" in labels
+    assert not [b for b in buttons(sent["view"]) if "板" in (b.label or "")]  # 板のタブは /共済 板 側
+    assert not has_offer_select(sent["view"])  # 売買の選択肢も /共済 板 側
+    assert "🔄 更新" not in labels  # 更新ボタンはない
     assert "賛成" not in labels and "反対" not in labels  # 投票は、動議を選ぶと開く画面でする
+    desc = must(sent["embed"].description)
+    assert "最良気配" in desc and "`/共済 板`" in desc  # 最良気配サマリと板への案内
+
+
+def test_board_command_sends_the_market_panel_with_tabs_and_guidance_back(tmp_path):
+    """`/共済 板` は P2P 市場パネル。気配板+半板タブを出し、状況へ戻る導線（Embed の案内）もある（#253）。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 5000)
+    it = interaction(A, guild, ch)
+    asyncio.run(invoke(cog.board, cog, as_interaction(it)))
+    sent = it.response.sent[0]
+    assert sent["ephemeral"] is True and isinstance(sent["view"], BoardPanel)
+    labels = [b.label for b in buttons(sent["view"])]
+    assert "📥 買う板" in labels and "📤 売る板" in labels  # 保有があるので両タブ
+    assert "🔨 入札する" not in labels  # 帝愛の競りへの入札は /共済 状況 側
+    desc = must(sent["embed"].description)
+    assert "📊 気配板" in desc and "📥 買う板" in desc  # 気配板と選択中の半板を併置
+    assert "共済 状況" in must(sent["embed"].footer.text)  # 口・配当・競り・動議への案内
+
+
+def test_status_embed_shows_best_price_summary_and_standby_count_with_board_guidance(tmp_path):
+    """`/共済 状況` の Embed に最良売り・最良買い・差の 1 行サマリと、待機入札件数（取消は `/共済 板`）が出る（#253・#255）。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 100)
+    bot.repos.for_guild(G).wallet.balance(B)
+    set_test_balance(bot.repos, B, 100_000, guild_id=G)
+    ok, saved = cog._kyosai.create_offer_frame(G, A, min_delta=-30, unit_price=1_100, target=kyosai.PUBLIC_TARGET)
+    assert ok
+    ok, _ = cog._kyosai.create_offer_frame(G, A, min_delta=-20, unit_price=1_050, target=kyosai.PUBLIC_TARGET)
+    assert ok
+    ok, _ = cog._kyosai.create_offer_frame(
+        G, B, max_delta=15, unit_price=950, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+    )
+    assert ok
+    desc = must(panel_embed(cog._kyosai, G, A).description)
+    assert "最良気配: 最良売り @1,050 ／ 最良買い @950 ／ 差 100" in desc
+    assert "`/共済 板`" in desc
+    assert "待機中の競り入札" not in desc  # 待機入札がなければ件数行は出さない
+
+    # standby があれば件数だけ出し、取消は /共済 板 へ案内する
+    C = 3
+    bot.repos.for_guild(G).wallet.balance(C)
+    set_test_balance(bot.repos, C, 100_000, guild_id=G)
+    ok, auc = cog._kyosai.create_offer_frame(
+        G, A, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET, auction=True
+    )
+    assert ok and not isinstance(auc, kyosai.Failure)
+    auc = auc.frame
+    assert cog._kyosai.bid_offer(G, B, auc.id, 200, 10)[0]
+    ok_c, res_c = cog._kyosai.bid_offer(G, C, auc.id, 250, 10)
+    assert ok_c and not isinstance(res_c, kyosai.Failure) and res_c["pruned_count"] == 1
+    desc_b = must(panel_embed(cog._kyosai, G, B).description)
+    assert "待機中の競り入札（返金済み）: **1件**" in desc_b and "`/共済 板`" in desc_b
+    assert f"盤 #{auc.id}" not in desc_b  # 一覧は /共済 板 側。状況には件数だけ
 
 
 def pick_motion(panel, uid, guild, ch, motion_id):
@@ -317,7 +376,7 @@ def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     ok, frame = cog._kyosai.create_offer_frame(G, A, min_delta=-100, unit_price=50, target=kyosai.user_target(B))
     assert ok and not isinstance(frame, kyosai.Failure)
     frame = frame.frame
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
     sel = offer_select(panel_b)
     assert not [b for b in buttons(panel_b) if b.row == 4]  # 「購入する」等の実行ボタンは廃止
     assert all(not o.default for o in sel.options)  # 選択状態は持たない（モーダルキャンセル後はタブ再押しで描き直す）
@@ -331,8 +390,8 @@ def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     modal.units._value = "40"
     it2 = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it2)))
-    redrawn = it2.response.edited[0]  # 元のパネルを、買ったあとの口数と残りで描き直す
-    assert "40口" in must(redrawn["embed"].description) and "最大 **60口**" in must(redrawn["embed"].description)
+    redrawn = it2.response.edited[0]  # 元の板パネルを、買ったあとの残りで描き直す
+    assert "最大 **60口**" in must(redrawn["embed"].description)
     assert "🌐 全員公開" not in must(redrawn["embed"].description)  # 公開枠の 🌐 表記は省略（#237）
     assert "🎯 あなた宛て" in must(redrawn["embed"].description)
     assert "購入完了" in must(it2.followup.sent[0][1]["embed"].title)
@@ -349,12 +408,12 @@ def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, mo
         G, A, max_delta=20, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
     )
     assert ok and not isinstance(saved, kyosai.Failure) and saved.fills == ()
-    # 口を持たない人には「売る板」のタブがない（「買う板」のタブは、押すと描き直す用に残す。気配板は口がなくても見られる）
-    panel_none = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    assert [b.label for b in buttons(panel_none) if "板" in (b.label or "")] == ["📥 買う板", "📊 気配板"]
+    # 口を持たない人には「売る板」のタブがない（「買う板」のタブは、押すと描き直す用に残す。気配板はいつも見られる）
+    panel_none = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
+    assert [b.label for b in buttons(panel_none) if "板" in (b.label or "")] == ["📥 買う板"]
 
     give(bot, B, 30)
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
     tab = next(b for b in buttons(panel_b) if b.label == "📤 売る板")
     assert tab.style == discord.ButtonStyle.secondary  # 選んでいないタブ
     it = interaction(B, guild, ch)
@@ -378,7 +437,7 @@ def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, mo
     it3 = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it3)))
     redrawn = it3.response.edited[0]  # 売る板のまま、売ったあとの状況で描き直す
-    assert redrawn["view"].side == kyosai.SIDE_SELL and "25口" in must(redrawn["embed"].description)
+    assert redrawn["view"].side == kyosai.SIDE_SELL and "📤 売る板" in must(redrawn["embed"].description)
     assert "売却完了" in must(it3.followup.sent[0][1]["embed"].title)
     assert cog._kyosai.status(G, B)["units"] == 25 and cog._kyosai.status(G, A)["units"] == 5
 
@@ -387,7 +446,7 @@ def test_pressing_the_selected_tab_again_redraws_with_the_latest_offers(tmp_path
     """更新ボタンの代わりに、選んでいるタブをもう一度押すと、ほかの人のあとからの出品も取り込んで描き直す（#241）。"""
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 100)
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)  # 開いた時点では、オファーはないので選択肢も出ない
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)  # 開いた時点では、オファーはないので選択肢も出ない
     assert not has_offer_select(panel_b)
     ok, saved = cog._kyosai.create_offer_frame(G, A, min_delta=-10, unit_price=50, target=kyosai.PUBLIC_TARGET)
     assert ok and not isinstance(saved, kyosai.Failure)
@@ -401,19 +460,16 @@ def test_pressing_the_selected_tab_again_redraws_with_the_latest_offers(tmp_path
     assert f"#{saved.frame.id}" in must(redrawn["embed"].description)
 
 
-def test_depth_tab_shows_public_fixed_quotes_to_a_holder_of_no_units_and_reloads_on_press(tmp_path):
-    """気配板（#252）: 口が 0 の人も見られ、操作の選択肢は出さない。片側だけ・両側なしでも崩れず、再押しで最新に描き直す。"""
+def test_board_shows_depth_board_next_to_the_half_board_even_for_a_holder_of_no_units(tmp_path):
+    """`/共済 板`（#253）: 気配板（#252）と選択中の半板を併置。口が 0 の人も気配と買う板が見られ、タブ再押しで最新に描き直す。"""
     cog, ch, guild, bot = setup_cog(tmp_path)
     bot.repos.for_guild(G).wallet.balance(B)
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    tab = next(b for b in buttons(panel_b) if b.label == "📊 気配板")
-    assert tab.row == 0 and tab.style == discord.ButtonStyle.secondary
-    it = interaction(B, guild, ch)
-    asyncio.run(invoke(tab, as_interaction(it)))
-    view, desc = it.response.edited[0]["view"], must(it.response.edited[0]["embed"].description)
-    assert view.side == "depth" and not [c for c in view.children if c.row == 3]
-    assert next(b for b in buttons(view) if b.label == "📊 気配板").style == discord.ButtonStyle.primary
-    assert "全員公開・定価のオファーがありません" in desc and "```" not in desc
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
+    tab = next(b for b in buttons(panel_b) if b.label == "📥 買う板")
+    assert tab.row == 0 and tab.style == discord.ButtonStyle.primary  # 初期タブは買う板
+    desc0 = must(board_embed(cog._kyosai, G, B).description)
+    assert "全員公開・定価のオファーがありません" in desc0 and "```" not in desc0
+    assert "📊 気配板" in desc0 and "📥 買う板" in desc0  # 気配板と半板の併置
 
     give(bot, A, 100)
     for units, price, target in ((30, 1_100, kyosai.PUBLIC_TARGET), (20, 1_050, kyosai.PUBLIC_TARGET)):
@@ -421,15 +477,15 @@ def test_depth_tab_shows_public_fixed_quotes_to_a_holder_of_no_units_and_reloads
         assert ok and not isinstance(saved, kyosai.Failure)
     ok, _ = cog._kyosai.create_offer_frame(G, A, min_delta=-10, unit_price=10, target=kyosai.user_target(B))
     assert ok
-    tab = next(b for b in buttons(view) if b.label == "📊 気配板")
     it2 = interaction(B, guild, ch)
     asyncio.run(invoke(tab, as_interaction(it2)))  # 選んでいるタブの再押しで、あとからの出品も取り込む
     view2, desc2 = it2.response.edited[0]["view"], must(it2.response.edited[0]["embed"].description)
-    assert view2.side == "depth"
+    assert view2.side == "buy"
     assert "     30 |    @1,100  |" in desc2 and "     20 |    @1,050  |" in desc2
     assert desc2.index("@1,100") < desc2.index("@1,050") < desc2.index("（買い気配なし）")  # 最良売りが区切り線の直上
-    assert "@10 " not in desc2  # 特定ユーザー宛ての枠は載せない
+    assert "@10 " not in desc2  # 特定ユーザー宛ての枠は気配に載せない
     assert "最良売り" not in desc2  # 片側だけなら差は出さない
+    assert offer_select(view2).options[0].value  # 半板の選択肢も同じ画面に出る
 
     set_test_balance(bot.repos, B, 100_000, guild_id=G)
     ok, _ = cog._kyosai.create_offer_frame(
@@ -437,7 +493,7 @@ def test_depth_tab_shows_public_fixed_quotes_to_a_holder_of_no_units_and_reloads
     )
     assert ok
     it3 = interaction(B, guild, ch)
-    asyncio.run(invoke(next(b for b in buttons(view2) if b.label == "📊 気配板"), as_interaction(it3)))
+    asyncio.run(invoke(next(b for b in buttons(view2) if b.label == "📥 買う板"), as_interaction(it3)))
     desc3 = must(it3.response.edited[0]["embed"].description)
     assert "        |      @950* |      15" in desc3  # 自分の枠を含む単価に * を付ける
     assert "最良売り @1,050 ／ 最良買い @950 ／ 差 100" in desc3
@@ -721,7 +777,7 @@ def test_offer_panel_auction_mode_toggle_announcement_and_bid_lock_ui(tmp_path, 
     assert "削除できません" in must(it_del_blocked.response.sent[0]["embed"].title)
 
 
-def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(tmp_path, monkeypatch):
+def test_board_panel_offer_auction_bid_modal_and_tick_settlement_announcement(tmp_path, monkeypatch):
     monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
     cog, ch, guild, bot = setup_cog(tmp_path)
     guild.system_channel = ch
@@ -741,7 +797,7 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
     assert ok_buyout and not isinstance(buyout, kyosai.Failure)
     buyout = buyout.frame
 
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
     sel = offer_select(panel_b)
     assert not [b for b in buttons(panel_b) if b.row == 4]  # 実行ボタンはなく、選択肢から 1 ステップで開く（#237）
     # 単価の安い順（完全単価順。#237）: 親競り枠(100) → バイアウト子枠(500) の順に並ぶ
@@ -780,8 +836,8 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
     assert any("共済オファー競りの結果" in must(e.title) for e in ch.sent)
 
 
-def test_status_panel_lists_standby_bids_and_row2_select_cancels_one(tmp_path, monkeypatch):
-    """待機中（返金済み standby）の競り入札があると Embed に一覧が出て、row 2 の「↩️ 待機入札を取消」Select からその場で取消できる（#255）。"""
+def test_board_panel_lists_standby_bids_and_row2_select_cancels_one(tmp_path, monkeypatch):
+    """`/共済 板` に待機中（返金済み standby）の競り入札の一覧が出て、row 2 の「↩️ 待機入札を取消」Select からその場で取消できる（#255・#253）。"""
     monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
     C = 3
     cog, ch, guild, bot = setup_cog(tmp_path)
@@ -799,12 +855,12 @@ def test_status_panel_lists_standby_bids_and_row2_select_cancels_one(tmp_path, m
     assert ok_c and not isinstance(res_c, kyosai.Failure) and res_c["pruned_count"] == 1  # B は返金済み standby へ
     assert len(cog._kyosai.standby_bids(G, B)) == 1
 
-    # Embed に自分の待機入札の一覧が出る
-    desc = must(panel_embed(cog._kyosai, G, B).description)
+    # 板の Embed に自分の待機入札の一覧が出る
+    desc = must(board_embed(cog._kyosai, G, B).description)
     assert "待機中の入札" in desc and f"盤 #{auc.id}" in desc and "200" in desc
 
-    # パネルの row 2（タブ row0・動議 row1・オファー row3・ボタン row4 とは別）に取消 Select が出る
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    # パネルの row 2（タブ row0・オファー row3 とは別）に取消 Select が出る
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
     row2 = [s for s in selects(panel_b) if s.row == 2]
     assert len(row2) == 1 and "↩️ 待機入札を取消" in (row2[0].placeholder or "")
     bid_id = int(row2[0].options[0].value)
@@ -814,7 +870,7 @@ def test_status_panel_lists_standby_bids_and_row2_select_cancels_one(tmp_path, m
     it.data = {"values": [str(bid_id)]}
     asyncio.run(panel_b._on_pick_standby_cancel(as_interaction(it)))
     redrawn = it.response.edited[0]
-    assert isinstance(redrawn["view"], KyosaiPanel)
+    assert isinstance(redrawn["view"], BoardPanel)
     assert "取り消しました" in must(it.followup.sent[0][1]["embed"].title)
     assert cog._kyosai.standby_bids(G, B) == []
     assert [s for s in selects(redrawn["view"]) if s.row == 2] == []  # もう出ない
@@ -885,13 +941,14 @@ def test_status_panel_sell_tab_opens_ask_modal_for_reverse_frame(tmp_path, monke
     assert ok and not isinstance(saved, kyosai.Failure)
     give(bot, B, 30)
 
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
     tab = next(b for b in buttons(panel_b) if b.label == "📤 売る板")
     it = interaction(B, guild, ch)
     asyncio.run(invoke(tab, as_interaction(it)))
     view = it.response.edited[0]["view"]
     desc = must(it.response.edited[0]["embed"].description)
-    assert "🔨 逆競りオファー" in desc and "譲渡可能 **30口**" in desc  # ロック前は全額譲渡可能
+    assert "🔨 逆競りオファー" in desc
+    assert "譲渡可能 **30口**" in must(panel_embed(cog._kyosai, G, B).description)  # ロック前は全額譲渡可能
     opt = offer_select(view).options[0]
     assert opt.value == str(saved.frame.id) and "🔨" in opt.label and "買い上限" in opt.label
 
@@ -908,8 +965,9 @@ def test_status_panel_sell_tab_opens_ask_modal_for_reverse_frame(tmp_path, monke
     asyncio.run(modal.on_submit(as_interaction(it3)))
     notice = must(it3.followup.sent[0][1]["embed"])
     assert "売り入札しました" in notice.title and "ロック" in notice.description
-    redrawn = must(it3.response.edited[0]["embed"].description)
-    assert "譲渡可能 **24口**（🔒 売り入札でロック中 6口）" in redrawn  # ロック内訳つきで描き直す
+    assert "譲渡可能 **24口**（🔒 売り入札でロック中 6口）" in must(
+        panel_embed(cog._kyosai, G, B).description
+    )  # 状況 Embed にロック内訳が出る
     assert cog._kyosai.locked_units(G, B) == 6 and cog._kyosai.transferable_units(G, B) == 24
     assert cog._kyosai.status(G, B)["units"] == 30  # 所有権は本人のまま
     assert any("売り入札" in must(e.title) for e in ch.sent)  # 公開盤への売り入札を告知
@@ -935,9 +993,9 @@ def test_status_panel_lists_standby_sell_bid_and_row2_cancels_it(tmp_path, monke
         ok_c and not isinstance(res_c, kyosai.Failure) and res_c["pruned_count"] == 1
     )  # 安い C が枠を埋め、B は standby へ
 
-    desc = must(panel_embed(cog._kyosai, G, B).description)
+    desc = must(board_embed(cog._kyosai, G, B).description)
     assert "待機中の入札" in desc and "ロック解除済み" in desc and f"盤 #{auc.id}" in desc
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
     row2 = [s for s in selects(panel_b) if s.row == 2]
     assert len(row2) == 1 and "売り入札" in row2[0].options[0].label
     bid_id = int(row2[0].options[0].value)

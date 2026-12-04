@@ -4,7 +4,7 @@
 kyosai_offer_trades・kyosai_motions・kyosai_votes・kyosai_state、teiai_trust.premium）。数字と考え方は domain/kyosai.py。
 
 逐次継承チェーンで base.py（コンストラクタ・口の管理と引き戻し）→ excess.py（超過損失の請求）→ daily.py（毎日の配当と休眠回収）
-→ auction.py（帝愛の持ち口の競り）→ offers.py（オファー枠・分割購入）→ offer_auctions.py（オファー枠競りの入札・精算）
+→ offers.py（オファー枠・分割購入・事後交差スキャン #251）→ auction.py（帝愛の持ち口の競り）→ offer_auctions.py（オファー枠競りの入札・精算）
 → motions.py（動議と投票）→ status.py（表示用まとめ）。
 `__init__.py` が最終クラス `KyosaiRepo` を再エクスポートし、`from infra.db.kyosai import KyosaiRepo` は従来どおり使える。
 """

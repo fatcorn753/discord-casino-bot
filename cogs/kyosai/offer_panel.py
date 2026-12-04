@@ -268,7 +268,10 @@ def fills_note(fills: Sequence[KyosaiOfferFill]) -> str:
         f"（総額 {ui.pelica(f['total'])}・売り手の手数料 {ui.pelica(f['fee'])}）"
         for f in fills
     ]
-    return "\n⚡ 交差した公開の枠と自動で約定しました（先に出ていた枠の単価）:\n" + "\n".join(lines)
+    return (
+        "\n⚡ 交差した公開の枠と自動で約定しました（作成・編集時の即時交差は先の枠の単価・事後交差は幾何平均）:\n"
+        + "\n".join(lines)
+    )
 
 
 def _saved_tag(frame: OfferFrame) -> str:
@@ -884,7 +887,7 @@ class OfferFramePanel(ui.OwnerView):
             price_note = f"買い提示上限単価 {ui.pelica(frame.unit_price or 0)}・"
             head = f"<@{frame.seller}> が共済の口の買い上げを逆競りに出しました（枠 **#{frame.id}**・{cap_note}・"
             action = (
-                "`/共済 状況` の「📤 売る板」でこの逆競り枠を選ぶと開く売り入札画面から、"
+                "`/共済 板` の「📤 売る板」でこの逆競り枠を選ぶと開く売り入札画面から、"
                 "「希望売却単価 × 希望口数」で入札できます（安い希望売却単価ほど優先されます）。"
             )
         else:
@@ -892,7 +895,7 @@ class OfferFramePanel(ui.OwnerView):
             cap_note = f"**{cap:,}口**" if cap is not None else "親委譲の口数"
             price_note = f"最低開始単価 {ui.pelica(frame.unit_price or 0)}・"
             head = f"<@{frame.seller}> が共済の口を競りに出しました（枠 **#{frame.id}**・{cap_note}・"
-            action = "`/共済 状況` の「📥 買う板」で競り枠を選ぶ入札画面から「単価 × 希望口数」で入札できます。"
+            action = "`/共済 板` の「📥 買う板」で競り枠を選ぶと開く入札画面から「単価 × 希望口数」で入札できます。"
         embed = ui.embed(
             "🔨 共済オファー競り開始",
             f"{head}{price_note}締切 <t:{int(frame.expiration)}:R>）。\n{action}",

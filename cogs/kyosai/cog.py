@@ -1,13 +1,14 @@
-"""帝愛共済（#34・#193）— `/共済`。帝愛銀行の最後の損を負う代わりに、余剰から配当を受け取る持分。
+"""帝愛共済（#34・#193・#253）— `/共済`。帝愛銀行の最後の損を負う代わりに、余剰から配当を受け取る持分。
 
 - 総口数はサーバーごとに 10,000口で固定（#93）。新しい人は、オファー枠からの購入か帝愛の競り（`/共済 状況` パネルの「入札する」）で手に入れる
 - 破産・休眠で帝愛が回収した口は、入札の競りに出す（値段は入札で決まる）
 - 口は、`/共済 オファー` の Composite オファー枠ツリー（相手・口数・単価・有効期限・子枠）で提示でき、
-  買い手は `/共済 状況` パネルの選択肢から枠を選ぶと開くモーダルで分割購入できる（手数料とペア日次上限は P2P と合算。#237）。
+  買い手は `/共済 板` パネルの「📥 買う板」の選択肢から枠を選ぶと開くモーダルで分割購入できる（手数料とペア日次上限は P2P と合算。#237）。
   準備率が低いとき・破産猶予中の人がいるときは止まる
 - `/共済 動議` で、帝愛信託の上乗せ金利を変えられる。いくつも並行でき、告知チャンネルにボタンつきで出る（#94）。
   賛成が反対より多く、かつ流通口数の一定割合以上なら可決し、締めた順に後勝ちで決まる
-- `/共済 状況` のパネルから、帝愛の競りへの入札・動議への投票・買えるオファー枠の購入をその場で操作できる
+- `/共済 状況`（口座・ガバナンス）のパネルからは帝愛の競りへの入札・動議への投票を、`/共済 板`（P2P 市場）のパネルからは
+  気配板の閲覧・オファー枠の売買・待機入札の取消をその場で操作できる（#253）
 - 配当・動議の締め・競り・オファー枠の失効は、1分ごとの見回りで行う
 """
 
@@ -18,6 +19,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from cogs.kyosai.board_panel import BoardPanel, board_embed
 from cogs.kyosai.offer_panel import OfferFramePanel, offer_panel_embed
 from cogs.kyosai.panel import (
     KyosaiPanel,
@@ -65,7 +67,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
             bridges.unregister(IKyosaiVoteBridge, self)
 
     group = app_commands.Group(
-        name="共済", description="🏛️ 帝愛共済（配当と、最後の損の負担・口の競りとオファー・動議）", guild_only=True
+        name="共済", description="🏛️ 帝愛共済（配当と、最後の損の負担・口の競りと板・オファー・動議）", guild_only=True
     )
 
     async def _fail(self, interaction: discord.Interaction, reason: Any) -> None:
@@ -73,7 +75,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
 
     @group.command(
         name="状況",
-        description="自分の口・配当・帝愛の競り・動議・買える/入札できるオファーを見る（パネルから操作）",
+        description="自分の口・配当・帝愛の競り・動議を見る（入札・投票はパネルから。売買は `/共済 板`）",
     )
     async def status(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
@@ -81,6 +83,19 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
         await interaction.response.send_message(
             embed=panel_embed(self._kyosai, gid, uid),
             view=KyosaiPanel(self._kyosai, self._guild_repo, uid, gid),
+            ephemeral=True,
+        )
+
+    @group.command(
+        name="板",
+        description="P2P の気配板と売買（買う板/売る板）・待機中の競り入札の確認と取消（パネルから操作）",
+    )
+    async def board(self, interaction: discord.Interaction):
+        gid = ui.guild_id_of(interaction)
+        uid = interaction.user.id
+        await interaction.response.send_message(
+            embed=board_embed(self._kyosai, gid, uid),
+            view=BoardPanel(self._kyosai, self._guild_repo, uid, gid),
             ephemeral=True,
         )
 
