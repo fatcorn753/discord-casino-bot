@@ -13,7 +13,15 @@ import pytest
 
 from cogs.kyosai.cog import KyosaiCog, motion_embed
 from cogs.kyosai.offer_panel import OfferFramePanel
-from cogs.kyosai.panel import AskOfferModal, BidOfferModal, BuyOfferModal, KyosaiPanel, SellOfferModal, panel_embed
+from cogs.kyosai.panel import (
+    AskOfferModal,
+    BidOfferModal,
+    BuyOfferModal,
+    KyosaiPanel,
+    SellOfferModal,
+    offer_auction_post,
+    panel_embed,
+)
 from domain import kyosai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must, selects
@@ -1083,3 +1091,21 @@ def test_status_panel_band_auction_board_lists_both_side_children_and_standby_ca
     asyncio.run(panel_b2._on_pick_standby_cancel(as_interaction(it4)))
     assert "取り消しました" in must(it4.followup.sent[0][1]["embed"].title)
     assert svc.standby_bids(G, B) == []
+
+    # 告知フォーマットは実改行（リテラル \n ではない）で出力される
+    post = offer_auction_post(
+        {
+            "frame_id": band.id,
+            "seller": A,
+            "target_kind": kyosai.TARGET_PUBLIC,
+            "status": "settled",
+            "available_units": 10,
+            "sold_units": 2,
+            "total": 400,
+            "fee": 20,
+            "refunded_bids": 0,
+            "winners": [{"buyer": B, "units": 2, "unit_price": 200, "total": 400, "fee": 20}],
+            "side": kyosai.SIDE_BAND,
+        }
+    )
+    assert post is not None and "\n約定:" in post[1] and "\\n" not in post[1]

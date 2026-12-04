@@ -365,7 +365,7 @@ def offer_auction_post(event: KyosaiOfferAuctionResult) -> tuple[str, str] | Non
             return (
                 "🔨 共済オファーバンド競りの結果",
                 f"<@{event['seller']}> のバンド競り盤 **#{event['frame_id']}** で同時ネッティングにより合計 "
-                f"**{event['sold_units']:,}口**（総額 {ui.pelica(event['total'])}・手数料 {ui.pelica(event['fee'])}）が約定しました。\\n約定: {winners}",
+                f"**{event['sold_units']:,}口**（総額 {ui.pelica(event['total'])}・手数料 {ui.pelica(event['fee'])}）が約定しました。\n約定: {winners}",
             )
         if (
             event["status"] == "cancelled"
