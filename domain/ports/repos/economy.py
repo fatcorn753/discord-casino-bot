@@ -240,3 +240,6 @@ class IAssetRepo(IGuildScopedRepo):
 
     def net_rank_of(self, user_id: int, user_ids: set[int] | None = None) -> RankEntry | None:
         raise NotImplementedError
+
+    def working_capital_for(self, guild_id: int, user_id: int, now: float) -> int:
+        raise NotImplementedError
