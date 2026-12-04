@@ -19,7 +19,7 @@ from cogs.shared.confirm import confirm_action, confirmed_reply, user_session
 from cogs.shared.messages import format_failure, format_memo, format_notices
 from cogs.shared.tasks import run_for_allowed_guilds
 from cogs.teiai.panel import TeiaiPanel, panel_embed
-from domain import approval, skins
+from domain import approval, skins, weekly
 from domain.errors import Failure
 from domain.ports import get_catalogs
 from domain.ports.clock import IClock
@@ -271,6 +271,7 @@ class EconomyCog(commands.Cog):
 
     async def run_living_costs(self) -> None:
         today = self._clock.today()
+        prev_week = weekly.previous_week_id(today)
 
         async def _handle(guild: discord.Guild) -> None:
             self._economy_svc.collect_living_costs(
@@ -279,6 +280,7 @@ class EconomyCog(commands.Cog):
                 LIVING_COST_CFG.exemption,
                 LIVING_COST_CFG.rate,
             )
+            self._teiai.settle_weekly_gains_tax(guild.id, prev_week)
 
         await run_for_allowed_guilds(
             self.bot,

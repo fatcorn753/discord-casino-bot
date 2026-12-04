@@ -348,7 +348,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 f"{name_of(row)}売却:{market_mod.BY_KEY[row['symbol']].name}",
                 kind="option_sell",
             )
-            self._tax(guild_id, user_id, paid - row["premium"], opt_taxable, f"{name_of(row)}売却")
+        self._tax(guild_id, user_id, paid - row["premium"], opt_taxable, f"{name_of(row)}売却")
         self._conn.execute(sql("options", "mark_sold"), (paid, option_id))
         return True, paid
 
@@ -438,7 +438,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                             gid,
                             r["user_id"],
                             paid - r["premium"],
-                            paid > 0 and market_mod.is_taxable_category("options"),
+                            market_mod.is_taxable_category("options"),
                             f"{name_of(r)}満期配当",
                         )
                 self._conn.execute(sql("options", "settle_option"), (status, paid, final, r["id"]))

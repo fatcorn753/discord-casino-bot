@@ -244,11 +244,10 @@ def test_settle_does_not_seize_and_double_pay_a_maturing_long_in_the_same_batch(
     assert by_id[long["id"]]["status"] == "exercised"
     assert by_id[long["id"]]["paid"] == long_gross
     assert eco.options.option_list(U)["active"] == []
-    # long の配当が1回分だけ手元に入り（利益への税を差し引き）、short の不足分から差し引かれる（二重払い・二重取りにならない）
-    long_net = long_gross - market.capital_gains_tax(long_gross - long["cost"])
+    # long の配当が1回分だけ手元に入り、short の不足分から差し引かれる（二重払い・二重取りにならない）
     shortage = short_loss - short["margin"]
-    expected_debt = max(0, shortage - long_net)
-    expected_bal = max(0, long_net - shortage)
+    expected_debt = max(0, shortage - long_gross)
+    expected_bal = max(0, long_gross - shortage)
     assert eco.debt.debt(U) == expected_debt
     assert eco.wallet.balance(U) == expected_bal
 
@@ -541,9 +540,7 @@ def test_settle_passes_the_net_of_the_batch_through_the_thermostat_once(eco, mon
     bailed = eco.bank.bank_status(time.time())["thermostat"]["bailed"]
     done = eco.options.option_settle(max(short["expiry"], long["expiry"]) + 1)
     gross = {d["side"]: d["gross"] for d in done}
-    long_tax = market.capital_gains_tax(gross["long"] - long["cost"])
-    expected_calls = [gross["short"] - gross["long"]] + ([long_tax] if long_tax else [])
-    assert len(done) == 2 and calls == expected_calls
+    assert len(done) == 2 and calls == [gross["short"] - gross["long"]]
     after = eco.bank.bank_status(time.time())["thermostat"]
     assert (after["bailed"] > bailed) == (calls[0] < 0)  # 個々の入出金は、サーモスタットを通っていない
 

@@ -3,11 +3,12 @@
 クエリ定義は infra/db/sql/bank/interest.sql にある。
 """
 
+import datetime
 import random
 from typing import cast
 
 from domain import market as market_mod
-from domain import rates
+from domain import rates, weekly
 from infra.db.sql_loader import sql
 
 from .flow import BankRepo as Base
@@ -79,6 +80,9 @@ class BankRepo(Base):
                     credited += gain
                     self._account.ensure(gid, uid)
                     self._account.apply(gid, uid, gain, "帝愛信託:利息", income=gain, kind="trust_interest")
+                    self.charge_gains_tax_for(
+                        gid, uid, gain, market_mod.is_taxable_category("trust_interest"), "帝愛信託利息"
+                    )
 
             # 端数（按分の切り捨て）は手元へ戻し、未払いの小数は次回へ持ち越す
             if paid > credited:
@@ -92,15 +96,88 @@ class BankRepo(Base):
             return credited
 
     def charge_gains_tax_for(self, guild_id: int, user_id: int, profit: int, taxable: bool, what: str) -> int:
-        """利益 profit にかかる税を口座から差し引き、帝愛の銀行（預金者の利回り）へ納める。納めた額を返す。"""
-        tax = market_mod.capital_gains_tax(profit) if taxable else 0
-        if tax > 0:
+        """実現損益 profit を当週の期間課税テーブルへ記録する（#280: 都度源泉徴収を廃止し週次損益通算へ移行）。
+
+        決済時の即時天引き額は常に 0 を返す。実際の課税・徴収は settle_weekly_gains_tax で行う。
+        """
+        if not taxable or profit == 0:
+            return 0
+        week = weekly.week_id(self._db.clock.today())
+        self._conn.execute(
+            "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, ?, ?) "
+            "ON CONFLICT(guild_id, user_id, week) DO UPDATE SET pnl = pnl + excluded.pnl",
+            (guild_id, user_id, week, profit),
+        )
+        return 0
+
+    def _collect_user_period_tax_for(
+        self, guild_id: int, user_id: int, week: str, res: market_mod.PeriodTaxResult, now: float
+    ) -> None:
+        """確定した週次税額 res.tax を手元残高から徴収し、不足分は帝愛の借金（owe_for）へ回す。"""
+        self._account.ensure(guild_id, user_id)
+        label = weekly.week_label(week)
+        bal = self._account.raw_balance(guild_id, user_id)
+        paid_cash = min(bal, res.tax)
+        shortfall = res.tax - paid_cash
+        if paid_cash > 0:
             self._account.apply(
                 guild_id,
                 user_id,
-                -tax,
-                f"帝愛のキャピタルゲイン税（{what} 利益{profit:,} → 税{tax:,}）",
+                -paid_cash,
+                f"帝愛のキャピタルゲイン税（{label} 課税所得{res.taxable_income:,} → 税{res.tax:,}）",
                 kind="gains_tax",
             )
-            self.bank_income_for(guild_id, tax, self._now())
-        return tax
+            self.bank_income_for(guild_id, paid_cash, now)
+        if shortfall > 0:
+            self._tax_shortfall_hook(guild_id, user_id, shortfall, f"帝愛のキャピタルゲイン税（{label}）")
+        self._notices.note_for(
+            guild_id,
+            user_id,
+            "weekly_gains_tax",
+            label=label,
+            tax=res.tax,
+            net_pnl=res.net_pnl,
+            carry_used=res.carry_used,
+            taxable_income=res.taxable_income,
+            shortfall=shortfall,
+        )
+
+    def settle_weekly_gains_tax(self, week: str, now: float) -> dict[str, int] | None:
+        """指定した週（月曜 YYYY-MM-DD）の実現損益を損益通算・繰越控除して課税を確定する（べき等）。"""
+        with self._db.tx():
+            gid = self._g()
+            if self._one("SELECT 1 FROM tax_settlements WHERE guild_id=? AND week=?", (gid, week)) is not None:
+                return None
+            rows = self._all(
+                "SELECT user_id, pnl FROM tax_realized_pnl WHERE guild_id=? AND week=? ORDER BY user_id",
+                (gid, week),
+            )
+            total_tax = 0
+            taxpayers = 0
+            for r in rows:
+                uid, net_pnl = int(r["user_id"]), int(r["pnl"])
+                carry_rows = self._all(
+                    "SELECT week, remaining FROM tax_loss_carry WHERE guild_id=? AND user_id=? ORDER BY week ASC",
+                    (gid, uid),
+                )
+                carries = [(str(c["week"]), int(c["remaining"])) for c in carry_rows]
+                res = market_mod.settle_period_tax(net_pnl, carries, week)
+                self._conn.execute("DELETE FROM tax_loss_carry WHERE guild_id=? AND user_id=?", (gid, uid))
+                for c_week, rem in res.remaining_carries:
+                    self._conn.execute(
+                        "INSERT INTO tax_loss_carry (guild_id, user_id, week, remaining) VALUES (?, ?, ?, ?)",
+                        (gid, uid, c_week, rem),
+                    )
+                if res.tax > 0:
+                    self._collect_user_period_tax_for(gid, uid, week, res, now)
+                    total_tax += res.tax
+                    taxpayers += 1
+            cutoff = (
+                datetime.date.fromisoformat(week) - datetime.timedelta(days=market_mod.GAINS_TAX_CARRYOVER_WEEKS * 7)
+            ).isoformat()
+            self._conn.execute("DELETE FROM tax_loss_carry WHERE guild_id=? AND week <= ?", (gid, cutoff))
+            self._conn.execute(
+                "INSERT INTO tax_settlements (guild_id, week, settled_at, total_tax, taxpayers) VALUES (?, ?, ?, ?, ?)",
+                (gid, week, now, total_tax, taxpayers),
+            )
+            return {"total_tax": total_tax, "taxpayers": taxpayers}

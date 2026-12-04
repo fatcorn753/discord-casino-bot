@@ -232,24 +232,31 @@ def test_legacy_empty_kind_rows_are_classified_by_reason(eco):
 
 
 def test_gains_tax_is_recorded_as_actual_expense_and_operating_cf(eco):
-    """#281: 現物売却・信用決済のキャピタルゲイン税が P/L 費用・営業 CF に実額で計上され、C/F 恒等式が成り立つ。"""
+    """#281 / #280: 現物売却・信用決済の週次キャピタルゲイン税が P/L 費用・営業 CF に実額で計上され、C/F 恒等式が成り立つ。"""
+    from domain import market, weekly
+
     now = eco.db.clock.now_ts()
     eco.wallet.credit(1, 1_000_000, "テスト")
     assert eco.crypto.crypto_buy(1, 200_000, 1000.0, "cs").ok
     sell = eco.crypto.crypto_sell(1, None, 1300.0, "cs")
-    assert sell.ok and sell.tax > 0
+    assert sell.ok and sell.profit > 0 and sell.tax == 0
 
     assert eco.margin.long_open(1, 400_000, 1000.0, 5, "cs").ok
     close = eco.margin.long_close(1, None, 1300.0, "cs")
-    assert close.ok and close.tax > 0
+    assert close.ok and close.profit > 0 and close.tax == 0
 
-    total_tax = sell.tax + close.tax
+    week = weekly.week_id(eco.db.clock.today())
+    settled = eco.bank.settle_weekly_gains_tax(week, now + 10.0)
+    total_tax = market.capital_gains_tax(sell.profit + close.profit)
+    assert settled == {"total_tax": total_tax, "taxpayers": 1}
+    assert total_tax > 0
+
     svc = _service(eco)
     pl = svc.profit_loss(0, 1, 0.0, now + 100.0)
     cf = svc.cash_flow(0, 1, 0.0, now + 100.0)
     assert pl.statement.expense.by_kind["gains_tax"] == total_tax
     assert cf.statement.operating.by_kind["gains_tax"] == -total_tax
-    assert cf.statement.investing.by_kind["crypto_sell"] == sell.money + sell.tax
+    assert cf.statement.investing.by_kind["crypto_sell"] == sell.money
     assert cf.statement.net == (cf.cash_end or 0)
 
 

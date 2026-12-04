@@ -24,6 +24,7 @@ from domain.ports.bridges.bank import (
     MarketPriceReader,
     NoOpBankCdsBridge,
     NoOpNoticeSink,
+    TaxShortfallHook,
     compose_grace_enter_hooks,
     noop_bankrupt_executor,
     noop_excess_loss_sink,
@@ -31,6 +32,7 @@ from domain.ports.bridges.bank import (
     noop_grace_enter_hook,
     noop_grace_reader,
     noop_market_price_reader,
+    noop_tax_shortfall_hook,
 )
 from domain.ports.bridges.debt import (
     DebtRecoverySink,
@@ -122,6 +124,7 @@ __all__ = [
     "ShopBelongings",
     "ValuationSource",
     "WealthyReader",
+    "TaxShortfallHook",
     "WorkingCapitalReader",
     "compose_asset_collectors",
     "compose_asset_seizure_steps",
@@ -141,6 +144,7 @@ __all__ = [
     "noop_grace_reader",
     "noop_liquidation_step",
     "noop_market_price_reader",
+    "noop_tax_shortfall_hook",
     "noop_margin_ratio_reader",
     "noop_seizure_value_step",
     "noop_wealthy_reader",

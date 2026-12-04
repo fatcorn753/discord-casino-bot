@@ -791,6 +791,8 @@ def test_capital_gains_tax_is_progressive_and_zero_for_small_profits():
 
 
 def test_a_big_spot_gain_is_taxed_and_the_tax_goes_to_the_bank(eco):
+    from domain import weekly
+
     a = eco.for_guild(G)
     a.wallet.credit(U, 500_000, "テスト")
     a.wallet.credit(2, 20_000, "テスト")
@@ -799,12 +801,18 @@ def test_a_big_spot_gain_is_taxed_and_the_tax_goes_to_the_bank(eco):
     before_deposit = a.bank.deposit_of(2)
     cash0 = a.bank.bank_status(time.time())["cash"]  # 税の入金は、いまの時刻で地下融資の回収を数える
     s = a.crypto.crypto_sell(U, None, 1300)  # 約 +30%
-    assert s.ok and s.profit > 50_000
-    assert s.tax == market.capital_gains_tax(s.profit) > 0
-    assert a.wallet.balance(U) == INITIAL_BALANCE + 500_000 - r.money + s.money  # 受け取りは、税を引いた額
-    assert a.bank.deposit_of(2) == before_deposit  # 税は信託に配らない（#33。信託は決まった利息を受け取る）
+    assert s.ok and s.profit > 50_000 and s.tax == 0  # 都度源泉徴収はなく、週次確定でまとめて徴収
+    assert a.wallet.balance(U) == INITIAL_BALANCE + 500_000 - r.money + s.money
+
+    week = weekly.week_id(eco.db.clock.today())
+    expected_tax = market.capital_gains_tax(s.profit)
+    settled = a.bank.settle_weekly_gains_tax(week, time.time())
+    assert settled == {"total_tax": expected_tax, "taxpayers": 1}
+    assert a.bank.settle_weekly_gains_tax(week, time.time()) is None  # べき等（二重徴収しない）
+    assert a.wallet.balance(U) == INITIAL_BALANCE + 500_000 - r.money + s.money - expected_tax
+    assert a.bank.deposit_of(2) == before_deposit  # 税は信託に配らない（#33）
     st = a.bank.bank_status(time.time())
-    assert st["cash"] == pytest.approx(cash0 + s.tax - st["thermostat"]["burned"], abs=1.0)
+    assert st["cash"] == pytest.approx(cash0 + expected_tax - st["thermostat"]["burned"], abs=1.0)
     assert st["cash"] > cash0  # 税はサーモスタット経由で帝愛銀行の手元へ
     assert any(
         "キャピタルゲイン税" in x["reason"]
@@ -824,31 +832,40 @@ def test_small_gains_and_losses_are_not_taxed_on_spot_and_margin(eco):
 
 
 def test_a_big_margin_gain_is_taxed_when_closed_by_the_player(eco):
+    from domain import weekly
+
     a = eco.for_guild(G)
     a.wallet.credit(U, 600_000, "テスト")
     assert a.margin.long_open(U, 400_000, 1000, 5, "cs").ok  # 40万ペリカぶんの信用買い（担保8万）
     margin = a.margin.margin_position(U, "cs", "long")[2]
     before = a.wallet.balance(U)
     res = a.margin.long_close(U, None, 1300, "cs")  # 価格 +30%: 利益 約12万
-    assert res.ok and res.profit > 100_000
-    assert res.tax == market.capital_gains_tax(res.profit) > 0
-    assert a.wallet.balance(U) == before + margin + res.profit - res.tax  # 担保 + 利益 - 税
+    assert res.ok and res.profit > 100_000 and res.tax == 0
+    week = weekly.week_id(eco.db.clock.today())
+    expected_tax = market.capital_gains_tax(res.profit)
+    assert a.bank.settle_weekly_gains_tax(week, time.time()) == {"total_tax": expected_tax, "taxpayers": 1}
+    assert a.wallet.balance(U) == before + margin + res.profit - expected_tax  # 担保 + 利益 - 週次税
 
 
 def test_forced_sales_do_not_pay_the_gains_tax(eco):
+    from domain import weekly
+
     a = eco.for_guild(G)
     a.wallet.credit(U, 500_000, "テスト")
     a.crypto.crypto_buy(U, 200_000, 1000)
     with a.db.tx():  # 強制執行などが使う売却（taxable を付けない）
         forced = a.crypto.crypto_sell_locked_for(a.crypto.guild_id, U, None, 1300, "cs")
     assert forced.ok and forced.profit > 50_000 and forced.tax == 0
+    week = weekly.week_id(eco.db.clock.today())
+    assert a.bank.settle_weekly_gains_tax(week, time.time()) == {"total_tax": 0, "taxpayers": 0}
 
 
 def test_gains_tax_targets_cover_options_bonds_and_kyosai_and_respect_config(eco, monkeypatch):
-    """#279: オプション・債券・共済配当に超過累進のキャピタルゲイン税が適用され、catalogs の ON/OFF に従う。"""
+    """#279 / #280: オプション・債券の損益が週次期間課税へ合算され、catalogs の ON/OFF に従う。"""
     import random
 
     from domain import options as opt
+    from domain import weekly
 
     a = eco.for_guild(G)
     now = time_now()
@@ -856,7 +873,6 @@ def test_gains_tax_targets_cover_options_bonds_and_kyosai_and_respect_config(eco
     a.wallet.credit(2, 2_000_000, "テスト")
     a.bank.bank_deposit(2, 1_500_000, now)
 
-    # 1. 債券の満期利息（1万超の利益に課税）
     class _NoDefault(random.Random):
         def random(self) -> float:
             return 0.99
@@ -864,30 +880,68 @@ def test_gains_tax_targets_cover_options_bonds_and_kyosai_and_respect_config(eco
     ok_bond, reason_bond = a.bonds.bond_buy(U, "junk", 100_000, now)
     assert ok_bond, reason_bond
     row = a.bonds.bond_list(U)["active"][0]
-    bal_before = a.wallet.balance(U)
     settled = a.bonds.bond_settle(row["due"] + 1, _NoDefault())
     assert len(settled) == 1
     interest = settled[0]["paid"] - row["principal"]
-    expected_bond_tax = market.capital_gains_tax(interest)
-    assert interest > 10_000 and expected_bond_tax > 0
-    assert a.wallet.balance(U) == bal_before + settled[0]["paid"] - expected_bond_tax
+    assert interest > 10_000
 
-    # 2. オプション買いの満期配当（1万超の利益に課税）
     eco.market.market_set(now, 1000.0, 0, "cs")
     ok_opt, bought = a.options.option_buy(U, opt.CALL, "cs", 2_000, now)
     assert ok_opt and isinstance(bought, dict), bought
     eco.market.market_set(bought["expiry"] - 10, bought["strike"] * 2, 0, "cs")
-    bal_before = a.wallet.balance(U)
     done = a.options.option_settle(bought["expiry"] + 1)
     assert len(done) == 1 and done[0]["paid"] > bought["cost"] + 10_000
-    expected_opt_tax = market.capital_gains_tax(done[0]["paid"] - bought["cost"])
-    assert expected_opt_tax > 0
-    assert a.wallet.balance(U) == bal_before + done[0]["paid"] - expected_opt_tax
+    opt_profit = done[0]["paid"] - bought["cost"]
 
-    # 3. 対象種別を OFF にすると非課税になる
+    week = weekly.week_id(eco.db.clock.today())
+    bal_before = a.wallet.balance(U)
+    expected_tax = market.capital_gains_tax(interest + opt_profit)
+    assert a.bank.settle_weekly_gains_tax(week, now + 10) == {"total_tax": expected_tax, "taxpayers": 1}
+    assert a.wallet.balance(U) == bal_before - expected_tax
+
     monkeypatch.setitem(market.GAINS_TAX_TARGETS, "bonds", False)
     assert market.capital_gains_tax(50_000, "bonds") == 0
     assert market.is_taxable_category("bonds") is False
+
+
+def test_periodic_tax_loss_offset_carryover_expiry_and_shortfall_debt(eco):
+    """#280: 同週の損益通算・最大4週の損失繰越（FIFO）・期限切れ失効・残高不足の借金化を検証する。"""
+    from domain import weekly
+
+    # 1. 純粋関数: 繰越控除（FIFO）と4週超失効
+    r1 = market.settle_period_tax(-50_000, [], "2026-10-05", carryover_weeks=4)
+    assert r1.tax == 0 and r1.remaining_carries == (("2026-10-05", 50_000),)
+
+    r2 = market.settle_period_tax(70_000, r1.remaining_carries, "2026-10-19", carryover_weeks=4)
+    assert r2.carry_used == 50_000 and r2.taxable_income == 20_000 and r2.tax == market.capital_gains_tax(20_000)
+    assert r2.remaining_carries == ()
+
+    r_exp = market.settle_period_tax(70_000, r1.remaining_carries, "2026-11-09", carryover_weeks=4)
+    assert r_exp.carry_used == 0 and r_exp.taxable_income == 70_000
+
+    # 2. DB 統合: 同週の損益通算（+60,000 と -55,000 → 純利益 +5,000 <= 1万なので非課税）
+    a = eco.for_guild(G)
+    now = time_now()
+    a.wallet.credit(U, 500_000, "テスト")
+    with a.db.tx():
+        a.bank.charge_gains_tax_for(G, U, 60_000, True, "利益")
+        a.bank.charge_gains_tax_for(G, U, -55_000, True, "損失")
+    w0 = weekly.week_id(eco.db.clock.today())
+    assert a.bank.settle_weekly_gains_tax(w0, now) == {"total_tax": 0, "taxpayers": 0}
+
+    # 3. 残高不足時の借金化（手元を 100 ペリカにして税 1,500 → 100 徴収 + 1,400 借金）
+    a.wallet.debit_up_to(U, a.wallet.balance(U) - 100, "テスト")
+    next_week = "2027-01-04"
+    eco.db.conn.execute(
+        "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, ?, ?)",
+        (G, U, next_week, 60_000),
+    )
+    eco.db.conn.commit()
+    res = a.bank.settle_weekly_gains_tax(next_week, now + 1)
+    want_tax = market.capital_gains_tax(60_000)
+    assert res == {"total_tax": want_tax, "taxpayers": 1}
+    # 残高 100 から徴収し、不足 1,400 が借金化（owe_for による種銭貸付があっても純資産は厳密に 100 - want_tax）
+    assert a.debt.debt(U) - a.wallet.balance(U) == want_tax - 100
 
 
 def test_holdings_without_buttons_does_not_pass_view_none(cog):

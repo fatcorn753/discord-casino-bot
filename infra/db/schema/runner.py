@@ -32,8 +32,9 @@ from infra.db.schema.migrations_v15 import migrate_v14_to_v15
 from infra.db.schema.migrations_v16 import migrate_v15_to_v16
 from infra.db.schema.migrations_v17 import migrate_v16_to_v17
 from infra.db.schema.migrations_v18 import migrate_v17_to_v18
+from infra.db.schema.migrations_v19 import migrate_v18_to_v19
 
-CURRENT_SCHEMA_VERSION = 18
+CURRENT_SCHEMA_VERSION = 19
 
 
 @dataclass(frozen=True)
@@ -156,6 +157,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=18,
         name="v17_to_v18_kyosai_offer_absolute_band",
         fn=migrate_v17_to_v18,
+    ),
+    MigrationStep(
+        version=19,
+        name="v18_to_v19_periodic_gains_tax",
+        fn=migrate_v18_to_v19,
     ),
 )
 

@@ -106,6 +106,9 @@ class IBankRepo(IGuildScopedRepo, IBankCashFlow, IHouseAccount, IBankCdsBridge):
     def charge_gains_tax_for(self, guild_id: int, user_id: int, profit: int, taxable: bool, what: str) -> int:
         raise NotImplementedError
 
+    def settle_weekly_gains_tax(self, week: str, now: float) -> dict[str, int] | None:
+        raise NotImplementedError
+
     def collect_values(self, guild_id: int, totals: dict[int, int]) -> None:
         raise NotImplementedError
 

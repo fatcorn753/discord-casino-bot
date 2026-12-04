@@ -151,3 +151,9 @@ class TeiaiService:
     def trust_accrue(self, guild_id: int, now: float) -> int:
         """帝愛信託の利息を払う（1時間ごと。払った額を返す）。"""
         return self._bank.for_guild(guild_id).bank_trust_accrue(now)
+
+    def settle_weekly_gains_tax(self, guild_id: int, week: str, now: float | None = None) -> dict[str, int] | None:
+        """指定した週（月曜 YYYY-MM-DD）の週次キャピタルゲイン税を確定・徴収する（べき等）。"""
+        return self._bank.for_guild(guild_id).settle_weekly_gains_tax(
+            week, self._clock.now_ts() if now is None else now
+        )
