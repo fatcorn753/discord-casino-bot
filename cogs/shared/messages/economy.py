@@ -226,10 +226,11 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "p2p_self_buy": "自分の出品は、買えません。",
     "p2p_katagi_only": "取引で買えるのは、借金も延滞もないカタギだけです。",
     "p2p_pair_limit": lambda p: (
-        f"同じ相手との取引は、24時間で合計 {p['limit']:,}ペリカ までです"
+        f"この相手への支払いは、24時間で合計 {p['limit']:,}ペリカ までです"
         f"（いま {p['used']:,}ペリカ・今回 {p['amount']:,}ペリカ）。"
     ),
-    "p2p_pair_limit_short": "同じ相手との取引の上限を超えます。",
+    "p2p_pair_limit_counterparty": "相手のこの取引への24時間の支払い上限に達しているため、成立しませんでした。",
+    "p2p_pair_limit_short": "この相手への支払いの、24時間の上限を超えます。",
     "p2p_invalid_spec": "出品の指定が正しくありません。",
     "p2p_invalid_auction_hours": lambda p: f"競りの長さは、{'・'.join(map(str, p['hours']))} 時間から選んでください。",
     "p2p_max_active": lambda p: f"同時に出せるのは {p['max_active']} 件までです。",
