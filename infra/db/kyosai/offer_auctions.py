@@ -308,6 +308,8 @@ class KyosaiRepo(Base):
             if chain is None or not chain[-1].visible_to(buyer):
                 return False, fail("kyosai_frame_not_found")
             frame = chain[-1]
+            if frame.side != kyosai.SIDE_SELL:
+                return False, fail("kyosai_frame_not_found")
             if not frame.auction:
                 return False, fail("kyosai_frame_not_auction")
             board_chain = kyosai.find_auction_board_chain(chain)

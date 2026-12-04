@@ -824,3 +824,14 @@ def test_depth_board_with_one_or_both_sides_empty_has_no_spread():
     assert only_sell.bids == () and only_sell.spread() is None
     empty = kyosai.depth_board([], C)
     assert empty.asks == () and empty.bids == () and empty.spread() is None
+
+
+def test_auction_sell_band_is_never_exposed_as_direct_auction_offer():
+    band_only = _frame(10, side="band", min_delta=-10, max_delta=0, unit_price=200, auction=True)
+    assert band_only.collect_available_offers(B, 10, NOW, total_units=TOTAL) == []
+    child_sell = _frame(11, side="sell", min_delta=-5, max_delta=0, unit_price=200, parent_id=10, auction=True)
+    band_with_child = _frame(
+        10, side="band", min_delta=-10, max_delta=0, unit_price=200, auction=True, children=(child_sell,)
+    )
+    offers = band_with_child.collect_available_offers(B, 10, NOW, total_units=TOTAL)
+    assert [o.frame.id for o in offers] == [11]

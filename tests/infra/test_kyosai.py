@@ -1468,3 +1468,38 @@ def test_depth_quotes_pick_sell_and_buy_children_inside_band_rooted_tree(eco):
     give(eco, B, 5)
     assert [o["id"] for o in eco.kyosai.kyosai_buyable_offers(B, NOW)] == [sc.id]
     assert [o["id"] for o in eco.kyosai.kyosai_sellable_offers(B, NOW)] == [bc.id]
+
+
+def test_band_auction_cannot_be_bid_directly_or_edited_to_mixed_with_auction_child(eco):
+    """競り売り専用バンドへの直接入札と、競り子孫を持つバンドの混合バンド化編集を拒否する。"""
+    give(eco, A, 20)
+    give(eco, B, 1)
+    _bal(eco, B, 10_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    edit = eco.kyosai.kyosai_offer_frame_edit
+    ok_sb, sb = create(
+        A,
+        NOW,
+        min_delta=-10,
+        max_delta=0,
+        unit_price=100,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+    )
+    assert ok_sb and sb.auction is True
+    # バンド枠自体は入札対象として露出せず、直接入札も拒否される
+    assert all(o["id"] != sb.id for o in eco.kyosai.kyosai_buyable_offers(B, NOW))
+    ok_bid, why_bid = eco.kyosai.kyosai_offer_bid(B, sb.id, 120, 1, NOW)
+    assert not ok_bid and why_bid.code == "kyosai_frame_not_found"
+
+    # 競り売り専用バンド配下に競り子枠がある場合、親（自身は auction=False でも）を混合バンドへ変更できない
+    _, sband = create(A, NOW, min_delta=-10, max_delta=0, side=kyosai.SIDE_BAND, target=kyosai.PUBLIC_TARGET)
+    ok_sc, child_auc = create(
+        A, NOW, parent_id=sband.id, min_delta=-4, unit_price=100, side=kyosai.SIDE_SELL, auction=True
+    )
+    assert ok_sc and child_auc.auction is True
+    ok_mix1, why_mix1 = edit(A, sband.id, NOW, max_delta=5)
+    assert not ok_mix1 and why_mix1.code == "kyosai_mixed_band_no_auction"
+    ok_mix2, why_mix2 = edit(A, sb.id, NOW, max_delta=5)
+    assert not ok_mix2 and why_mix2.code == "kyosai_mixed_band_no_auction"

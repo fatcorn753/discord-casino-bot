@@ -188,7 +188,7 @@ class OfferFrame:
         cap = self._sell_eff(owner_holdings, total_units, physical, sell_cap)
         cur_board_cap = cap if board is None else (board_cap if board_cap is not None else cap)
         found: list[AvailableOffer] = []
-        if cap > 0 and self.visible_to(buyer_id):
+        if self.side != "band" and cap > 0 and self.visible_to(buyer_id):
             found.append(AvailableOffer(self, cur_board, cap, cur_board_cap, None))
         for child in children:
             next_board = cur_board if child.auction else None
