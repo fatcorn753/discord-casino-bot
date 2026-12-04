@@ -12,7 +12,7 @@ from discord.ext import commands, tasks
 from cogs.economy import boards, embeds
 from cogs.economy.boards import RankingView as RankingView
 from cogs.economy.financials import BalanceMenuView, FinancialStatementsView
-from cogs.shared import ranking, ui
+from cogs.shared import ui
 from cogs.shared.amount import balance_choices
 from cogs.shared.bridges import DeferredShopTitleBridge, IShopTitleBridge
 from cogs.shared.confirm import confirm_action, confirmed_reply, user_session
@@ -231,18 +231,11 @@ class EconomyCog(commands.Cog):
 
     @group.command(
         name="ランキング",
-        description="このサーバーで、ペリカの多い順に並べる（純資産・総資産・流動資産・運転資本・内訳も見られる）",
+        description="このサーバーで、ペリカの多い順に並べる（純資産・総資産・流動資産・運転資本・自分の財務も見られる）",
     )
-    @app_commands.rename(member="内訳")
-    @app_commands.describe(member="この人の資産の内訳を見る（省略でランキング）")
-    async def ranking(self, interaction: discord.Interaction, member: discord.Member | None = None):
+    async def ranking(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
-        if member is not None:
-            e = ranking.build_breakdown_embed(self._ranking.for_guild(gid), member.id, member.display_name)
-            return await interaction.response.send_message(
-                embed=e, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
-            )
-        view = RankingView(self._ranking, interaction.user.id, gid)
+        view = RankingView(self._ranking, interaction.user.id, gid, self._financials)
         await interaction.response.send_message(
             embed=view.embed("net"), view=view, allowed_mentions=discord.AllowedMentions.none()
         )
