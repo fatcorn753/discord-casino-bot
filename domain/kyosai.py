@@ -101,6 +101,7 @@ class BidAllocation:
     won_units: int
     refund_amount: int
     status: str  # won / partial / lost
+    wallet_charge: int = 0  # #255: standby（預かり金ゼロ）を繰り上げ約定した分。精算時に wallet から引き落とす
 
 
 def split(amount: int, holdings: list[tuple[int, int]]) -> dict[int, int]:
@@ -393,11 +394,12 @@ def resolve_offer_side(parent: OfferFrame | None, side: OfferSide | None) -> Out
 def _check_auction(
     parent_chain: Sequence[OfferFrame] | None, side: OfferSide, max_delta: int | None, auction: bool
 ) -> Outcome[bool]:
-    """競りフラグのガード（#255 では standby 扱いで一時ガード）。
+    """競りフラグのガード（#255: 混合バンド配下の売り競りは standby モデルで解禁済み）。
 
     - 買いは競りにできないし、auction=True の親の直下にも作れない
-    - バンドの競りは売り専用バンド（max_delta があり 0 以下）だけ
-    - 祖先に混合バンド（max_delta が None か 0 より大きいバンド）がある売り競りは不可
+    - バンド自身の競りは売り専用バンド（max_delta があり 0 以下）だけ
+    - 混合バンド（max_delta が None か 0 より大きいバンド）を祖先に持つ売り競りは許可する
+      （押し出し入札は standby として盤に残り、増枠時のみ締切で繰り上がる）
     """
     parent = parent_chain[-1] if parent_chain else None
     if side == SIDE_BUY:
@@ -406,10 +408,6 @@ def _check_auction(
         return True, False
     if side == SIDE_BAND and auction and not (max_delta is not None and max_delta <= 0):
         return False, fail("kyosai_mixed_band_no_auction")
-    if auction:
-        for anc in parent_chain or ():
-            if anc.side == SIDE_BAND and (anc.max_delta is None or anc.max_delta > 0):
-                return False, fail("kyosai_mixed_band_no_auction")
     return True, auction
 
 
@@ -678,7 +676,7 @@ def find_outbid_ids(
     node_caps: Mapping[int, int],
     active_bids: Sequence[AuctionBidInput],
 ) -> list[int]:
-    """高単価（同単価先着）の上位入札だけで枠の設定上限に達し、落選が確定した下位入札 ID を返す。"""
+    """高単価（同単価先着）の上位入札だけで枠の設定上限に達し、押し出される下位入札 ID（#255 では standby へ降格）を返す。"""
     rem = dict(node_caps)
     outbid: list[int] = []
     for bid in sorted(active_bids, key=lambda b: (-b.unit_price, b.bid_id)):
@@ -716,11 +714,22 @@ def allocate_auction_bids(
     *,
     bidder_pelica_room: Mapping[int, int] | None = None,
     eligible_bidders: frozenset[int] | None = None,
+    standby_bids: Sequence[AuctionBidInput] = (),
+    standby_bidder_room: Mapping[int, int] | None = None,
+    bidder_cash: Mapping[int, int] | None = None,
 ) -> tuple[list[BidAllocation], dict[int, int]]:
-    """締切時の実有効口数の範囲で高単価順（同単価先着）配分と返金額を算出する。"""
+    """締切時の実有効口数の範囲で高単価順（同単価先着）配分と返金額を算出する（#255: active 優先 → standby 遅延評価）。
+
+    まず active（エスクロー済み）だけを配分し、枠に余剰が残った場合のみ standby（返金済み補欠）を
+    高単価順（同単価先着）に遅延評価する。standby はその時点の残高（bidder_cash）・カタギ資格・
+    ペア日次上限（standby_bidder_room）の範囲で買える分だけ約定し、預かり金ゼロなので約定分は
+    wallet_charge として精算時に wallet から引き落とす（refund_amount は 0）。
+    """
     seller_rem = max(0, seller_units)
     rem = dict(node_caps)
     room = dict(bidder_pelica_room) if bidder_pelica_room is not None else None
+    standby_room = dict(standby_bidder_room) if standby_bidder_room is not None else room
+    cash = dict(bidder_cash) if bidder_cash is not None else None
     consumed: dict[int, int] = {}
     allocations: list[BidAllocation] = []
     for bid in sorted(active_bids, key=lambda b: (-b.unit_price, b.bid_id)):
@@ -742,6 +751,31 @@ def allocate_auction_bids(
                 won_units=won,
                 refund_amount=refund,
                 status=status,
+            )
+        )
+    for bid in sorted(standby_bids, key=lambda b: (-b.unit_price, b.bid_id)):
+        won = _bid_won_units(bid, seller_rem, rem, standby_room, eligible_bidders)
+        if cash is not None and bid.unit_price > 0:
+            won = min(won, max(0, cash.get(bid.bidder, 0)) // bid.unit_price)
+        seller_rem -= won
+        for nid in bid.chain_ids:
+            rem[nid] = rem.get(nid, 0) - won
+            consumed[nid] = consumed.get(nid, 0) + won
+        if standby_room is not None and won > 0 and bid.unit_price > 0:
+            standby_room[bid.bidder] = standby_room.get(bid.bidder, 0) - won * bid.unit_price
+        if cash is not None and won > 0 and bid.unit_price > 0:
+            cash[bid.bidder] = cash.get(bid.bidder, 0) - won * bid.unit_price
+        status = "won" if won == bid.units else ("partial" if won > 0 else "lost")
+        allocations.append(
+            BidAllocation(
+                bid_id=bid.bid_id,
+                bidder=bid.bidder,
+                unit_price=bid.unit_price,
+                requested_units=bid.units,
+                won_units=won,
+                refund_amount=0,  # standby は返金済みのため精算時の返金はない
+                status=status,
+                wallet_charge=won * bid.unit_price,
             )
         )
     return allocations, consumed

@@ -471,7 +471,7 @@ def test_resolve_offer_frame_spec_auction_guards():
         auction=False,
     )
     assert not ok and isinstance(why2, Failure) and why2.code == "kyosai_buy_no_auction"
-    # 混合バンドを祖先に持つ売り競りは拒否
+    # 混合バンドを祖先に持つ売り競りは #255 で解禁（standby モデルで共存できる）
     ok, why3 = kyosai.resolve_offer_frame_spec(
         seller=A,
         seller_units=10,
@@ -486,7 +486,7 @@ def test_resolve_offer_frame_spec_auction_guards():
         side=kyosai.SIDE_SELL,
         auction=True,
     )
-    assert not ok and isinstance(why3, Failure) and why3.code == "kyosai_mixed_band_no_auction"
+    assert ok and not isinstance(why3, Failure) and why3.auction is True
     # 混合バンド自身の競りも拒否。売り専用バンド（max_delta<=0）の競りは可
     ok, why4 = kyosai.resolve_offer_frame_spec(
         seller=A,
@@ -780,6 +780,61 @@ def test_pure_multi_unit_bid_allocation_outbid_and_fifo():
     assert by_id[2].won_units == 3 and by_id[2].refund_amount == 3 * 200 and by_id[2].status == "partial"
     assert by_id[3].won_units == 0 and by_id[3].refund_amount == 4 * 150 and by_id[3].status == "lost"
     assert consumed == {1: 8, 2: 5, 3: 3}
+
+
+def test_pure_allocation_prefers_active_then_promotes_standby_with_cash_and_room_caps():
+    """#255: active（エスクロー済み）を優先配分し、余剰があれば standby を残高・ペア上限の範囲で遅延評価する。"""
+    node_caps = {1: 10}
+    active = [kyosai.AuctionBidInput(1, B, 200, 8, (1,))]
+    standby = [
+        kyosai.AuctionBidInput(2, C, 180, 6, (1,)),
+        kyosai.AuctionBidInput(3, 4, 150, 6, (1,)),
+    ]
+    allocs, consumed = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps=node_caps,
+        active_bids=active,
+        bidder_pelica_room={B: 100_000, C: 1_000, 4: 100_000},  # C はペア上限で 1,000 しか残っていない
+        eligible_bidders=frozenset({B, C, 4}),
+        standby_bids=standby,
+        standby_bidder_room={C: 1_000, 4: 100_000},
+        bidder_cash={C: 540, 4: 100_000},  # C は残高 540 → 180単価で 3口 まで
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    # active の B が 8口 受け、残 2口 の余剰だけ standby が評価される
+    assert by_id[1].won_units == 8 and by_id[1].status == "won" and by_id[1].wallet_charge == 0
+    # standby は高単価順: C(180) が残高 540//180=3口 のうち残枠 2口 → partial、wallet_charge=2*180、返金は 0
+    assert by_id[2].won_units == 2 and by_id[2].status == "partial"
+    assert by_id[2].refund_amount == 0 and by_id[2].wallet_charge == 2 * 180
+    # 残枠が尽きたので 4 は lost（wallet_charge=0・返金 0）
+    assert by_id[3].won_units == 0 and by_id[3].status == "lost"
+    assert by_id[3].refund_amount == 0 and by_id[3].wallet_charge == 0
+    assert consumed == {1: 10}
+
+    # 残高不足・カタギ喪失の standby は 0口 → lost（部分約定も wallet_charge もなし）
+    allocs2, consumed2 = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps=node_caps,
+        active_bids=[kyosai.AuctionBidInput(1, B, 200, 3, (1,))],
+        bidder_pelica_room={B: 100_000},
+        eligible_bidders=frozenset({B, C}),
+        standby_bids=[kyosai.AuctionBidInput(2, C, 180, 6, (1,))],
+        standby_bidder_room={C: 100_000},
+        bidder_cash={C: 100},  # 残高 100 では 180/口 は 0口
+    )
+    by_id2 = {a.bid_id: a for a in allocs2}
+    assert by_id2[1].won_units == 3 and by_id2[2].won_units == 0 and by_id2[2].status == "lost"
+    assert by_id2[2].wallet_charge == 0 and consumed2 == {1: 3}
+
+    # カタギでない standby は eligible に入らず lost
+    allocs3, _ = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps=node_caps,
+        active_bids=[],
+        eligible_bidders=frozenset({B}),
+        standby_bids=[kyosai.AuctionBidInput(2, C, 180, 6, (1,))],
+    )
+    assert allocs3[0].status == "lost" and allocs3[0].won_units == 0
 
 
 def test_fill_units_takes_sell_buy_caps_and_pair_room():
