@@ -510,7 +510,9 @@ def option_target_text(
     return "\n".join(lines)
 
 
-def bond_buy_embed(kind_key: str, amount: int, now: float, quote: BondQuote) -> discord.Embed:
+def bond_buy_embed(
+    kind_key: str, amount: int, now: float, quote: BondQuote, *, buyer: str | None = None
+) -> discord.Embed:
     """債券購入の完了埋め込み。利率は買ったときの金利で固定される（#18）。"""
     k = bonds.KINDS[kind_key]
     lines = [
@@ -527,4 +529,5 @@ def bond_buy_embed(kind_key: str, amount: int, now: float, quote: BondQuote) -> 
             f"元本保証です。満期の前でも、残り時間で割り引いた値段で売れます（`/証券 決済`。いま売ると {ui.pelica(quote['sale'])}、待つほど満期の額に近づきます。"
             "金利が下がると高く、上がると安く売れます）。"
         )
-    return ui.ok_embed(f"{k.emoji} {k.name}を買いました", "\n".join(lines))
+    prefix = f"{buyer} が" if buyer else ""
+    return ui.ok_embed(f"{k.emoji} {prefix}{k.name}を買いました", "\n".join(lines))

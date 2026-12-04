@@ -116,7 +116,7 @@ async def option_buy(
         assert not isinstance(res, Failure)
         await reply(
             embed=ui.ok_embed(
-                f"{emoji} 【{name}】{title_sym}（{opt.OPTION_HOURS}時間満期）",
+                f"{emoji} {interaction.user.display_name} が【{name}】{title_sym}を買いました（{opt.OPTION_HOURS}時間満期）",
                 f"掛け金: **{ui.pelica(res['cost'])}**（★途中ロスカットなし・最大損失はこの掛け金のみ）\n"
                 + target_text(res["spot"], res["strike"], res["units"], res["cost"])
                 + f"\n満期: {due_text(res['expiry'])}（満期の価格で自動で決済されます）\n"
@@ -219,7 +219,7 @@ async def option_write(
         assert not isinstance(res, Failure)
         await reply(
             embed=ui.ok_embed(
-                f"🎰 【{label}】{sym.name}（{opt.OPTION_HOURS}時間満期）",
+                f"🎰 {interaction.user.display_name} が【{label}】{sym.name}を建てました（{opt.OPTION_HOURS}時間満期）",
                 f"プレミアム **{ui.pelica(res['premium'])}** を受け取りました。証拠金 **{ui.pelica(res['margin'])}** を預けています。\n"
                 f"満期の価格が **{market.fmt(res['strike'])}** を{'超えない' if kind == opt.CALL else '下回らない'}かぎり、損失はありません。\n"
                 f"満期: {due_text(res['expiry'])}（自動で決済。損失は証拠金から払い、超えた分は借金）\n"
@@ -288,8 +288,11 @@ async def option_sell(
             body = f"受け取り: **{ui.pelica(got)}**（掛け金との差 {got - row['premium']:+,}ペリカ）"
             good = got >= row["premium"]
         body += f"\n残高: **{ui.pelica(cog._economy_svc.balance_of(gid, uid))}**"
-        await reply(
-            embed=ui.embed("買い戻しました" if short else "オプションを売りました", body, ui.OK if good else ui.ERROR)
+        title = (
+            f"{interaction.user.display_name} が買い戻しました"
+            if short
+            else f"{interaction.user.display_name} がオプションを売りました"
         )
+        await reply(embed=ui.embed(title, body, ui.OK if good else ui.ERROR))
 
     await run_trade(cog._sessions, interaction, run)

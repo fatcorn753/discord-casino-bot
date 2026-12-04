@@ -35,7 +35,9 @@ async def bond_buy(cog: "MarketCog", interaction: discord.Interaction, kind_key:
         if not ok:
             await ui.reply_error(interaction, format_failure(reason), title="買えません")
             return
-        await interaction.response.send_message(embed=bond_buy_embed(kind_key, amount, now, quote))
+        await interaction.response.send_message(
+            embed=bond_buy_embed(kind_key, amount, now, quote, buyer=interaction.user.display_name)
+        )
 
     await run_trade(cog._sessions, interaction, run)
 

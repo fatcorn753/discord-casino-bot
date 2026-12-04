@@ -101,3 +101,73 @@ def test_self_bankruptcy_result_is_public(bot, monkeypatch):
     run(invoke(EconomyCog.bankrupt, cog, it))
     assert public(it) and "自己破産しました" in it.sent[-1]["embed"].title and "テスト" in it.sent[-1]["embed"].title
     assert eco.debt.status(U) == teiai.BANKRUPT
+
+
+def test_market_order_completion_embeds_include_display_name(bot):
+    """#277: 証券取引の約定・完了メッセージすべてに注文者名が表示される。"""
+    from cogs.market import orders
+
+    cog = make_market_cog(bot)
+    cog._market_svc.latest_prices()
+    eco = bot.repos.for_guild(G)
+    eco.wallet.credit(U, 100_000, "テスト")
+    eco.wallet.credit(T, 500_000, "テスト")
+    eco.bank.bank_deposit(T, 500_000, time.time())
+
+    async def always_confirm(interaction, needs, title, description, label):
+        return interaction.followup.send if needs else interaction.response.send_message
+
+    def check_title(it, expected_part: str) -> None:
+        embed = it.sent[-1]["embed"]
+        assert public(it) and "テスト" in embed.title and expected_part in embed.title, (
+            f"unexpected: {embed.title} / {embed.description}"
+        )
+
+    # 現物買い（確認なし・確認あり）と売り
+    it = It()
+    run(orders.buy_spot(cog, as_interaction(it), "cs", 1_000, confirm_fn=always_confirm))
+    check_title(it, "を買いました")
+    it = It()
+    run(orders.buy_spot(cog, as_interaction(it), "cs", 15_000, confirm_fn=always_confirm))
+    check_title(it, "を買いました")
+    it = It()
+    run(orders.sell_spot(cog, as_interaction(it), "cs", 50, confirm_fn=always_confirm))
+    check_title(it, "を売りました")
+
+    # 信用買い・空売りの建てと決済
+    for side, open_word, close_word in (
+        ("long", "信用買いしました", "売り戻しました"),
+        ("short", "空売りしました", "買い戻しました"),
+    ):
+        it = It()
+        run(orders.margin_order(cog, as_interaction(it), side, "cs", 2_000, 2, confirm_fn=always_confirm))
+        check_title(it, open_word)
+        it = It()
+        run(orders.margin_close(cog, as_interaction(it), side, "cs", 100, confirm_fn=always_confirm))
+        check_title(it, close_word)
+
+    # オプション買い・売り（途中決済含む）
+    it = It()
+    run(orders.option_buy(cog, as_interaction(it), "call", "cs", 1_000, confirm_fn=always_confirm))
+    check_title(it, "爆騰コール")
+    buy_oid = cog._market_svc.active_options(G, U)[0]["id"]
+    it = It()
+    run(orders.option_sell(cog, as_interaction(it), buy_oid, confirm_fn=always_confirm))
+    check_title(it, "オプションを売りました")
+
+    it = It()
+    run(orders.option_write(cog, as_interaction(it), "call", "cs", 2_000, confirm_fn=always_confirm))
+    check_title(it, "コール売り")
+    write_oid = cog._market_svc.active_options(G, U)[0]["id"]
+    it = It()
+    run(orders.option_sell(cog, as_interaction(it), write_oid, confirm_fn=always_confirm))
+    check_title(it, "買い戻しました")
+
+    # 債券購入・売却
+    it = It()
+    run(orders.bond_buy(cog, as_interaction(it), "normal", 1_000))
+    check_title(it, "を買いました")
+    bond_id = eco.bonds.bond_list(U)["active"][0]["id"]
+    it = It()
+    run(orders.bond_cancel(cog, as_interaction(it), bond_id))
+    check_title(it, "債券を売りました")
