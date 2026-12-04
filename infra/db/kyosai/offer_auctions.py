@@ -456,12 +456,9 @@ class KyosaiRepo(Base):
                 return False, fail("kyosai_frame_sold_out")
             if units > board_room:
                 return False, fail("kyosai_frame_bid_limit", max_units=board_room)
-            # #239: 新規売り入札は譲渡可能口数（保有 − 既存ロック）まで。同じ口の二重売りを防ぐ
-            transferable = self.transferable_units_of_for(gid, seller)
-            if transferable <= 0:
+            # #239: 保有口数が 0 なら即拒否。譲渡可能口数（保有 − 既存ロック + 今回押し出す自分分）は _place_offer_ask で判定
+            if self.units_of_for(gid, seller) <= 0:
                 return False, fail("kyosai_no_units")
-            if units > transferable:
-                return False, fail("kyosai_frame_ask_limit", max_units=transferable)
             return self._place_offer_ask(gid, seller, owner, frame, board, ask_price, units, now)
 
     def _place_offer_ask(
@@ -504,11 +501,14 @@ class KyosaiRepo(Base):
         if used + own_kept + ask_value > p2p.PAIR_DAILY_LIMIT:
             return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used + own_kept, amount=ask_value)
 
-        self._demote_outbid_rows_to_standby(gid, board.id, seller, ask_price, pruned_rows, now)
-        # 譲渡ロック: locked_units に入札口数を記録（escrow は 0 のまま。所有権は移さない）
+        # 譲渡可能口数の検証は押し出し更新の前に行う（失敗時に他人の入札を降格させず、own_pruned_locked の二重加算も防ぐ）
         transferable_now = self.transferable_units_of_for(gid, seller) + own_pruned_locked
+        if transferable_now <= 0:
+            return False, fail("kyosai_no_units")
         if units > transferable_now:
             return False, fail("kyosai_frame_ask_limit", max_units=transferable_now)
+        self._demote_outbid_rows_to_standby(gid, board.id, seller, ask_price, pruned_rows, now)
+        # 譲渡ロック: locked_units に入札口数を記録（escrow は 0 のまま。所有権は移さない）
         cur = self._conn.execute(
             "INSERT INTO kyosai_offer_bids "
             "(guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, escrow, created_at, side, locked_units) "

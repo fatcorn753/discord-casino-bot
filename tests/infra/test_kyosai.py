@@ -2119,3 +2119,23 @@ def test_simultaneous_deadline_settles_sell_and_reverse_boards_in_order(eco):
         (rev_late.id, "buy", 4),
     ]
     assert units(eco, B) == 4 and units(eco, C) == 0 and units(eco, A) == 6  # 売り競りで 4口減り逆競りで 4口増
+
+
+def test_offer_ask_validation_failure_does_not_double_count_or_demote_others(eco):
+    """譲渡可能口数不足で拒否された売り入札は、既存 active 入札の降格や押し出し分の二重加算を起こさない（#239）。"""
+    give(eco, B, 5)
+    give(eco, C, 5)
+    _bal(eco, A, 50_000)
+    _, rev = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, max_delta=6, unit_price=100, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET, auction=True
+    )
+    assert eco.kyosai.kyosai_offer_ask(B, rev.id, 90, 4, NOW)[0]
+    assert eco.kyosai.kyosai_offer_ask(C, rev.id, 95, 2, NOW + 1)[0]
+    # B は保有5のうち4をロック中。6口で全押し出し上書き入札しても、押し出し4口を二重加算（5+4=9）せず max_units=5 で拒否し、既存 active を守る
+    ok_fail, why = eco.kyosai.kyosai_offer_ask(B, rev.id, 80, 6, NOW + 2)
+    assert not ok_fail and why.code == "kyosai_frame_ask_limit" and why.params["max_units"] == 5
+    rows = eco.db.conn.execute(
+        "SELECT bidder, status, locked_units FROM kyosai_offer_bids WHERE board_frame_id=? ORDER BY id",
+        (rev.id,),
+    ).fetchall()
+    assert [(r["bidder"], r["status"], r["locked_units"]) for r in rows] == [(B, "active", 4), (C, "active", 2)]
