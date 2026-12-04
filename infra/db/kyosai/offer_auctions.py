@@ -982,9 +982,7 @@ class KyosaiRepo(Base):
         own_locked: dict[int, int] = {}
         for b in (*bids, *standby):
             own_locked[b["bidder"]] = own_locked.get(b["bidder"], 0) + int(b["locked_units"])
-        transferable = {
-            uid: self.transferable_units_of_for(gid, uid) + own_locked.get(uid, 0) for uid in bidders
-        }
+        transferable = {uid: self.transferable_units_of_for(gid, uid) + own_locked.get(uid, 0) for uid in bidders}
         pair_room = {
             uid: max(
                 0,

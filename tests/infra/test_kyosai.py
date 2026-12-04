@@ -1755,8 +1755,14 @@ def test_reverse_auction_ask_locks_units_and_blocks_double_sell(eco):
     give(eco, B, 10)
     create = eco.kyosai.kyosai_offer_frame_create
     _, auc = create(
-        A, NOW, max_delta=10, unit_price=100, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        A,
+        NOW,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     _, fixed = create(A, NOW, max_delta=10, unit_price=50, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET)
     # B 自身の売りオファー（定価・競り）: 実効口数は B の譲渡可能口数で絞られる
@@ -1767,7 +1773,9 @@ def test_reverse_auction_ask_locks_units_and_blocks_double_sell(eco):
 
     assert eco.kyosai.locked_units_of_for(G, B) == 0 and eco.kyosai.transferable_units_of_for(G, B) == 10
     ok, res = eco.kyosai.kyosai_offer_ask(B, auc.id, 80, 6, NOW)
-    assert ok and res["side"] == "sell" and res["escrow"] == 0 and res["locked_units"] == 6 and res["board_id"] == auc.id
+    assert (
+        ok and res["side"] == "sell" and res["escrow"] == 0 and res["locked_units"] == 6 and res["board_id"] == auc.id
+    )
     row = _ask_row(eco, B, auc.id)
     assert row["status"] == "active" and row["locked_units"] == 6 and row["escrow"] == 0
     # 所有権は動かない（配当・投票権は本人のまま）
@@ -1808,12 +1816,24 @@ def test_reverse_auction_ask_price_guards_and_sellable_board_listing(eco):
     create = eco.kyosai.kyosai_offer_frame_create
     _, fixed = create(A, NOW, max_delta=5, unit_price=100, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET)
     _, auc_hi = create(
-        A, NOW, max_delta=8, unit_price=200, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        A,
+        NOW,
+        max_delta=8,
+        unit_price=200,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     _, auc_mid = create(
-        C, NOW, max_delta=8, unit_price=150, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        C,
+        NOW,
+        max_delta=8,
+        unit_price=150,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     # 売る板は買い提示上限単価の高い順（同単価は id 昇順）: 逆競り枠も混ざって並ぶ
     sellable = eco.kyosai.kyosai_sellable_offers(B, NOW)
@@ -1853,8 +1873,14 @@ def test_reverse_auction_pushout_to_standby_and_settlement(eco):
     a0 = eco.wallet.balance(A)
     b0, c0, d0 = eco.wallet.balance(B), eco.wallet.balance(C), eco.wallet.balance(D)
     _, auc = eco.kyosai.kyosai_offer_frame_create(
-        A, NOW, max_delta=10, unit_price=100, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        A,
+        NOW,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     assert eco.kyosai.kyosai_offer_ask(B, auc.id, 90, 6, NOW)[0]
     # C の 80×10 が安い順で枠10を埋め、高単価の B 90×6 は 0口 になり即 standby へ（ロック解除）
@@ -1910,8 +1936,14 @@ def test_reverse_auction_standby_promotes_when_top_asker_pulled_back(eco):
     a0 = eco.wallet.balance(A)
     b0, c0 = eco.wallet.balance(B), eco.wallet.balance(C)
     _, auc = eco.kyosai.kyosai_offer_frame_create(
-        A, NOW, max_delta=10, unit_price=100, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        A,
+        NOW,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     assert eco.kyosai.kyosai_offer_ask(B, auc.id, 90, 10, NOW)[0]  # 枠10を埋める
     ok_c, res_c = eco.kyosai.kyosai_offer_ask(C, auc.id, 80, 10, NOW + 1)
@@ -1931,9 +1963,7 @@ def test_reverse_auction_standby_promotes_when_top_asker_pulled_back(eco):
     # 締切: standby の B が繰り上がり 90×10 で全口約定
     settled = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
     assert len(settled) == 1 and settled[0]["status"] == "settled" and settled[0]["sold_units"] == 10
-    assert settled[0]["winners"] == [
-        {"buyer": B, "units": 10, "unit_price": 90, "total": 900, "fee": p2p.fee_of(900)}
-    ]
+    assert settled[0]["winners"] == [{"buyer": B, "units": 10, "unit_price": 90, "total": 900, "fee": p2p.fee_of(900)}]
     assert units(eco, A) == 10 and units(eco, B) == 0 and units(eco, C) == 10
     assert eco.wallet.balance(A) == a0 - 900
     assert eco.wallet.balance(B) == b0 + 900 - p2p.fee_of(900)
@@ -1949,8 +1979,14 @@ def test_reverse_auction_edit_delete_blocked_and_bankruptcy_pullback_recovers_al
     give(eco, B, 10)
     give(eco, C, 10)
     _, auc = eco.kyosai.kyosai_offer_frame_create(
-        A, NOW, max_delta=10, unit_price=100, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        A,
+        NOW,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     assert eco.kyosai.kyosai_offer_ask(B, auc.id, 90, 6, NOW)[0]
     ok_c, res_c = eco.kyosai.kyosai_offer_ask(C, auc.id, 80, 10, NOW + 1)
@@ -1979,8 +2015,14 @@ def test_reverse_auction_edit_delete_blocked_and_bankruptcy_pullback_recovers_al
 
     # 枠作成者 A が破産 → 盤ごと取消され C の売り入札もロック解除される
     _, auc2 = eco.kyosai.kyosai_offer_frame_create(
-        A, NOW, max_delta=4, unit_price=100, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 7200,
+        A,
+        NOW,
+        max_delta=4,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7200,
     )
     give(eco, C, 4)
     assert eco.kyosai.kyosai_offer_ask(C, auc2.id, 70, 4, NOW + 5)[0]
@@ -2000,11 +2042,23 @@ def test_reverse_buyout_child_sell_and_pair_limit_at_ask(eco):
     give(eco, D, 10)
     create = eco.kyosai.kyosai_offer_frame_create
     _, auc = create(
-        A, NOW, max_delta=10, unit_price=100, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        A,
+        NOW,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     _, child = create(
-        A, NOW, parent_id=auc.id, max_delta=4, unit_price=90, side=kyosai.SIDE_BUY, auction=False,
+        A,
+        NOW,
+        parent_id=auc.id,
+        max_delta=4,
+        unit_price=90,
+        side=kyosai.SIDE_BUY,
+        auction=False,
         target=kyosai.PUBLIC_TARGET,
     )
     assert child.auction is False
@@ -2019,8 +2073,14 @@ def test_reverse_buyout_child_sell_and_pair_limit_at_ask(eco):
 
     # ペア日次上限: 成立見込み額 units×ask が既存取引（ペア A-D は無取引）と合算で上限へ
     _, big = create(
-        A, NOW + 1, max_delta=5, unit_price=p2p.PAIR_DAILY_LIMIT, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600,
+        A,
+        NOW + 1,
+        max_delta=5,
+        unit_price=p2p.PAIR_DAILY_LIMIT,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
     )
     ok1, _ = eco.kyosai.kyosai_offer_ask(D, big.id, p2p.PAIR_DAILY_LIMIT, 1, NOW + 2)
     assert ok1  # used=0 + 1×LIMIT = LIMIT は超過ではない
@@ -2037,8 +2097,14 @@ def test_simultaneous_deadline_settles_sell_and_reverse_boards_in_order(eco):
     create = eco.kyosai.kyosai_offer_frame_create
     # 後で締切の逆競り盤を先に作る（frame_id は小さい）: 締切が早い売り競り盤が先に精算されることを見る
     _, rev_late = create(
-        A, NOW, max_delta=4, unit_price=100, side=kyosai.SIDE_BUY, auction=True,
-        target=kyosai.PUBLIC_TARGET, expiration=NOW + 7200,
+        A,
+        NOW,
+        max_delta=4,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7200,
     )
     _, sell_early = create(
         A, NOW, min_delta=-6, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600, auction=True
