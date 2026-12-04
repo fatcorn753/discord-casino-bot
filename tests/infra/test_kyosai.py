@@ -1503,3 +1503,161 @@ def test_band_auction_cannot_be_bid_directly_or_edited_to_mixed_with_auction_chi
     assert not ok_mix1 and why_mix1.code == "kyosai_mixed_band_no_auction"
     ok_mix2, why_mix2 = edit(A, sb.id, NOW, max_delta=5)
     assert not ok_mix2 and why_mix2.code == "kyosai_mixed_band_no_auction"
+
+
+# ----------------------------- 絶対バンド band_abs（#238 v16） ----------------------------- #
+def test_band_abs_create_edit_delete_and_auction_guard_at_repo(eco):
+    """絶対バンド枠を repo で作成・編集・削除でき、競りは一時ガードされる。"""
+    give(eco, A, 250)
+    _bal(eco, A, 10_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    edit = eco.kyosai.kyosai_offer_frame_edit
+
+    # ルート絶対バンド [100..300]: 単価 NULL・net_delta=0・side='band_abs' で保存される
+    ok, abs_root = create(A, NOW, min_delta=100, max_delta=300, side=kyosai.SIDE_BAND_ABS, target=kyosai.PUBLIC_TARGET)
+    assert ok and abs_root.side == kyosai.SIDE_BAND_ABS and abs_root.unit_price is None and abs_root.net_delta == 0
+    row = eco.db.conn.execute(
+        "SELECT side, min_delta, max_delta, net_delta, unit_price, auction FROM kyosai_offer_frames WHERE id=?",
+        (abs_root.id,),
+    ).fetchone()
+    assert tuple(row) == ("band_abs", 100, 300, 0, None, 0)
+
+    # 範囲検証: 片方欠け・負数・H_min>H_max・総口数超えは拒否
+    for lo, hi in ((None, 300), (100, None), (-1, 300), (300, 100), (0, TOTAL + 1)):
+        ok_x, why_x = create(A, NOW, min_delta=lo, max_delta=hi, side=kyosai.SIDE_BAND_ABS)
+        assert not ok_x and why_x.code in ("kyosai_frame_abs_band_required", "kyosai_bad_abs_band")
+    # 点指定 [300..300] は許可
+    ok_p, point = create(A, NOW, min_delta=300, max_delta=300, side=kyosai.SIDE_BAND_ABS)
+    assert ok_p and point.min_delta == 300 and point.max_delta == 300
+
+    # 絶対バンド自身の競り・絶対バンド配下の競りは一時ガード
+    ok_a, why_a = create(A, NOW, min_delta=100, max_delta=300, side=kyosai.SIDE_BAND_ABS, auction=True)
+    assert not ok_a and why_a.code == "kyosai_band_abs_no_auction"
+    ok_c, sell_child = create(A, NOW, parent_id=abs_root.id, min_delta=-50, unit_price=1_000, side=kyosai.SIDE_SELL)
+    assert ok_c and sell_child.side == kyosai.SIDE_SELL
+    ok_ac, why_ac = create(
+        A, NOW, parent_id=abs_root.id, min_delta=-5, unit_price=100, side=kyosai.SIDE_SELL, auction=True
+    )
+    assert not ok_ac and why_ac.code == "kyosai_band_abs_no_auction"
+    ok_ea, why_ea = edit(A, sell_child.id, NOW, auction=True)
+    assert not ok_ea and why_ea.code == "kyosai_band_abs_no_auction"
+    # 定価のままなら編集できる（範囲変更も可）
+    ok_e, edited = edit(A, abs_root.id, NOW, min_delta=120, max_delta=280)
+    assert ok_e and edited.min_delta == 120 and edited.max_delta == 280 and edited.net_delta == 0
+    ok_e2, why_e2 = edit(A, abs_root.id, NOW, min_delta=-5, max_delta=100)
+    assert not ok_e2 and why_e2.code == "kyosai_bad_abs_band"
+    # 削除は配下ごと
+    ok_d, n = eco.kyosai.kyosai_offer_frame_delete(A, abs_root.id, NOW)
+    assert ok_d and n == 2  # abs_root + sell_child（point は別ルートなので残る）
+    assert [f.id for f in eco.kyosai.kyosai_offer_frames_of(A, NOW)] == [point.id]
+
+
+def test_band_abs_restricts_fills_and_keeps_net_delta_zero(eco):
+    """絶対バンド配下の売り枠は保有口数 H で制約され、約定しても band_abs の net_delta は 0 のまま。"""
+    give(eco, A, 250)
+    _bal(eco, A, 10_000)
+    _bal(eco, B, 10**9)
+    create = eco.kyosai.kyosai_offer_frame_create
+    edit = eco.kyosai.kyosai_offer_frame_edit
+    ok, abs_root = create(A, NOW, min_delta=100, max_delta=300, side=kyosai.SIDE_BAND_ABS, target=kyosai.PUBLIC_TARGET)
+    ok_s, sell_child = create(
+        A, NOW, parent_id=abs_root.id, min_delta=-50, unit_price=100, side=kyosai.SIDE_SELL, target=kyosai.PUBLIC_TARGET
+    )
+    assert ok and ok_s
+
+    # H=250 のバンド内: 売り実効 = min(250, H-H_min=150, 50) = 50 → 50 口まで買える
+    ok, res = eco.kyosai.kyosai_offer_buy(B, sell_child.id, 50, NOW)
+    assert ok and res["remaining_effective_units"] == 0
+    assert units(eco, A) == 200 and units(eco, B) == 50
+    # 約定後も band_abs の net_delta は 0 のまま（子の売り枠だけ -50）
+    rows = {r["id"]: r for r in eco.db.conn.execute("SELECT id, net_delta, side FROM kyosai_offer_frames")}
+    assert rows[abs_root.id]["net_delta"] == 0 and rows[abs_root.id]["side"] == "band_abs"
+    assert rows[sell_child.id]["net_delta"] == -50
+
+    # 外部取引（帝愛競り落札相当の give）で H=400 にバンド外へ出ると、買いは止まり売りだけ開く
+    give(eco, A, 200)
+    assert units(eco, A) == 400
+    buyable = {o["id"]: o for o in eco.kyosai.kyosai_buyable_offers(B, NOW)}
+    # 売り実効 = min(400, 400-100=300, net_delta-(-50)=-50+50=0) = 0 … 実効 0 の枠は半板から消える
+    assert sell_child.id not in buyable
+    # 買い枠を追加: H=400 > H_max=300 なら買い実効 0（買い停止）
+    ok_b, buy_child = create(
+        A, NOW, parent_id=abs_root.id, max_delta=100, unit_price=90, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET
+    )
+    assert ok_b
+    sellable = {o["id"]: o for o in eco.kyosai.kyosai_sellable_offers(B, NOW)}
+    assert buy_child.id not in sellable  # H_max - H = -100 → 実効 0 で半板から消える（買い停止）
+    # 売り枠を新設しても H-H_min=300 が上限だが保有 400 → min(400, 300, 区間) で売れる
+    ok_s2, sell2 = create(
+        A,
+        NOW,
+        parent_id=abs_root.id,
+        min_delta=-400,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        target=kyosai.PUBLIC_TARGET,
+    )
+    assert ok_s2
+    buyable2 = {o["id"]: o for o in eco.kyosai.kyosai_buyable_offers(B, NOW)}
+    assert buyable2[sell2.id]["effective_units"] == 300  # min(400, H-H_min=300, 400)
+    ok, res2 = eco.kyosai.kyosai_offer_buy(B, sell2.id, 100, NOW)
+    assert ok and res2["remaining_effective_units"] == 200
+    assert units(eco, A) == 300  # バンド上限ちょうどまで戻った
+    # band_abs の net_delta はなお 0
+    assert (
+        eco.db.conn.execute("SELECT net_delta FROM kyosai_offer_frames WHERE id=?", (abs_root.id,)).fetchone()[0] == 0
+    )
+
+    # さらに 200 口売ると H=100 = H_min ちょうど（売りはここで止まる）
+    ok, res3 = eco.kyosai.kyosai_offer_buy(B, sell2.id, 200, NOW)
+    assert ok and units(eco, A) == 100
+    buyable3 = {o["id"]: o for o in eco.kyosai.kyosai_buyable_offers(B, NOW)}
+    assert sell2.id not in buyable3  # H-H_min = 0 → 売り停止（実効 0 で消える）
+
+    # 別ルート枠（絶対バンド外）でさらに 50 口売って H=50 に下限割れさせると、買いだけが開く
+    ok_o, other = create(A, NOW, min_delta=-100, unit_price=100, side=kyosai.SIDE_SELL, target=kyosai.PUBLIC_TARGET)
+    assert ok_o
+    ok, res4 = eco.kyosai.kyosai_offer_buy(B, other.id, 50, NOW)
+    assert ok and units(eco, A) == 50
+    buyable3b = {o["id"]: o for o in eco.kyosai.kyosai_buyable_offers(B, NOW)}
+    assert sell2.id not in buyable3b  # 絶対バンド配下は H-H_min < 0 → 売り停止
+    assert buyable3b[other.id]["effective_units"] == 50  # バンド外の別ルート枠はブロックされずそのまま
+    sellable3 = {o["id"]: o for o in eco.kyosai.kyosai_sellable_offers(B, NOW)}
+    assert sellable3[buy_child.id]["effective_units"] == 100  # min(TOTAL-50, 残高//90, H_max-H=250, 買い区間100)
+    # 点指定 [300..300] へ編集すると H=50 で買いのみ開く（売りは 0）
+    ok_e, point = edit(A, abs_root.id, NOW, min_delta=300, max_delta=300)
+    assert ok_e
+    buyable4 = {o["id"]: o for o in eco.kyosai.kyosai_buyable_offers(B, NOW)}
+    assert sell2.id not in buyable4
+    sellable4 = {o["id"]: o for o in eco.kyosai.kyosai_sellable_offers(B, NOW)}
+    assert sellable4[buy_child.id]["effective_units"] == 100
+
+
+def test_band_abs_auto_cross_fill_is_limited_by_holdings_band(eco):
+    """絶対バンド配下の売り枠と他人の公開買い枠の自動交差約定も、H 由来の実効で制限される。"""
+    give(eco, A, 250)
+    _bal(eco, A, 10_000)
+    _bal(eco, C, 10**9)
+    create = eco.kyosai.kyosai_offer_frame_create
+    ok, abs_root = create(A, NOW, min_delta=100, max_delta=300, side=kyosai.SIDE_BAND_ABS, target=kyosai.PUBLIC_TARGET)
+    ok_s, sell_child = create(
+        A,
+        NOW,
+        parent_id=abs_root.id,
+        min_delta=-500,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        target=kyosai.PUBLIC_TARGET,
+    )
+    assert ok and ok_s
+    # C の公開買い枠（単価 100 で交差）を作ると自動約定。売り実効 = min(250, H-H_min=150, 500) = 150 口まで
+    ok_c, buy_c = create(C, NOW, max_delta=500, unit_price=100, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET)
+    assert ok_c
+    fills = eco.kyosai.kyosai_offer_cross(C, buy_c.id, NOW)
+    assert len(fills) == 1 and fills[0]["units"] == 150 and fills[0]["unit_price"] == 100
+    assert units(eco, A) == 100 and units(eco, C) == 150
+    # H=100 = H_min ちょうど → 売り実効 0・買い実効 H_max-H=200
+    rows = {r["id"]: r for r in eco.db.conn.execute("SELECT id, net_delta FROM kyosai_offer_frames")}
+    assert rows[abs_root.id]["net_delta"] == 0 and rows[sell_child.id]["net_delta"] == -150
+    buyable = {o["id"]: o for o in eco.kyosai.kyosai_buyable_offers(C, NOW)}
+    assert sell_child.id not in buyable  # H=H_min ちょうどで売り実効 0（半板から消える）
