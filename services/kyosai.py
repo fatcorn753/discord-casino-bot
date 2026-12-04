@@ -15,6 +15,7 @@ from domain.ports.contracts import (
     KyosaiOfferBoardStatus,
     KyosaiOfferPurchaseResult,
     KyosaiSellableOffer,
+    KyosaiStandbyBidRow,
     KyosaiStatus,
     OfferFrame,
     OfferFrameSaved,
@@ -149,6 +150,14 @@ class KyosaiService:
         self, guild_id: int, buyer: int, frame_id: int, unit_price: int, units: int
     ) -> Outcome[KyosaiOfferBidResult]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_bid(buyer, frame_id, unit_price, units, self._now())
+
+    def standby_bids(self, guild_id: int, user_id: int) -> list[KyosaiStandbyBidRow]:
+        """自分の待機中（返金済み補欠）のオファー競り入札の一覧（#255）。"""
+        return self._kyosai.for_guild(guild_id).kyosai_standby_bids_of(user_id, self._now())
+
+    def cancel_standby_bid(self, guild_id: int, user_id: int, bid_id: int) -> Outcome[int]:
+        """自分の standby 入札を手動キャンセルする（#255）。"""
+        return self._kyosai.for_guild(guild_id).cancel_standby_bid(user_id, bid_id, self._now())
 
     def bid(self, guild_id: int, user_id: int, amount: int) -> Outcome[KyosaiAuctionRow]:
         return self._kyosai.for_guild(guild_id).kyosai_bid(user_id, amount, self._now())

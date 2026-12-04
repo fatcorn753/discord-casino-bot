@@ -66,11 +66,12 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             )
 
     def _refund_bids_on_seller_frames(self, guild_id: int, user_id: int, now: float) -> None:
+        # active と同様に standby（返金済み補欠）入札も cancelled にする（#255。escrow=0 なので返金は発生しない）
         rows = self._all(
-            "SELECT b.id, b.board_frame_id, b.bidder, b.escrow "
+            "SELECT b.id, b.board_frame_id, b.bidder, b.escrow, b.status "
             "FROM kyosai_offer_bids b "
             "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
-            "WHERE b.guild_id=? AND b.status='active' AND f.guild_id=? AND f.seller=? AND f.status='active' "
+            "WHERE b.guild_id=? AND b.status IN ('active', 'standby') AND f.guild_id=? AND f.seller=? AND f.status='active' "
             "ORDER BY b.id",
             (guild_id, guild_id, user_id),
         )
@@ -93,6 +94,7 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
                 "kyosai_offer_auction_cancelled",
                 frame_id=r["board_frame_id"],
                 refund=r["escrow"],
+                standby=r["status"] == "standby",
             )
 
     def cancel_offer_frames_for(self, guild_id: int, user_id: int, now: float) -> int:
@@ -123,7 +125,7 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         self._kyosai_pull_back_for(guild_id, user_id, now)
 
     def _kyosai_pull_back_for(self, guild_id: int, user_id: int, now: float) -> int:
-        """進行中の競りの入札と、出品中の全オファー枠を取り消す。引き戻した件数を返す。"""
+        """進行中の競りの入札（active と standby 両方。#255）と、出品中の全オファー枠を取り消す。引き戻した件数を返す。"""
         pulled = self.cancel_offer_frames_for(guild_id, user_id, now)
         for row in self._all(sql("kyosai/base", "list_open_top_bidder_auctions"), (guild_id, user_id)):
             if row["top_bid"] > 0:
@@ -134,7 +136,8 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             self._conn.execute(sql("kyosai/base", "reset_top_bid"), (row["id"],))
             pulled += 1
         for row in self._all(
-            "SELECT id, escrow FROM kyosai_offer_bids WHERE guild_id=? AND bidder=? AND status='active' ORDER BY id",
+            "SELECT id, escrow FROM kyosai_offer_bids "
+            "WHERE guild_id=? AND bidder=? AND status IN ('active', 'standby') ORDER BY id",
             (guild_id, user_id),
         ):
             self._conn.execute(

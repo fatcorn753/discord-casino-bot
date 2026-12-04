@@ -118,10 +118,6 @@ def _subtree_ids(frame: OfferFrame) -> set[int]:
     return ids
 
 
-def _has_auction_descendant(frame: OfferFrame) -> bool:
-    return any(child.auction or _has_auction_descendant(child) for child in frame.children)
-
-
 class KyosaiRepo(Base):
     def _expire_offer_frames_for(self, guild_id: int, now: float) -> int:
         """期限切れの枠（および配下の子枠）をまとめて expired に更新する（精算待ちの競り盤とその祖先は除く）。"""
@@ -372,12 +368,7 @@ class KyosaiRepo(Base):
             if not ok or isinstance(spec, Failure):
                 assert isinstance(spec, Failure)
                 return False, spec
-            if (
-                spec.side == kyosai.SIDE_BAND
-                and (spec.max_delta is None or spec.max_delta > 0)
-                and _has_auction_descendant(frame)
-            ):
-                return False, fail("kyosai_mixed_band_no_auction")
+            # #255: 混合バンド配下の売り競り子は解禁済み（standby モデル）。band 自身への auction 付与のみ _check_auction で拒否
             if self._adding_auction_to_bidded_board(gid, seller, chain, spec.auction):
                 return False, fail("kyosai_frame_has_bids")
             self._conn.execute(
