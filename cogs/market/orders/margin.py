@@ -125,7 +125,8 @@ async def margin_order(
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)
         price = cog._market_svc.latest_price(sym.key)
-        units, notional, margin = margin_quote(collateral, leverage, price)
+        spread = cog._market_svc.trade_spread_rate(sym.key)
+        units, notional, margin, fee = margin_quote(collateral, leverage, price, spread)
         if units < 1:
             await refuse(
                 "その証拠金とレバレッジでは 0.001枚も建てられません。証拠金を増やすか、レバレッジを上げてください。"
@@ -140,6 +141,12 @@ async def margin_order(
         direction = "売り建て" if side == "short" else "買い建て"
         gain = "下がると利益、上がると損失" if side == "short" else "上がると利益、下がると損失"
         rate_note = _rate_hint(cog, gid, side, sym.key)
+        cost_line = (
+            f"預ける担保 **{ui.pelica(margin)}** ＋ 売買スプレッド **{ui.pelica(fee)}**"
+            f" ＝ 計 **{ui.pelica(margin + fee)}**（指定額 {ui.pelica(collateral)} 以内）"
+            if fee > 0
+            else f"預ける担保 **{ui.pelica(margin)}**（価格で割り切れない分は切り捨てるので、証拠金以下）"
+        )
         reply = await fn(
             interaction,
             notional >= CONFIRM_FROM,  # 確認を挟むかは、建てる総額で決める（証拠金ではない）
@@ -147,7 +154,7 @@ async def margin_order(
             f"**{sym.name}** を、いまの価格 **{market.pel(price)}** で{direction}ます。\n"
             f"証拠金 {ui.pelica(collateral)} × レバレッジ **{leverage}倍** → 建玉総額 約 {ui.pelica(target_notional)}"
             f"（実際は **{market.lots(units)}**・{ui.pelica(int(notional))}）\n"
-            f"預ける担保 **{ui.pelica(margin)}**（価格で割り切れない分は切り捨てるので、証拠金以下）\n"
+            f"{cost_line}\n"
             f"{rate_note}\n"
             f"価格が{gain}です。口座ぜんたいの担保余裕度が {market.LOSSCUT_RATIO:.0%} を下回ると、損の大きい建玉から強制決済されます。{spread_note(cog, sym.key)}{margin_jump_note(cog, sym.key)}",
             f"{label}する",
@@ -155,7 +162,8 @@ async def margin_order(
         if reply is None:
             return
         price = cog._market_svc.latest_price(sym.key)
-        units = margin_quote(collateral, leverage, price)[0]  # 確認を待つ間に動いた価格で、確定する
+        spread = cog._market_svc.trade_spread_rate(sym.key)
+        units = margin_quote(collateral, leverage, price, spread)[0]  # 確認を待つ間に動いた価格・スプレッドで確定する
         res = cog._market_svc.margin_open(gid, uid, side, units, price, leverage, sym.key)
         if not res.ok:
             await ui.reply_error(interaction, format_failure(res.reason), title=f"{label}できませんでした")

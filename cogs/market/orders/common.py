@@ -18,11 +18,23 @@ RNG = random.SystemRandom()
 CONFIRM_FROM = get_catalogs().market().market.confirm_from  # この額以上の売買は確認ボタンを挟む
 
 
-def margin_quote(collateral: int, leverage: int, price: float) -> tuple[int, float, int]:
-    """証拠金 × レバレッジ の総額で建てられる (口数, 実際の総額, 担保)。担保の式は repo（infra/db/margin.py）と同じ。"""
-    units = int(collateral * leverage * market.UNIT // price)
-    notional = units * price / market.UNIT
-    return units, notional, math.ceil(round(notional / leverage, 6))
+def margin_quote(collateral: int, leverage: int, price: float, spread: float = 0.0) -> tuple[int, float, int, int]:
+    """証拠金予算（担保＋動的スプレッド）とレバレッジで建てられる最大の (口数, 実際の総額, 担保, スプレッド)。
+
+    担保・スプレッドの式は repo（infra/db/margin.py）と同じ。担保 + スプレッド <= collateral を満たす最大口数を返す。
+    """
+    if collateral <= 0 or leverage <= 0 or price <= 0:
+        return 0, 0.0, 0, 0
+    spread = max(0.0, spread)
+    units = int(collateral * leverage * market.UNIT // (price * (1 + leverage * spread)))
+    while units > 0:
+        notional = units * price / market.UNIT
+        margin = math.ceil(round(notional / leverage, 6))
+        fee = math.ceil(round(notional * spread, 6))
+        if margin + fee <= collateral:
+            return units, notional, margin, fee
+        units -= 1
+    return 0, 0.0, 0, 0
 
 
 async def default_confirmed_reply(interaction: discord.Interaction, needed: bool, title: str, text: str, label: str):
