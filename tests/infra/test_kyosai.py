@@ -1113,7 +1113,8 @@ def test_sell_into_buy_offer_respects_pair_limit_katagi_and_gate(eco):
     assert not ok_g and why_g.code == "kyosai_gate_locked"
 
 
-def test_sellable_offers_put_user_targeted_first_then_higher_price(eco):
+def test_sellable_offers_are_sorted_fully_by_unit_price_desc_then_id(eco):
+    """売り手向けの半板は公開枠・個人宛て枠を合算して完全に単価の高い順（同単価は id 昇順）。あなた宛ての固定先頭はない（#237）。"""
     give(eco, B, 10)
     for uid in (A, C):
         _bal(eco, uid, 100_000)
@@ -1129,11 +1130,28 @@ def test_sellable_offers_put_user_targeted_first_then_higher_price(eco):
     ok4, _other = eco.kyosai.kyosai_offer_frame_create(
         C, NOW, max_delta=5, unit_price=999, target=kyosai.user_target(A), side="buy"
     )
-    assert ok1 and ok2 and ok3 and ok4
-    assert [o["id"] for o in eco.kyosai.kyosai_sellable_offers(B, NOW)] == [mine.id, high.id, low.id]
+    ok5, tie = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, max_delta=5, unit_price=300, target=kyosai.PUBLIC_TARGET, side="buy"
+    )
+    assert ok1 and ok2 and ok3 and ok4 and ok5
+    # あなた宛ての mine(単価50) は安いので最後になる（先頭固定ではない）。同単価300は id 昇順（high < tie）
+    assert [o["id"] for o in eco.kyosai.kyosai_sellable_offers(B, NOW)] == [high.id, tie.id, low.id, mine.id]
     # ほかの人宛ての枠は見えない
     give(eco, D, 1)
-    assert [o["id"] for o in eco.kyosai.kyosai_sellable_offers(D, NOW)] == [high.id, low.id]
+    assert [o["id"] for o in eco.kyosai.kyosai_sellable_offers(D, NOW)] == [high.id, tie.id, low.id]
+
+
+def test_buyable_offers_are_sorted_fully_by_unit_price_asc_then_id(eco):
+    """買い手向けの半板は公開枠・個人宛て枠を合算して完全に単価の安い順（同単価は id 昇順）。あなた宛ての固定先頭はない（#237）。"""
+    give(eco, A, 30)
+    eco.wallet.credit(B, 100_000, "テスト")
+    create = eco.kyosai.kyosai_offer_frame_create
+    ok1, cheap = create(A, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    ok2, mine = create(A, NOW, min_delta=-5, unit_price=900, target=kyosai.user_target(B))
+    ok3, tie = create(A, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    assert ok1 and ok2 and ok3
+    # あなた宛ての mine(単価900) は高いので最後になる（先頭固定ではない）。同単価100は id 昇順（cheap < tie）
+    assert [o["id"] for o in eco.kyosai.kyosai_buyable_offers(B, NOW)] == [cheap.id, tie.id, mine.id]
 
 
 def test_new_buy_offer_crosses_public_fixed_sell_offers_at_maker_price_in_price_time_order(eco):
