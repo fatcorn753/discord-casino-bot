@@ -98,6 +98,7 @@ def build_services(
             crypto=repos.crypto,
             bonds=repos.bonds,
             assets=repos.assets,
+            company=repos.company,
         ),
         labor=LaborService(labor=repos.labor, clock=clock, relics=repos.relics),
         arena=ArenaService(arena=repos.arena, clock=clock),

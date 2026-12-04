@@ -75,6 +75,7 @@ from infra.db.lazy_bridges import (
     lazy_margin_ratio_reader,
     lazy_seizure_value_step,
     lazy_wealthy_reader,
+    lazy_working_capital_reader,
 )
 from infra.db.loans import LoanRepo
 from infra.db.margin import MarginRepo
@@ -283,6 +284,8 @@ def open_repositories(
 
     bonds = BondRepo(db, account, bank, debt_repay=debt.repay_all_of_for, collateral_guard=margin, strict=strict)
     options = OptionRepo(db, account, market, market_events, earnings, bank, debt, strict=strict)
+    # P2P・共済のペア上限は支払う側の運転資本（B/S の liquid_net）から算定する。assets は後で組み立てるので遅延解決
+    working_capital_reader = lazy_working_capital_reader(lambda: assets.working_capital_for)
     p2p = P2PRepo(
         db,
         account,
@@ -294,8 +297,11 @@ def open_repositories(
         strict=strict,
         inventory=inventory,
         profile=profile,
+        working_capital_reader=working_capital_reader,
     )
-    kyosai = KyosaiRepo(db, account, bank, notices, strict=strict, status_reader=debt)
+    kyosai = KyosaiRepo(
+        db, account, bank, notices, strict=strict, status_reader=debt, working_capital_reader=working_capital_reader
+    )
 
     seizure_step = compose_asset_seizure_steps(
         (

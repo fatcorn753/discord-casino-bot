@@ -220,11 +220,16 @@ def half_board_lines(svc: KyosaiService, guild_id: int, uid: int, side: OfferSid
     return [*_half_board_sells(svc, guild_id, uid, limit), "", *_half_board_buys(svc, guild_id, uid, limit)]
 
 
+def _half_board_mark(target_kind: str) -> str:
+    """半板の行の宛先マーク。全員公開の 🌐 表記は省略し、自分宛ての枠にだけ 🎯 を付ける（#237）。"""
+    return "🎯 " if target_kind == kyosai.TARGET_USER else ""
+
+
 def _half_board_sells(svc: KyosaiService, guild_id: int, uid: int, limit: int) -> list[str]:
     sells = svc.buyable_offers(guild_id, uid)
-    head = "**📤 いま出ている売りオファー**（安い順・あなた宛てが先）"
+    head = "**📤 いま出ている売りオファー**（完全に単価の安い順。同単価は古い枠から）"
     lines = [
-        f"・#{o['id']} {'🎯' if o['target_kind'] == kyosai.TARGET_USER else '🌐'}"
+        f"・{_half_board_mark(o['target_kind'])}#{o['id']}"
         f"{' 🔨競り 最低' if o['auction'] else ''} 単価 {ui.pelica(o['unit_price'])}"
         f" × 最大 {o['effective_units']:,}口（<@{o['seller']}>）"
         for o in sells[:limit]
@@ -236,9 +241,9 @@ def _half_board_sells(svc: KyosaiService, guild_id: int, uid: int, limit: int) -
 
 def _half_board_buys(svc: KyosaiService, guild_id: int, uid: int, limit: int) -> list[str]:
     buys = svc.sellable_offers(guild_id, uid)
-    head = "**📥 いま出ている買いオファー**（高い順・あなた宛てが先）"
+    head = "**📥 いま出ている買いオファー**（完全に単価の高い順。同単価は古い枠から）"
     lines = [
-        f"・#{o['id']} {'🎯' if o['target_kind'] == kyosai.TARGET_USER else '🌐'} 単価 {ui.pelica(o['unit_price'])}"
+        f"・{_half_board_mark(o['target_kind'])}#{o['id']} 単価 {ui.pelica(o['unit_price'])}"
         f" × 最大 {o['effective_units']:,}口（<@{o['buyer']}>）"
         for o in buys[:limit]
     ]
@@ -862,7 +867,7 @@ class OfferFramePanel(ui.OwnerView):
             "🔨 共済オファー競り開始",
             f"<@{frame.seller}> が共済の口を競りに出しました（枠 **#{frame.id}**・{cap_note}・"
             f"{price_note}締切 <t:{int(frame.expiration)}:R>）。\n"
-            "`/共済 状況` のパネルの「🔨 競りに入札」から「単価 × 希望口数」で入札できます。",
+            "`/共済 状況` の「📥 買う板」で競り枠を選ぶと開く入札画面から「単価 × 希望口数」で入札できます。",
         )
         try:
             await ui.send_channel(channel, embed=embed)

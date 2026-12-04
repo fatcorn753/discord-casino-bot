@@ -146,6 +146,12 @@ class WalletSectionContract:
 
 
 @dataclass(frozen=True)
+class LivingCostSectionContract:
+    exemption: int
+    rate: float
+
+
+@dataclass(frozen=True)
 class TransferSectionContract:
     fee_rate: float
     daily_limit: int
@@ -221,7 +227,8 @@ class P2pSectionContract:
     min_increment_rate: float
     min_increment: int
     snipe_seconds: int
-    pair_daily_limit: int
+    pair_daily_limit_floor: int
+    pair_daily_limit_rate: float
     min_price: int
     item_price_range: tuple[float, float]
     horse_price_range: tuple[int, int]
@@ -256,6 +263,7 @@ class StreamSectionContract:
 @dataclass(frozen=True)
 class EconomyCatalogContract:
     wallet: WalletSectionContract
+    living_cost: LivingCostSectionContract
     transfer: TransferSectionContract
     loans: LoansSectionContract
     quizpay: QuizpaySectionContract

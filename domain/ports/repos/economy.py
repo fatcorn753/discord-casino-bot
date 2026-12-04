@@ -169,6 +169,10 @@ class IWalletBalanceRepo(IGuildScopedRepo):
     def claim_daily(self, user_id: int, today: datetime.date, slot: int | None = None) -> "DailyResult":
         raise NotImplementedError
 
+    def active_daily_users(self, since: datetime.date, until: datetime.date) -> set[int]:
+        """ユーザー自身が指定期間内にデイリーを受け取ったユーザーID。"""
+        raise NotImplementedError
+
     def transfer(
         self,
         sender: int,
@@ -239,4 +243,7 @@ class IAssetRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def net_rank_of(self, user_id: int, user_ids: set[int] | None = None) -> RankEntry | None:
+        raise NotImplementedError
+
+    def working_capital_for(self, guild_id: int, user_id: int, now: float) -> int:
         raise NotImplementedError

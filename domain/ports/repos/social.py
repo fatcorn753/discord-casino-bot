@@ -427,3 +427,7 @@ class ICompanyRepo(IGuildScopedRepo):
 
     def company_settle_all(self, now: float) -> list[CompanyBankrupt]:
         raise NotImplementedError
+
+    def company_collect_living_costs(self, day: str, amounts: dict[int, int]) -> dict[int, int]:
+        """生活費を残高から回収し、実際に回収した額を帝愛物産のプールへ入れる。"""
+        raise NotImplementedError
