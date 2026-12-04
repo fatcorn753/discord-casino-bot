@@ -13,7 +13,7 @@ import pytest
 
 from cogs.kyosai.cog import KyosaiCog, motion_embed
 from cogs.kyosai.offer_panel import OfferFramePanel
-from cogs.kyosai.panel import BidOfferModal, BuyOfferModal, KyosaiPanel, SellOfferModal, panel_embed
+from cogs.kyosai.panel import AskOfferModal, BidOfferModal, BuyOfferModal, KyosaiPanel, SellOfferModal, panel_embed
 from domain import kyosai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must, selects
@@ -824,3 +824,126 @@ def test_status_panel_lists_standby_bids_and_row2_select_cancels_one(tmp_path, m
     assert c_bid_id == []
     ok_x, why_x = cog._kyosai.cancel_standby_bid(G, B, 999999)
     assert not ok_x and isinstance(why_x, kyosai.Failure) and why_x.code == "kyosai_bid_not_found"
+
+
+def _with_announce(guild, ch):
+    """テスト用ギルドに告知チャンネル（システムチャンネル）を足す。"""
+    guild.system_channel = ch
+    guild.me = SimpleNamespace(id=999)
+
+
+def test_offer_panel_buy_root_auction_toggle_creates_reverse_auction_and_announces(tmp_path, monkeypatch):
+    """📥 買いのルート追加で 🔨 競り を選ぶと逆競り枠ができ、全員公開なら告知チャンネルに開始を投稿する（#239）。"""
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    _with_announce(guild, ch)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+    give(bot, A, 100)
+
+    it_cmd = interaction(A, guild, ch)
+    asyncio.run(invoke(cog.offer_frames, cog, as_interaction(it_cmd)))
+    panel = it_cmd.response.sent[0]["view"]
+    it_add = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel) if b.label == "➕ 追加"), as_interaction(it_add)))
+    side_picker = it_add.followup.sent[0][1]["view"]
+    buy_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("📥 買いオファー"))
+    it_buy = interaction(A, guild, ch)
+    asyncio.run(invoke(buy_btn, as_interaction(it_buy)))
+    picker = it_buy.response.edited[0]["view"]
+    it_mode = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🔨 競り"), as_interaction(it_mode)))
+    picker2 = it_mode.response.edited[0]["view"]
+    assert next(b for b in buttons(picker2) if b.label == "🔨 競り").style == discord.ButtonStyle.primary
+    it_pub = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker2) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
+    modal = it_pub.response.modals[-1]
+    assert "買い提示上限単価" in modal.unit_price.label  # 逆競りでは単価 = 買い手の提示上限
+    modal.units._value = "30"
+    modal.unit_price._value = "100"
+    modal.duration._value = ""
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー枠を追加しました" in must(it_sub.response.edited[0]["embed"].title)
+    assert "📥 買い・🔨 逆競り" in must(it_sub.response.edited[0]["embed"].description)
+    frame = cog._kyosai.offer_frames(G, A)[0]
+    assert frame.side == kyosai.SIDE_BUY and frame.auction is True and frame.max_delta == 30 and frame.unit_price == 100
+    # 公開の逆競り開始が告知チャンネルへ（「📤 売る板」への誘導つき）
+    assert ch.sent and "逆競り" in must(ch.sent[-1].description) and "📤 売る板" in must(ch.sent[-1].description)
+
+
+def test_status_panel_sell_tab_opens_ask_modal_for_reverse_frame(tmp_path, monkeypatch):
+    """「📤 売る板」に逆競り枠が載り、選ぶと売り入札モーダル（希望売却単価×希望口数）が開いて譲渡ロックされる（#239）。"""
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    _with_announce(guild, ch)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+    ok, saved = cog._kyosai.create_offer_frame(
+        G, A, max_delta=20, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY, auction=True
+    )
+    assert ok and not isinstance(saved, kyosai.Failure)
+    give(bot, B, 30)
+
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    tab = next(b for b in buttons(panel_b) if b.label == "📤 売る板")
+    it = interaction(B, guild, ch)
+    asyncio.run(invoke(tab, as_interaction(it)))
+    view = it.response.edited[0]["view"]
+    desc = must(it.response.edited[0]["embed"].description)
+    assert "🔨 逆競りオファー" in desc and "譲渡可能 **30口**" in desc  # ロック前は全額譲渡可能
+    opt = offer_select(view).options[0]
+    assert opt.value == str(saved.frame.id) and "🔨" in opt.label and "買い上限" in opt.label
+
+    # 選んだ瞬間に売り入札モーダルが開く（売れる上限は min(実効口数, 譲渡可能口数)）
+    it2 = interaction(B, guild, ch)
+    it2.data = {"values": [str(saved.frame.id)]}
+    asyncio.run(view._on_pick_sell_offer(as_interaction(it2)))
+    modal = it2.response.modals[-1]
+    assert isinstance(modal, AskOfferModal) and modal.max_units == 20
+    assert "希望売却単価" in modal.unit_price.label and modal.unit_price._value == "100"  # 既定値は上限単価
+    modal.unit_price._value = "80"
+    modal.units._value = "6"
+    it3 = interaction(B, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it3)))
+    notice = must(it3.followup.sent[0][1]["embed"])
+    assert "売り入札しました" in notice.title and "ロック" in notice.description
+    redrawn = must(it3.response.edited[0]["embed"].description)
+    assert "譲渡可能 **24口**（🔒 売り入札でロック中 6口）" in redrawn  # ロック内訳つきで描き直す
+    assert cog._kyosai.locked_units(G, B) == 6 and cog._kyosai.transferable_units(G, B) == 24
+    assert cog._kyosai.status(G, B)["units"] == 30  # 所有権は本人のまま
+    assert any("売り入札" in must(e.title) for e in ch.sent)  # 公開盤への売り入札を告知
+
+
+def test_status_panel_lists_standby_sell_bid_and_row2_cancels_it(tmp_path, monkeypatch):
+    """押し出された売り入札（standby）は「待機中の入札」に出て row 2 の取消 Select でその場で取り消せる（#239・#255）。"""
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    C = 3
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+    give(bot, B, 10)
+    give(bot, C, 10)
+    ok, saved = cog._kyosai.create_offer_frame(
+        G, A, max_delta=10, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY, auction=True
+    )
+    assert ok and not isinstance(saved, kyosai.Failure)
+    auc = saved.frame
+    assert cog._kyosai.ask_offer(G, B, auc.id, 90, 10)[0]
+    ok_c, res_c = cog._kyosai.ask_offer(G, C, auc.id, 80, 10)
+    assert ok_c and res_c["pruned_count"] == 1  # 安い C が枠を埋め、B は standby へ
+
+    desc = must(panel_embed(cog._kyosai, G, B).description)
+    assert "待機中の入札" in desc and "ロック解除済み" in desc and f"盤 #{auc.id}" in desc
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    row2 = [s for s in selects(panel_b) if s.row == 2]
+    assert len(row2) == 1 and "売り入札" in row2[0].options[0].label
+    bid_id = int(row2[0].options[0].value)
+
+    it = interaction(B, guild, ch)
+    it.data = {"values": [str(bid_id)]}
+    asyncio.run(panel_b._on_pick_standby_cancel(as_interaction(it)))
+    notice = must(it.followup.sent[0][1]["embed"])
+    assert "取り消しました" in notice.title and "ロック" in notice.description
+    assert cog._kyosai.standby_bids(G, B) == []
+    assert cog._kyosai.locked_units(G, B) == 0 and cog._kyosai.transferable_units(G, B) == 10
