@@ -15,8 +15,8 @@ from domain.ports.contracts import (
 )
 from infra.db.sql_loader import sql
 
-from .auction import KyosaiRepo as Base
 from .base import DAY
+from .daily import KyosaiRepo as Base
 
 
 def _to_buyable(frame: OfferFrame, eff: int) -> KyosaiBuyableOffer:
@@ -71,6 +71,11 @@ def _to_depth_quote(frame: OfferFrame, eff: int) -> KyosaiDepthQuote:
 
 
 _PUBLIC_VIEWER = -1  # 公開の枠だけを拾うための、だれでもない見る人
+
+# 事後交差スキャン（#251）の対象エントリ: (枠, 実効口数, ルートからの祖先チェーン)
+_PostCrossEntry = tuple[OfferFrame, int, list[OfferFrame]]
+# (売りエントリ, 買いエントリ, 幾何平均の約定単価)
+_PostCrossPair = tuple[_PostCrossEntry, _PostCrossEntry, int]
 
 
 def _public_fixed_entries(
@@ -559,6 +564,7 @@ class KyosaiRepo(Base):
             trade_frame_id=frame.id,
             now=now,
         )
+        self._post_cross_scan_for(gid, now)  # 口の移動で復活した待機枠の事後交差を拾う（#251）
         return True, {
             "frame_id": frame.id,
             "seller": frame.seller,
@@ -741,6 +747,7 @@ class KyosaiRepo(Base):
                 unit_price=price,
                 total=total,
             )
+            self._post_cross_scan_for(gid, now)  # 口と残高の移動で復活した待機枠の事後交差を拾う（#251）
             return True, {
                 "frame_id": frame.id,
                 "seller": seller,
@@ -780,6 +787,9 @@ class KyosaiRepo(Base):
                 fill = self._fill_crossing_for(gid, taker, maker, now)
                 if fill is not None:
                     fills.append(fill)
+            # 即時交差（メイカー値）を優先処理したあと、その結果で別の待機枠が玉突き復活した場合のみ、
+            # 事後交差スキャンが幾何平均（等対数リターン）で拾う（#251）
+            fills.extend(self._post_cross_scan_for(gid, now))
             return fills
 
     def _crossing_makers_for(self, gid: int, taker: OfferFrame, now: float) -> list[OfferFrame]:
@@ -848,6 +858,133 @@ class KyosaiRepo(Base):
         return {
             "maker_frame_id": maker.id,
             "taker_frame_id": taker.id,
+            "seller": seller,
+            "buyer": buyer,
+            "units": units,
+            "unit_price": price,
+            "total": total,
+            "fee": fee,
+        }
+
+    # 事後交差の自動約定（#251）: 外部イベントで実効口数が復活した公開定価の売り枠・買い枠が P_b >= P_s なら、
+    # テイカー不在のため幾何平均（等対数リターン）単価で約定させる。毎分の tick と共済イベント直後にスキャンする
+
+    def kyosai_post_cross_scan(self, now: float) -> list[KyosaiOfferFill]:
+        """公開定価末端の売り枠と買い枠の事後交差（P_b >= P_s）をスキャンし、幾何平均単価で自動約定した分を返す（#251）。
+
+        帝愛競り落札・他約定でのバンド回復・配当やカジノ等での残高増加で実効 0 口だった枠が目覚めて
+        反対側の公開定価枠と交差した場合に拾う。手数料・ペア日次上限・カタギ・封鎖・自己約定禁止・
+        双方へのお知らせ・祖先チェーンの net_delta 更新は即時交差と同じ。1回のスキャンの約定回数には上限がある。
+        """
+        with self._db.tx():
+            gid = self._g()
+            self.bank_sync(gid, now)
+            self._expire_offer_frames_for(gid, now)
+            if self._gate_locked_for(gid, now):
+                return []
+            return self._post_cross_scan_for(gid, now)
+
+    def _post_cross_scan_for(self, gid: int, now: float) -> list[KyosaiOfferFill]:
+        """事後交差スキャンの本体（外側のトランザクション内で呼ぶ）。約定した分を返す。"""
+        self._expire_offer_frames_for(gid, now)
+        if self._gate_locked_for(gid, now):
+            return []
+        fills: list[KyosaiOfferFill] = []
+        for _ in range(kyosai.POST_CROSS_MAX_FILLS):  # 無限往復防止の安全弁（#251）
+            pair = self._best_post_cross_pair_for(gid, now)
+            if pair is None:
+                break
+            fill = self._fill_post_cross_for(gid, pair, now)
+            if fill is None:
+                break
+            fills.append(fill)
+        return fills
+
+    def _public_fixed_entries_all_for(self, gid: int, now: float) -> list[_PostCrossEntry]:
+        """全オーナーの公開定価末端枠と実効口数・祖先チェーン（実効 0 口・カタギでないオーナーの枠は除く。#251）。"""
+        rows: list[KyosaiOfferFrameRow] = self._all(
+            "SELECT * FROM kyosai_offer_frames WHERE guild_id=? AND status='active' AND expiration>? ORDER BY id",
+            (gid, now),
+        )
+        by_owner: dict[int, list[KyosaiOfferFrameRow]] = {}
+        for r in rows:
+            by_owner.setdefault(r["seller"], []).append(r)
+        out: list[_PostCrossEntry] = []
+        for owner, owner_rows in by_owner.items():
+            if not self._is_katagi_for(gid, owner, now):
+                continue
+            forest = kyosai.build_offer_forest(owner_rows, now)
+            for frame, eff in _public_fixed_entries(
+                forest, self.units_of_for(gid, owner), self._account.raw_balance(gid, owner), now
+            ):
+                if eff <= 0:
+                    continue
+                chain = kyosai.find_frame_chain(forest, frame.id, now)
+                if chain is not None:
+                    out.append((frame, eff, chain))
+        return out
+
+    def _best_post_cross_pair_for(self, gid: int, now: float) -> _PostCrossPair | None:
+        """事後交差して約定できる最良ペアを返す。買い枠は単価高い順・売り枠は単価安い順（同単価は id ASC）。
+
+        自己約定（同じオーナーの売り枠と買い枠）は除き、実効口数とペア上限の残りで 1 口も約定できないペアは飛ばす。
+        """
+        entries = self._public_fixed_entries_all_for(gid, now)
+        buys = sorted(
+            (e for e in entries if e[0].side == kyosai.SIDE_BUY),
+            key=lambda e: (-(e[0].unit_price or 0), e[0].id),
+        )
+        sells = sorted(
+            (e for e in entries if e[0].side == kyosai.SIDE_SELL),
+            key=lambda e: (e[0].unit_price or 0, e[0].id),
+        )
+        for b_frame, b_eff, b_chain in buys:
+            for s_frame, s_eff, s_chain in sells:
+                if s_frame.seller == b_frame.seller:
+                    continue
+                buy_price, sell_price = b_frame.unit_price or 0, s_frame.unit_price or 0
+                if not kyosai.offers_cross(buy_price, sell_price):
+                    break  # 売りは安い順なので、これより高い売り単価では交差しない
+                price = kyosai.geometric_cross_price(sell_price, buy_price)
+                room = self._pair_limit_for(gid, b_frame.seller, now) - self._pair_total_for(
+                    gid, s_frame.seller, b_frame.seller, now
+                )
+                if kyosai.fill_units(sell_cap=s_eff, buy_cap=b_eff, pair_room=room, unit_price=price) > 0:
+                    return (s_frame, s_eff, s_chain), (b_frame, b_eff, b_chain), price
+        return None
+
+    def _fill_post_cross_for(self, gid: int, pair: _PostCrossPair, now: float) -> KyosaiOfferFill | None:
+        """事後交差した売り枠と買い枠を幾何平均単価で約定させる（できなければ None）。双方へお知らせを送る。"""
+        (s_frame, _s_eff, s_chain), (b_frame, _b_eff, b_chain), price = pair
+        seller, buyer = s_frame.seller, b_frame.seller
+        sell_cap = kyosai.effective_sell_units(s_chain, self.units_of_for(gid, seller))
+        buy_cap = kyosai.effective_buy_units(
+            b_chain, self.units_of_for(gid, buyer), self._account.raw_balance(gid, buyer), b_frame.unit_price
+        )
+        room = self._pair_limit_for(gid, buyer, now) - self._pair_total_for(gid, seller, buyer, now)
+        units = kyosai.fill_units(sell_cap=sell_cap, buy_cap=buy_cap, pair_room=room, unit_price=price)
+        if units <= 0:
+            return None
+        maker_id, taker_id = sorted((s_frame.id, b_frame.id))  # 両枠とも待機側なので、古い枠をメイカーとして記録する
+        total, fee = self._settle_fill_for(
+            gid,
+            seller=seller,
+            buyer=buyer,
+            units=units,
+            unit_price=price,
+            chains=(s_chain, b_chain),
+            trade_frame_id=maker_id,
+            now=now,
+        )
+        self._note.note_for(
+            gid, seller, "kyosai_offer_sold", frame_id=s_frame.id, units=units, unit_price=price, total=total
+        )
+        self._note.note_for(
+            gid, buyer, "kyosai_offer_bought", frame_id=b_frame.id, units=units, unit_price=price, total=total
+        )
+        return {
+            "maker_frame_id": maker_id,
+            "taker_frame_id": taker_id,
             "seller": seller,
             "buyer": buyer,
             "units": units,

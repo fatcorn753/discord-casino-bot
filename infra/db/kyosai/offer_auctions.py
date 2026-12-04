@@ -17,7 +17,7 @@ from domain.ports.contracts import (
     OfferFrame,
 )
 
-from .offers import KyosaiRepo as Base
+from .auction import KyosaiRepo as Base
 from .offers import _subtree_ids
 
 
@@ -406,6 +406,7 @@ class KyosaiRepo(Base):
             for row in due_boards:
                 target_kind = cast(kyosai.OfferTargetKind, row["target_kind"])
                 results.append(self._settle_single_board(gid, int(row["id"]), int(row["seller"]), target_kind, now))
+            self._post_cross_scan_for(gid, now)  # 競り精算で口が動いて復活した待機枠の事後交差を拾う（#251）
             return results
 
     def _close_board_frames(self, gid: int, seller: int, board_id: int, new_status: str) -> None:
