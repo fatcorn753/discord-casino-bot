@@ -162,7 +162,7 @@ def bs_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:
     lines.append(f"\n**🧾 純資産（総資産 − 負債）: {ui.pelica(g['net'])}**")
     e = ui.embed(f"🧾 {name} の貸借対照表（B/S）", "\n".join(lines), ui.GOLD)
     e.set_footer(
-        text="短期貸付金（3日以下）は流動資産、長期貸付金・延滞債権は固定資産に区分します ｜ 金額はいまの評価額"
+        text="短期貸付金（3日以下）は流動、長期・延滞は固定 ｜ 着せ替え等は買値、馬は購入価格＋引退金の見込み、発掘品は目安の価値、工具・寮は強化費用"
     )
     return e
 

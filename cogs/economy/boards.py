@@ -5,14 +5,16 @@ import logging
 
 import discord
 
+from cogs.economy.financials import FinancialStatementsView, bs_embed
 from cogs.shared import logthrottle, ranking, ui
 from domain.ports.contracts import LeaderboardRow
 from domain.ports.repos import IGuildRepo
+from services.financials import FinancialsService
 from services.ranking import RankingService
 
 
 class RankingView(ui.OwnerView):
-    """ランキングの切り替え（純資産 / 総資産 / 流動資産 / 運転資本 の 4 タブ）と、自分の資産の内訳。押せるのは、開いた本人だけ。"""
+    """ランキングの切り替え（純資産 / 総資産 / 流動資産 / 運転資本 の 4 タブ）と、自分の財務3表への導線。押せるのは開いた本人だけ。"""
 
     # measure -> (タイトル, フッター)。ボタンと同じ順に 1 行のタブとして並ぶ
     TABS: dict[str, tuple[str, str]] = {
@@ -30,16 +32,25 @@ class RankingView(ui.OwnerView):
         ),
         "liquid_net": (
             "🏆 このサーバーのランキング（運転資本）",
-            "運転資本 = 流動資産 − 負債（固定資産は含まない） ｜ 内訳は「自分の内訳」で",
+            "運転資本 = 流動資産 − 負債（固定資産は含まない） ｜ 内訳は「自分の財務」で",
         ),
     }
 
-    def __init__(self, ranking_repos: RankingService, user_id: int, guild_id: int):
+    def __init__(
+        self,
+        ranking_repos: RankingService,
+        user_id: int,
+        guild_id: int,
+        financials_svc: FinancialsService | None = None,
+    ):
         super().__init__(
             user_id,
             timeout=300,
             owner_message="これは他の人のランキングです。`/ペリカ ランキング` で自分を開けます。",
         )
+        self._ranking_svc = ranking_repos
+        self._financials_svc = financials_svc
+        self.guild_id = guild_id
         self.repos = ranking_repos.for_guild(guild_id)
         self.user_id = user_id
 
@@ -78,10 +89,20 @@ class RankingView(ui.OwnerView):
     async def liquid_net(self, interaction: discord.Interaction, _button: discord.ui.Button):
         await self._switch(interaction, "liquid_net")
 
-    @discord.ui.button(label="自分の内訳", emoji="🧾", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="自分の財務", emoji="📊", style=discord.ButtonStyle.secondary)
     async def mine(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        e = ranking.build_breakdown_embed(self.repos, self.user_id, interaction.user.display_name)
-        await interaction.response.send_message(embed=e, ephemeral=True)
+        if self._financials_svc is not None:
+            view = FinancialStatementsView(
+                self._financials_svc, self._ranking_svc, self.user_id, self.guild_id, interaction.user.display_name
+            )
+            await interaction.response.send_message(
+                embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            )
+            return
+        e = bs_embed(self.repos, self.user_id, interaction.user.display_name)
+        await interaction.response.send_message(
+            embed=e, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        )
 
 
 def board_embed(ranking_repos: RankingService, guild_id: int, interval_minutes: int) -> discord.Embed:

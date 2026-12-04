@@ -95,31 +95,3 @@ def section_lines(repos: RankingService, user_id: int, parts: dict[str, int], ke
         if k == "company":
             out += company_notes(repos.company_valuation(user_id))
     return out
-
-
-def build_breakdown_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:
-    """その人の総資産の、おおまかな内訳（貸借対照表の区分: 流動資産／固定資産／負債／純資産）。"""
-    from domain.types import FIXED_KEYS, LIABILITY_KEYS, LIQUID_KEYS, asset_groups
-
-    found = next(((total, p) for uid, total, p in repos.net_assets() if uid == user_id), None)
-    if found is None:
-        return ui.embed(f"🧾 {name} の資産の内訳", "まだ口座がありません。", ui.INFO)
-    _total, parts = found
-    g = asset_groups(parts)
-
-    def section(keys, negate=False):
-        return section_lines(repos, user_id, parts, keys, negate)
-
-    lines = ["**💧 流動資産**"] + (section(LIQUID_KEYS) or ["（なし）"])
-    lines.append("\n**🏛️ 固定資産**")
-    lines += section(FIXED_KEYS) or ["（なし）"]
-    lines.append(f"\n**総資産（流動＋固定）: {ui.pelica(g['gross'])}**")
-    lines.append("\n**📉 負債**")
-    lines += section(LIABILITY_KEYS, negate=True) or ["（なし）"]
-    lines.append(f"\n**負債合計: {ui.pelica(g['liabilities'])}**")
-    lines.append(f"\n**🧾 純資産（総資産 − 負債）: {ui.pelica(g['net'])}**")
-    e = ui.embed(f"🧾 {name} の資産の内訳", "\n".join(lines), ui.GOLD)
-    e.set_footer(
-        text="着せ替え・コレクションは買値、馬は購入価格＋引退金の見込み、発掘品は目安の価値、地下作業の工具・寮はこれまでの強化費用で数えます"
-    )
-    return e
