@@ -10,6 +10,10 @@ wallet:
     daily_double: daily_boost
     insurance: insurance
 
+living_cost:
+  exemption: 100000
+  rate: 0.002
+
 transfer:
   fee_rate: 0.10
   daily_limit: 20000

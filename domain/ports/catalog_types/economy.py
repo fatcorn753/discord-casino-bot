@@ -146,6 +146,12 @@ class WalletSectionContract:
 
 
 @dataclass(frozen=True)
+class LivingCostSectionContract:
+    exemption: int
+    rate: float
+
+
+@dataclass(frozen=True)
 class TransferSectionContract:
     fee_rate: float
     daily_limit: int
@@ -256,6 +262,7 @@ class StreamSectionContract:
 @dataclass(frozen=True)
 class EconomyCatalogContract:
     wallet: WalletSectionContract
+    living_cost: LivingCostSectionContract
     transfer: TransferSectionContract
     loans: LoansSectionContract
     quizpay: QuizpaySectionContract

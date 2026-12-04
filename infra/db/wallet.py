@@ -222,6 +222,17 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                 guarded,
             )
 
+    def active_daily_users(self, since: datetime.date, until: datetime.date) -> set[int]:
+        """指定期間内に本人がデイリーを受け取ったユーザーID。"""
+        with self._lock:
+            return {
+                row["user_id"]
+                for row in self._all(
+                    "SELECT user_id FROM user_daily WHERE guild_id=? AND last_daily>=? AND last_daily<=?",
+                    (self._g(), since.isoformat(), until.isoformat()),
+                )
+            }
+
     # ------------------------------------------------------------------ #
     # ランキング・統計・履歴                                              #
     # ------------------------------------------------------------------ #

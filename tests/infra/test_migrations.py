@@ -2237,6 +2237,7 @@ def test_stage3_additive_schema_upgrade_is_idempotent_at_current_version(tmp_pat
         assert conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "teiai_loan_tranches" in tables
+        assert "living_cost_runs" in tables
         assert {"unseasoned_amount", "seasoned_ts"} <= {
             r["name"] for r in conn.execute("PRAGMA table_info(teiai_deposits)")
         }
