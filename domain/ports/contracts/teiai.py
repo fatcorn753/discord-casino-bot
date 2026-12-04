@@ -127,7 +127,8 @@ class OfferFrame:
         - auction=False（定価）: 有効な子枠を持つ間は中間ノードとして隠れ、末端枠のみ提示する（子0件なら復活）。
           band は子枠が 0 件でも半板へ露出しない。
         - auction=True（競り）: 公開の枠として有効にしつつ、配下の子枠が auction=True なら親競り盤（board）へ統合し、
-          auction=False なら即決バイアウト定価枠として並立させる。
+          auction=False なら即決バイアウト定価枠として並立させる。band の競り盤（#239 Phase B）自身は直接入札対象に
+          ならず、配下の売り競り子は買う板へ・買い競り子は売る板へ、どちらも board=band で収集する。
         physical=False は交差検索など「枠があるか」だけを調べるとき用（保有口数・残高では絞らない）。
         sell_holdings は売り側の実効口数を絞る保有口数の上書き（#239: 譲渡ロックを引いた譲渡可能口数を渡す。
         省略時は owner_holdings が使われる）
@@ -199,11 +200,13 @@ class OfferFrame:
         sell_holdings: int | None = None,
     ) -> list["AvailableOffer"]:
         cur_board = self if board is None else board
+        # 両建て band 競り盤（#239 Phase B）の子枠は、保有口数・残高では絞らない（ペア相殺なら H=0・残高0 でも成立しうる）
+        eff_physical = physical and cur_board.side != "band"
         if self.side == "buy":
             # 逆競り盤（buy 枠の競り。#239）: 盤の実効は買い側の区間と残高で決まる
-            cap = self._buy_eff(owner_holdings, total_units, owner_cash, physical, buy_cap)
+            cap = self._buy_eff(owner_holdings, total_units, owner_cash, eff_physical, buy_cap)
         else:
-            cap = self._sell_eff(owner_holdings, total_units, physical, sell_cap, sell_holdings)
+            cap = self._sell_eff(owner_holdings, total_units, eff_physical, sell_cap, sell_holdings)
         cur_board_cap = cap if board is None else (board_cap if board_cap is not None else cap)
         found: list[AvailableOffer] = []
         if self.side != "band" and cap > 0 and self.visible_to(buyer_id):
@@ -511,7 +514,7 @@ class KyosaiOfferAuctionResult(TypedDict):
     fee: int
     refunded_bids: int
     winners: list[KyosaiOfferAuctionWinner]
-    side: str  # 盤の向き。sell = 売り競り（既存）／ buy = 逆競り（#239）
+    side: str  # 盤の向き。sell = 売り競り（既存）／ buy = 逆競り（#239）／ band = 両建て band 競り盤（#239 Phase B）
 
 
 class KyosaiOfferBoardStatus(TypedDict):

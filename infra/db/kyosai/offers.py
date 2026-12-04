@@ -173,7 +173,8 @@ def _buy_entries(
     """買いオファーの森から、viewer に見える買い枠の提示エントリを (枠, 実効口数, 盤, バイアウト親) つきで拾う。
 
     - 定価の買い末端枠: (frame, eff, None, buyout_of)。実効 0 は除く
-    - 逆競り枠（buy 枠の auction=True。#239）: (frame, eff, board, None)。盤が自分自身なら board=frame
+    - 逆競り枠（buy 枠の auction=True。#239）: (frame, eff, board, None)。盤が自分自身なら board=frame。
+      #239 Phase B では band 競り盤（side='band' の auction 親）の買い競り子も board=band でここに載る
     """
     out: list[tuple[OfferFrame, int, OfferFrame | None, OfferFrame | None]] = []
     for root in forest:
@@ -185,8 +186,10 @@ def _buy_entries(
                 continue
             if entry.board is None:
                 out.append((frame, entry.effective_units, None, entry.buyout_of))
-            elif entry.board.side == kyosai.SIDE_BUY:
-                out.append((frame, entry.effective_units, entry.board, None))  # 逆競り盤（#239）
+            elif entry.board.side in (kyosai.SIDE_BUY, kyosai.SIDE_BAND):
+                out.append(
+                    (frame, entry.effective_units, entry.board, None)
+                )  # 逆競り盤（#239）または band 競り盤（#239 Phase B）
     return out
 
 

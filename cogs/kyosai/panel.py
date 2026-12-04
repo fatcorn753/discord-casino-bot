@@ -213,6 +213,29 @@ def auction_post(event: Mapping[str, Any]) -> tuple[str, str] | None:
 
 def offer_auction_post(event: KyosaiOfferAuctionResult) -> tuple[str, str] | None:
     """オファー枠競りの締切精算・自動取消の告知メッセージを組み立てる。"""
+    if event.get("side") == kyosai.SIDE_BAND:  # 両建て band 競り盤（#239 Phase B）
+        if event["status"] == "settled":
+            winners = "、".join(
+                f"<@{w['buyer']}> {w['units']:,}口（単価 {ui.pelica(w['unit_price'])}）" for w in event["winners"][:5]
+            )
+            if len(event["winners"]) > 5:
+                winners += f" ほか {len(event['winners']) - 5}名"
+            return (
+                "🔨 共済オファーバンド競りの結果",
+                f"<@{event['seller']}> のバンド競り盤 **#{event['frame_id']}** で同時ネッティングにより合計 "
+                f"**{event['sold_units']:,}口**（総額 {ui.pelica(event['total'])}・手数料 {ui.pelica(event['fee'])}）が約定しました。\n約定: {winners}",
+            )
+        if (
+            event["status"] == "cancelled"
+            and event["refunded_bids"] > 0
+            and event["target_kind"] == kyosai.TARGET_PUBLIC
+        ):
+            return (
+                "⚠️ 共済オファーバンド競りの中止",
+                f"<@{event['seller']}> のバンド競り盤 **#{event['frame_id']}** は約定に至らなかったため自動取り消しとなりました"
+                "（預かり金の返金・譲渡ロックの解除は済んでいます）。",
+            )
+        return None
     if event.get("side") == kyosai.SIDE_BUY:  # 逆競り（買い枠の競り。#239）
         if event["status"] == "settled":
             sellers = "、".join(
