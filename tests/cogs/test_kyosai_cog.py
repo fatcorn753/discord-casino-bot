@@ -562,6 +562,115 @@ def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_p
     )
 
 
+def test_offer_panel_adds_absolute_band_root_frame_and_shows_holdings_in_tree(tmp_path):
+    """向きピッカーから 📍 絶対バンド を選ぶと H_min/H_max の2欄モーダルで作れ、ツリーは「H口 / [H_min..H_max]（実効 [-s..+b]）」。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 250)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+
+    it_cmd = interaction(A, guild, ch)
+    asyncio.run(invoke(cog.offer_frames, cog, as_interaction(it_cmd)))
+    panel = it_cmd.response.sent[0]["view"]
+
+    it_add = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel) if b.label == "➕ 追加"), as_interaction(it_add)))
+    side_picker = it_add.followup.sent[0][1]["view"]
+    # 向きピッカーは 売り/買い/バンド/絶対バンド の4択
+    labels = [b.label for b in buttons(side_picker)]
+    assert any((label or "").startswith("📍 絶対バンド") for label in labels) and len(labels) == 4
+    abs_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("📍 絶対バンド"))
+    it_abs = interaction(A, guild, ch)
+    asyncio.run(invoke(abs_btn, as_interaction(it_abs)))
+    picker = it_abs.response.edited[0]["view"]
+    assert "絶対バンド" in must(it_abs.response.edited[0]["embed"].description)
+    assert not [b for b in buttons(picker) if b.label in ("🏷️ 定価", "🔨 競り")]  # 絶対バンドは方式ボタンを出さない
+    it_pub = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
+    modal = it_pub.response.modals[-1]
+    assert "H_min" in modal.lower.label and "H_max" in modal.upper.label and not hasattr(modal, "unit_price")
+    modal.lower._value = "100"
+    modal.upper._value = "300"
+    modal.duration._value = ""
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー枠を追加しました" in must(it_sub.response.edited[0]["embed"].title)
+    abs_root = cog._kyosai.offer_frames(G, A)[0]
+    assert (
+        abs_root.side == kyosai.SIDE_BAND_ABS
+        and abs_root.min_delta == 100
+        and abs_root.max_delta == 300
+        and abs_root.unit_price is None
+        and abs_root.net_delta == 0
+    )
+    # ツリー表示は「現在保有 H / 設定 [H_min..H_max]（実効 [-150..+50]）」(H=250, H-H_min=150, H_max-H=50)
+    tree = must(it_add.origin_edits[0]["embed"].description)
+    assert "📍 絶対バンド" in tree and "250口 / [100..300]" in tree and "実効 [-150..+50]" in tree
+
+    # 範囲外（負数・H_min>H_max・総口数超え）はモーダルから拒否される
+    it_add2 = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel) if b.label == "➕ 追加"), as_interaction(it_add2)))
+    side_picker2 = it_add2.followup.sent[0][1]["view"]
+    abs_btn2 = next(b for b in buttons(side_picker2) if (b.label or "").startswith("📍 絶対バンド"))
+    it_abs2 = interaction(A, guild, ch)
+    asyncio.run(invoke(abs_btn2, as_interaction(it_abs2)))
+    picker2 = it_abs2.response.edited[0]["view"]
+    it_pub2 = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker2) if b.label == "🌐 全員公開"), as_interaction(it_pub2)))
+    modal2 = it_pub2.response.modals[-1]
+    modal2.lower._value = "300"
+    modal2.upper._value = "100"
+    modal2.duration._value = ""
+    it_sub2 = interaction(A, guild, ch)
+    asyncio.run(modal2.on_submit(as_interaction(it_sub2)))
+    assert "追加できません" in must(it_sub2.response.sent[0]["embed"].title)
+    assert len(cog._kyosai.offer_frames(G, A)) == 1
+
+
+def test_offer_panel_absolute_band_point_spec_shows_zero_effective_highlight(tmp_path):
+    """点指定 [300..300] で H=300 ならツリーに「300口 / [300..300]（⚪ **実効 [0..0]**）」とハイライトされる。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 300)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+    ok, point = cog._kyosai.create_offer_frame(G, A, min_delta=300, max_delta=300, side=kyosai.SIDE_BAND_ABS)
+    assert ok and not isinstance(point, kyosai.Failure)
+    # 売り子を足しても H=300 ちょうどなら実効売り 0
+    ok_s, sell_child = cog._kyosai.create_offer_frame(
+        G, A, parent_id=point.frame.id, min_delta=-50, unit_price=100, side=kyosai.SIDE_SELL
+    )
+    assert ok_s
+    it_cmd = interaction(A, guild, ch)
+    asyncio.run(invoke(cog.offer_frames, cog, as_interaction(it_cmd)))
+    tree = must(it_cmd.response.sent[0]["embed"].description)
+    assert "300口 / [300..300]" in tree and "⚪ **実効 [0..0]**" in tree
+    assert "実効 0口" in tree  # 売り子も実効 0
+
+    # 編集モーダルは H_min/H_max の初期値つきで開き、範囲を変えられる
+    panel = it_cmd.response.sent[0]["view"]
+    it_pick = interaction(A, guild, ch)
+    it_pick.data = {"values": [str(point.frame.id)]}
+    asyncio.run(panel._on_pick_frame(as_interaction(it_pick)))
+    panel2 = it_pick.response.edited[0]["view"]
+    it_edit = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel2) if b.label == "✏️ 編集"), as_interaction(it_edit)))
+    edit_view = it_edit.followup.sent[0][1]["view"]
+    it_keep = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(edit_view) if b.label == "✏️ 対象そのまま編集"), as_interaction(it_keep)))
+    modal = it_keep.response.modals[-1]
+    assert "H_min" in modal.lower.label and modal.lower._value == "300" and modal.upper._value == "300"
+    modal.lower._value = "200"
+    modal.upper._value = "400"
+    modal.duration._value = ""
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー枠を更新しました" in must(it_sub.response.edited[0]["embed"].title)
+    updated = next(f for f in cog._kyosai.offer_frames(G, A) if f.id == point.frame.id)
+    assert updated.min_delta == 200 and updated.max_delta == 400 and updated.side == kyosai.SIDE_BAND_ABS
+    tree2 = must(it_edit.origin_edits[0]["embed"].description)
+    assert "300口 / [200..400]" in tree2 and "実効 [-100..+100]" in tree2
+
+
 def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 50)
