@@ -3,7 +3,8 @@
 - 売れるもの: 競走馬と、消耗品・見た目の品（カードの色とアイコン・演出・名前の色）、発掘品。称号・コレクション・限定品・帝愛市の品は売れない。
 - 売り方: 定価（出した値段で、すぐ買える）と、競り（入札で値段が上がる。締切の時点で、最高値の人が買う）。
 - 手数料: 売り手の受け取りから FEE_RATE を引き、帝愛銀行の収入にする。
-- 送金の抜け道をふさぐ: 値段は、品の定価の幅に収める。同じ2人の取引は、1日の合計に上限がある。
+- 送金の抜け道をふさぐ: 値段は、品の定価の幅に収める。支払う側から同じ相手への支払いは、24時間の合計に上限がある
+  （支払う側の運転資本（流動資産−負債）の定率・最低額の大きいほう。方向別に数える）。
 """
 
 import math
@@ -23,9 +24,12 @@ MIN_INCREMENT_RATE, MIN_INCREMENT = (
 SNIPE_SECONDS = (
     _CFG.snipe_seconds
 )  # 締切の5分前から入札があると、締切が5分延びる（ぎりぎりの入札だけで決まらないように）
-PAIR_DAILY_LIMIT = (
-    _CFG.pair_daily_limit
-)  # 同じ2人（売り手と買い手）の、24時間の取引額の合計の上限（送金の抜け道をふさぐ）
+PAIR_DAILY_LIMIT_FLOOR = (
+    _CFG.pair_daily_limit_floor
+)  # 支払う側から同じ相手への、24時間の支払い額の合計の下限（送金の抜け道をふさぐ）
+PAIR_DAILY_LIMIT_RATE = (
+    _CFG.pair_daily_limit_rate
+)  # 支払う側の運転資本（流動資産−負債）に対する、24時間の支払い額の合計の上限の割合
 MIN_PRICE = _CFG.min_price
 ITEM_PRICE_RANGE = _CFG.item_price_range  # 品の値段の幅（定価 × 個数 に対する割合）
 HORSE_PRICE_RANGE = _CFG.horse_price_range  # 競走馬の値段の幅（購入券は30,000。金にんじんで育てた馬は、高く売れる）
@@ -47,13 +51,21 @@ def tradable(item_id: str) -> bool:
     return item.price > 0 and item.kind in TRADABLE_KINDS and not item.limited
 
 
+def pair_daily_limit_for(working_capital: int) -> int:
+    """支払う側の運転資本（流動資産−負債。マイナスなら 0）から、同じ相手への24時間の支払い上限を求める（方向別）。
+
+    上限 = max(FLOOR, floor(working_capital × RATE))。送金の抜け道をふさぐため、約定・入札のときに支払う側の分だけ数える。
+    """
+    return max(PAIR_DAILY_LIMIT_FLOOR, math.floor(max(0, working_capital) * PAIR_DAILY_LIMIT_RATE))
+
+
 def price_range(kind: str, item_id: str = "", qty: int = 1) -> tuple[int, int]:
-    """出品の値段（ペリカ）の幅 (下限, 上限)。品は定価 × 個数 の割合、馬は決まった幅。"""
+    """出品の値段（ペリカ）の幅 (下限, 上限)。品は定価 × 個数 の割合、馬は決まった幅。ペア上限はここでは切らない（約定時に支払う側で見る）。"""
     if kind == "horse":
         return HORSE_PRICE_RANGE
     base = shop.RELIC_VALUE.get(item_id, shop.BY_ID[item_id].price) * max(1, qty)  # 発掘品は、目安の価値
     lo, hi = ITEM_PRICE_RANGE
-    high = min(PAIR_DAILY_LIMIT, math.floor(base * hi))  # 上限は、同じ相手との1日の上限まで
+    high = math.floor(base * hi)
     return min(
         max(MIN_PRICE, math.ceil(base * lo)), high
     ), high  # 高価な★つきは、下限も上限に合わせる（売れなくならないように）
