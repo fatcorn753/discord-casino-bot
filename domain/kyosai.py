@@ -7,7 +7,8 @@
 - 超過損失 Δ: 帝愛信託でも払えず、熱浴も肩代わりしない分を、口数に応じて請求する（手元が足りなければ借金）
 - 売買: 口は、ほかの人へ値段をつけて譲れる。準備率が低いとき・破産猶予中の人がいるときは止める（流動性ゲート）
 - オファー枠: 売り・買い・バンド（符号付き相対区間 [L, U] の親コンテナ。#255 v15）の3種を任意にネストでき、
-  口数変化は「買い = +、売り = -」の net_delta で累積する（#234・#255）
+  口数変化は「買い = +、売り = -」の net_delta で累積する（#234・#255）。売り枠だけでなく買い枠も競り（逆競り）にでき、
+  逆競りへの売り入札は現金ではなく「譲渡ロック」（locked_units。所有権は本人のまま）で担保する（#239 Phase A）
 - 動議: 口を一定以上持つ人が、帝愛信託の上乗せ金利を変える動議を出せる（いくつも並行できる。#94）。
   賛成・反対を口数で数え、賛成が反対より多く、かつ賛成が流通口数の一定割合以上なら可決。締めた順に後勝ちで決まる
 """
@@ -286,7 +287,11 @@ def chain_buy_cap(chain: Sequence[OfferFrame]) -> int:
 
 
 def effective_sell_units(chain: Sequence[OfferFrame], holdings: int) -> int:
-    """実効売り口数 = max(0, min(保有口数 H, チェーン全祖先の売り側区間の積集合))。"""
+    """実効売り口数 = max(0, min(保有口数 H, チェーン全祖先の売り側区間の積集合))。
+
+    リポジトリ層では H に譲渡可能口数（保有口数 − 売り入札の譲渡ロック口数。#239）を渡すため、
+    ロック中の口の二重売りはここで確実に 0 になる。
+    """
     return max(0, min(max(0, holdings), chain_sell_cap(chain)))
 
 
@@ -394,18 +399,20 @@ def resolve_offer_side(parent: OfferFrame | None, side: OfferSide | None) -> Out
 def _check_auction(
     parent_chain: Sequence[OfferFrame] | None, side: OfferSide, max_delta: int | None, auction: bool
 ) -> Outcome[bool]:
-    """競りフラグのガード（#255: 混合バンド配下の売り競りは standby モデルで解禁済み）。
+    """競りフラグのガード（#239 Phase A: 単独の buy 逆競りを解禁。#255: 混合バンド配下の売り競りは standby モデルで解禁済み）。
 
-    - 買いは競りにできないし、auction=True の親の直下にも作れない
-    - バンド自身の競りは売り専用バンド（max_delta があり 0 以下）だけ
+    - 買い枠の競り（逆競り）はルートまたは auction=False の親の直下なら許可。auction=True の競り親の直下は
+     買いの競りも買い定価も作れない（ただし親が buy 競りなら買い定価の子枠だけは許す＝逆バイアウト子枠。
+      競り親直下の異サイド混在は Phase B まで制限）
+    - バンド自身の競りは売り専用バンド（max_delta があり 0 以下）だけ（混合バンド自身の auction=True は Phase B）
     - 混合バンド（max_delta が None か 0 より大きいバンド）を祖先に持つ売り競りは許可する
       （押し出し入札は standby として盤に残り、増枠時のみ締切で繰り上がる）
     """
     parent = parent_chain[-1] if parent_chain else None
     if side == SIDE_BUY:
-        if auction or (parent is not None and parent.auction):
+        if parent is not None and parent.auction and (auction or parent.side != SIDE_BUY):
             return False, fail("kyosai_buy_no_auction")
-        return True, False
+        return True, bool(auction)
     if side == SIDE_BAND and auction and not (max_delta is not None and max_delta <= 0):
         return False, fail("kyosai_mixed_band_no_auction")
     return True, auction
@@ -780,4 +787,122 @@ def allocate_auction_bids(
                 wallet_charge=won * bid.unit_price,
             )
         )
+    return allocations, consumed
+
+
+# ----------------------------- 逆競り（buy 枠の競り。#239 Phase A） ----------------------------- #
+
+
+def max_required_ask_price(
+    ceiling_price: int,
+    entry_chain_ids: tuple[int, ...],
+    node_caps: Mapping[int, int],
+    active_sell_bids: Sequence[AuctionBidInput],
+) -> int | None:
+    """逆競りで枠の上限から直ちに押し出されないために必要な最高希望売却単価を算出する（売り競りの min_required_bid_price と対称）。
+
+    安い売り入札順（同単価先着）に枠上限へ配分したとき、入札対象チェーンのノードが埋まったボトルネック単価を p として
+    p - 1 を返す（まだ空きがあるときは買い手の提示上限単価 ceiling_price）。p が 0 で既に満杯なら入札不可の None。
+    """
+    rem = dict(node_caps)
+    exhaust_price: dict[int, int] = {}
+    for bid in sorted(active_sell_bids, key=lambda b: (b.unit_price, b.bid_id)):
+        avail = min((rem.get(nid, 0) for nid in bid.chain_ids), default=0)
+        won = min(bid.units, max(0, avail))
+        if won <= 0:
+            continue
+        for nid in bid.chain_ids:
+            rem[nid] = rem.get(nid, 0) - won
+            if rem[nid] <= 0 and nid not in exhaust_price:
+                exhaust_price[nid] = bid.unit_price
+    bottlenecks = [exhaust_price[nid] for nid in entry_chain_ids if rem.get(nid, 0) <= 0 and nid in exhaust_price]
+    if not bottlenecks:
+        return ceiling_price
+    p = max(bottlenecks)
+    if p <= 0:
+        return None
+    return min(p - 1, ceiling_price)
+
+
+def find_outbid_ask_ids(
+    node_caps: Mapping[int, int],
+    active_sell_bids: Sequence[AuctionBidInput],
+) -> list[int]:
+    """安い売り入札（同単価先着）だけで枠上限に達し、押し出される高単価側の入札 ID（#239 では standby へ降格）を返す。"""
+    rem = dict(node_caps)
+    outbid: list[int] = []
+    for bid in sorted(active_sell_bids, key=lambda b: (b.unit_price, b.bid_id)):
+        avail = min((rem.get(nid, 0) for nid in bid.chain_ids), default=0)
+        won = min(bid.units, max(0, avail))
+        if won <= 0:
+            outbid.append(bid.bid_id)
+            continue
+        for nid in bid.chain_ids:
+            rem[nid] = rem.get(nid, 0) - won
+    return outbid
+
+
+def allocate_reverse_auction_bids(
+    buyer_units_cap: int,
+    buyer_cash: int,
+    node_caps: Mapping[int, int],
+    active_bids: Sequence[AuctionBidInput],
+    *,
+    seller_transferable: Mapping[int, int] | None = None,
+    eligible_sellers: frozenset[int] | None = None,
+    seller_pair_room: Mapping[int, int] | None = None,
+    standby_bids: Sequence[AuctionBidInput] = (),
+) -> tuple[list[BidAllocation], dict[int, int]]:
+    """逆競りの締切配分（#239 Phase A）。安い売り入札順（同単価先着）に、買い枠の実買い上限・買い手の残高と持ち口上限・
+    売り手の譲渡可能口数・カタギ資格・ペア日次上限の範囲で約定口数を決める。まず active を配分し、余剰が残った場合のみ
+    standby を同じ優先順で遅延評価する（その時点の譲渡可能口数・カタギ資格・ペア日次上限で）。
+
+    売り入札は現金エスクローがない（譲渡ロックのみ）ので refund_amount は常に 0。代金は買い手（枠作成者）から
+    売り手へ精算時に移るため、ここでは buyer_cash の消費だけを管理する。
+    """
+    buyer_rem = max(0, buyer_units_cap)
+    cash_rem = max(0, buyer_cash)
+    rem = dict(node_caps)
+    transferable = dict(seller_transferable) if seller_transferable is not None else None
+    room = dict(seller_pair_room) if seller_pair_room is not None else None
+    consumed: dict[int, int] = {}
+    allocations: list[BidAllocation] = []
+
+    def _won_of(bid: AuctionBidInput) -> int:
+        nonlocal buyer_rem, cash_rem
+        if eligible_sellers is not None and bid.bidder not in eligible_sellers:
+            return 0
+        cap = min(bid.units, buyer_rem, *(rem.get(nid, 0) for nid in bid.chain_ids))
+        if transferable is not None:
+            cap = min(cap, transferable.get(bid.bidder, 0))
+        if bid.unit_price > 0:
+            cap = min(cap, cash_rem // bid.unit_price)
+            if room is not None:
+                cap = min(cap, max(0, room.get(bid.bidder, 0)) // bid.unit_price)
+        return max(0, cap)
+
+    for phase in (active_bids, standby_bids):
+        for bid in sorted(phase, key=lambda b: (b.unit_price, b.bid_id)):
+            won = _won_of(bid)
+            buyer_rem -= won
+            if bid.unit_price > 0:
+                cash_rem -= won * bid.unit_price
+                if room is not None and won > 0:
+                    room[bid.bidder] = max(0, room.get(bid.bidder, 0) - won * bid.unit_price)
+            for nid in bid.chain_ids:
+                rem[nid] = rem.get(nid, 0) - won
+                if won > 0:
+                    consumed[nid] = consumed.get(nid, 0) + won
+            status = "won" if won == bid.units else ("partial" if won > 0 else "lost")
+            allocations.append(
+                BidAllocation(
+                    bid_id=bid.bid_id,
+                    bidder=bid.bidder,
+                    unit_price=bid.unit_price,
+                    requested_units=bid.units,
+                    won_units=won,
+                    refund_amount=0,  # 売り入札はエスクローなし（譲渡ロックのみ）
+                    status=status,
+                )
+            )
     return allocations, consumed

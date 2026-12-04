@@ -74,12 +74,20 @@ class OfferFrame:
             buy_cap = room if buy_cap is None else min(buy_cap, room)
         return sell_cap, buy_cap
 
-    def _sell_eff(self, owner_holdings: int, total_units: int, physical: bool, sell_cap: int | None) -> int:
-        """この枠までのチェーンの売り側実効口数。physical なら保有口数でも絞る。"""
+    def _sell_eff(
+        self,
+        owner_holdings: int,
+        total_units: int,
+        physical: bool,
+        sell_cap: int | None,
+        sell_holdings: int | None = None,
+    ) -> int:
+        """この枠までのチェーンの売り側実効口数。physical なら保有口数（sell_holdings があれば譲渡可能口数）でも絞る。"""
         base = total_units if sell_cap is None else sell_cap
         if not physical:
             return max(0, base)
-        return max(0, min(max(0, owner_holdings), base))
+        eff_holdings = owner_holdings if sell_holdings is None else sell_holdings
+        return max(0, min(max(0, eff_holdings), base))
 
     def _buy_eff(
         self,
@@ -111,6 +119,7 @@ class OfferFrame:
         board: "OfferFrame | None" = None,
         board_cap: int | None = None,
         buyout_of: "OfferFrame | None" = None,
+        sell_holdings: int | None = None,
     ) -> list["AvailableOffer"]:
         """相手に見えるオファー（定価・即決バイアウト・競り参加枠）を収集する。
 
@@ -120,6 +129,8 @@ class OfferFrame:
         - auction=True（競り）: 公開の枠として有効にしつつ、配下の子枠が auction=True なら親競り盤（board）へ統合し、
           auction=False なら即決バイアウト定価枠として並立させる。
         physical=False は交差検索など「枠があるか」だけを調べるとき用（保有口数・残高では絞らない）。
+        sell_holdings は売り側の実効口数を絞る保有口数の上書き（#239: 譲渡ロックを引いた譲渡可能口数を渡す。
+        省略時は owner_holdings が使われる）
         """
         if not self.is_active(now):
             return []
@@ -138,6 +149,7 @@ class OfferFrame:
                 children=children,
                 board=board,
                 board_cap=board_cap,
+                sell_holdings=sell_holdings,
             )
         if children:
             found: list[AvailableOffer] = []
@@ -156,6 +168,7 @@ class OfferFrame:
                         board=None,
                         board_cap=None,
                         buyout_of=next_buyout,
+                        sell_holdings=sell_holdings,
                     )
                 )
             return found
@@ -164,7 +177,7 @@ class OfferFrame:
         if self.side == "buy":
             eff = self._buy_eff(owner_holdings, total_units, owner_cash, physical, buy_cap)
         else:
-            eff = self._sell_eff(owner_holdings, total_units, physical, sell_cap)
+            eff = self._sell_eff(owner_holdings, total_units, physical, sell_cap, sell_holdings)
         if eff <= 0 or not self.visible_to(buyer_id):
             return []
         return [AvailableOffer(self, None, eff, eff, buyout_of)]
@@ -183,9 +196,14 @@ class OfferFrame:
         children: tuple["OfferFrame", ...],
         board: "OfferFrame | None",
         board_cap: int | None,
+        sell_holdings: int | None = None,
     ) -> list["AvailableOffer"]:
         cur_board = self if board is None else board
-        cap = self._sell_eff(owner_holdings, total_units, physical, sell_cap)
+        if self.side == "buy":
+            # 逆競り盤（buy 枠の競り。#239）: 盤の実効は買い側の区間と残高で決まる
+            cap = self._buy_eff(owner_holdings, total_units, owner_cash, physical, buy_cap)
+        else:
+            cap = self._sell_eff(owner_holdings, total_units, physical, sell_cap, sell_holdings)
         cur_board_cap = cap if board is None else (board_cap if board_cap is not None else cap)
         found: list[AvailableOffer] = []
         if self.side != "band" and cap > 0 and self.visible_to(buyer_id):
@@ -207,6 +225,7 @@ class OfferFrame:
                     board=next_board,
                     board_cap=next_board_cap,
                     buyout_of=next_buyout,
+                    sell_holdings=sell_holdings,
                 )
             )
         return found
@@ -239,8 +258,12 @@ class OfferFrame:
         depth: int = 0,
         sell_cap: int | None = None,
         buy_cap: int | None = None,
+        sell_holdings: int | None = None,
     ) -> list[tuple["OfferFrame", int, int, int, bool]]:
-        """ツリーを DFS 順で (枠, 深さ, 実効売り口数, 実効買い口数, 末端か) の列へ展開する。"""
+        """ツリーを DFS 順で (枠, 深さ, 実効売り口数, 実効買い口数, 末端か) の列へ展開する。
+
+        sell_holdings は売り側実効口数を絞る保有口数の上書き（#239: 譲渡可能口数）。
+        """
         if not self.is_active(now):
             return []
         sell_cap, buy_cap = self._narrow_caps(sell_cap, buy_cap)
@@ -249,7 +272,7 @@ class OfferFrame:
             (
                 self,
                 depth,
-                self._sell_eff(owner_holdings, total_units, True, sell_cap),
+                self._sell_eff(owner_holdings, total_units, True, sell_cap, sell_holdings),
                 self._buy_eff(owner_holdings, total_units, owner_cash, True, buy_cap),
                 len(children) == 0,
             )
@@ -264,6 +287,7 @@ class OfferFrame:
                     depth=depth + 1,
                     sell_cap=sell_cap,
                     buy_cap=buy_cap,
+                    sell_holdings=sell_holdings,
                 )
             )
         return rows
@@ -321,7 +345,7 @@ class KyosaiOfferFrameRow(TypedDict):
 
 
 class KyosaiOfferBidRow(TypedDict):
-    """オファー枠競りの入札行（kyosai_offer_bids 表の行）。"""
+    """オファー枠競りの入札行（kyosai_offer_bids 表の行。#239 v17: side / locked_units 追加）。"""
 
     id: int
     guild_id: int
@@ -335,10 +359,12 @@ class KyosaiOfferBidRow(TypedDict):
     status: str  # active / standby / won / partial / lost / outbid / cancelled
     created_at: float
     settled_at: float | None
+    side: str  # buy = 売り競りへの買い入札（現金エスクロー）／ sell = 逆競りへの売り入札（譲渡ロック。#239）
+    locked_units: int  # 売り入札がロック中の口数（side='sell' かつ active のときだけ >0。#239）
 
 
 class KyosaiStandbyBidRow(TypedDict):
-    """自分の待機中（返金済み補欠）入札の表示用行（#255）。"""
+    """自分の待機中（返金済み補欠）入札の表示用行（#255。#239: side='sell' はロック解除済みの売り入札）。"""
 
     id: int
     board_frame_id: int
@@ -348,6 +374,7 @@ class KyosaiStandbyBidRow(TypedDict):
     units: int
     board_expiration: float
     board_target_kind: OfferTargetKind
+    side: str  # buy / sell
 
 
 class KyosaiOfferBidSummary(TypedDict):
@@ -386,7 +413,7 @@ class KyosaiBuyableOffer(TypedDict):
 
 
 class KyosaiSellableOffer(TypedDict):
-    """口を持つ人に見える買いオファー（売り手向けの半板。#234）。"""
+    """口を持つ人に見える買いオファー（売り手向けの半板。#234・#239: 逆競り枠も載る）。"""
 
     id: int
     buyer: int
@@ -398,6 +425,12 @@ class KyosaiSellableOffer(TypedDict):
     target_kind: OfferTargetKind
     target_user_id: int | None
     expiration: float
+    auction: bool  # True なら逆競り枠（buy 枠の競り。#239）で、売り入札モーダルが開く
+    board_id: int | None  # 逆競り枠が属する盤（自身が盤なら自分の id）
+    buyout_of_id: int | None  # 即決バイアウト子枠なら親の競り盤 id（#239 では逆競り親の買い定価子）
+    max_ask_unit_price: int | None  # 逆競りでこれより高い希望売却単価は押し出される（None は枠が 0 で満杯・入札不可。#239）
+    bid_count: int  # 盤上の active 入札件数（逆競りでは売り入札件数）
+    top_bids: list[KyosaiOfferBidSummary]  # 逆競りでは最良（最安）売り入札の上位
 
 
 class KyosaiDepthQuote(TypedDict):
@@ -437,7 +470,7 @@ class KyosaiOfferPurchaseResult(TypedDict):
 
 
 class KyosaiOfferBidResult(TypedDict):
-    """オファー枠競りへの入札結果（kyosai_offer_bid の成功ペイロード）。"""
+    """オファー枠競りへの入札結果（kyosai_offer_bid / kyosai_offer_ask の成功ペイロード）。"""
 
     bid_id: int
     frame_id: int
@@ -449,6 +482,8 @@ class KyosaiOfferBidResult(TypedDict):
     escrow: int
     board_expiration: float
     pruned_count: int
+    side: str  # buy = 買い入札（現金エスクロー）／ sell = 売り入札（譲渡ロック。escrow=0。#239）
+    locked_units: int  # 売り入札でロックした口数（#239）
 
 
 class KyosaiOfferAuctionWinner(TypedDict):
@@ -474,6 +509,7 @@ class KyosaiOfferAuctionResult(TypedDict):
     fee: int
     refunded_bids: int
     winners: list[KyosaiOfferAuctionWinner]
+    side: str  # 盤の向き。sell = 売り競り（既存）／ buy = 逆競り（#239）
 
 
 class KyosaiOfferBoardStatus(TypedDict):
@@ -614,3 +650,5 @@ class KyosaiStatus(TypedDict):
     circulating: int  # 流通している口数
     motions: list[KyosaiMotionRow]  # 開いている動議（集計ずみ）
     balance: int  # 自分の手元の残高（買いオファーの実効口数を出すため。#234）
+    locked_units: int  # 売り入札（逆競り）で譲渡ロック中の口数（#239）
+    transferable: int  # 譲渡可能口数 = max(0, units - locked_units)（#239）
