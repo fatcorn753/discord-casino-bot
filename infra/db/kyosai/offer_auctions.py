@@ -809,8 +809,11 @@ class KyosaiRepo(Base):
             self._notify_settlement_bid(gid, board_id, a, standby=a.bid_id in standby_ids)
         for nid, used_u in consumed.items():
             if used_u > 0:
-                # 売りの競り精算: チェーン全祖先の net_delta を売った分だけ減らす（v15）
-                self._conn.execute("UPDATE kyosai_offer_frames SET net_delta = net_delta - ? WHERE id=?", (used_u, nid))
+                # 売りの競り精算: チェーン全祖先の net_delta を売った分だけ減らす（v15。band_abs は H を直接参照するため 0 のまま維持 #238）
+                self._conn.execute(
+                    "UPDATE kyosai_offer_frames SET net_delta = net_delta - ? WHERE id=? AND side != 'band_abs'",
+                    (used_u, nid),
+                )
         self._close_board_frames(gid, seller, board_id, "expired")
         if sold_units > 0:
             self._note.note_for(

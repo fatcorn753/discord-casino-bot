@@ -6,9 +6,10 @@
 - 配当: 銀行の準備率が目標を超えた分（余剰）の一部を、毎日、口数に応じて配る
 - 超過損失 Δ: 帝愛信託でも払えず、熱浴も肩代わりしない分を、口数に応じて請求する（手元が足りなければ借金）
 - 売買: 口は、ほかの人へ値段をつけて譲れる。準備率が低いとき・破産猶予中の人がいるときは止める（流動性ゲート）
-- オファー枠: 売り・買い・バンド（符号付き相対区間 [L, U] の親コンテナ。#255 v15）の3種を任意にネストでき、
-  口数変化は「買い = +、売り = -」の net_delta で累積する（#234・#255）。売り枠だけでなく買い枠も競り（逆競り）にでき、
-  逆競りへの売り入札は現金ではなく「譲渡ロック」（locked_units。所有権は本人のまま）で担保する（#239 Phase A）。
+- オファー枠: 売り・買い・バンド（符号付き相対区間 [L, U] の親コンテナ。#255 v15）・絶対バンド
+  （保有口数の絶対区間 [H_min, H_max] の親コンテナ。#238 v18）の4種を任意にネストでき、
+  口数変化は「買い = +、売り = -」の net_delta で累積する（#234・#255。band_abs は net_delta を持たず H を直接参照）。
+  売り枠だけでなく買い枠も競り（逆競り）にでき、逆競りへの売り入札は現金ではなく「譲渡ロック」（locked_units。所有権は本人のまま）で担保する（#239 Phase A）。
   混合バンド自身も競り盤にでき（#239 Phase B）、その配下では売り競り子・逆競り子・バイアウト子を両建てで並べられる。
   締切では買い入札と売り入札を同時ネッティングで相殺約定し（ペアは net_delta・保有口数ともに不変）、
   余った片側はバンド区間 [-S, +B] の余白の範囲で精算する
@@ -58,11 +59,14 @@ TARGET_PUBLIC: OfferTargetKind = "public"
 TARGET_USER: OfferTargetKind = "user"
 TARGET_KINDS = frozenset({TARGET_PUBLIC, TARGET_USER})
 PUBLIC_TARGET = OfferTarget(TARGET_PUBLIC, None)
-OFFER_MAX_FRAMES_PER_USER = 24  # ルート選択肢 + 最大24枠で Discord Select の25件上限に収める（売り・買い・バンド合算）
+OFFER_MAX_FRAMES_PER_USER = (
+    24  # ルート選択肢 + 最大24枠で Discord Select の25件上限に収める（売り・買い・バンド・絶対バンド合算）
+)
 SIDE_SELL: OfferSide = "sell"
 SIDE_BUY: OfferSide = "buy"
 SIDE_BAND: OfferSide = "band"
-OFFER_SIDES = frozenset({SIDE_SELL, SIDE_BUY, SIDE_BAND})
+SIDE_BAND_ABS: OfferSide = "band_abs"
+OFFER_SIDES = frozenset({SIDE_SELL, SIDE_BUY, SIDE_BAND, SIDE_BAND_ABS})
 OFFER_MAX_DAYS = 30
 DEPTH_LEVELS = 5  # 気配板に出す本数（売り・買いそれぞれ。#252）
 POST_CROSS_MAX_FILLS = 64  # 1回の事後交差スキャンあたりの最大約定回数（無限往復防止の安全弁。#251）
@@ -75,7 +79,7 @@ def user_target(user_id: int) -> OfferTarget:
 
 @dataclass(frozen=True)
 class ResolvedOfferSpec:
-    """継承・自動算出・検証を経たオファー枠の確定仕様（v15: 符号付き相対バンド）。"""
+    """継承・自動算出・検証を経たオファー枠の確定仕様（v15: 符号付き相対バンド、v16: 絶対バンド #238）。"""
 
     min_delta: int | None
     max_delta: int | None
@@ -279,7 +283,7 @@ def find_auction_board_chain(chain: Sequence[OfferFrame]) -> list[OfferFrame] | 
 
 def chain_sell_cap(chain: Sequence[OfferFrame]) -> int:
     """祖先チェーンの売り側の枠だけの上限（保有口数は含まない）。min_delta を持つ祖先の (net_delta − min_delta) の最小。"""
-    rooms = [v.net_delta - v.min_delta for v in chain if v.min_delta is not None]
+    rooms = [v.net_delta - v.min_delta for v in chain if v.min_delta is not None and v.side != SIDE_BAND_ABS]
     if not rooms:
         return TOTAL_UNITS
     return max(0, min(rooms))
@@ -287,29 +291,49 @@ def chain_sell_cap(chain: Sequence[OfferFrame]) -> int:
 
 def chain_buy_cap(chain: Sequence[OfferFrame]) -> int:
     """祖先チェーンの買い側の枠だけの上限（残高は含まない）。max_delta を持つ祖先の (max_delta − net_delta) の最小。"""
-    rooms = [v.max_delta - v.net_delta for v in chain if v.max_delta is not None]
+    rooms = [v.max_delta - v.net_delta for v in chain if v.max_delta is not None and v.side != SIDE_BAND_ABS]
     if not rooms:
         return TOTAL_UNITS
     return max(0, min(rooms))
 
 
-def effective_sell_units(chain: Sequence[OfferFrame], holdings: int) -> int:
-    """実効売り口数 = max(0, min(保有口数 H, チェーン全祖先の売り側区間の積集合))。
+def chain_abs_sell_cap(chain: Sequence[OfferFrame], holdings: int) -> int:
+    """絶対バンド祖先による売り上限の最小（#238）。各 band_abs の max(0, H − H_min)。なければ総口数。"""
+    rooms = [max(0, holdings - v.min_delta) for v in chain if v.side == SIDE_BAND_ABS and v.min_delta is not None]
+    if not rooms:
+        return TOTAL_UNITS
+    return min(rooms)
 
+
+def chain_abs_buy_cap(chain: Sequence[OfferFrame], holdings: int) -> int:
+    """絶対バンド祖先による買い上限の最小（#238）。各 band_abs の max(0, H_max − H)。なければ総口数。"""
+    rooms = [max(0, v.max_delta - holdings) for v in chain if v.side == SIDE_BAND_ABS and v.max_delta is not None]
+    if not rooms:
+        return TOTAL_UNITS
+    return min(rooms)
+
+
+def effective_sell_units(chain: Sequence[OfferFrame], holdings: int) -> int:
+    """実効売り口数 = max(0, min(保有口数 H, チェーン全祖先の売り側区間の積集合, 絶対バンドの max(0, H − H_min)...)）。
+
+    H > H_max のバンド外では買い上限が 0 になり、売りは H − H_min（超過分含む）だけ開く（自動復元。#238）。
     リポジトリ層では H に譲渡可能口数（保有口数 − 売り入札の譲渡ロック口数。#239）を渡すため、
     ロック中の口の二重売りはここで確実に 0 になる。
     """
-    return max(0, min(max(0, holdings), chain_sell_cap(chain)))
+    return max(0, min(max(0, holdings), chain_sell_cap(chain), chain_abs_sell_cap(chain, holdings)))
 
 
 def effective_buy_units(chain: Sequence[OfferFrame], holdings: int, cash: int, unit_price: int | None) -> int:
-    """実効買い口数 = max(0, min(総口数 − 保有口数 H, cash_cap, チェーン全祖先の買い側区間の積集合))。
+    """実効買い口数 = max(0, min(総口数 − 保有口数 H, cash_cap, チェーン全祖先の買い側区間の積集合, 絶対バンドの max(0, H_max − H)...))。
 
     cash_cap = 残高 // 単価（単価 0 なら総口数で縮めない）。残高はロックしないので、ほかの取引で減れば実効口数も同時に縮む。
+    H < H_min のバンド外では売り上限が 0 になり、買いは H_max − H（不足分含む）だけ開く（自動復元。#238）。
     """
     price = unit_price or 0
     cash_cap = TOTAL_UNITS if price <= 0 else max(0, cash) // price
-    return max(0, min(TOTAL_UNITS - max(0, holdings), cash_cap, chain_buy_cap(chain)))
+    return max(
+        0, min(TOTAL_UNITS - max(0, holdings), cash_cap, chain_buy_cap(chain), chain_abs_buy_cap(chain, holdings))
+    )
 
 
 def offers_cross(buy_unit_price: int, sell_unit_price: int) -> bool:
@@ -408,7 +432,7 @@ def _validate_expiration(now: float, expiration: float, parent_exp: float | None
 
 
 def resolve_offer_side(parent: OfferFrame | None, side: OfferSide | None) -> Outcome[OfferSide]:
-    """枠の向きを決める。子枠で省略時は親の向きを継ぐ（sell / buy / band の任意の親子ネストを許す）。"""
+    """枠の向きを決める。子枠で省略時は親の向きを継ぐ（sell / buy / band / band_abs の任意の親子ネストを許す）。"""
     if side is not None and side not in OFFER_SIDES:
         return False, fail("invalid_spec")
     if side is not None:
@@ -423,7 +447,12 @@ def _check_auction(parent_chain: Sequence[OfferFrame] | None, side: OfferSide, a
     - 競り親の直下のルール: band 競り親の配下には売り競り子・逆競り子・即決買い/売却バイアウト子を自由に置ける
       （両建て統合は band(auction=True) 親で行う）。売り競り親の直下に買いは不可、買い競り親の直下に売りは不可
       （買い競り親の直下には買い定価子＝逆バイアウト子枠だけ許す）
+    - 絶対バンド自身の競り、および絶対バンドを祖先に持つ枠の競りは不可（#238 一時ガード）
     """
+    if side == SIDE_BAND_ABS and auction:
+        return False, fail("kyosai_band_abs_no_auction")
+    if auction and any(anc.side == SIDE_BAND_ABS for anc in (parent_chain or ())):
+        return False, fail("kyosai_band_abs_no_auction")
     parent = parent_chain[-1] if parent_chain else None
     if parent is None or not parent.auction:
         return True, bool(auction)
@@ -449,6 +478,7 @@ def _resolve_create_caps(
     """作成時の区間 [min_delta, max_delta] を決める（入力は設定上限。作成時の保有口数チェックはしない）。
 
     - band: [L, U] 両方必須で -TOTAL_UNITS <= L <= U <= TOTAL_UNITS
+    - band_abs: [H_min, H_max] 両方必須で 0 <= H_min <= H_max <= TOTAL_UNITS（点指定 H_min = H_max = T も許可。#238）
     - sell: max_delta = 0 固定。min_delta 省略時はルートなら -(保有口数 or 総口数)、子枠なら親委譲 None
     - buy:  min_delta = 0 固定。max_delta 省略時はルートなら総口数、子枠なら親委譲 None
     """
@@ -457,6 +487,12 @@ def _resolve_create_caps(
             return False, fail("kyosai_frame_band_required")
         if not (-TOTAL_UNITS <= min_delta <= max_delta <= TOTAL_UNITS):
             return False, fail("kyosai_bad_band", total=TOTAL_UNITS)
+        return True, (min_delta, max_delta)
+    if side == SIDE_BAND_ABS:
+        if min_delta is None or max_delta is None:
+            return False, fail("kyosai_frame_abs_band_required")
+        if not (0 <= min_delta <= max_delta <= TOTAL_UNITS):
+            return False, fail("kyosai_bad_abs_band", total=TOTAL_UNITS)
         return True, (min_delta, max_delta)
     if side == SIDE_SELL:
         if min_delta is None:
@@ -482,6 +518,12 @@ def _resolve_edit_caps(
         if new_min is None or new_max is None or not (-TOTAL_UNITS <= new_min <= new_max <= TOTAL_UNITS):
             return False, fail("kyosai_bad_band", total=TOTAL_UNITS)
         return True, (new_min, new_max)
+    if frame.side == SIDE_BAND_ABS:
+        new_min = frame.min_delta if min_delta is None else min_delta
+        new_max = frame.max_delta if max_delta is None else max_delta
+        if new_min is None or new_max is None or not (0 <= new_min <= new_max <= TOTAL_UNITS):
+            return False, fail("kyosai_bad_abs_band", total=TOTAL_UNITS)
+        return True, (new_min, new_max)
     if frame.side == SIDE_SELL:
         new_min = frame.min_delta if min_delta is None else min_delta
         if new_min is not None and not (-TOTAL_UNITS <= new_min <= -1):
@@ -494,9 +536,9 @@ def _resolve_edit_caps(
 
 
 def _nearest_same_side_ancestor(parent_chain: Sequence[OfferFrame], side: OfferSide) -> OfferFrame | None:
-    """バンドを透過した最近接の同じ向きの祖先（逆向きの祖先に遮られたら None）。"""
+    """バンド（相対・絶対とも）を透過した最近接の同じ向きの祖先（逆向きの祖先に遮られたら None）。"""
     for anc in reversed(parent_chain):
-        if anc.side == SIDE_BAND:
+        if anc.side in (SIDE_BAND, SIDE_BAND_ABS):
             continue
         return anc if anc.side == side else None
     return None
@@ -519,13 +561,13 @@ def _resolve_create_price(
     unit_price: int | None,
     max_unit_price: int | None,
 ) -> Outcome[int | None]:
-    """作成時の単価を決める。band は None 固定。
+    """作成時の単価を決める。band / band_abs は None 固定。
 
     - 直接の親が同じ向きなら、口数指定ありは auto_unit_price（総額保存の切り上げ）、省略は単純継承
-    - 直接の親が band なら、バンドを透過した最近接の同じ向きの祖先から単純継承（自動倍増はしない）
+    - 直接の親が band / band_abs なら、バンドを透過した最近接の同じ向きの祖先から単純継承（自動倍増はしない）
     - 同じ向きの祖先がいない・直接の親が逆向きなら単価の入力が必須
     """
-    if side == SIDE_BAND:
+    if side in (SIDE_BAND, SIDE_BAND_ABS):
         return True, None
     if unit_price is not None:
         if unit_price < 0:
@@ -652,7 +694,7 @@ def resolve_offer_frame_edit(
         return False, resolved_auction
 
     resolved_price = frame.unit_price if unit_price is None else unit_price
-    if frame.side == SIDE_BAND:
+    if frame.side in (SIDE_BAND, SIDE_BAND_ABS):
         resolved_price = None
     elif resolved_price is not None and resolved_price < 0:
         return False, fail("kyosai_bad_price")

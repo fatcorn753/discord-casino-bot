@@ -31,8 +31,9 @@ from infra.db.schema.migrations_v14 import migrate_v13_to_v14
 from infra.db.schema.migrations_v15 import migrate_v14_to_v15
 from infra.db.schema.migrations_v16 import migrate_v15_to_v16
 from infra.db.schema.migrations_v17 import migrate_v16_to_v17
+from infra.db.schema.migrations_v18 import migrate_v17_to_v18
 
-CURRENT_SCHEMA_VERSION = 17
+CURRENT_SCHEMA_VERSION = 18
 
 
 @dataclass(frozen=True)
@@ -150,6 +151,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=17,
         name="v16_to_v17_kyosai_reverse_auction_sell_bids_and_locks",
         fn=migrate_v16_to_v17,
+    ),
+    MigrationStep(
+        version=18,
+        name="v17_to_v18_kyosai_offer_absolute_band",
+        fn=migrate_v17_to_v18,
     ),
 )
 

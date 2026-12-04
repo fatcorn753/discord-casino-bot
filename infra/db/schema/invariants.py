@@ -359,6 +359,9 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
         # v15（#255）で units → min_delta/max_delta に変わるため、区間の幅の合計も不変条件にする。
         # v15 は COALESCE(max_delta, 0) - COALESCE(min_delta, 0) の合計、v14 以前は units の合計で、
         # 売りは 0-(-units)=units、買いは units-0=units、private→band 変換でも一致する。
+        # v16（#238）の band_abs 追加は CHECK の拡張のみで行は不変なので、この不変条件はそのまま成り立つ
+        # （band_abs 行があればその幅は H_max - H_min >= 0 で、移行前後で変わらない）。
+        # band_abs の min_delta/max_delta は net_delta の範囲ではないため、net_delta との比較は不変条件に含めない。
         "kyosai_offer_frames_span_sum",
         (
             (
