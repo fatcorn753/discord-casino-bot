@@ -304,7 +304,7 @@ def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     give(bot, A, 100)
     bot.repos.for_guild(G).wallet.balance(B)  # 口座を作ってから残高を設定する
     set_test_balance(bot.repos, B, 100_000, guild_id=G)
-    ok, frame = cog._kyosai.create_offer_frame(G, A, units=100, unit_price=50, target=kyosai.user_target(B))
+    ok, frame = cog._kyosai.create_offer_frame(G, A, min_delta=-100, unit_price=50, target=kyosai.user_target(B))
     assert ok and not isinstance(frame, kyosai.Failure)
     frame = frame.frame
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
@@ -330,7 +330,7 @@ def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, mo
     bot.repos.for_guild(G).wallet.balance(A)
     set_test_balance(bot.repos, A, 10_000, guild_id=G)
     ok, saved = cog._kyosai.create_offer_frame(
-        G, A, units=20, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+        G, A, max_delta=20, unit_price=100, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
     )
     assert ok and not isinstance(saved, kyosai.Failure) and saved.fills == ()
     # 口を持たない人には「売る板」のタブがない（「買う板」のタブは、押すと描き直す用に残す。気配板は口がなくても見られる）
@@ -369,7 +369,7 @@ def test_pressing_the_selected_tab_again_redraws_with_the_latest_offers(tmp_path
     give(bot, A, 100)
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)  # 開いた時点では、オファーはない
     assert panel_b.offer_id is None
-    ok, saved = cog._kyosai.create_offer_frame(G, A, units=10, unit_price=50, target=kyosai.PUBLIC_TARGET)
+    ok, saved = cog._kyosai.create_offer_frame(G, A, min_delta=-10, unit_price=50, target=kyosai.PUBLIC_TARGET)
     assert ok and not isinstance(saved, kyosai.Failure)
     tab = next(b for b in buttons(panel_b) if b.label == "📥 買う板")
     assert tab.style == discord.ButtonStyle.primary  # 選んでいるタブ
@@ -396,9 +396,9 @@ def test_depth_tab_shows_public_fixed_quotes_to_a_holder_of_no_units_and_reloads
 
     give(bot, A, 100)
     for units, price, target in ((30, 1_100, kyosai.PUBLIC_TARGET), (20, 1_050, kyosai.PUBLIC_TARGET)):
-        ok, saved = cog._kyosai.create_offer_frame(G, A, units=units, unit_price=price, target=target)
+        ok, saved = cog._kyosai.create_offer_frame(G, A, min_delta=-units, unit_price=price, target=target)
         assert ok and not isinstance(saved, kyosai.Failure)
-    ok, _ = cog._kyosai.create_offer_frame(G, A, units=10, unit_price=10, target=kyosai.user_target(B))
+    ok, _ = cog._kyosai.create_offer_frame(G, A, min_delta=-10, unit_price=10, target=kyosai.user_target(B))
     assert ok
     tab = next(b for b in buttons(view) if b.label == "📊 気配板")
     it2 = interaction(B, guild, ch)
@@ -412,7 +412,7 @@ def test_depth_tab_shows_public_fixed_quotes_to_a_holder_of_no_units_and_reloads
 
     set_test_balance(bot.repos, B, 100_000, guild_id=G)
     ok, _ = cog._kyosai.create_offer_frame(
-        G, B, units=15, unit_price=950, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
+        G, B, max_delta=15, unit_price=950, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY
     )
     assert ok
     it3 = interaction(B, guild, ch)
@@ -459,7 +459,7 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     assert closed["view"] is None and "オファー枠を追加しました" in must(closed["embed"].title)
 
     roots = cog._kyosai.offer_frames(G, A)
-    assert len(roots) == 1 and roots[0].units == 100
+    assert len(roots) == 1 and roots[0].min_delta == -100 and roots[0].max_delta == 0 and roots[0].net_delta == 0
     # 「➕ 追加」を押したときの操作（origin）から、元の管理パネルを描き直す。選択はルートのまま
     redrawn = it_add.origin_edits[0]
     assert isinstance(redrawn["view"], OfferFramePanel) and redrawn["view"].selected_id is None
@@ -476,7 +476,13 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     add_btn2 = next(b for b in buttons(panel3) if b.label == "➕ 追加")
     it_add2 = interaction(A, guild, ch)
     asyncio.run(invoke(add_btn2, as_interaction(it_add2)))
-    picker2 = it_add2.followup.sent[0][1]["view"]
+    # 子枠追加もまず向きピッカー（売り/買い/バンドの3択）から入り、売りを選んで対象ピッカーへ進む
+    side_picker2 = it_add2.followup.sent[0][1]["view"]
+    sell_side_btn = next(b for b in buttons(side_picker2) if (b.label or "").startswith("📤 売りオファー"))
+    it_side2 = interaction(A, guild, ch)
+    asyncio.run(invoke(sell_side_btn, as_interaction(it_side2)))
+    picker2 = it_side2.response.edited[0]["view"]
+    assert "子枠" in must(it_side2.response.edited[0]["embed"].description)
     picker2._user_select._values = [SimpleNamespace(id=B, bot=False)]
     it_user = interaction(A, guild, ch)
     asyncio.run(picker2._on_pick_user(as_interaction(it_user)))
@@ -493,16 +499,72 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     redrawn2 = it_add2.origin_edits[0]  # 親枠を選んだまま、子枠の増えたツリーで描き直す
     assert redrawn2["view"].selected_id == roots[0].id and f"#{child_id}" in must(redrawn2["embed"].description)
     assert roots_after[0].children[0].target == kyosai.user_target(B)
-    assert roots_after[0].children[0].unit_price == 50
+    assert roots_after[0].children[0].unit_price == 50 and roots_after[0].children[0].min_delta is None  # 口数省略は親委譲
+
+
+def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_path):
+    """ルート追加で向きピッカーから ⇄ バンド と 📥 買い を選べ、バンドは符号付き L/U の2欄モーダルで作る。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 100)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+
+    it_cmd = interaction(A, guild, ch)
+    asyncio.run(invoke(cog.offer_frames, cog, as_interaction(it_cmd)))
+    panel = it_cmd.response.sent[0]["view"]
+
+    # ⇄ バンドのルート枠: 下限 -20 / 上限 +20（符号付き整数）のモーダルで作成される
+    it_add = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel) if b.label == "➕ 追加"), as_interaction(it_add)))
+    side_picker = it_add.followup.sent[0][1]["view"]
+    band_btn = next(b for b in buttons(side_picker) if (b.label or "").startswith("⇄ バンド"))
+    it_band = interaction(A, guild, ch)
+    asyncio.run(invoke(band_btn, as_interaction(it_band)))
+    picker = it_band.response.edited[0]["view"]
+    assert "バンド" in must(it_band.response.edited[0]["embed"].description)
+    assert not [b for b in buttons(picker) if b.label in ("🏷️ 定価", "🔨 競り")]  # バンドは方式ボタンを出さない
+    it_pub = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
+    modal = it_pub.response.modals[-1]
+    modal.lower._value = "-20"
+    modal.upper._value = "+20"
+    modal.duration._value = ""
+    it_sub = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it_sub)))
+    assert "オファー枠を追加しました" in must(it_sub.response.edited[0]["embed"].title)
+    band = cog._kyosai.offer_frames(G, A)[0]
+    assert band.side == kyosai.SIDE_BAND and band.min_delta == -20 and band.max_delta == 20 and band.unit_price is None
+    assert "[-20..+20]" in must(it_add.origin_edits[0]["embed"].description)  # ツリーに設定バンドが表示される
+
+    # 📥 買いのルート枠: 買い口数を入れると max_delta が設定され、方式ボタンは出ない
+    it_add2 = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel) if b.label == "➕ 追加"), as_interaction(it_add2)))
+    side_picker2 = it_add2.followup.sent[0][1]["view"]
+    buy_btn = next(b for b in buttons(side_picker2) if (b.label or "").startswith("📥 買いオファー"))
+    it_buy = interaction(A, guild, ch)
+    asyncio.run(invoke(buy_btn, as_interaction(it_buy)))
+    picker2 = it_buy.response.edited[0]["view"]
+    assert not [b for b in buttons(picker2) if b.label in ("🏷️ 定価", "🔨 競り")]  # 買いは定価だけ
+    it_pub2 = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker2) if b.label == "🌐 全員公開"), as_interaction(it_pub2)))
+    modal2 = it_pub2.response.modals[-1]
+    modal2.units._value = "30"
+    modal2.unit_price._value = "80"
+    modal2.duration._value = ""
+    it_sub2 = interaction(A, guild, ch)
+    asyncio.run(modal2.on_submit(as_interaction(it_sub2)))
+    assert "オファー枠を追加しました" in must(it_sub2.response.edited[0]["embed"].title)
+    buy_root = next(r for r in cog._kyosai.offer_frames(G, A) if r.side == kyosai.SIDE_BUY)
+    assert buy_root.min_delta == 0 and buy_root.max_delta == 30 and buy_root.unit_price == 80 and buy_root.auction is False
 
 
 def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 50)
-    ok_p, parent = cog._kyosai.create_offer_frame(G, A, units=50, unit_price=100, target=kyosai.PRIVATE_TARGET)
+    ok_p, parent = cog._kyosai.create_offer_frame(G, A, min_delta=-50, unit_price=100, target=kyosai.user_target(B))
     assert ok_p and not isinstance(parent, kyosai.Failure)
     parent = parent.frame
-    ok_c, _ = cog._kyosai.create_offer_frame(G, A, parent_id=parent.id, units=10, unit_price=80)
+    ok_c, _ = cog._kyosai.create_offer_frame(G, A, parent_id=parent.id, min_delta=-10, unit_price=80)
     assert ok_c
 
     panel = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G, selected_id=parent.id)
@@ -522,8 +584,8 @@ def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
     assert closed["view"] is None and "オファー枠を更新しました" in must(closed["embed"].title)
     assert cog._kyosai.offer_frames(G, A)[0].unit_price == 120
     assert cog._kyosai.offer_frames(G, A)[0].target == kyosai.PUBLIC_TARGET
-    redrawn = it_edit.origin_edits[0]  # 直した枠を選んだまま、元の管理パネルを描き直す
-    assert redrawn["view"].selected_id == parent.id and "🌐 全員公開" in must(redrawn["embed"].description)
+    redrawn = it_edit.origin_edits[0]  # 直した枠を選んだまま、元の管理パネルを描き直す（全員公開は表記を省略し枠番号のみ）
+    assert redrawn["view"].selected_id == parent.id and f"#{parent.id}" in must(redrawn["embed"].description)
 
     del_btn = next(b for b in buttons(panel) if b.label == "🗑️ 削除")
     it_del = interaction(A, guild, ch)
@@ -556,7 +618,7 @@ def test_offer_panel_survives_when_the_origin_panel_can_no_longer_be_edited(tmp_
     asyncio.run(invoke(sell_btn, as_interaction(it_side)))
     picker = it_side.response.edited[0]["view"]
     it_pub = interaction(A, guild, ch)
-    asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🔒 非公開（下書き）"), as_interaction(it_pub)))
+    asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
     modal = it_pub.response.modals[-1]
     modal.units._value, modal.unit_price._value, modal.duration._value = "10", "50", ""
     it_sub = interaction(A, guild, ch)
@@ -641,12 +703,12 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
     set_test_balance(bot.repos, B, 100_000, guild_id=G)
 
     ok_auc, auc = cog._kyosai.create_offer_frame(
-        G, A, units=10, unit_price=100, target=kyosai.PUBLIC_TARGET, auction=True
+        G, A, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET, auction=True
     )
     assert ok_auc and not isinstance(auc, kyosai.Failure)
     auc = auc.frame
     ok_buyout, buyout = cog._kyosai.create_offer_frame(
-        G, A, parent_id=auc.id, units=4, unit_price=500, target=kyosai.user_target(B), auction=False
+        G, A, parent_id=auc.id, min_delta=-4, unit_price=500, target=kyosai.user_target(B), auction=False
     )
     assert ok_buyout and not isinstance(buyout, kyosai.Failure)
     buyout = buyout.frame
