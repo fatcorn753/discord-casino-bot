@@ -413,6 +413,9 @@ class ICompanyRepo(IGuildScopedRepo):
     def company_change_kind(self, user_id: int, kind: str, now: float) -> Outcome[str]:
         raise NotImplementedError
 
+    def company_set_paused(self, user_id: int, paused: bool, now: float) -> Outcome[bool]:
+        raise NotImplementedError
+
     def stake_invest(self, investor_id: int, owner_id: int, amount: int, now: float) -> Outcome[StakeInvestResult]:
         raise NotImplementedError
 

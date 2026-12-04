@@ -61,7 +61,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
     def _save(self, c: dict[str, Any]) -> None:
         self._conn.execute(
             "UPDATE companies SET kind=?, level=?, funds=?, stock=?, stock_ts=?, upkeep_day=?, unpaid_days=?, "
-            "sold_total=? WHERE guild_id=? AND user_id=?",
+            "sold_total=?, paused=?, capital_grant_notified=? WHERE guild_id=? AND user_id=?",
             (
                 c["kind"],
                 c["level"],
@@ -71,24 +71,30 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 c["upkeep_day"],
                 c["unpaid_days"],
                 c["sold_total"],
+                int(c.get("paused", 0)),
+                int(c.get("capital_grant_notified", 1)),
                 c["guild_id"],
                 c["user_id"],
             ),
         )
 
     def _settle(self, c: dict[str, Any], now: float) -> bool:
-        """いまの時刻まで、生産と維持費を進めて保存する。倒産したら会社を消して False。"""
+        """いまの時刻まで、生産と維持費・変動費を進めて保存する。倒産したら会社を消して False。"""
         gid = c["guild_id"]
-        c["stock"] = company_mod.produce(c["kind"], c["level"], gid, c["stock"], c["stock_ts"], now, self._tz_hours)
+        paused = bool(c.get("paused", 0))
+        if not paused:
+            c["stock"] = company_mod.produce(c["kind"], c["level"], gid, c["stock"], c["stock_ts"], now, self._tz_hours)
         c["stock_ts"] = max(c["stock_ts"], now)
         today = company_mod.day_of(now, self._tz_hours)
         fee = company_mod.daily_upkeep(c["level"])
         while c["upkeep_day"] < today:
             c["upkeep_day"] = company_mod.next_day(c["upkeep_day"])
-            if c["funds"] >= fee:
-                c["funds"] -= fee
+            var_cost = 0 if paused else company_mod.daily_variable_cost(c["kind"], c["level"], gid, c["upkeep_day"])
+            day_cost = fee + var_cost
+            if c["funds"] >= day_cost:
+                c["funds"] -= day_cost
                 c["unpaid_days"] = 0
-                self._house.house_receive_for(gid, fee)
+                self._house.house_receive_for(gid, day_cost)
                 continue
             c["unpaid_days"] += 1
             if c["unpaid_days"] >= company_mod.BANKRUPT_DAYS:
@@ -126,22 +132,28 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
 
     def _view(self, c: dict[str, Any], now: float) -> CompanyView:
         """画面に出す形（会社の行に、その日の状態と、計算で出る数字を足す）。"""
-        state = company_mod.day_state(c["kind"], c["guild_id"], company_mod.day_of(now, self._tz_hours))
+        day = company_mod.day_of(now, self._tz_hours)
+        state = company_mod.day_state(c["kind"], c["guild_id"], day)
         stakes = self._stakes(c["guild_id"], c["user_id"])
+        paused = bool(c.get("paused", 0))
         view = cast(
             "CompanyView",
             {
                 **c,
+                "paused": int(paused),
                 "invested": company_mod.invested(c["level"]),
                 "daily_output": company_mod.daily_output(c["kind"], c["level"]),
                 "storage_cap": company_mod.storage_cap(c["kind"], c["level"]),
                 "upkeep": company_mod.daily_upkeep(c["level"]),
+                "variable_cost": 0
+                if paused
+                else company_mod.daily_variable_cost(c["kind"], c["level"], c["guild_id"], day),
                 "upgrade_cost": company_mod.upgrade_cost(c["level"]),
                 "condition": state.condition.key,
                 "yield_mult": state.yield_mult,
                 "price": state.price,
                 "stock_value": int(c["stock"] * state.price),
-                "budget": self._budget_for(c["guild_id"], company_mod.day_of(now, self._tz_hours)),
+                "budget": self._budget_for(c["guild_id"], day),
                 "stakes_total": sum(stakes.values()),
                 "stake_cap": company_mod.stake_cap(c["level"]),
                 "investors": len(stakes),
@@ -156,11 +168,20 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
     def company_get(self, user_id: int, now: float) -> CompanyView | None:
         """自分の会社（いまの時刻まで精算したもの）。無ければ None。"""
         with self._db.tx():
-            c = self._current(self._g(), user_id, now)
-            return self._view(c, now) if c else None
+            gid = self._g()
+            c = self._current(gid, user_id, now)
+            if c is None:
+                return None
+            if not c.get("capital_grant_notified", 1):
+                c["capital_grant_notified"] = 1
+                self._save(c)
+                self._notice_sink.note_for(
+                    gid, user_id, "company_capital_grant", name=c["name"], amount=company_mod.INITIAL_CAPITAL
+                )
+            return self._view(c, now)
 
     def company_found(self, user_id: int, name: str, kind: str, now: float) -> Outcome[CompanyView]:
-        """会社を設立する（設立費と、Lv1 の建設費を払う）。(成功か, Failure か会社)。"""
+        """会社を設立する（登記費・資本金・Lv1 建設費を払う。資本金は会社資金に入る）。(成功か, Failure か会社)。"""
         ok, checked = company_mod.check_name(name)
         if not ok:
             assert isinstance(checked, Failure)
@@ -169,7 +190,9 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         name = checked
         if kind not in company_mod.KINDS:
             return False, fail("company_kind_unknown")
-        cost = company_mod.FOUND_FEE + company_mod.BUILD_COSTS[0]
+        cost = company_mod.found_total_cost()
+        pool_fee = company_mod.FOUND_FEE + company_mod.BUILD_COSTS[0]
+        capital = company_mod.INITIAL_CAPITAL
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, user_id)
@@ -180,12 +203,12 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < cost:
                 return False, fail("company_found_short", cost=cost, balance=bal)
-            self._account.apply(gid, user_id, -cost, f"会社設立:{name}（設立費・建設費）", kind="company_found")
-            self._house.house_receive_for(gid, cost)
+            self._account.apply(gid, user_id, -cost, f"会社設立:{name}（登記費・資本金・建設費）", kind="company_found")
+            self._house.house_receive_for(gid, pool_fee)
             self._conn.execute(
-                "INSERT INTO companies (guild_id, user_id, name, kind, stock_ts, upkeep_day, created) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (gid, user_id, name, kind, now, company_mod.day_of(now, self._tz_hours), now),
+                "INSERT INTO companies (guild_id, user_id, name, kind, funds, stock_ts, upkeep_day, created) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (gid, user_id, name, kind, capital, now, company_mod.day_of(now, self._tz_hours), now),
             )
             c = self._load(gid, user_id)
             assert c is not None
@@ -310,6 +333,18 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             self._house.house_receive_for(gid, cost)
             self._save(c)
             return True, ""
+
+    def company_set_paused(self, user_id: int, paused: bool, now: float) -> Outcome[bool]:
+        """生産の一時停止・再開を切り替える（停止中は生産・変動費ゼロ、維持費のみ）。"""
+        with self._db.tx():
+            gid = self._g()
+            c = self._current(gid, user_id, now)
+            if c is None:
+                return False, fail("company_none")
+            c["paused"] = 1 if paused else 0
+            c["stock_ts"] = max(c["stock_ts"], now)
+            self._save(c)
+            return True, paused
 
     # ------------------------------------------------------------------ #
     # ほかの人の会社への出資（#71）

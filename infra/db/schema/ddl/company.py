@@ -33,6 +33,8 @@ COMPANIES_DDL = """
         sold_total    INTEGER NOT NULL DEFAULT 0 CHECK (sold_total >= 0),    -- これまでの出荷で、会社に入った額の合計
         created       REAL NOT NULL,
         dividend_rate REAL NOT NULL DEFAULT 0 CHECK (dividend_rate >= 0),      -- 出荷の買取代金のうち、出資者へ配る割合（#71）
+        paused        INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),     -- 1 なら生産を一時停止（変動費ゼロ・維持費のみ。#257）
+        capital_grant_notified INTEGER NOT NULL DEFAULT 1 CHECK (capital_grant_notified IN (0, 1)), -- 0 なら v20 資本金付与の未通知
         PRIMARY KEY (guild_id, user_id),
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""

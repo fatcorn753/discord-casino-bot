@@ -44,6 +44,9 @@ class CompanyService:
     def change_kind(self, guild_id: int, user_id: int, kind: str) -> Outcome[str]:
         return self._repo(guild_id).company_change_kind(user_id, kind, self._clock.now_ts())
 
+    def set_paused(self, guild_id: int, user_id: int, paused: bool) -> Outcome[bool]:
+        return self._repo(guild_id).company_set_paused(user_id, paused, self._clock.now_ts())
+
     # ------------------------------ ほかの人の会社への出資（#71） ------------------------------ #
     def stake_invest(self, guild_id: int, investor_id: int, owner_id: int, amount: int) -> Outcome[StakeInvestResult]:
         return self._repo(guild_id).stake_invest(investor_id, owner_id, amount, self._clock.now_ts())

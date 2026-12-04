@@ -21,7 +21,9 @@ def company_embed(c: CompanyView) -> discord.Embed:
     """自分の会社の状況。"""
     full = c["stock"] / c["storage_cap"] if c["storage_cap"] else 0.0
     color = ui.ERROR if c["unpaid_days"] else ui.GOLD if full >= 0.999 else ui.INFO
-    e = ui.embed(f"🏢 {c['name']}", f"帝愛の子会社　{kind_label(c['kind'])} **Lv{c['level']}**", color)
+    paused = bool(c.get("paused", 0))
+    status_tag = "　⏸️ **生産停止中**" if paused else ""
+    e = ui.embed(f"🏢 {c['name']}", f"帝愛の子会社　{kind_label(c['kind'])} **Lv{c['level']}**{status_tag}", color)
     e.add_field(
         name="💰 会社資金",
         value=f"**{ui.pelica(c['funds'])}**　（これまでの売上 {ui.pelica(c['sold_total'])}）",
@@ -44,9 +46,10 @@ def company_embed(c: CompanyView) -> discord.Embed:
         name="🏗️ 事業所",
         value=(
             f"ふつうの日の生産 {ui.pelica(int(c['daily_output']))}／日　倉庫は {company_mod.STORAGE_DAYS} 日分\n"
-            f"維持費 {ui.pelica(c['upkeep'])}／日"
+            f"維持費 {ui.pelica(c['upkeep'])}／日　変動費 {ui.pelica(c['variable_cost'])}／日"
+            + ("（生産停止中のため0）" if paused else f"（生産量の {company_mod.VARIABLE_COST_RATE:.0%}）")
             + (
-                f"　⚠️ **未払い {c['unpaid_days']}日**（{company_mod.BANKRUPT_DAYS}日で倒産）"
+                f"\n⚠️ **未払い・赤字 {c['unpaid_days']}日**（{company_mod.BANKRUPT_DAYS}日連続で倒産）"
                 if c["unpaid_days"]
                 else ""
             )
@@ -95,16 +98,18 @@ def holdings_embed(rows: list[StakeHolding]) -> discord.Embed:
 
 def guide_embed() -> discord.Embed:
     """会社を持っていない人に出す案内。"""
-    cost = company_mod.FOUND_FEE + company_mod.BUILD_COSTS[0]
+    cost = company_mod.found_total_cost()
     lines = [
         f"`/会社 設立` で、自分だけの会社を作れます（**{ui.pelica(cost)}**："
-        f"設立費 {ui.pelica(company_mod.FOUND_FEE)}＋事業所の建設費 {ui.pelica(company_mod.BUILD_COSTS[0])}）。",
+        f"登記費 {ui.pelica(company_mod.FOUND_FEE)}＋資本金 {ui.pelica(company_mod.INITIAL_CAPITAL)}（会社資金に入る）"
+        f"＋事業所の建設費 {ui.pelica(company_mod.BUILD_COSTS[0])}）。",
         "",
     ]
     for key, kind in company_mod.KINDS.items():
         lines.append(f"{kind_label(key)}（1日の生産 {kind.yield_rate:.1%}）: {KIND_BLURB.get(key, '')}")
     lines += [
         "",
-        f"維持費は、建設費の {company_mod.UPKEEP_RATE:.1%}／日。売上からは、帝愛のピンハネ {company_mod.PINHANE_RATE:.0%} が引かれます。",
+        f"維持費は建設費の {company_mod.UPKEEP_RATE:.1%}／日、変動費は生産量の {company_mod.VARIABLE_COST_RATE:.0%}（生産停止中は0）。"
+        f"売上からは帝愛のピンハネ {company_mod.PINHANE_RATE:.0%} が引かれます。",
     ]
     return ui.embed("🏢 会社", "\n".join(lines), ui.INFO)

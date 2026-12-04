@@ -39,9 +39,11 @@ class CompanyKind(CompanyKindContract):
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class CompanyCatalog(CompanyCatalogContract):
     found_fee: int = Field(ge=0)
+    initial_capital: int = Field(ge=0)
     name_max: int = Field(gt=0)
     build_costs: tuple[int, ...] = Field(min_length=1)
     upkeep_rate: float = Field(ge=0, lt=1)
+    variable_cost_rate: float = Field(ge=0, lt=1)
     pinhane_rate: float = Field(ge=0, lt=1)
     storage_days: int = Field(gt=0)
     bankrupt_days: int = Field(gt=0)
