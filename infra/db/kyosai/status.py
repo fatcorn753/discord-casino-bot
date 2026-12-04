@@ -49,4 +49,7 @@ class KyosaiRepo(Base):
                 "circulating": self._circulating_for(gid),
                 "motions": motions,
                 "balance": self._account.raw_balance(gid, user_id),
+                # #239: 譲渡ロック中の口数と譲渡可能口数（ロック中は所有権・配当・投票権は本人のまま）
+                "locked_units": self.locked_units_of_for(gid, user_id),
+                "transferable": self.transferable_units_of_for(gid, user_id),
             }

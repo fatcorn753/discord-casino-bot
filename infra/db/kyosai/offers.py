@@ -1,10 +1,14 @@
 """オファー枠（Composite パターン）の作成・編集・削除・失効・分割購入とペア上限（#193）。"""
 
+from collections.abc import Sequence
+
 from domain import kyosai, p2p, teiai
 from domain.errors import Failure, Outcome, fail
 from domain.ports.contracts import (
     KyosaiBuyableOffer,
     KyosaiDepthQuote,
+    KyosaiOfferBidRow,
+    KyosaiOfferBidSummary,
     KyosaiOfferFill,
     KyosaiOfferFrameRow,
     KyosaiOfferPurchaseResult,
@@ -17,6 +21,38 @@ from infra.db.sql_loader import sql
 
 from .auction import KyosaiRepo as Base
 from .base import DAY
+
+
+def _chain_ids_of(frame_id: int, parent_map: dict[int, int | None]) -> tuple[int, ...]:
+    """枠 ID からルートまでの祖先チェーン（ルートを先頭にした ID の並び）。"""
+    rev: list[int] = []
+    cur: int | None = frame_id
+    while cur is not None:
+        rev.append(cur)
+        cur = parent_map.get(cur)
+    rev.reverse()
+    return tuple(rev)
+
+
+def _to_bid_inputs(
+    rows: Sequence[KyosaiOfferBidRow], parent_map: dict[int, int | None]
+) -> list[kyosai.AuctionBidInput]:
+    return [
+        kyosai.AuctionBidInput(
+            bid_id=r["id"],
+            bidder=r["bidder"],
+            unit_price=r["unit_price"],
+            units=r["units"],
+            chain_ids=_chain_ids_of(r["entry_frame_id"], parent_map),
+        )
+        for r in rows
+    ]
+
+
+def _bid_summaries(rows: Sequence[KyosaiOfferBidRow], limit: int = 5) -> list[KyosaiOfferBidSummary]:
+    return [
+        {"id": r["id"], "bidder": r["bidder"], "unit_price": r["unit_price"], "units": r["units"]} for r in rows[:limit]
+    ]
 
 
 def _to_buyable(frame: OfferFrame, eff: int) -> KyosaiBuyableOffer:
@@ -45,7 +81,17 @@ def _to_buyable(frame: OfferFrame, eff: int) -> KyosaiBuyableOffer:
     }
 
 
-def _to_sellable(frame: OfferFrame, eff: int) -> KyosaiSellableOffer:
+def _to_sellable(
+    frame: OfferFrame,
+    eff: int,
+    *,
+    auction: bool = False,
+    board_id: int | None = None,
+    buyout_of_id: int | None = None,
+    max_ask_unit_price: int | None = None,
+    bid_count: int = 0,
+    top_bids: list | None = None,
+) -> KyosaiSellableOffer:
     return {
         "id": frame.id,
         "buyer": frame.seller,
@@ -57,6 +103,12 @@ def _to_sellable(frame: OfferFrame, eff: int) -> KyosaiSellableOffer:
         "target_kind": frame.target.kind,
         "target_user_id": frame.target.user_id,
         "expiration": frame.expiration,
+        "auction": auction,
+        "board_id": board_id,
+        "buyout_of_id": buyout_of_id,
+        "max_ask_unit_price": max_ask_unit_price,
+        "bid_count": bid_count,
+        "top_bids": top_bids or [],
     }
 
 
@@ -74,17 +126,30 @@ _PUBLIC_VIEWER = -1  # 公開の枠だけを拾うための、だれでもない
 
 
 def _public_fixed_entries(
-    forest: list[OfferFrame], owner_units: int, owner_cash: int | None, now: float, *, physical: bool = True
+    forest: list[OfferFrame],
+    owner_units: int,
+    owner_cash: int | None,
+    now: float,
+    *,
+    physical: bool = True,
+    sell_holdings: int | None = None,
 ) -> list[tuple[OfferFrame, int]]:
     """半板に出る公開の定価末端枠と、祖先チェーンの区間と物理制約で縮めた実効口数（競り盤・即決バイアウトを除く。0 口は除く）。
 
     対象オーナーの全有効枠（side フィルタなし）から森を作り、collect_available_offers が末端枠を拾う。
     交差の自動約定と気配板（#252）が、同じ「公開の定価」の範囲を見るように、ここで1か所に決める。
+    sell_holdings は売り側実効口数を絞る譲渡可能口数（#239: ロック中の口は売り気配にも実効にも出ない）。
     """
     out: list[tuple[OfferFrame, int]] = []
     for root in forest:
         for entry in root.collect_available_offers(
-            _PUBLIC_VIEWER, owner_units, now, total_units=kyosai.TOTAL_UNITS, owner_cash=owner_cash, physical=physical
+            _PUBLIC_VIEWER,
+            owner_units,
+            now,
+            total_units=kyosai.TOTAL_UNITS,
+            owner_cash=owner_cash,
+            physical=physical,
+            sell_holdings=sell_holdings,
         ):
             frame = entry.frame
             if entry.board is None and entry.buyout_of is None and frame.target.kind == kyosai.TARGET_PUBLIC:
@@ -99,15 +164,24 @@ def _public_fixed_leaves(forest: list[OfferFrame], now: float) -> list[OfferFram
 
 def _buy_entries(
     forest: list[OfferFrame], viewer: int, owner_units: int, owner_cash: int, now: float
-) -> list[KyosaiSellableOffer]:
-    """買いオファーの森から、viewer に見える買い末端枠を実効口数つきで拾う（実効口数 0 は除く）。"""
-    out: list[KyosaiSellableOffer] = []
+) -> list[tuple[OfferFrame, int, OfferFrame | None, OfferFrame | None]]:
+    """買いオファーの森から、viewer に見える買い枠の提示エントリを (枠, 実効口数, 盤, バイアウト親) つきで拾う。
+
+    - 定価の買い末端枠: (frame, eff, None, buyout_of)。実効 0 は除く
+    - 逆競り枠（buy 枠の auction=True。#239）: (frame, eff, board, None)。盤が自分自身なら board=frame
+    """
+    out: list[tuple[OfferFrame, int, OfferFrame | None, OfferFrame | None]] = []
     for root in forest:
         for entry in root.collect_available_offers(
             viewer, owner_units, now, total_units=kyosai.TOTAL_UNITS, owner_cash=owner_cash
         ):
-            if entry.board is None and entry.frame.side == kyosai.SIDE_BUY and entry.effective_units > 0:
-                out.append(_to_sellable(entry.frame, entry.effective_units))
+            frame = entry.frame
+            if frame.side != kyosai.SIDE_BUY or entry.effective_units <= 0:
+                continue
+            if entry.board is None:
+                out.append((frame, entry.effective_units, None, entry.buyout_of))
+            elif entry.board.side == kyosai.SIDE_BUY:
+                out.append((frame, entry.effective_units, entry.board, None))  # 逆競り盤（#239）
     return out
 
 
@@ -447,11 +521,15 @@ class KyosaiRepo(Base):
         seller_units = self.units_of_for(guild_id, seller)
         if seller_units <= 0:
             return []
+        # #239: 売り側の実効口数は譲渡可能口数（保有 − 売り入札のロック）で絞る
+        seller_sellable = self.transferable_units_of_for(guild_id, seller)
         out: list[KyosaiBuyableOffer] = []
         for root in kyosai.build_offer_forest(rows, now):
-            for leaf, eff in root.collect_buyable_leaves(buyer, seller_units, now, total_units=kyosai.TOTAL_UNITS):
-                if leaf.side == kyosai.SIDE_SELL:
-                    out.append(_to_buyable(leaf, eff))
+            for entry in root.collect_available_offers(
+                buyer, seller_units, now, total_units=kyosai.TOTAL_UNITS, sell_holdings=seller_sellable
+            ):
+                if entry.board is None and entry.frame.side == kyosai.SIDE_SELL:
+                    out.append(_to_buyable(entry.frame, entry.effective_units))
         return out
 
     def kyosai_buyable_offers(self, buyer: int, now: float) -> list[KyosaiBuyableOffer]:
@@ -510,7 +588,8 @@ class KyosaiRepo(Base):
                 return False, fail("kyosai_frame_not_leaf")
             if not frame.visible_to(buyer):
                 return False, fail("kyosai_frame_not_found")
-            eff = kyosai.effective_sell_units(chain, self.units_of_for(gid, seller))
+            # #239: 売り手の実効売り口数は譲渡可能口数（保有 − ロック）で計算する
+            eff = kyosai.effective_sell_units(chain, self.transferable_units_of_for(gid, seller))
             if eff <= 0:
                 return False, fail("kyosai_frame_sold_out")
             if units > eff:
@@ -604,7 +683,8 @@ class KyosaiRepo(Base):
         """口を持つ seller に見える買いオファーの一覧（売り手向けの半板）。口が 0 なら空。
 
         対象オーナーの全有効枠（side フィルタなし）から森を作り、collect_available_offers が買い末端枠を拾う。
-        公開枠・個人宛て枠を合算して完全に単価の高い順（同単価は id 昇順）で並べる（#237）。
+        公開枠・個人宛て枠を合算して完全に単価の高い順（同単価は id 昇順）で並べる（#237。#239: 逆競り枠も
+        買い提示上限単価（unit_price）の高い順で並ぶ）。
         買い手がカタギでない枠と、実効口数が 0 の枠は出さない。
         """
         with self._lock:
@@ -624,11 +704,35 @@ class KyosaiRepo(Base):
                 if not self._is_katagi_for(gid, buyer, now):
                     continue
                 budget = self._account.raw_balance(gid, buyer)
-                offers.extend(
-                    _buy_entries(
-                        kyosai.build_offer_forest(buyer_rows, now), seller, self.units_of_for(gid, buyer), budget, now
-                    )
-                )
+                forest = kyosai.build_offer_forest(buyer_rows, now)
+                parent_map, node_caps = self._seller_frame_lookup(gid, buyer, side=kyosai.SIDE_BUY)
+                for frame, eff, board, buyout_of in _buy_entries(
+                    forest, seller, self.units_of_for(gid, buyer), budget, now
+                ):
+                    if board is not None:
+                        # 逆競り枠（#239）: 盤上の active 売り入札と、これ以上入れない最高希望売却単価を添える
+                        bid_rows = self._active_sell_bids_for_board(gid, board.id)
+                        entry_chain = _chain_ids_of(frame.id, parent_map)
+                        max_ask = kyosai.max_required_ask_price(
+                            frame.unit_price or 0, entry_chain, node_caps, _to_bid_inputs(bid_rows, parent_map)
+                        )
+                        offers.append(
+                            _to_sellable(
+                                frame,
+                                eff,
+                                auction=True,
+                                board_id=board.id,
+                                max_ask_unit_price=max_ask,
+                                bid_count=len(bid_rows),
+                                top_bids=_bid_summaries(bid_rows),
+                            )
+                        )
+                    else:
+                        offers.append(
+                            _to_sellable(
+                                frame, eff, buyout_of_id=buyout_of.id if buyout_of is not None else None
+                            )
+                        )
             offers.sort(key=lambda o: (-o["unit_price"], o["id"]))
             return offers
 
@@ -654,7 +758,10 @@ class KyosaiRepo(Base):
                 owner_units = self.units_of_for(gid, owner)
                 owner_cash = self._account.raw_balance(gid, owner)
                 katagi = self._is_katagi_for(gid, owner, now)
-                for frame, eff in _public_fixed_entries(forest, owner_units, owner_cash, now):
+                # #239: 売り気配の実効口数は譲渡可能口数（保有 − ロック）で絞る
+                for frame, eff in _public_fixed_entries(
+                    forest, owner_units, owner_cash, now, sell_holdings=self.transferable_units_of_for(gid, owner)
+                ):
                     if eff <= 0 or (frame.side == kyosai.SIDE_BUY and not katagi):
                         continue
                     quotes.append(_to_depth_quote(frame, eff))
@@ -692,7 +799,8 @@ class KyosaiRepo(Base):
                 return False, fail("kyosai_frame_not_found")
             if not frame.is_leaf(now):
                 return False, fail("kyosai_frame_not_leaf")
-            have = self.units_of_for(gid, seller)
+            # #239: 売れるのは譲渡可能口数（保有 − 売り入札のロック）まで。同じ口の二重売りを防ぐ
+            have = self.transferable_units_of_for(gid, seller)
             if have <= 0:
                 return False, fail("kyosai_no_units")
             eff = self._buy_frame_effective_for(gid, chain)
@@ -805,7 +913,8 @@ class KyosaiRepo(Base):
         seller, buyer = sell_chain[-1].seller, buy_chain[-1].seller
         price = maker.unit_price or 0
         units = kyosai.fill_units(
-            sell_cap=kyosai.effective_sell_units(sell_chain, self.units_of_for(gid, seller)),
+            # #239: 交差約定の売り側実効も譲渡可能口数で計算する
+            sell_cap=kyosai.effective_sell_units(sell_chain, self.transferable_units_of_for(gid, seller)),
             buy_cap=kyosai.effective_buy_units(
                 buy_chain,
                 self.units_of_for(gid, buyer),

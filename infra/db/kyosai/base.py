@@ -50,6 +50,23 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         v = self._scalar(sql("kyosai/base", "select_units"), (guild_id, user_id))
         return v if v is not None else 0
 
+    def locked_units_of_for(self, guild_id: int, user_id: int) -> int:
+        """その人の進行中の売り入札（side='sell' かつ status='active'）の譲渡ロック口数の合計（#239）。
+
+        所有権は本人のままなので units は減らないが、譲渡できるのはこの分を引いた口数だけ。
+        """
+        v = self._scalar(
+            "SELECT COALESCE(SUM(locked_units), 0) FROM kyosai_offer_bids "
+            "WHERE guild_id=? AND bidder=? AND side='sell' AND status='active'",
+            (guild_id, user_id),
+        )
+        return v if v is not None else 0
+
+    def transferable_units_of_for(self, guild_id: int, user_id: int) -> int:
+        """譲渡可能口数 = max(0, 保有口数 H − locked)。他枠への売却・売りオファーの実効/約定・気配板売り側・
+        売り競り精算時の保有判定・別逆競りへの新規売り入札はすべてこの口数で行い、同じ口の二重売りを防ぐ（#239）。"""
+        return max(0, self.units_of_for(guild_id, user_id) - self.locked_units_of_for(guild_id, user_id))
+
     def _move_units_for(self, guild_id: int, src: int, dst: int, units: int, now: float) -> None:
         if src == kyosai.HOUSE:
             self._ensure_state_for(guild_id)
@@ -76,8 +93,10 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             (guild_id, guild_id, user_id),
         )
         for r in rows:
+            # #239: 売り入札（side='sell'）は escrow=0 なので返金はないが、譲渡ロックは必ず解除する
             self._conn.execute(
-                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=? WHERE id=?", (now, r["id"])
+                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=?, locked_units=0 WHERE id=?",
+                (now, r["id"]),
             )
             if r["escrow"] > 0:
                 self._account.ensure(guild_id, r["bidder"])
@@ -136,12 +155,15 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
             self._conn.execute(sql("kyosai/base", "reset_top_bid"), (row["id"],))
             pulled += 1
         for row in self._all(
-            "SELECT id, escrow FROM kyosai_offer_bids "
+            "SELECT id, escrow, side, locked_units FROM kyosai_offer_bids "
             "WHERE guild_id=? AND bidder=? AND status IN ('active', 'standby') ORDER BY id",
             (guild_id, user_id),
         ):
+            # #239: 売り入札（side='sell'。逆競りへの入札）も同様に取り消して譲渡ロックを解除する
+            # （target=user の逆競りを使った破産直前の資産逃避を塞ぐため。全保有口数 H はこのあと通常どおり回収される）
             self._conn.execute(
-                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=? WHERE id=?", (now, row["id"])
+                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=?, locked_units=0 WHERE id=?",
+                (now, row["id"]),
             )
             if row["escrow"] > 0:
                 self._account.ensure(guild_id, user_id)
