@@ -729,9 +729,7 @@ class KyosaiRepo(Base):
                         )
                     else:
                         offers.append(
-                            _to_sellable(
-                                frame, eff, buyout_of_id=buyout_of.id if buyout_of is not None else None
-                            )
+                            _to_sellable(frame, eff, buyout_of_id=buyout_of.id if buyout_of is not None else None)
                         )
             offers.sort(key=lambda o: (-o["unit_price"], o["id"]))
             return offers

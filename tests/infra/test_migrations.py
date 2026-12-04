@@ -2209,7 +2209,9 @@ def test_v13_to_v15_migrates_offer_frames_to_signed_relative_bands(tmp_path):
         with pytest.raises(sqlite3.IntegrityError):  # min_delta <= max_delta
             conn.execute("UPDATE kyosai_offer_frames SET min_delta=1 WHERE id=1")
         # v17（#239）では auction の side 制限 CHECK は撤廃済み（買い枠の逆競りを許す。domain の _check_auction が制御）
-        conn.execute("UPDATE kyosai_offer_frames SET side='buy', max_delta=5, min_delta=0, unit_price=100, auction=1 WHERE id=1")
+        conn.execute(
+            "UPDATE kyosai_offer_frames SET side='buy', max_delta=5, min_delta=0, unit_price=100, auction=1 WHERE id=1"
+        )
         with pytest.raises(sqlite3.IntegrityError):  # band は単価 NULL のまま（auction の有無と無関係）
             conn.execute("UPDATE kyosai_offer_frames SET side='band', unit_price=100 WHERE id=3")
     finally:
@@ -2412,11 +2414,19 @@ def build_v16_db(path: str) -> None:
     c.execute("DROP TABLE kyosai_offer_bids")
     c.execute("DROP TABLE kyosai_offer_frames")
     c.execute(KYOSAI_OFFER_FRAMES_V16_DDL)
-    c.execute("CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_active ON kyosai_offer_frames (guild_id, seller, expiration) WHERE status = 'active'")
-    c.execute("CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_parent ON kyosai_offer_frames (parent_id) WHERE parent_id IS NOT NULL")
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_active ON kyosai_offer_frames (guild_id, seller, expiration) WHERE status = 'active'"
+    )
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_parent ON kyosai_offer_frames (parent_id) WHERE parent_id IS NOT NULL"
+    )
     c.execute(KYOSAI_OFFER_BIDS_V16_DDL)
-    c.execute("CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_board ON kyosai_offer_bids (guild_id, board_frame_id, unit_price DESC, id ASC) WHERE status = 'active'")
-    c.execute("CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_bidder ON kyosai_offer_bids (guild_id, bidder) WHERE status = 'active'")
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_board ON kyosai_offer_bids (guild_id, board_frame_id, unit_price DESC, id ASC) WHERE status = 'active'"
+    )
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_bidder ON kyosai_offer_bids (guild_id, bidder) WHERE status = 'active'"
+    )
     c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U1, NOW))
     c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U2, NOW))
     c.execute("INSERT INTO kyosai_state (guild_id, house_units) VALUES (?, 9980)", (G,))

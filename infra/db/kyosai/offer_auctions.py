@@ -952,7 +952,12 @@ class KyosaiRepo(Base):
         available_units = max(0, min(buyer_units_cap, *(node_caps.get(nid, 0) for nid in board_chain)))
         if available_units <= 0 or not self._is_katagi_for(gid, owner, now):
             return self._cancel_due_board(
-                gid, board_id, owner, target_kind, self._open_bids_for_board(gid, board_id, side="sell"), now,
+                gid,
+                board_id,
+                owner,
+                target_kind,
+                self._open_bids_for_board(gid, board_id, side="sell"),
+                now,
                 side=kyosai.SIDE_BUY,
             )
         if not bids and not standby:

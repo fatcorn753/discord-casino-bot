@@ -428,7 +428,9 @@ class KyosaiSellableOffer(TypedDict):
     auction: bool  # True なら逆競り枠（buy 枠の競り。#239）で、売り入札モーダルが開く
     board_id: int | None  # 逆競り枠が属する盤（自身が盤なら自分の id）
     buyout_of_id: int | None  # 即決バイアウト子枠なら親の競り盤 id（#239 では逆競り親の買い定価子）
-    max_ask_unit_price: int | None  # 逆競りでこれより高い希望売却単価は押し出される（None は枠が 0 で満杯・入札不可。#239）
+    max_ask_unit_price: (
+        int | None
+    )  # 逆競りでこれより高い希望売却単価は押し出される（None は枠が 0 で満杯・入札不可。#239）
     bid_count: int  # 盤上の active 入札件数（逆競りでは売り入札件数）
     top_bids: list[KyosaiOfferBidSummary]  # 逆競りでは最良（最安）売り入札の上位
 
