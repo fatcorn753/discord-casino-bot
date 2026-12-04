@@ -119,7 +119,7 @@ def status_embed(
     buyable: Sequence[KyosaiBuyableOffer],
     own_frame_count: int = 0,
     *,
-    side: PanelTab = kyosai.SIDE_BUY,
+    side: PanelTab = "buy",
     sellable: Sequence[KyosaiSellableOffer] = (),
     depth: kyosai.DepthBoard | None = None,
 ) -> discord.Embed:
@@ -156,7 +156,7 @@ def status_embed(
             "`*` はあなたの枠を含む単価）"
         )
         lines += depth_lines(depth or kyosai.DepthBoard())
-    elif side == kyosai.SIDE_SELL:
+    elif side == "sell":
         lines.append("**📤 売る**（あなたに見える買いオファー。あなた宛てが先、その下は高い順）")
         lines += [_format_sellable_line(o) for o in sellable[:25]] or ["（いまはありません）"]
     else:
@@ -177,13 +177,13 @@ def _count_frames(frames: Sequence[kyosai.OfferFrame]) -> int:
     return total
 
 
-def panel_embed(svc: KyosaiService, guild_id: int, uid: int, side: PanelTab = kyosai.SIDE_BUY) -> discord.Embed:
+def panel_embed(svc: KyosaiService, guild_id: int, uid: int, side: PanelTab = "buy") -> discord.Embed:
     """`/共済 状況` の画面（値は KyosaiService から集めて Embed にする）。口がなければ「売る」側は出さない。"""
     own_count = _count_frames(svc.offer_frames(guild_id, uid))
     s = svc.status(guild_id, uid)
     if side == TAB_DEPTH:
         return status_embed(s, (), own_count, side=side, depth=svc.depth_board(guild_id, uid))
-    if side == kyosai.SIDE_SELL and s["units"] > 0:
+    if side == "sell" and s["units"] > 0:
         return status_embed(s, (), own_count, side=side, sellable=svc.sellable_offers(guild_id, uid))
     return status_embed(s, svc.buyable_offers(guild_id, uid), own_count)
 
@@ -448,7 +448,7 @@ class KyosaiPanel(ui.OwnerView):
     """
 
     def __init__(
-        self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int, side: PanelTab = kyosai.SIDE_BUY
+        self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int, side: PanelTab = "buy"
     ):
         super().__init__(
             uid,
@@ -468,7 +468,7 @@ class KyosaiPanel(ui.OwnerView):
         s = svc.status(guild_id, uid)
         self.my_units = s["units"]
         # 選んでいるタブ（口がなければ売る板は選べない。気配板は口がなくても見られる）
-        self.side: PanelTab = kyosai.SIDE_BUY if side == kyosai.SIDE_SELL and s["units"] <= 0 else side
+        self.side: PanelTab = "buy" if side == "sell" and s["units"] <= 0 else side
         if s["auction"] is not None:
             bid = discord.ui.Button(label="🔨 入札する", style=discord.ButtonStyle.success, row=0)
             bid.callback = self._on_bid
@@ -490,17 +490,17 @@ class KyosaiPanel(ui.OwnerView):
             )
             motion_select.callback = self._on_pick_motion
             self.add_item(motion_select)
-        if self.side == kyosai.SIDE_SELL:
+        if self.side == "sell":
             self._add_sell_side(svc.sellable_offers(guild_id, uid))
-        elif self.side == kyosai.SIDE_BUY:
+        elif self.side == "buy":
             self._add_buy_side(svc.buyable_offers(guild_id, uid))
         tabs: tuple[tuple[PanelTab, str], ...] = (
-            (kyosai.SIDE_BUY, "📥 買う板"),
-            (kyosai.SIDE_SELL, "📤 売る板"),
+            ("buy", "📥 買う板"),
+            ("sell", "📤 売る板"),
             (TAB_DEPTH, "📊 気配板"),
         )
         for tab_side, label in tabs:
-            if tab_side == kyosai.SIDE_SELL and s["units"] <= 0:
+            if tab_side == "sell" and s["units"] <= 0:
                 continue  # 口がなければ売れないので、売る板のタブは出さない
             selected = tab_side == self.side
             tab = discord.ui.Button(

@@ -37,6 +37,20 @@ def optional_amount(raw: str) -> tuple[bool, int | None]:
     return amount is not None, amount
 
 
+def optional_signed_int(raw: str) -> tuple[bool, int | None]:
+    """符号付き整数の欄を読む（バンドの下限 L・上限 U など負数を許す。#255）。
+
+    空欄なら (True, None)、`+20` / `-20` / `0` などの符号付き整数なら (True, 値)、それ以外は (False, None)。
+    """
+    text = unicodedata.normalize("NFKC", raw).replace(",", "").strip()
+    if not text:
+        return True, None
+    body = text[1:] if text[0] in "+-" else text
+    if body.isascii() and body.isdigit():
+        return True, int(text)
+    return False, None
+
+
 async def reject_bad_amount(interaction: discord.Interaction) -> None:
     """金額の欄に数字以外が入っていたときの返事（Modal 共通）。"""
     await ui.reply_error(interaction, "半角の数字で入れてください。", title="金額が正しくありません")
