@@ -13,7 +13,7 @@ import pytest
 
 from cogs.kyosai.cog import KyosaiCog, motion_embed
 from cogs.kyosai.offer_panel import OfferFramePanel
-from cogs.kyosai.panel import KyosaiPanel
+from cogs.kyosai.panel import BidOfferModal, BuyOfferModal, KyosaiPanel, SellOfferModal
 from domain import kyosai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must
@@ -213,6 +213,15 @@ def pick_motion(panel, uid, guild, ch, motion_id):
     return it, sent
 
 
+def offer_select(view):
+    """半板（row 3）のオファー選択肢を返す。気配板など選択肢がないタブでは出てこない。"""
+    return next(c for c in view.children if isinstance(c, discord.ui.Select) and c.row == 3)
+
+
+def has_offer_select(view):
+    return any(isinstance(c, discord.ui.Select) and c.row == 3 for c in view.children)
+
+
 def test_panel_motion_select_opens_the_vote_popup_without_touching_the_panel(tmp_path):
     """動議を選ぶと、その動議の詳細と賛成・反対ボタンつきの画面を本人だけに開く。パネル自体は書き換えない。"""
     cog, ch, guild, bot = setup_cog(tmp_path)
@@ -300,6 +309,7 @@ def test_panel_bid_is_announced_in_the_channel_without_pinging(tmp_path, monkeyp
 
 
 def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
+    """オファーの選択肢を選んだ瞬間に購入モーダルが開く 1 ステップ方式（#237）。実行ボタン（row 4）はない。"""
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 100)
     bot.repos.for_guild(G).wallet.balance(B)  # 口座を作ってから残高を設定する
@@ -308,17 +318,23 @@ def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
     assert ok and not isinstance(frame, kyosai.Failure)
     frame = frame.frame
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    assert panel_b.offer_id == frame.id
-    buy_btn = next(b for b in buttons(panel_b) if b.label == "🛒 購入する")
+    sel = offer_select(panel_b)
+    assert not [b for b in buttons(panel_b) if b.row == 4]  # 「購入する」等の実行ボタンは廃止
+    assert all(not o.default for o in sel.options)  # 選択状態は持たない（モーダルキャンセル後はタブ再押しで描き直す）
+    assert sel.options[0].label.startswith("🎯") and "🌐" not in sel.options[0].label  # 自分宛てにだけ 🎯（#237）
+    # 枠を選んだ瞬間に種別に応じたモーダルが開く（ここでは定価枠なので購入モーダル）
     it = interaction(B, guild, ch)
-    asyncio.run(invoke(buy_btn, as_interaction(it)))
+    it.data = {"values": [str(frame.id)]}
+    asyncio.run(panel_b._on_pick_buy_offer(as_interaction(it)))
     modal = it.response.modals[-1]
+    assert isinstance(modal, BuyOfferModal)
     modal.units._value = "40"
     it2 = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it2)))
     redrawn = it2.response.edited[0]  # 元のパネルを、買ったあとの口数と残りで描き直す
     assert "40口" in must(redrawn["embed"].description) and "最大 **60口**" in must(redrawn["embed"].description)
-    assert redrawn["view"]._offers_by_id[frame.id]["effective_units"] == 60
+    assert "🌐 全員公開" not in must(redrawn["embed"].description)  # 公開枠の 🌐 表記は省略（#237）
+    assert "🎯 あなた宛て" in must(redrawn["embed"].description)
     assert "購入完了" in must(it2.followup.sent[0][1]["embed"].title)
     assert cog._kyosai.status(G, B)["units"] == 40
     assert cog._kyosai.buyable_offers(G, B)[0]["effective_units"] == 60
@@ -344,16 +360,20 @@ def test_panel_switches_to_the_sell_side_and_sells_into_a_buy_offer(tmp_path, mo
     it = interaction(B, guild, ch)
     asyncio.run(invoke(tab, as_interaction(it)))
     view = it.response.edited[0]["view"]
-    assert view.side == kyosai.SIDE_SELL and view.offer_id == saved.frame.id
+    assert view.side == kyosai.SIDE_SELL
     labels = [b.label for b in buttons(view)]
-    assert "📥 買う板" in labels and "🏷️ 売却する" in labels and "🛒 購入する" not in labels
+    assert "📥 買う板" in labels and "🏷️ 売却する" not in labels and "🛒 購入する" not in labels
+    assert not [b for b in buttons(view) if b.row == 4]  # 「売却する」等の実行ボタンは廃止（#237）
     assert next(b for b in buttons(view) if b.label == "📤 売る板").style == discord.ButtonStyle.primary
+    sel = offer_select(view)
+    assert all(not o.default for o in sel.options) and "🌐" not in sel.options[0].label  # 公開枠の 🌐 は省略（#237）
 
-    sell_btn = next(b for b in buttons(view) if b.label == "🏷️ 売却する")
+    # 買い枠を選んだ瞬間に売却モーダルが開く（1ステップ。売れる上限は min(実効口数, 自分の保有口数)）
     it2 = interaction(B, guild, ch)
-    asyncio.run(invoke(sell_btn, as_interaction(it2)))
+    it2.data = {"values": [str(saved.frame.id)]}
+    asyncio.run(view._on_pick_sell_offer(as_interaction(it2)))
     modal = it2.response.modals[-1]
-    assert modal.max_units == 20
+    assert isinstance(modal, SellOfferModal) and modal.max_units == 20
     modal.units._value = "5"
     it3 = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it3)))
@@ -367,8 +387,8 @@ def test_pressing_the_selected_tab_again_redraws_with_the_latest_offers(tmp_path
     """更新ボタンの代わりに、選んでいるタブをもう一度押すと、ほかの人のあとからの出品も取り込んで描き直す（#241）。"""
     cog, ch, guild, bot = setup_cog(tmp_path)
     give(bot, A, 100)
-    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)  # 開いた時点では、オファーはない
-    assert panel_b.offer_id is None
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)  # 開いた時点では、オファーはないので選択肢も出ない
+    assert not has_offer_select(panel_b)
     ok, saved = cog._kyosai.create_offer_frame(G, A, min_delta=-10, unit_price=50, target=kyosai.PUBLIC_TARGET)
     assert ok and not isinstance(saved, kyosai.Failure)
     tab = next(b for b in buttons(panel_b) if b.label == "📥 買う板")
@@ -376,7 +396,8 @@ def test_pressing_the_selected_tab_again_redraws_with_the_latest_offers(tmp_path
     it = interaction(B, guild, ch)
     asyncio.run(invoke(tab, as_interaction(it)))
     redrawn = it.response.edited[0]
-    assert redrawn["view"].side == kyosai.SIDE_BUY and redrawn["view"].offer_id == saved.frame.id
+    assert redrawn["view"].side == kyosai.SIDE_BUY
+    assert offer_select(redrawn["view"]).options[0].value == str(saved.frame.id)  # 半板の選択肢にも最新の枠が載る
     assert f"#{saved.frame.id}" in must(redrawn["embed"].description)
 
 
@@ -390,7 +411,7 @@ def test_depth_tab_shows_public_fixed_quotes_to_a_holder_of_no_units_and_reloads
     it = interaction(B, guild, ch)
     asyncio.run(invoke(tab, as_interaction(it)))
     view, desc = it.response.edited[0]["view"], must(it.response.edited[0]["embed"].description)
-    assert view.side == "depth" and view.offer_id is None and not [c for c in view.children if c.row == 3]
+    assert view.side == "depth" and not [c for c in view.children if c.row == 3]
     assert next(b for b in buttons(view) if b.label == "📊 気配板").style == discord.ButtonStyle.primary
     assert "全員公開・定価のオファーがありません" in desc and "```" not in desc
 
@@ -720,28 +741,31 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
     buyout = buyout.frame
 
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
-    buy_btn = next(b for b in buttons(panel_b) if b.label == "🛒 購入する")
-    bid_btn = next(b for b in buttons(panel_b) if b.label == "🔨 競りに入札")
-    # 既定選択が個人バイアウト子枠(定価) -> 購入有効・競り入札無効
-    assert buy_btn.disabled is False and bid_btn.disabled is True
+    sel = offer_select(panel_b)
+    assert not [b for b in buttons(panel_b) if b.row == 4]  # 実行ボタンはなく、選択肢から 1 ステップで開く（#237）
+    # 単価の安い順（完全単価順。#237）: 親競り枠(100) → バイアウト子枠(500) の順に並ぶ
+    assert [o.value for o in sel.options] == [str(auc.id), str(buyout.id)]
+    # 定価のバイアウト子枠を選ぶと購入モーダル、親の競り枠を選ぶと入札モーダルが開く
+    it_buyout = interaction(B, guild, ch)
+    it_buyout.data = {"values": [str(buyout.id)]}
+    asyncio.run(panel_b._on_pick_buy_offer(as_interaction(it_buyout)))
+    assert isinstance(it_buyout.response.modals[-1], BuyOfferModal)
+    assert "🎯" in next(o.label for o in sel.options if o.value == str(buyout.id))  # 自分宛てにだけ 🎯
+    assert "🌐" not in next(o.label for o in sel.options if o.value == str(auc.id))  # 公開枠の 🌐 は省略
 
-    # 選択肢を親競り枠へ切り替えるとボタン状態が反転する
+    # 競り枠を選ぶと BidOfferModal が開き、送信で預かり金が確保される
     it_pick = interaction(B, guild, ch)
     it_pick.data = {"values": [str(auc.id)]}
-    asyncio.run(panel_b._on_pick_offer(as_interaction(it_pick)))
-    assert buy_btn.disabled is True and bid_btn.disabled is False
-
-    # 「🔨 競りに入札」→ BidOfferModal 送信で預かり金が確保される
-    it_bid = interaction(B, guild, ch)
-    asyncio.run(invoke(bid_btn, as_interaction(it_bid)))
-    modal = it_bid.response.modals[-1]
+    asyncio.run(panel_b._on_pick_buy_offer(as_interaction(it_pick)))
+    modal = it_pick.response.modals[-1]
+    assert isinstance(modal, BidOfferModal)
     modal.unit_price._value = "200"
     modal.units._value = "5"
     it_sub = interaction(B, guild, ch)
     asyncio.run(modal.on_submit(as_interaction(it_sub)))
     assert "オファー競りに入札しました" in must(it_sub.followup.sent[0][1]["embed"].title)
     redrawn = it_sub.response.edited[0]["view"]  # 元のパネルを、入札が載った状態で描き直す
-    assert "最高@200" in next(o.label for o in must(redrawn._offer_select).options if o.value == str(auc.id))
+    assert "最高@200" in next(o.label for o in offer_select(redrawn).options if o.value == str(auc.id))
     assert bot.repos.for_guild(G).wallet.balance(B) == 100_000 - 1_000
     # 全員公開の競りへの入札は、告知チャンネルにも出る（パネルは本人にしか見えないため）
     bid_post = ch.sent[-1]
