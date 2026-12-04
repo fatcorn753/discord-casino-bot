@@ -4,7 +4,7 @@
 """
 
 from domain import kyosai
-from domain.ports.bridges import IStatusReader, NoOpStatusReader
+from domain.ports.bridges import IStatusReader, NoOpStatusReader, WorkingCapitalReader
 from domain.ports.repos import IKyosaiRepo
 from infra.db.account import AccountCore
 from infra.db.bank import BankRepo
@@ -26,12 +26,19 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
         strict: bool = False,
         *,
         status_reader: IStatusReader | None = None,
+        working_capital_reader: WorkingCapitalReader | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
         self._bank = bank
         self._note = notices
         self._status_reader: IStatusReader = status_reader or NoOpStatusReader()
+        # 未注入時のフォールバックは現金 − 借金（流動性の運転資本の近似。LSP 準拠）
+        self._working_capital_reader: WorkingCapitalReader = (
+            working_capital_reader
+            if working_capital_reader is not None
+            else lambda gid, uid, now: account.raw_balance(gid, uid) - account.debt(gid, uid)
+        )
 
     # 口
 
