@@ -51,7 +51,7 @@
 | `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿にも Activity の画面にも依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
 | `economy/` | `/ペリカ`。`cog.py`・`embeds.py`（残高・デイリー・返済・破産・ミッション・履歴の画面）・`boards.py`（ランキング・掲示板自動更新）・`financials.py`（財務 3 表ビュー：B/S・P/L・C/F タブと期間切替・残高の 📊財務3表 ボタン・`/ペリカ 財務`。#186） |
 | `teiai/` | `/ペリカ 帝愛` のパネル（`panel.py`）と海外逃亡の演出（`escape.py`）、静的 AA・状態文言（`texts.py`） |
-| `kyosai/` | `/共済`。帝愛共済（#34・#193・#194・#255）の持ち口のオファー枠（売り/買い/バンド）売買・枠競り・帝愛競り・動議と配当。`cog.py`（`状況`・`オファー`・`動議` のコマンド・毎分の見回り・動議ボタンのブリッジ）・`panel.py`（`/共済 状況` の操作パネル（帝愛競り入札・分割購入・オファー競り入札モーダル、投票・購入/入札ボタン/選択肢）と動議・オファー競りの告知整形）・`offer_panel.py`（`/共済 オファー` の Composite オファー枠ツリー管理 UI（売り/買い/バンド3種の向きピッカー・定価/競り切替・追加・編集・削除・対象選択・3欄モーダル・公開競り開始告知）） |
+| `kyosai/` | `/共済`。帝愛共済（#34・#193・#194・#255）の持ち口のオファー枠（売り/買い/バンド）売買・枠競り・帝愛競り・動議と配当。`cog.py`（`状況`・`オファー`・`動議` のコマンド・毎分の見回り（事後交差スキャン #251 を含む）・動議ボタンのブリッジ）・`panel.py`（`/共済 状況` の操作パネル（帝愛競り入札・分割購入・オファー競り入札モーダル、投票・購入/入札ボタン/選択肢）と動議・オファー競りの告知整形）・`offer_panel.py`（`/共済 オファー` の Composite オファー枠ツリー管理 UI（売り/買い/バンド3種の向きピッカー・定価/競り切替・追加・編集・削除・対象選択・3欄モーダル・公開競り開始告知）） |
 | `poll/` | `/投票`。誰でも作れる賛成・反対の二択投票（`cog.py`・`views.py`） |
 | `shop/` | `/ショップ`。`cog.py`・`actions.py`・`embeds.py`・`texts.py`・`views.py`・`discord_ops.py`（ロール・ニックネーム反映） |
 | `horse/` | `/競馬`。`cog.py`・`cards.py`・`betting.py`・`stable.py`・`views.py`（ファサード） |
@@ -89,7 +89,7 @@
 | `loan.py` | `LoanService`。個人間貸付（提案・募集・承諾・辞退・取り下げ・返済・期日チェック）の調停 |
 | `company.py` | `CompanyService`。会社の設立・出資・引き出し・出荷・増築・種類の変更・定時精算 |
 | `teiai.py` | `TeiaiService`。帝愛への返済・種銭・自己破産・海外逃亡・帝愛銀行（預金・CDS）・破産猶予の時間切れ |
-| `kyosai.py` | `KyosaiService`。帝愛共済（#34・#193・#194・#255）の持ち口の照会・オファー枠（符号付き相対バンド）管理と分割購入・マルチユニット競り入札/精算・帝愛競り・動議・配当の調停 |
+| `kyosai.py` | `KyosaiService`。帝愛共済（#34・#193・#194・#255・#251）の持ち口の照会・オファー枠（符号付き相対バンド）管理と分割購入・マルチユニット競り入札/精算・帝愛競り・動議・配当・事後交差スキャンの調停 |
 | `ranking.py` | `RankingService`。ランキング描画の読み取り専用の問い合わせ（`for_guild` でサーバーを絞る） |
 | `quiz.py` | `QuizService`。クイズの出題・挑戦・回答・取り下げ・期限の精算・運営の追加と削除 |
 | `raffle.py` | `RaffleService`。抽選の募集・参加・中止・締切の精算と、自動開催の判定（`scheduled_due`） |
@@ -149,7 +149,7 @@
 | `stream.py` | 配信（/配信）の数字と計算（スパチャは送金と同じ規則、勝敗賭けは山分け） |
 | `teiai.py` | 帝愛ファイナンス（借金・身分・銀行）の数字 |
 | `teiai_market.py` | 帝愛の期間限定出品（#72）。1日の出品計画・競売の値下がり・闇市品の開封（乱数は呼び出し側から渡す） |
-| `kyosai.py` | 帝愛共済（#34・#193・#194・#255）の数字と計算（固定総口数の持分・配当・超過損失の負担・符号付き相対バンドのオファー枠・継承/自動単価/実効口数/マルチユニット競り配分） |
+| `kyosai.py` | 帝愛共済（#34・#193・#194・#255・#251）の数字と計算（固定総口数の持分・配当・超過損失の負担・符号付き相対バンドのオファー枠・継承/自動単価/実効口数/マルチユニット競り配分・事後交差の幾何平均約定価格 `geometric_cross_price`） |
 | `company.py` | 会社の数字（建設費・生産と倉庫・日替わりの状態と相場・出荷額・維持費） |
 | `thermostat.py` | 帝愛銀行の最前線サーモスタット（熱量と器の時間推移・符号付きの熱量・分割不変な流入/損失の配分・バッチの純額） |
 | `loans.py` | 貸し借りの利息計算（日割りの単利） |
@@ -187,7 +187,7 @@
 | `assets.py` / `auction.py` / `bonds.py` / `company.py` / `crypto.py` / `earnings.py` / `events.py` / `guild.py` / `horse.py` / `labor.py` / `loans.py` / `margin.py` / `market.py` / `market_events.py` / `notices.py` / `options.py` / `p2p.py` / `pachinko.py` / `poll.py` / `quiz.py` / `race.py` / `raffle.py` / `records.py` / `relics.py` / `rtp.py` / `shop.py` / `stream.py` / `arena.py` | 機能別の独立リポジトリ群。`assets.py` の資産コレクタと `debt/`・`company.py` の差し押さえ/換金/競売ステップは、単一メソッドのラッパークラスではなく `AssetCollector` / `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数（各 `domain/ports/repos/` 契約を実装するリポジトリの束縛メソッドもそのまま渡せる） |
 | `bank/` | `BankRepo`（帝愛銀行・破産猶予・CDS）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・手元現金の同期）→ `thermostat.py`（熱浴の内部状態）→ `deposits.py`（信託預金の読取・利率・入出金）→ `reserve.py`（準備率・ロック・`bank_status`）→ `flow.py`（入出金ウォーターフォール）→ `interest.py`（金利遷移・信託利息・利得税）→ `house.py`（胴元口座）→ `grace.py`（破産猶予）→ `cds.py`（CDS）。`__init__.py` が最終クラス `BankRepo` を再エクスポートし、`from infra.db.bank import BankRepo` は従来どおり使える |
 | `debt/` | `DebtRepo`（借金・身分・強制執行・種銭・自己破産・海外逃亡）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・身分と借金の読み取り）→ `lifecycle.py`（利息・後始末・天引き）→ `ops.py`（強制執行と借金の発生）→ `repay.py`（返済）→ `escape.py`（海外逃亡）→ `bankrupt.py`（自己破産）。差し押さえ `seizure.py`・換金 `liquidation.py`・競売査定 `seizure_value.py` は `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数群。`__init__.py` が最終クラス `DebtRepo` と戦略ステップ群を再エクスポートし、`from infra.db.debt import DebtRepo` は従来どおり使える |
-| `kyosai/` | `KyosaiRepo`（帝愛共済 #34・#193・#194・#255。口・配当・超過損失の請求・回収と帝愛の持ち口の競り・ネスト可能な符号付き相対バンドのオファー枠・枠競り・動議）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・口の管理と引き戻し・`DAY`）→ `excess.py`（超過損失の請求）→ `daily.py`（毎日の配当と休眠回収）→ `auction.py`（帝愛競り）→ `offers.py`（オファー枠・分割購入）→ `offer_auctions.py`（オファー枠競りの入札・即時落選返金・締切動的調節精算）→ `motions.py`（動議と投票）→ `status.py`（表示用まとめ）。`__init__.py` が最終クラス `KyosaiRepo` と `DAY` を再エクスポートし、`from infra.db.kyosai import KyosaiRepo` は従来どおり使える |
+| `kyosai/` | `KyosaiRepo`（帝愛共済 #34・#193・#194・#255・#251。口・配当・超過損失の請求・回収と帝愛の持ち口の競り・ネスト可能な符号付き相対バンドのオファー枠・枠競り・動議・事後交差スキャン `kyosai_post_cross_scan`）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・口の管理と引き戻し・`DAY`）→ `excess.py`（超過損失の請求）→ `daily.py`（毎日の配当と休眠回収）→ `offers.py`（オファー枠・分割購入・事後交差スキャン #251）→ `auction.py`（帝愛競り）→ `offer_auctions.py`（オファー枠競りの入札・即時落選返金・締切動的調節精算）→ `motions.py`（動議と投票）→ `status.py`（表示用まとめ）。`__init__.py` が最終クラス `KyosaiRepo` と `DAY` を再エクスポートし、`from infra.db.kyosai import KyosaiRepo` は従来どおり使える |
 
 ## `tests/` — 自動テスト
 
