@@ -16,7 +16,8 @@ from cogs.shared import ranking, ui
 from cogs.shared.amount import balance_choices
 from cogs.shared.bridges import DeferredShopTitleBridge, IShopTitleBridge
 from cogs.shared.confirm import confirm_action, confirmed_reply, user_session
-from cogs.shared.messages import format_failure, format_memo
+from cogs.shared.messages import format_failure, format_memo, format_notices
+from cogs.shared.tasks import run_for_allowed_guilds
 from cogs.teiai.panel import TeiaiPanel, panel_embed
 from domain import approval, skins
 from domain.errors import Failure
@@ -41,6 +42,7 @@ TRANSFER_DAILY_LIMIT = _TRANSFER_CFG.daily_limit  # 1日に送れる合計（送
 TRANSFER_CONFIRM_FROM = _TRANSFER_CFG.confirm_from  # この額以上は確認ボタンを挟む
 BOARD_INTERVAL_MINUTES = _TRANSFER_CFG.board_interval_minutes  # ランキング掲示板を更新する間隔
 TRANSFER_MIN_GAMES = _TRANSFER_CFG.min_games  # 送金できるのは、ゲームで3回以上遊んだ人（複数アカウントで稼ぐのを防ぐ）
+LIVING_COST_CFG = _ECON_CFG.living_cost
 
 
 def tz_label(utc_offset: float) -> str:
@@ -111,6 +113,7 @@ class EconomyCog(commands.Cog):
         self._sessions = sessions
         self._clock = clock
         self._shop_bridge: IShopTitleBridge = shop_bridge if shop_bridge is not None else DeferredShopTitleBridge(bot)
+        self._living_cost_busy: set[int] = set()
 
     group = app_commands.Group(name="ペリカ", description="💴 残高・デイリー・ランキング・送金")
 
@@ -159,6 +162,12 @@ class EconomyCog(commands.Cog):
         await interaction.response.send_message(
             embed=embeds.daily_embed(result, next_label, next_ts, skins.active_season(now))
         )
+        if outcome.notices:
+            await interaction.followup.send(
+                "\n".join(format_notices(outcome.notices)),
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
         if outcome.memo:  # 本人にだけ見える
             await interaction.followup.send(
                 embed=ui.embed("🕴️ 黒服の噂話", format_memo(outcome.memo), ui.DARK), ephemeral=True
@@ -241,9 +250,11 @@ class EconomyCog(commands.Cog):
     # ------------------- 自動で更新されるランキング掲示板（boards.py へ委譲） ------------------- #
     async def cog_load(self):
         self.refresh_boards.start()
+        self.living_cost_tick.start()
 
     async def cog_unload(self) -> None:
         self.refresh_boards.cancel()
+        self.living_cost_tick.cancel()
 
     @tasks.loop(minutes=BOARD_INTERVAL_MINUTES)
     async def refresh_boards(self):
@@ -256,6 +267,35 @@ class EconomyCog(commands.Cog):
     @refresh_boards.before_loop
     async def _before_refresh(self):
         await self.bot.wait_until_ready()
+
+    @tasks.loop(minutes=10)
+    async def living_cost_tick(self) -> None:
+        await self.run_living_costs()
+
+    @living_cost_tick.before_loop
+    async def _before_living_cost(self) -> None:
+        await self.bot.wait_until_ready()
+
+    async def run_living_costs(self) -> None:
+        today = self._clock.today()
+
+        async def _handle(guild: discord.Guild) -> None:
+            self._economy_svc.collect_living_costs(
+                guild.id,
+                today,
+                LIVING_COST_CFG.exemption,
+                LIVING_COST_CFG.rate,
+            )
+
+        await run_for_allowed_guilds(
+            self.bot,
+            self._guild_repo,
+            self._config,
+            _handle,
+            error_label="資産比例の生活費を回収できません",
+            busy=self._living_cost_busy,
+            logger=_log,
+        )
 
     @commands.Cog.listener()
     async def on_guild_remove(self, guild: discord.Guild):

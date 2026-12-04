@@ -67,7 +67,7 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     ),
     "kyosai_frame_not_found": lambda p: "そのオファー枠は見つかりません（期限切れか、削除されたか、購入対象外です）。",
     "kyosai_frame_not_leaf": lambda p: "この枠には子枠があるため直接買えません。配下の子枠から選んで購入してください。",
-    "kyosai_frame_is_auction": lambda p: "この枠は競り形式です。`/共済 状況` の「🔨 競りに入札」から入札してください。",
+    "kyosai_frame_is_auction": lambda p: "この枠は競り形式です。`/共済 板` の「📥 買う板」から入札してください。",
     "kyosai_frame_not_auction": lambda p: "この枠は定価オファーです。「🛒 購入する」から購入してください。",
     "kyosai_frame_has_bids": lambda p: "すでに入札が付いている競り枠のため、条件の編集・手動削除はできません。",
     "kyosai_frame_price_required": lambda p: (
@@ -96,14 +96,27 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_buy_frame_exhausted": lambda p: (
         "この買いオファーは、いま買える口が残っていません（買い手の残高不足や、カタギでなくなった場合を含みます）。"
     ),
-    "kyosai_buy_no_auction": lambda p: "買いオファーは定価だけです（競りにも、競り枠の直下にも作れません）。",
-    "kyosai_mixed_band_no_auction": lambda p: (
-        "上限が 0 より大きい（または上限のない）混合バンドを祖先に持つ枠は競りにできません。"
-        "競りにできるのは売り枠と、売り専用バンド（上限が 0 以下）だけです。"
+    "kyosai_buy_no_auction": lambda p: (
+        "買いオファーを競り（逆競り）にできるのは単独のルート枠か、定価バンド・band 競り盤の子枠だけです"
+        "（売りの競り枠の直下には買い枠を作れません）。"
+    ),
+    "kyosai_sell_no_auction": lambda p: (
+        "売りオファーをこの親の直下に作ることはできません"
+        "（買いの競り（逆競り）枠の直下には売り枠を作れません。両建てにするには ⇄ バンドの競り盤を親にしてください）。"
     ),
     "kyosai_frame_bid_limit": lambda p: f"この競り枠に入札できるのは最大 {p['max_units']:,}口 までです。",
     "kyosai_offer_bid_low": lambda p: f"入札単価は最低開始単価（{p['need']:,}ペリカ/口）以上にしてください。",
+    "kyosai_offer_ask_high": lambda p: f"希望売却単価は買い提示上限単価（{p['need']:,}ペリカ/口）以下にしてください。",
+    "kyosai_offer_ask_outbid": lambda p: (
+        f"この逆競り枠では希望売却単価 {p['need']:,}ペリカ/口 以下の売り入札が必要です（安い単価ほど優先されます）。"
+    ),
+    "kyosai_offer_ask_full": lambda p: "この逆競り枠はいま満杯のため、これ以上の売り入札はできません。",
+    "kyosai_frame_ask_limit": lambda p: (
+        f"この逆競り枠へ入札できるのは最大 {p['max_units']:,}口 までです（譲渡可能口数の範囲内です）。"
+    ),
     "kyosai_offer_bid_outbid": lambda p: f"この競り枠では単価 {p['need']:,}ペリカ/口 以上の入札が必要です。",
+    "kyosai_bid_not_found": lambda p: "その入札は見つかりません（締切済みか、取り消されたか、他人の入札です）。",
+    "kyosai_bid_not_standby": lambda p: "その入札は待機中（standby）ではないため、この操作はできません。",
     "kyosai_bad_premium": lambda p: f"上乗せ金利は 0%/日 より大きく、{p['max_pct']:g}%/日 以下で指定してください。",
     "kyosai_no_units": lambda p: "共済の口を持っている人だけができます。",
     "kyosai_motion_units": lambda p: (
@@ -237,10 +250,11 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "p2p_self_buy": "自分の出品は、買えません。",
     "p2p_katagi_only": "取引で買えるのは、借金も延滞もないカタギだけです。",
     "p2p_pair_limit": lambda p: (
-        f"同じ相手との取引は、24時間で合計 {p['limit']:,}ペリカ までです"
+        f"この相手への支払いは、24時間で合計 {p['limit']:,}ペリカ までです"
         f"（いま {p['used']:,}ペリカ・今回 {p['amount']:,}ペリカ）。"
     ),
-    "p2p_pair_limit_short": "同じ相手との取引の上限を超えます。",
+    "p2p_pair_limit_counterparty": "相手のこの取引への24時間の支払い上限に達しているため、成立しませんでした。",
+    "p2p_pair_limit_short": "この相手への支払いの、24時間の上限を超えます。",
     "p2p_invalid_spec": "出品の指定が正しくありません。",
     "p2p_invalid_auction_hours": lambda p: f"競りの長さは、{'・'.join(map(str, p['hours']))} 時間から選んでください。",
     "p2p_max_active": lambda p: f"同時に出せるのは {p['max_active']} 件までです。",

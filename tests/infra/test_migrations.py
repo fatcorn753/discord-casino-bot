@@ -22,7 +22,6 @@ from infra.db.schema.ddl import (
     HORSE_ENTRIES_INDEX_DDL,
     HORSE_ENTRIES_V5_DDL,
     KYOSAI_OFFER_FRAMES_V10_DDL,
-    KYOSAI_OFFER_FRAMES_V15_DDL,
     KYOSAI_OFFERS_V1_DDL,
     LEDGER_V1_DDL,
     MARKET_EVENTS_V7_DDL,
@@ -580,7 +579,7 @@ def test_fresh_db_initializes_directly_to_v1_without_backup(tmp_path):
     path = str(tmp_path / "fresh.db")
     eco = open_repositories(path, strict=True)
     try:
-        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 16
+        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 18
         assert eco.db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert eco.db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {r[0] for r in eco.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -652,7 +651,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v1")
@@ -825,13 +824,13 @@ def test_failing_migration_step_rolls_back_atomically(tmp_path):
         conn.execute("UPDATE accounts SET balance = 0")
         raise RuntimeError("boom during migration")
 
-    steps = (*schema.MIGRATIONS, schema.MigrationStep(17, "broken_v17", broken_step))
+    steps = (*schema.MIGRATIONS, schema.MigrationStep(19, "broken_v19", broken_step))
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     try:
         with pytest.raises(RuntimeError, match="boom"):
-            schema.initialize_db(conn, path, steps=steps, target_version=17)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+            schema.initialize_db(conn, path, steps=steps, target_version=19)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert (
             conn.execute("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()[0]
             == INITIAL_BALANCE + 500
@@ -872,7 +871,7 @@ def test_v1_to_v2_splits_all_user_domains_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v1")
         assert os.path.exists(f"{path}.before-v2")
@@ -961,7 +960,7 @@ def test_v2_to_v3_splits_teiai_bank_and_house_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v2")
         assert os.path.exists(f"{path}.before-v3")
@@ -1022,7 +1021,7 @@ def test_v3_to_v4_splits_labor_and_profile_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v3")
         assert os.path.exists(f"{path}.before-v4")
@@ -1103,7 +1102,7 @@ def test_v4_to_v5_merges_margin_and_normalizes_horse_racing_losslessly(tmp_path)
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
@@ -1241,7 +1240,7 @@ def test_v5_to_v6_normalizes_subtypes_sentinels_and_discord_ui_losslessly(tmp_pa
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v5")
@@ -1568,7 +1567,7 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v7")
@@ -1681,13 +1680,13 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         assert conn2.execute("SELECT kind, COUNT(*) FROM ledger GROUP BY kind ORDER BY kind").fetchall() == kinds1
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 16
+        assert report.applied == () and report.end_version == 18
     finally:
         eco2.close()
 
@@ -1785,7 +1784,7 @@ def test_v7_to_v8_migrates_surrogate_keys_to_natural_composite_keys(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v8")
@@ -1869,12 +1868,12 @@ def test_v7_to_v8_migrates_surrogate_keys_to_natural_composite_keys(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 16
+        assert report.applied == () and report.end_version == 18
     finally:
         eco2.close()
 
@@ -1898,7 +1897,7 @@ def build_v9_db(path: str) -> None:
         "VALUES (1, ?, ?, ?, 10, ?, ?, 'done', ?), "
         "(2, ?, ?, ?, 5, 1000, ?, 'open', 0), "
         "(3, ?, ?, ?, 2, 500, ?, 'cancelled', 0)",
-        (G, U1, U2, p2p.PAIR_DAILY_LIMIT, EXPIRY_FUTURE, NOW, G, U1, U3, EXPIRY_FUTURE, G, U1, U3, EXPIRY_FUTURE),
+        (G, U1, U2, 100_000, EXPIRY_FUTURE, NOW, G, U1, U3, EXPIRY_FUTURE, G, U1, U3, EXPIRY_FUTURE),
     )
     c.execute("PRAGMA user_version = 9")
     c.commit()
@@ -1912,7 +1911,7 @@ def test_v9_to_v10_migrates_kyosai_offers_to_offer_frames_and_trades(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v10")
@@ -1925,7 +1924,7 @@ def test_v9_to_v10_migrates_kyosai_offers_to_offer_frames_and_trades(tmp_path):
         trades = conn.execute("SELECT * FROM kyosai_offer_trades WHERE guild_id=?", (G,)).fetchall()
         assert len(trades) == 1
         assert trades[0]["seller"] == U1 and trades[0]["buyer"] == U2
-        assert trades[0]["total"] == p2p.PAIR_DAILY_LIMIT and trades[0]["fee"] == p2p.fee_of(p2p.PAIR_DAILY_LIMIT)
+        assert trades[0]["total"] == 100_000 and trades[0]["fee"] == p2p.fee_of(100_000)
 
         g = eco.for_guild(G)
         # 移行済みの成立取引が P2P ペア上限に合算されていること
@@ -1953,10 +1952,10 @@ def test_v9_to_v10_migrates_kyosai_offers_to_offer_frames_and_trades(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 16
+        assert report.applied == () and report.end_version == 18
     finally:
         eco2.close()
 
@@ -1991,7 +1990,7 @@ def test_v10_to_v11_adds_auction_column_and_bids_table(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v11")
@@ -2022,10 +2021,10 @@ def test_v10_to_v11_adds_auction_column_and_bids_table(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 16
+        assert report.applied == () and report.end_version == 18
     finally:
         eco2.close()
 
@@ -2066,7 +2065,7 @@ def test_v11_to_v12_keeps_open_raffles_as_lottery_and_allows_bingo(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert os.path.exists(f"{path}.before-v12")
         with sqlite3.connect(fresh) as f:
@@ -2124,7 +2123,7 @@ def test_v12_to_v13_moves_the_shared_table_skin_to_the_pachinko_slot(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert os.path.exists(f"{path}.before-v13")
         with sqlite3.connect(fresh) as f:
@@ -2177,18 +2176,17 @@ def build_v13_db(path: str) -> None:
 
 
 def test_v13_to_v15_migrates_offer_frames_to_signed_relative_bands(tmp_path):
-    """v13（side 列なし）から v14・v15 を経て符号付き相対バンドへ無損失移行され、v16 まで進む。"""
+    """v13（side 列なし）から v14 を経て v15 の符号付き相対バンドへ無損失移行される。"""
     path = str(tmp_path / "v13_only.db")
     build_v13_db(path)
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v14")
         assert os.path.exists(f"{path}.before-v15")
-        assert os.path.exists(f"{path}.before-v16")
         # v14 で side が付き、v15 で [min_delta, max_delta] へ再構築される
         # （private の競り枠は売り由来のバンドへ。target は public 化・単価は NULL）
         assert [
@@ -2210,8 +2208,12 @@ def test_v13_to_v15_migrates_offer_frames_to_signed_relative_bands(tmp_path):
             conn.execute("UPDATE kyosai_offer_frames SET side='buy' WHERE id=3")
         with pytest.raises(sqlite3.IntegrityError):  # min_delta <= max_delta
             conn.execute("UPDATE kyosai_offer_frames SET min_delta=1 WHERE id=1")
-        with pytest.raises(sqlite3.IntegrityError):  # 競りは売り枠か売り専用バンドのみ
-            conn.execute("UPDATE kyosai_offer_frames SET side='buy', unit_price=100, auction=1 WHERE id=1")
+        # v17（#239）では auction の side 制限 CHECK は撤廃済み（買い枠の逆競りを許す。domain の _check_auction が制御）
+        conn.execute(
+            "UPDATE kyosai_offer_frames SET side='buy', max_delta=5, min_delta=0, unit_price=100, auction=1 WHERE id=1"
+        )
+        with pytest.raises(sqlite3.IntegrityError):  # band は単価 NULL のまま（auction の有無と無関係）
+            conn.execute("UPDATE kyosai_offer_frames SET side='band', unit_price=100 WHERE id=3")
     finally:
         eco.close()
 
@@ -2258,17 +2260,16 @@ def build_v14_db(path: str) -> None:
 
 
 def test_v14_to_v15_converts_frames_to_signed_relative_bands_losslessly(tmp_path):
-    """v14 の全行が v15 の [min_delta, max_delta, net_delta] へ無損失移行され（v16 まで進み）、private はバンド化・入札は維持される。"""
+    """v14 の全行が v15 の [min_delta, max_delta, net_delta] へ無損失移行され、private はバンド化・入札は維持される。"""
     path = str(tmp_path / "v14_only.db")
     build_v14_db(path)
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v15")
-        assert os.path.exists(f"{path}.before-v16")
         # id は維持され、売りは [-units, 0]、買いは [0, +units]、private は public 化されてバンドへ
         assert [
             tuple(r)
@@ -2303,121 +2304,227 @@ def test_v14_to_v15_converts_frames_to_signed_relative_bands_losslessly(tmp_path
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 16
+        assert report.applied == () and report.end_version == 18
     finally:
         eco2.close()
 
 
 def build_v15_db(path: str) -> None:
-    """v15 状態の DB を構築する（v15 形状の kyosai_offer_frames に sell / buy / band の行を持つ）。"""
+    """v15 状態の DB を構築する（現行 DDL で作り、kyosai_offer_bids だけ v15 形状へ戻し、active/outbid の入札行を入れる）。"""
+    from infra.db.schema.ddl import KYOSAI_OFFER_BIDS_V15_DDL
+
     c = sqlite3.connect(path)
     c.execute("PRAGMA foreign_keys = OFF")
     schema.create_tables(c)
-    c.execute("DROP TABLE kyosai_offer_frames")
-    c.execute(KYOSAI_OFFER_FRAMES_V15_DDL)
+    c.execute("DROP TABLE kyosai_offer_bids")
+    c.execute(KYOSAI_OFFER_BIDS_V15_DDL)
     c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U1, NOW))
     c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U2, NOW))
     c.execute("INSERT INTO kyosai_state (guild_id, house_units) VALUES (?, 9980)", (G,))
     c.execute("INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, 20)", (G, U1))
-    rows = [
-        (1, U1, None, -5, 0, 0, 100, "public", None, 0, "sell"),
-        (2, U1, 1, -20, 20, -3, None, "public", None, 0, "band"),
-        (3, U1, 2, -2, 0, -1, 300, "user", U2, 0, "sell"),
-        (4, U2, None, 0, 7, 2, 60, "public", None, 0, "buy"),
-    ]
-    c.executemany(
-        "INSERT INTO kyosai_offer_frames (id, guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
+    c.execute(
+        "INSERT INTO kyosai_offer_frames (guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
         "target_kind, target_user_id, expiration, status, created_at, auction, side) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)",
-        [(i, G, s, p, lo, hi, nd, pr, k, t, NOW + 86_400, NOW, a, sd) for i, s, p, lo, hi, nd, pr, k, t, a, sd in rows],
+        "VALUES (?, ?, NULL, -5, 0, 0, 100, 'public', NULL, ?, 'active', ?, 1, 'sell')",
+        (G, U1, NOW + 86_400, NOW),
+    )
+    frame_id = c.execute("SELECT id FROM kyosai_offer_frames WHERE guild_id=? AND seller=?", (G, U1)).fetchone()[0]
+    c.executemany(
+        "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, escrow, "
+        "won_units, status, created_at, settled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (G, frame_id, frame_id, U2, 120, 2, 240, 0, "active", NOW, None),
+            (G, frame_id, frame_id, U1, 110, 1, 110, 0, "outbid", NOW - 10, NOW - 5),
+        ],
     )
     c.execute("PRAGMA user_version = 15")
     c.commit()
     c.close()
 
 
-def test_v15_to_v16_adds_absolute_band_side_losslessly(tmp_path):
-    """v15 の全行がそのまま v16 へ無損失移行され、side='band_abs' の挿入と不正な band_abs の拒否ができる。"""
+def test_v15_to_v16_adds_standby_status_to_offer_bids_losslessly(tmp_path):
+    """v15 の kyosai_offer_bids が v16（status に 'standby' 追加＋ standby は escrow=0 強制）へ無損失テーブル再構築される。"""
     path = str(tmp_path / "v15_only.db")
     build_v15_db(path)
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v16")
-        # v15 の行は id・side・区間・net_delta を含めて一切変わらない
-        assert [
+        # 行は id・status・escrow を維持したまま移る
+        bids = [
             tuple(r)
             for r in conn.execute(
-                "SELECT id, seller, parent_id, side, min_delta, max_delta, net_delta, unit_price, target_kind, "
-                "target_user_id, auction FROM kyosai_offer_frames ORDER BY id"
+                "SELECT id, bidder, unit_price, units, escrow, won_units, status FROM kyosai_offer_bids ORDER BY id"
             )
-        ] == [
-            (1, U1, None, "sell", -5, 0, 0, 100, "public", None, 0),
-            (2, U1, 1, "band", -20, 20, -3, None, "public", None, 0),
-            (3, U1, 2, "sell", -2, 0, -1, 300, "user", U2, 0),
-            (4, U2, None, "buy", 0, 7, 2, 60, "public", None, 0),
         ]
-        # スパン和の不変量: v16 でも SUM(max-min) は移行前と一致（5+40+2+7=54）
-        assert (
-            conn.execute(
-                "SELECT COALESCE(SUM(COALESCE(max_delta, 0) - COALESCE(min_delta, 0)), 0) FROM kyosai_offer_frames"
-            ).fetchone()[0]
-            == 54
-        )
-        snap1 = schema.capture_invariants(conn)
-        # v16 では band_abs（絶対バンド）が挿入できる: 単価 NULL・競り 0・H_min >= 0・点指定も可
+        assert bids == [(1, U2, 120, 2, 240, 0, "active"), (2, U1, 110, 1, 110, 0, "outbid")]
+        frame_id = conn.execute("SELECT id FROM kyosai_offer_frames WHERE guild_id=? AND seller=?", (G, U1)).fetchone()[
+            0
+        ]
+        # v16 の CHECK: standby は escrow=0 なら入るが、escrow>0 の standby と未知の status は拒否
         conn.execute(
-            "INSERT INTO kyosai_offer_frames (guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
-            "target_kind, target_user_id, expiration, status, created_at, auction, side) "
-            "VALUES (?, ?, NULL, 100, 300, 0, NULL, 'public', NULL, ?, 'active', ?, 0, 'band_abs')",
-            (G, U1, NOW + 86_400, NOW),
+            "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, "
+            "escrow, status, created_at) VALUES (?, ?, ?, ?, 130, 1, 0, 'standby', ?)",
+            (G, frame_id, frame_id, U2, NOW),
         )
-        conn.execute(
-            "INSERT INTO kyosai_offer_frames (guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
-            "target_kind, target_user_id, expiration, status, created_at, auction, side) "
-            "VALUES (?, ?, NULL, 300, 300, 0, NULL, 'public', NULL, ?, 'active', ?, 0, 'band_abs')",
-            (G, U1, NOW + 86_400, NOW),
-        )
-        with pytest.raises(sqlite3.IntegrityError):  # band_abs は単価 NULL 固定
+        with pytest.raises(sqlite3.IntegrityError):  # standby で escrow>0 は拒否
             conn.execute(
-                "INSERT INTO kyosai_offer_frames (guild_id, seller, min_delta, max_delta, unit_price, target_kind, "
-                "expiration, auction, side) VALUES (?, ?, 0, 10, 100, 'public', ?, 0, 'band_abs')",
-                (G, U1, NOW + 86_400),
+                "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, "
+                "escrow, status, created_at) VALUES (?, ?, ?, ?, 130, 1, 50, 'standby', ?)",
+                (G, frame_id, frame_id, U2, NOW),
             )
-        with pytest.raises(sqlite3.IntegrityError):  # band_abs は競り不可
+        with pytest.raises(sqlite3.IntegrityError):  # 未知の status は拒否
             conn.execute(
-                "INSERT INTO kyosai_offer_frames (guild_id, seller, min_delta, max_delta, unit_price, target_kind, "
-                "expiration, auction, side) VALUES (?, ?, 0, 10, NULL, 'public', ?, 1, 'band_abs')",
-                (G, U1, NOW + 86_400),
+                "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, "
+                "escrow, status, created_at) VALUES (?, ?, ?, ?, 130, 1, 0, 'pending', ?)",
+                (G, frame_id, frame_id, U2, NOW),
             )
-        with pytest.raises(sqlite3.IntegrityError):  # band_abs は H_min >= 0（min_delta も max_delta も必須）
-            conn.execute(
-                "INSERT INTO kyosai_offer_frames (guild_id, seller, min_delta, max_delta, unit_price, target_kind, "
-                "expiration, auction, side) VALUES (?, ?, -5, 10, NULL, 'public', ?, 0, 'band_abs')",
-                (G, U1, NOW + 86_400),
-            )
-        with pytest.raises(sqlite3.IntegrityError):  # band_abs は min <= max（共通 CHECK）
-            conn.execute(
-                "INSERT INTO kyosai_offer_frames (guild_id, seller, min_delta, max_delta, unit_price, target_kind, "
-                "expiration, auction, side) VALUES (?, ?, 10, 5, NULL, 'public', ?, 0, 'band_abs')",
-                (G, U1, NOW + 86_400),
-            )
+        # 不変条件: standby の escrow 合計は 0、active の escrow 合計は従来どおり
+        snap = schema.capture_invariants(conn)
+        assert snap["kyosai_offer_bids_standby_escrow_sum"] == 0
+        assert snap["kyosai_offer_bids_active_escrow_sum"] == 240
     finally:
         eco.close()
 
+    # 2 回目の起動でも冪等（v16 の再構築は走らない）
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 16
-        assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
-        report = schema.initialize_db(conn2, path)  # 冪等: 何も適用されない
-        assert report.applied == () and report.end_version == 16
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert schema.diff_invariants(snap, schema.capture_invariants(conn2)) == []
+        report = schema.initialize_db(conn2, path)
+        assert report.applied == () and report.end_version == 18
+    finally:
+        eco2.close()
+
+
+def build_v16_db(path: str) -> None:
+    """v16 状態の DB を構築する（現行 DDL で作り、kyosai_offer_bids / kyosai_offer_frames を v16 形状へ戻し、active/standby の入札行を入れる）。"""
+    from infra.db.schema.ddl import KYOSAI_OFFER_BIDS_V16_DDL, KYOSAI_OFFER_FRAMES_V16_DDL
+
+    c = sqlite3.connect(path)
+    c.execute("PRAGMA foreign_keys = OFF")
+    schema.create_tables(c)
+    c.execute("DROP TABLE kyosai_offer_bids")
+    c.execute("DROP TABLE kyosai_offer_frames")
+    c.execute(KYOSAI_OFFER_FRAMES_V16_DDL)
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_active ON kyosai_offer_frames (guild_id, seller, expiration) WHERE status = 'active'"
+    )
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_parent ON kyosai_offer_frames (parent_id) WHERE parent_id IS NOT NULL"
+    )
+    c.execute(KYOSAI_OFFER_BIDS_V16_DDL)
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_board ON kyosai_offer_bids (guild_id, board_frame_id, unit_price DESC, id ASC) WHERE status = 'active'"
+    )
+    c.execute(
+        "CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_bidder ON kyosai_offer_bids (guild_id, bidder) WHERE status = 'active'"
+    )
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U1, NOW))
+    c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U2, NOW))
+    c.execute("INSERT INTO kyosai_state (guild_id, house_units) VALUES (?, 9980)", (G,))
+    c.execute("INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, 20)", (G, U1))
+    c.execute(
+        "INSERT INTO kyosai_offer_frames (guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
+        "target_kind, target_user_id, expiration, status, created_at, auction, side) "
+        "VALUES (?, ?, NULL, -5, 0, 0, 100, 'public', NULL, ?, 'active', ?, 1, 'sell')",
+        (G, U1, NOW + 86_400, NOW),
+    )
+    frame_id = c.execute("SELECT id FROM kyosai_offer_frames WHERE guild_id=? AND seller=?", (G, U1)).fetchone()[0]
+    c.executemany(
+        "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, escrow, "
+        "won_units, status, created_at, settled_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (G, frame_id, frame_id, U2, 120, 2, 240, 0, "active", NOW, None),
+            (G, frame_id, frame_id, U1, 110, 1, 0, 0, "standby", NOW - 10, None),
+        ],
+    )
+    c.execute("PRAGMA user_version = 16")
+    c.commit()
+    c.close()
+
+
+def test_v16_to_v17_adds_side_and_locked_units_to_offer_bids_losslessly(tmp_path):
+    """v16 の kyosai_offer_bids / kyosai_offer_frames が v17（side・locked_units 追加＋auction side 制限撤廃）へ無損失テーブル再構築される。"""
+    path = str(tmp_path / "v16_only.db")
+    build_v16_db(path)
+    eco = open_repositories(path, strict=True)
+    try:
+        conn = eco.db.conn
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert os.path.exists(f"{path}.before-v17")
+        # 入札行は id・status・escrow を維持し、side='buy'・locked_units=0 の既定値で移る
+        bids = [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT id, bidder, unit_price, units, escrow, won_units, status, side, locked_units "
+                "FROM kyosai_offer_bids ORDER BY id"
+            )
+        ]
+        assert bids == [(1, U2, 120, 2, 240, 0, "active", "buy", 0), (2, U1, 110, 1, 0, 0, "standby", "buy", 0)]
+        frame_id = conn.execute("SELECT id FROM kyosai_offer_frames WHERE guild_id=? AND seller=?", (G, U1)).fetchone()[
+            0
+        ]
+        # v17 の CHECK: 売り入札（side='sell'）は escrow=0 かつ locked_units>0 なら入るが、escrow>0 や standby+locked は拒否
+        conn.execute(
+            "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, "
+            "escrow, status, side, locked_units, created_at) VALUES (?, ?, ?, ?, 90, 2, 0, 'active', 'sell', 2, ?)",
+            (G, frame_id, frame_id, U2, NOW),
+        )
+        with pytest.raises(sqlite3.IntegrityError):  # 売り入札で escrow>0 は拒否
+            conn.execute(
+                "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, "
+                "escrow, status, side, locked_units, created_at) VALUES (?, ?, ?, ?, 90, 2, 100, 'active', 'sell', 2, ?)",
+                (G, frame_id, frame_id, U2, NOW),
+            )
+        with pytest.raises(sqlite3.IntegrityError):  # 買い入札で locked_units>0 は拒否
+            conn.execute(
+                "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, "
+                "escrow, status, side, locked_units, created_at) VALUES (?, ?, ?, ?, 90, 2, 180, 'active', 'buy', 2, ?)",
+                (G, frame_id, frame_id, U2, NOW),
+            )
+        with pytest.raises(sqlite3.IntegrityError):  # standby で locked_units>0 は拒否
+            conn.execute(
+                "INSERT INTO kyosai_offer_bids (guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, "
+                "escrow, status, side, locked_units, created_at) VALUES (?, ?, ?, ?, 90, 2, 0, 'standby', 'sell', 2, ?)",
+                (G, frame_id, frame_id, U2, NOW),
+            )
+        # v17 の frames CHECK: buy 枠の auction=1（逆競り）が入る（auction の side 制限は撤廃）
+        conn.execute(
+            "INSERT INTO kyosai_offer_frames (guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
+            "target_kind, target_user_id, expiration, status, created_at, auction, side) "
+            "VALUES (?, ?, NULL, 0, 8, 0, 200, 'public', NULL, ?, 'active', ?, 1, 'buy')",
+            (G, U1, NOW + 86_400, NOW),
+        )
+        conn.commit()  # 検証用の挿入をコミットしてからスナップショットを取る
+        # 不変条件: active 売り入札のロック合計・standby のロック合計・買い入札のロック合計・売り入札の escrow 合計
+        snap = schema.capture_invariants(conn)
+        assert snap["kyosai_offer_bids_sell_locked_active_sum"] == 2
+        assert snap["kyosai_offer_bids_standby_locked_sum"] == 0
+        assert snap["kyosai_offer_bids_buy_locked_sum"] == 0
+        assert snap["kyosai_offer_bids_sell_escrow_sum"] == 0
+        assert snap["kyosai_offer_bids_active_escrow_sum"] == 240  # 既存の active買い入札の預かり金は維持
+        assert snap["kyosai_offer_frames_count"] == 2
+    finally:
+        eco.close()
+
+    # 2 回目の起動でも冪等（v17 の再構築は走らない）
+    eco2 = open_repositories(path, strict=True)
+    try:
+        conn2 = eco2.db.conn
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert schema.diff_invariants(snap, schema.capture_invariants(conn2)) == []
+        report = schema.initialize_db(conn2, path)
+        assert report.applied == () and report.end_version == 18
     finally:
         eco2.close()
 
@@ -2441,7 +2548,7 @@ def test_manage_migrate_check_never_modifies_source_db(tmp_path, capsys):
     assert os.path.exists(f"{path}.before-v1")
     check = sqlite3.connect(path)
     try:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 18
     finally:
         check.close()
 
@@ -2458,6 +2565,7 @@ def test_stage3_additive_schema_upgrade_is_idempotent_at_current_version(tmp_pat
         assert conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "teiai_loan_tranches" in tables
+        assert "living_cost_runs" in tables
         assert {"unseasoned_amount", "seasoned_ts"} <= {
             r["name"] for r in conn.execute("PRAGMA table_info(teiai_deposits)")
         }
@@ -2473,5 +2581,111 @@ def test_stage3_additive_schema_upgrade_is_idempotent_at_current_version(tmp_pat
     try:
         report = schema.initialize_db(eco2.db.conn, path)
         assert report.applied == () and report.end_version == schema.CURRENT_SCHEMA_VERSION
+    finally:
+        eco2.close()
+
+
+def test_v17_to_v18_adds_band_abs_losslessly(tmp_path):
+    """v17 の kyosai_offer_frames が v18（band_abs 許容 CHECK）へ無損失テーブル再構築され、2回目起動も冪等（#238）。"""
+    from infra.db.schema.ddl import KYOSAI_OFFER_FRAMES_V17_DDL
+
+    path = str(tmp_path / "prod_v17.db")
+    eco0 = open_repositories(path, strict=True)
+    try:
+        conn0 = eco0.db.conn
+        conn0.execute("DROP TABLE kyosai_offer_frames")
+        conn0.execute(KYOSAI_OFFER_FRAMES_V17_DDL)
+        conn0.execute(
+            "INSERT INTO kyosai_offer_frames (id, guild_id, seller, parent_id, min_delta, max_delta, net_delta, "
+            "unit_price, target_kind, target_user_id, expiration, status, created_at, auction, side) "
+            "VALUES (1, ?, ?, NULL, -5, 0, 0, 100, 'public', NULL, ?, 'active', ?, 0, 'sell'), "
+            "(2, ?, ?, 1, -20, 20, -3, NULL, 'public', NULL, ?, 'active', ?, 0, 'band'), "
+            "(3, ?, ?, 2, -2, 0, -1, 300, 'user', ?, ?, 'active', ?, 0, 'sell'), "
+            "(4, ?, ?, NULL, 0, 7, 2, 60, 'public', NULL, ?, 'active', ?, 0, 'buy')",
+            (
+                G,
+                U1,
+                NOW + 86_400,
+                NOW,
+                G,
+                U1,
+                NOW + 86_400,
+                NOW,
+                G,
+                U1,
+                U2,
+                NOW + 86_400,
+                NOW,
+                G,
+                U2,
+                NOW + 86_400,
+                NOW,
+            ),
+        )
+        conn0.execute("PRAGMA user_version = 17")
+        conn0.commit()
+    finally:
+        eco0.close()
+
+    eco = open_repositories(path, strict=True)
+    try:
+        conn = eco.db.conn
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert os.path.exists(f"{path}.before-v18")
+        assert [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT id, seller, parent_id, side, min_delta, max_delta, net_delta, unit_price, target_kind, "
+                "target_user_id, auction FROM kyosai_offer_frames ORDER BY id"
+            )
+        ] == [
+            (1, U1, None, "sell", -5, 0, 0, 100, "public", None, 0),
+            (2, U1, 1, "band", -20, 20, -3, None, "public", None, 0),
+            (3, U1, 2, "sell", -2, 0, -1, 300, "user", U2, 0),
+            (4, U2, None, "buy", 0, 7, 2, 60, "public", None, 0),
+        ]
+        snap1 = schema.capture_invariants(conn)
+        conn.execute(
+            "INSERT INTO kyosai_offer_frames (guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
+            "target_kind, target_user_id, expiration, status, created_at, auction, side) "
+            "VALUES (?, ?, NULL, 100, 300, 0, NULL, 'public', NULL, ?, 'active', ?, 0, 'band_abs')",
+            (G, U1, NOW + 86_400, NOW),
+        )
+        conn.execute(
+            "INSERT INTO kyosai_offer_frames (guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, "
+            "target_kind, target_user_id, expiration, status, created_at, auction, side) "
+            "VALUES (?, ?, NULL, 300, 300, 0, NULL, 'public', NULL, ?, 'active', ?, 0, 'band_abs')",
+            (G, U1, NOW + 86_400, NOW),
+        )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO kyosai_offer_frames (guild_id, seller, min_delta, max_delta, unit_price, target_kind, "
+                "expiration, auction, side) VALUES (?, ?, 0, 10, 100, 'public', ?, 0, 'band_abs')",
+                (G, U1, NOW + 86_400),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO kyosai_offer_frames (guild_id, seller, min_delta, max_delta, unit_price, target_kind, "
+                "expiration, auction, side) VALUES (?, ?, 0, 10, NULL, 'public', ?, 1, 'band_abs')",
+                (G, U1, NOW + 86_400),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO kyosai_offer_frames (guild_id, seller, min_delta, max_delta, unit_price, target_kind, "
+                "expiration, auction, side) VALUES (?, ?, -5, 10, NULL, 'public', ?, 0, 'band_abs')",
+                (G, U1, NOW + 86_400),
+            )
+    finally:
+        eco.close()
+
+    eco2 = open_repositories(path, strict=True)
+    try:
+        conn2 = eco2.db.conn
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 18
+        assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
+        report = schema.initialize_db(conn2, path)
+        assert report.applied == () and report.end_version == 18
     finally:
         eco2.close()

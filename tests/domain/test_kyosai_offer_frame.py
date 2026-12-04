@@ -438,7 +438,7 @@ def test_resolve_offer_frame_spec_auction_guards():
     mixed_band = _frame(2, side="band", min_delta=-5, max_delta=10, unit_price=None, parent_id=1)
     sell_only_band = _frame(3, side="band", min_delta=-5, max_delta=0, unit_price=None, parent_id=1)
 
-    # 買いの競りは拒否
+    # #239 Phase A: ルートの買い枠の競り（逆競り）は許可
     ok, why = kyosai.resolve_offer_frame_spec(
         seller=A,
         seller_units=10,
@@ -453,8 +453,25 @@ def test_resolve_offer_frame_spec_auction_guards():
         side=kyosai.SIDE_BUY,
         auction=True,
     )
-    assert not ok and isinstance(why, Failure) and why.code == "kyosai_buy_no_auction"
-    # 競り親の直下の買いは（auction=False でも）拒否
+    assert ok and not isinstance(why, Failure) and why.auction is True
+    # auction=False のバンド親の直下の買い競り子も許可（#239 の対象）
+    band_parent = _frame(5, side="band", min_delta=-5, max_delta=10, unit_price=None, auction=False)
+    ok, why_band = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[band_parent],
+        min_delta=None,
+        max_delta=5,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+    )
+    assert ok and not isinstance(why_band, Failure) and why_band.auction is True
+    # 売り競り親の直下の買いは（auction=False でも）拒否（競り親直下の異サイド混在は Phase B まで制限）
     auc_parent = _frame(4, min_delta=-10, max_delta=0, unit_price=100, auction=True)
     ok, why2 = kyosai.resolve_offer_frame_spec(
         seller=A,
@@ -471,7 +488,39 @@ def test_resolve_offer_frame_spec_auction_guards():
         auction=False,
     )
     assert not ok and isinstance(why2, Failure) and why2.code == "kyosai_buy_no_auction"
-    # 混合バンドを祖先に持つ売り競りは拒否
+    # buy 競り親の直下: 買い定価子（逆バイアウト）は許可、買い競り子（盤統合）は Phase B まで拒否
+    buy_auc_parent = _frame(6, side="buy", min_delta=0, max_delta=5, unit_price=100, auction=True)
+    ok, why_bo = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[buy_auc_parent],
+        min_delta=None,
+        max_delta=3,
+        unit_price=90,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
+        auction=False,
+    )
+    assert ok and not isinstance(why_bo, Failure) and why_bo.auction is False
+    ok, why_ca = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[buy_auc_parent],
+        min_delta=None,
+        max_delta=3,
+        unit_price=90,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+    )
+    assert not ok and isinstance(why_ca, Failure) and why_ca.code == "kyosai_buy_no_auction"
+    # 混合バンドを祖先に持つ売り競りは #255 で解禁（standby モデルで共存できる）
     ok, why3 = kyosai.resolve_offer_frame_spec(
         seller=A,
         seller_units=10,
@@ -486,8 +535,8 @@ def test_resolve_offer_frame_spec_auction_guards():
         side=kyosai.SIDE_SELL,
         auction=True,
     )
-    assert not ok and isinstance(why3, Failure) and why3.code == "kyosai_mixed_band_no_auction"
-    # 混合バンド自身の競りも拒否。売り専用バンド（max_delta<=0）の競りは可
+    assert ok and not isinstance(why3, Failure) and why3.auction is True
+    # #239 Phase B: 混合バンド自身の競りも解禁。売り専用バンド（max_delta<=0）の競りも可
     ok, why4 = kyosai.resolve_offer_frame_spec(
         seller=A,
         seller_units=10,
@@ -502,7 +551,7 @@ def test_resolve_offer_frame_spec_auction_guards():
         side=kyosai.SIDE_BAND,
         auction=True,
     )
-    assert not ok and isinstance(why4, Failure) and why4.code == "kyosai_mixed_band_no_auction"
+    assert ok and not isinstance(why4, Failure) and why4.auction is True
     ok, ok5 = kyosai.resolve_offer_frame_spec(
         seller=A,
         seller_units=10,
@@ -535,6 +584,62 @@ def test_resolve_offer_frame_spec_auction_guards():
     )
     assert ok and not isinstance(ok6, Failure) and ok6.auction is True
     assert sell_only_band.side == "band"
+
+    # #239 Phase B: band 競り親の配下には売り競り子・逆競り子・即決買い/売却バイアウト子をすべて置ける
+    band_auc = _frame(7, side="band", min_delta=-5, max_delta=10, unit_price=None, auction=True)
+    child_cases: list[tuple[OfferSide, bool, int | None, int | None, int]] = [
+        (kyosai.SIDE_SELL, True, -3, None, 100),
+        (kyosai.SIDE_BUY, True, None, 3, 90),
+        (kyosai.SIDE_SELL, False, -3, None, 500),
+        (kyosai.SIDE_BUY, False, None, 3, 80),
+    ]
+    for side, auc, mn, mx, price in child_cases:
+        ok_c, why_c = kyosai.resolve_offer_frame_spec(
+            seller=A,
+            seller_units=10,
+            seller_cash=0,
+            now=NOW,
+            parent_chain=[band_auc],
+            min_delta=mn,
+            max_delta=mx,
+            unit_price=price,
+            target=None,
+            expiration=None,
+            side=side,
+            auction=auc,
+        )
+        assert ok_c and not isinstance(why_c, Failure) and why_c.auction is auc, (side, auc, why_c)
+    # 競り親直下の異サイド混在は引き続き不可: 売り競り親の直下の買い・買い競り親の直下の売りは拒否
+    ok_b2, why_b2 = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[auc_parent],
+        min_delta=None,
+        max_delta=3,
+        unit_price=90,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+    )
+    assert not ok_b2 and isinstance(why_b2, Failure) and why_b2.code == "kyosai_buy_no_auction"
+    ok_s2, why_s2 = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[buy_auc_parent],
+        min_delta=-3,
+        max_delta=None,
+        unit_price=90,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
+        auction=False,
+    )
+    assert not ok_s2 and isinstance(why_s2, Failure) and why_s2.code == "kyosai_sell_no_auction"
 
 
 def test_resolve_offer_frame_edit_keeps_net_delta_and_allows_narrowing():
@@ -587,7 +692,7 @@ def test_resolve_offer_frame_edit_keeps_net_delta_and_allows_narrowing():
         and bspec.net_delta == 3
         and bspec.unit_price is None
     )
-    # 買い枠を競りにはできない
+    # #239 Phase A: ルートの買い枠は競り（逆競り）にできる
     buy = _frame(3, side="buy", min_delta=0, max_delta=10, unit_price=100)
     ok, why_b = kyosai.resolve_offer_frame_edit(
         frame=buy,
@@ -601,7 +706,23 @@ def test_resolve_offer_frame_edit_keeps_net_delta_and_allows_narrowing():
         expiration=None,
         auction=True,
     )
-    assert not ok and isinstance(why_b, Failure) and why_b.code == "kyosai_buy_no_auction"
+    assert ok and not isinstance(why_b, Failure) and why_b.auction is True
+    # 競り親の直下の買い枠への競り付与は不可（売り競り親・買い競り親どちらの直下でも）
+    sell_auc_parent = _frame(4, min_delta=-10, max_delta=0, unit_price=100, auction=True)
+    buy_child = _frame(5, side="buy", min_delta=0, max_delta=10, unit_price=100, parent_id=4)
+    ok, why_c = kyosai.resolve_offer_frame_edit(
+        frame=buy_child,
+        parent_chain=[sell_auc_parent],
+        seller=A,
+        now=NOW,
+        min_delta=None,
+        max_delta=None,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        auction=True,
+    )
+    assert not ok and isinstance(why_c, Failure) and why_c.code == "kyosai_buy_no_auction"
 
 
 def test_build_offer_forest_excludes_expired_parents_and_their_children():
@@ -780,6 +901,61 @@ def test_pure_multi_unit_bid_allocation_outbid_and_fifo():
     assert by_id[2].won_units == 3 and by_id[2].refund_amount == 3 * 200 and by_id[2].status == "partial"
     assert by_id[3].won_units == 0 and by_id[3].refund_amount == 4 * 150 and by_id[3].status == "lost"
     assert consumed == {1: 8, 2: 5, 3: 3}
+
+
+def test_pure_allocation_prefers_active_then_promotes_standby_with_cash_and_room_caps():
+    """#255: active（エスクロー済み）を優先配分し、余剰があれば standby を残高・ペア上限の範囲で遅延評価する。"""
+    node_caps = {1: 10}
+    active = [kyosai.AuctionBidInput(1, B, 200, 8, (1,))]
+    standby = [
+        kyosai.AuctionBidInput(2, C, 180, 6, (1,)),
+        kyosai.AuctionBidInput(3, 4, 150, 6, (1,)),
+    ]
+    allocs, consumed = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps=node_caps,
+        active_bids=active,
+        bidder_pelica_room={B: 100_000, C: 1_000, 4: 100_000},  # C はペア上限で 1,000 しか残っていない
+        eligible_bidders=frozenset({B, C, 4}),
+        standby_bids=standby,
+        standby_bidder_room={C: 1_000, 4: 100_000},
+        bidder_cash={C: 540, 4: 100_000},  # C は残高 540 → 180単価で 3口 まで
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    # active の B が 8口 受け、残 2口 の余剰だけ standby が評価される
+    assert by_id[1].won_units == 8 and by_id[1].status == "won" and by_id[1].wallet_charge == 0
+    # standby は高単価順: C(180) が残高 540//180=3口 のうち残枠 2口 → partial、wallet_charge=2*180、返金は 0
+    assert by_id[2].won_units == 2 and by_id[2].status == "partial"
+    assert by_id[2].refund_amount == 0 and by_id[2].wallet_charge == 2 * 180
+    # 残枠が尽きたので 4 は lost（wallet_charge=0・返金 0）
+    assert by_id[3].won_units == 0 and by_id[3].status == "lost"
+    assert by_id[3].refund_amount == 0 and by_id[3].wallet_charge == 0
+    assert consumed == {1: 10}
+
+    # 残高不足・カタギ喪失の standby は 0口 → lost（部分約定も wallet_charge もなし）
+    allocs2, consumed2 = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps=node_caps,
+        active_bids=[kyosai.AuctionBidInput(1, B, 200, 3, (1,))],
+        bidder_pelica_room={B: 100_000},
+        eligible_bidders=frozenset({B, C}),
+        standby_bids=[kyosai.AuctionBidInput(2, C, 180, 6, (1,))],
+        standby_bidder_room={C: 100_000},
+        bidder_cash={C: 100},  # 残高 100 では 180/口 は 0口
+    )
+    by_id2 = {a.bid_id: a for a in allocs2}
+    assert by_id2[1].won_units == 3 and by_id2[2].won_units == 0 and by_id2[2].status == "lost"
+    assert by_id2[2].wallet_charge == 0 and consumed2 == {1: 3}
+
+    # カタギでない standby は eligible に入らず lost
+    allocs3, _ = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps=node_caps,
+        active_bids=[],
+        eligible_bidders=frozenset({B}),
+        standby_bids=[kyosai.AuctionBidInput(2, C, 180, 6, (1,))],
+    )
+    assert allocs3[0].status == "lost" and allocs3[0].won_units == 0
 
 
 def test_fill_units_takes_sell_buy_caps_and_pair_room():
@@ -1229,3 +1405,371 @@ def test_band_abs_edit_caps_keep_net_delta_zero_and_validate_range():
         expiration=None,
     )
     assert ok3 and not isinstance(spec3, Failure) and spec3.unit_price is None
+
+
+def test_allocate_auction_bids_deducts_active_win_from_separate_standby_room():
+    allocs, _ = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps={1: 10},
+        active_bids=[kyosai.AuctionBidInput(1, B, 200, 4, (1,))],  # 800 ペリカ落札
+        bidder_pelica_room={B: 1_000},
+        standby_bids=[kyosai.AuctionBidInput(2, B, 100, 5, (1,))],  # 残り 200 ペリカ分 = 最大 2 口まで
+        standby_bidder_room={B: 1_000},
+        bidder_cash={B: 10_000},
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    assert by_id[1].won_units == 4
+    assert by_id[2].won_units == 2 and by_id[2].status == "partial" and by_id[2].wallet_charge == 200
+
+
+# ----------------------------- 逆競り（buy 枠の競り。#239 Phase A）の純粋関数 ----------------------------- #
+def test_max_required_ask_price_and_find_outbid_ask_ids():
+    """#239: 逆競りの上限単価は売り競りの min_required_bid_price と対称（ボトルネック p に対し p-1、0 で満杯なら None）。"""
+    node_caps = {1: 10, 2: 5}
+    asks = [
+        kyosai.AuctionBidInput(1, B, 50, 5, (1, 2)),
+        kyosai.AuctionBidInput(2, C, 60, 6, (1,)),
+        kyosai.AuctionBidInput(3, 4, 80, 4, (1,)),
+    ]
+    # 安い順: 50@5 が node2(5口) をちょうど埋め、60@6 が node1 の残5口に部分約定されて node1 も満杯 → 80@4 は押し出し
+    assert kyosai.find_outbid_ask_ids(node_caps, asks) == [3]
+    # 入札対象チェーン (1,) は 60 で埋まったので 59 以下が必要（上限 100 で空きがあれば 100）
+    assert kyosai.max_required_ask_price(100, (1,), node_caps, asks) == 59
+    # 入札対象が (2,) のみなら、node2 は 50 で埋まっているので 49 以下
+    assert kyosai.max_required_ask_price(100, (2,), node_caps, asks) == 49
+    # まだ空きがあるチェーンなら上限単価そのまま
+    assert kyosai.max_required_ask_price(100, (1,), {1: 100}, []) == 100
+    # 0単価で既に満杯なら入札不可（None）
+    zero_full = [kyosai.AuctionBidInput(1, B, 0, 5, (1,))]
+    assert kyosai.max_required_ask_price(100, (1,), {1: 5}, zero_full) is None
+
+
+def test_allocate_reverse_auction_bids_cheap_first_with_caps_and_standby():
+    """#239: 逆競りの締切配分は安い売り入札順（同単価先着）で、買い手残高・買い枠上限・譲渡可能口数・ペア上限・カタギで絞る。"""
+    node_caps = {1: 12}
+    active = [
+        kyosai.AuctionBidInput(1, B, 80, 6, (1,)),
+        kyosai.AuctionBidInput(2, C, 50, 6, (1,)),  # 安いので先に約定
+    ]
+    standby = [kyosai.AuctionBidInput(3, 4, 60, 5, (1,))]
+    allocs, consumed = kyosai.allocate_reverse_auction_bids(
+        buyer_units_cap=100,  # 総口数-保有 の物理キャップ（ここでは効かない）
+        buyer_cash=1_000,
+        node_caps=node_caps,
+        active_bids=active,
+        seller_transferable={B: 10, C: 4, 4: 5},  # C は譲渡可能 4口 まで
+        eligible_sellers=frozenset({B, C, 4}),
+        seller_pair_room={B: 100_000, C: 100_000, 4: 100},
+        standby_bids=standby,
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    # C(50) が安い順で先に、譲渡可能 4口 → partial 4口（残枠 8・残高 1000-200=800）
+    assert by_id[2].won_units == 4 and by_id[2].status == "partial" and by_id[2].refund_amount == 0
+    # B(80) は残枠 8 のうち 6口 → won（残高 800//80=10 でもペア上限でも縮まない）
+    assert by_id[1].won_units == 6 and by_id[1].status == "won"
+    # standby の 4(60) は残枠 2口・ペア残 100 → 100//60=1口 で min → partial 1口（wallet_charge は使わない。返金も 0）
+    assert by_id[3].won_units == 1 and by_id[3].status == "partial"
+    assert by_id[3].refund_amount == 0 and by_id[3].wallet_charge == 0
+    assert consumed == {1: 11}
+
+    # 買い手がカタギでない/買い枠0ならすべて lost、カタギでない売り手は 0口
+    allocs2, consumed2 = kyosai.allocate_reverse_auction_bids(
+        buyer_units_cap=0,
+        buyer_cash=100_000,
+        node_caps=node_caps,
+        active_bids=[kyosai.AuctionBidInput(1, B, 80, 6, (1,))],
+        seller_transferable={B: 10},
+        eligible_sellers=frozenset({B}),
+    )
+    assert allocs2[0].status == "lost" and allocs2[0].won_units == 0 and consumed2 == {}
+    allocs3, _ = kyosai.allocate_reverse_auction_bids(
+        buyer_units_cap=10,
+        buyer_cash=100_000,
+        node_caps=node_caps,
+        active_bids=[kyosai.AuctionBidInput(1, B, 80, 6, (1,))],
+        seller_transferable={B: 10},
+        eligible_sellers=frozenset(),  # B はカタギでない
+    )
+    assert allocs3[0].status == "lost" and allocs3[0].won_units == 0
+
+    # 単価 0（無償）は残高で縮めない
+    allocs4, consumed4 = kyosai.allocate_reverse_auction_bids(
+        buyer_units_cap=10,
+        buyer_cash=0,
+        node_caps={1: 5},
+        active_bids=[kyosai.AuctionBidInput(1, B, 0, 5, (1,))],
+        seller_transferable={B: 10},
+    )
+    assert allocs4[0].won_units == 5 and allocs4[0].status == "won" and consumed4 == {1: 5}
+
+
+def test_max_required_ask_price_uses_min_bottleneck_across_chain():
+    node_caps = {1: 10, 2: 5}
+    bids = [
+        kyosai.AuctionBidInput(1, B, 150, 5, (1, 2)),
+        kyosai.AuctionBidInput(2, C, 200, 5, (1,)),
+    ]
+    assert kyosai.max_required_ask_price(300, (1, 2), node_caps, bids) == 149
+
+
+def test_allocate_reverse_auction_bids_deducts_seller_transferable_across_bids():
+    allocs, consumed = kyosai.allocate_reverse_auction_bids(
+        buyer_units_cap=10,
+        buyer_cash=100_000,
+        node_caps={1: 10},
+        active_bids=[kyosai.AuctionBidInput(1, B, 80, 4, (1,))],
+        seller_transferable={B: 5},
+        standby_bids=[kyosai.AuctionBidInput(2, B, 90, 4, (1,))],
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    assert by_id[1].won_units == 4 and by_id[2].won_units == 1 and by_id[2].status == "partial"
+    assert consumed == {1: 5}
+
+
+# ----------------------------- 両建て band 競り盤の同時ネッティング精算（#239 Phase B） ----------------------------- #
+
+
+def _band_caps():
+    """band #1 [-10, +10]・売り子 #2 (cap 8)・買い子 #3 (cap 6) のノード残枠。"""
+    return {1: 10, 2: 8}, {1: 10, 3: 6}
+
+
+def _bid(bid_id: int, bidder: int, price: int, units: int, chain: tuple[int, ...]) -> kyosai.AuctionBidInput:
+    return kyosai.AuctionBidInput(bid_id, bidder, price, units, chain)
+
+
+def test_band_netting_pairs_settle_with_zero_holdings_and_cash_broker():
+    """元手口数 0・残高 0 のオーナーでも、0.95*bid >= ask ならペア相殺でブローカー仲介が成立する（#239 Phase B）。"""
+    sell_caps, buy_caps = _band_caps()
+    res = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=0,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[_bid(1, B, 200, 5, (1, 2))],
+        active_sell_bids=[_bid(2, C, 100, 5, (1, 3))],
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    assert by_id[1].won_units == 5 and by_id[1].status == "won" and by_id[1].side == "buy"
+    assert by_id[2].won_units == 5 and by_id[2].status == "won" and by_id[2].side == "sell"
+    # ペアは net_delta も保有も不変相当: 消費は両チェーンに同じだけ乗り、正味 0
+    assert res.won_sell_units == 5 and res.won_buy_units == 5
+    assert res.consumed_sell == {1: 5, 2: 5} and res.consumed_buy == {1: 5, 3: 5}
+
+
+def test_band_netting_rejects_pair_when_owner_cash_would_go_negative():
+    """0.95*bid < ask で元手 0 ならペアは成立せず、保有 0 なら片側精算もできないので全落選（#239 Phase B）。"""
+    sell_caps, buy_caps = _band_caps()
+    res = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=0,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[_bid(1, B, 100, 5, (1, 2))],  # 0.95*100=95 < 190
+        active_sell_bids=[_bid(2, C, 190, 5, (1, 3))],
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    assert by_id[1].won_units == 0 and by_id[1].status == "lost" and by_id[1].refund_amount == 500
+    assert by_id[2].won_units == 0 and by_id[2].status == "lost"
+    assert res.won_sell_units == 0 and res.won_buy_units == 0
+    # 残高がある分だけペアは成立する: cash 500 なら 95*5=475 <= 500 なので 5口ペア成立
+    res2 = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=0,
+        owner_cash=500,
+        total_units=TOTAL,
+        active_buy_bids=[_bid(1, B, 100, 5, (1, 2))],
+        active_sell_bids=[_bid(2, C, 190, 5, (1, 3))],
+    )
+    by_id2 = {a.bid_id: a for a in res2.allocations}
+    assert by_id2[1].won_units == 5 and by_id2[2].won_units == 5
+
+
+def test_band_netting_one_sided_fills_respect_band_room_holdings_and_caps():
+    """ペア後の片側精算はバンド余枠 [-S, +B]・保有 H・子枠上限・総口数-H の範囲で約定する。"""
+    sell_caps, buy_caps = _band_caps()
+    # 保有 H=6: 買い入札のみ。band 売り余枠 10・子枠 8・H 6 の min で 6口約定
+    res = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=6,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[_bid(1, B, 200, 5, (1, 2)), _bid(2, C, 150, 5, (1, 2))],
+        active_sell_bids=[],
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    assert by_id[1].won_units == 5 and by_id[1].status == "won"  # 高単価順
+    assert by_id[2].won_units == 1 and by_id[2].status == "partial" and by_id[2].refund_amount == 4 * 150
+    assert res.won_sell_units == 6 and res.won_buy_units == 0
+    # 売り入札のみ: band 買い余枠 10・子枠 6・総口数-H の範囲。オーナー残高で代金を払える分だけ
+    res2 = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=6,
+        owner_cash=500,
+        total_units=TOTAL,
+        active_buy_bids=[],
+        active_sell_bids=[_bid(1, B, 100, 4, (1, 3)), _bid(2, C, 80, 4, (1, 3))],
+        seller_transferable={B: 10, C: 10},
+    )
+    by_id2 = {a.bid_id: a for a in res2.allocations}
+    assert by_id2[2].won_units == 4 and by_id2[2].status == "won"  # 安単価順: C(80) が残高 500//80=6 口で 4口
+    assert by_id2[1].won_units == 1 and by_id2[1].status == "partial"  # 残高 500-320=180 → 100 で 1口だけ
+    assert res2.won_sell_units == 0 and res2.won_buy_units == 5
+
+
+def test_band_netting_standby_promotes_via_remaining_pair_and_wallet_charge():
+    """standby は返金済みのまま、残存ペア相殺で繰り上がり、買い脚は wallet_charge（現金引き落とし）になる。"""
+    sell_caps, buy_caps = _band_caps()
+    res = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=0,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[_bid(1, B, 200, 5, (1, 2))],
+        active_sell_bids=[],  # active の売り入札がないので phase 1 ではペアは組めない
+        standby_buy_bids=[_bid(2, C, 210, 5, (1, 2))],  # standby の買い入札（active より高単価なので先にペアへ）
+        standby_sell_bids=[_bid(3, 4, 100, 5, (1, 3))],  # standby の売り入札
+        bidder_cash={C: 2_100},  # standby 買い手のその時点の残高（210*5=2100 足りる）
+        seller_transferable={4: 5},
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    # 残存ペア相殺は高単価順: standby 買い C(210) × standby 売り(100) が 5口ペアで成立（0.95*210=199.5 >= 100）
+    assert by_id[2].won_units == 5 and by_id[2].status == "won"
+    assert by_id[2].refund_amount == 0 and by_id[2].wallet_charge == 1_050  # standby は預かりゼロ → 全額 wallet_charge
+    assert by_id[3].won_units == 5 and by_id[3].status == "won"
+    # active B(200) は売り脚が尽きて lost（エスクロー全額返金）
+    assert by_id[1].won_units == 0 and by_id[1].status == "lost" and by_id[1].refund_amount == 1_000
+    assert res.won_sell_units == 5 and res.won_buy_units == 5
+
+
+def test_band_netting_standby_buy_wins_with_wallet_charge_when_room_remains():
+    """片側の standby 買い入札は、バンド売り余枠と保有 H が残っていれば wallet_charge で繰り上がる。"""
+    sell_caps, buy_caps = _band_caps()
+    res = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=4,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[],
+        active_sell_bids=[],
+        standby_buy_bids=[_bid(1, B, 200, 6, (1, 2))],
+        bidder_cash={B: 1_200},  # 200*6=1200 ちょうど
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    # 保有 H=4 が上限なので 4口だけ partial。預かりゼロなので refund 0・wallet_charge=800
+    assert by_id[1].won_units == 4 and by_id[1].status == "partial"
+    assert by_id[1].refund_amount == 0 and by_id[1].wallet_charge == 800
+    assert res.won_sell_units == 4
+    # 残高不足の standby は約定できない
+    res2 = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=4,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[],
+        active_sell_bids=[],
+        standby_buy_bids=[_bid(1, B, 200, 6, (1, 2))],
+        bidder_cash={B: 100},
+    )
+    assert {a.bid_id: a for a in res2.allocations}[1].won_units == 0
+
+
+def test_band_netting_child_caps_and_pair_rooms_limit_and_result_is_commutative():
+    """子枠個別上限・ペア日次上限で縮み、結果は入札の提示順に依らず不変（可換）。"""
+    sell_caps, buy_caps = _band_caps()
+    args: dict = {
+        "node_sell_caps": sell_caps,
+        "node_buy_caps": buy_caps,
+        "owner_holdings": 0,
+        "owner_cash": 0,
+        "total_units": TOTAL,
+        "active_buy_bids": [_bid(1, B, 200, 8, (1, 2)), _bid(2, C, 210, 3, (1, 2))],  # 子枠 cap 8・band 売り余枠 10
+        "active_sell_bids": [_bid(3, 4, 90, 9, (1, 3))],  # 子枠 cap 6・band 買い余枠 10・transferable は後で
+        "seller_transferable": {4: 9},
+        "buyer_pair_room": {B: 1_500, C: 100_000},  # B は 200 で 7口分まで
+        "seller_pair_room": {4: 100_000},
+    }
+    res = kyosai.allocate_band_auction_netting(**args)
+    by_id = {a.bid_id: a for a in res.allocations}
+    # ペアは高買い C(210)×売り(90) から: 子枠買い cap 6・売り子 cap 8・B のペア残 1500 で 7口…順に C3口 → 残5口を B と
+    assert by_id[2].won_units == 3 and by_id[2].status == "won"
+    assert by_id[3].won_units == 6 and by_id[3].status == "partial"  # 売り子は買い子 cap 6 まで
+    assert (
+        by_id[1].won_units == 3 and by_id[1].status == "partial"
+    )  # 残り売り 3口 を B(200) とペア（pair 残 1500-600=900 充足）
+    assert res.won_sell_units == 6 and res.won_buy_units == 6
+    # 提示順を逆にしても同じ結果（可換）
+    args2 = dict(args)
+    args2["active_buy_bids"] = [_bid(2, C, 210, 3, (1, 2)), _bid(1, B, 200, 8, (1, 2))]
+    res2 = kyosai.allocate_band_auction_netting(**args2)
+    assert {a.bid_id: (a.won_units, a.status) for a in res2.allocations} == {
+        a.bid_id: (a.won_units, a.status) for a in res.allocations
+    }
+
+
+def test_band_netting_pairs_exceed_band_single_side_caps_and_skip_broke_standby():
+    """共有バンド [-3, +3] の単体上限を超えてもペア相殺なら子枠上限まで成立し、残高不足 standby はスキップして後続と組む。"""
+    sell_caps = {1: 3, 2: 6}
+    buy_caps = {1: 3, 3: 6}
+    res = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=0,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[_bid(1, B, 200, 3, (1, 2))],
+        active_sell_bids=[_bid(2, C, 100, 3, (1, 3))],
+        standby_buy_bids=[
+            _bid(3, 4, 250, 3, (1, 2)),  # 残高 100 で 1口も買えないためスキップされるべき
+            _bid(4, 5, 200, 3, (1, 2)),  # 後続の standby 買いが 3口ペア成立
+        ],
+        standby_sell_bids=[_bid(5, 6, 100, 3, (1, 3))],
+        bidder_cash={4: 100, 5: 1_000},
+        seller_transferable={C: 3, 6: 3},
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    assert by_id[1].won_units == 3 and by_id[2].won_units == 3
+    assert by_id[3].won_units == 0 and by_id[3].status == "lost"
+    assert by_id[4].won_units == 3 and by_id[4].wallet_charge == 600
+    assert by_id[5].won_units == 3
+    assert res.won_sell_units == 6 and res.won_buy_units == 6
+    assert res.consumed_sell == {1: 6, 2: 6} and res.consumed_buy == {1: 6, 3: 6}
+
+
+# ----------------------------- 事後交差の幾何平均約定価格（#251） ----------------------------- #
+def test_geometric_cross_price_is_symmetric_and_matches_equal_log_returns():
+    import math
+
+    assert kyosai.geometric_cross_price(100, 400) == 200
+    assert kyosai.geometric_cross_price(400, 100) == 200  # 対称（売り・買いを入れ替えても同じ）
+    assert kyosai.geometric_cross_price(100, 300) == 173  # round(sqrt(30000))
+    assert kyosai.geometric_cross_price(200, 250) == 224  # round(sqrt(50000))
+    assert kyosai.geometric_cross_price(1, 10_000) == 100
+    for s, b in ((100, 400), (37, 913), (999, 1000), (10_000, 90_000)):
+        p = kyosai.geometric_cross_price(s, b)
+        # 整数丸めの分だけ誤差があるが、対数リターンの絶対値はほぼ一致する（等対数リターン）
+        assert abs(math.log(p / s) + math.log(p / b)) < 0.02
+    assert kyosai.geometric_cross_price(250, 1_000) == 500  # sqrt が整数なら対数リターンは厳密に一致
+
+
+def test_geometric_cross_price_handles_zero_and_equal_prices():
+    assert kyosai.geometric_cross_price(0, 500) == 0  # P_s = 0 なら 0
+    assert kyosai.geometric_cross_price(500, 0) == 0
+    assert kyosai.geometric_cross_price(0, 0) == 0
+    assert kyosai.geometric_cross_price(-5, 100) == 0  # 負の単価も 0
+    assert kyosai.geometric_cross_price(777, 777) == 777  # P_s = P_b ならその値
+
+
+def test_geometric_cross_price_stays_within_sell_and_buy_range():
+    for s in range(0, 2_001, 7):
+        for b in range(0, 2_001, 13):
+            p = kyosai.geometric_cross_price(s, b)
+            assert min(s, b) <= p <= max(s, b)  # 交差時は P_s <= P <= P_b を厳密に保証

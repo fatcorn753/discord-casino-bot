@@ -15,6 +15,7 @@ from domain.ports.contracts import (
     KyosaiOfferBoardStatus,
     KyosaiOfferPurchaseResult,
     KyosaiSellableOffer,
+    KyosaiStandbyBidRow,
     KyosaiStatus,
     OfferFrame,
     OfferFrameSaved,
@@ -150,6 +151,28 @@ class KyosaiService:
     ) -> Outcome[KyosaiOfferBidResult]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_bid(buyer, frame_id, unit_price, units, self._now())
 
+    def ask_offer(
+        self, guild_id: int, seller: int, frame_id: int, ask_price: int, units: int
+    ) -> Outcome[KyosaiOfferBidResult]:
+        """買いオファーの逆競り枠へ、希望売却単価 × 希望口数で売り入札する（譲渡ロック。#239）。"""
+        return self._kyosai.for_guild(guild_id).kyosai_offer_ask(seller, frame_id, ask_price, units, self._now())
+
+    def locked_units(self, guild_id: int, user_id: int) -> int:
+        """その人の進行中の売り入札（逆競り）の譲渡ロック口数の合計（#239）。"""
+        return self._kyosai.for_guild(guild_id).locked_units_of_for(guild_id, user_id)
+
+    def transferable_units(self, guild_id: int, user_id: int) -> int:
+        """譲渡可能口数 = max(0, 保有口数 − ロック口数)（#239）。"""
+        return self._kyosai.for_guild(guild_id).transferable_units_of_for(guild_id, user_id)
+
+    def standby_bids(self, guild_id: int, user_id: int) -> list[KyosaiStandbyBidRow]:
+        """自分の待機中（返金済み補欠）のオファー競り入札の一覧（#255）。"""
+        return self._kyosai.for_guild(guild_id).kyosai_standby_bids_of(user_id, self._now())
+
+    def cancel_standby_bid(self, guild_id: int, user_id: int, bid_id: int) -> Outcome[int]:
+        """自分の standby 入札を手動キャンセルする（#255）。"""
+        return self._kyosai.for_guild(guild_id).cancel_standby_bid(user_id, bid_id, self._now())
+
     def bid(self, guild_id: int, user_id: int, amount: int) -> Outcome[KyosaiAuctionRow]:
         return self._kyosai.for_guild(guild_id).kyosai_bid(user_id, amount, self._now())
 
@@ -175,6 +198,9 @@ class KyosaiService:
     ]:
         """毎分: 1日ごとの配当（と休眠の回収）、締切を過ぎたオファー競りの精算、オファー枠の失効、動議の締め、帝愛の持ち口の競り。
 
+        最後に事後交差スキャンを回し、外部イベント（配当・回収・競り落札・他約定でのバンド回復など）で復活した
+        公開定価の売り枠・買い枠の交差を幾何平均単価で自動約定させる（#251）。
+
         (配当の結果, 締めた動議の結果, 帝愛競りで起きたこと, 締めたオファー競りの結果)。
         """
         repo = self._kyosai.for_guild(guild_id)
@@ -182,4 +208,7 @@ class KyosaiService:
         daily = repo.kyosai_daily(now)
         offer_auctions = repo.kyosai_settle_offer_auctions(now)
         repo.kyosai_expire_offer_frames(now)
-        return daily, repo.kyosai_close_motions(now), repo.kyosai_auction_tick(now), offer_auctions
+        motions = repo.kyosai_close_motions(now)
+        auctions = repo.kyosai_auction_tick(now)
+        repo.kyosai_post_cross_scan(now)  # 残りの外部変動で復活した待機枠の事後交差を拾う（#251）
+        return daily, motions, auctions, offer_auctions

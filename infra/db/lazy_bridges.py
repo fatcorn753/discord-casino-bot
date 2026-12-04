@@ -27,6 +27,7 @@ from domain.ports.bridges import (
     MarginRatioReader,
     SeizureValueStep,
     WealthyReader,
+    WorkingCapitalReader,
 )
 from domain.ports.contracts import LoanRow
 
@@ -136,6 +137,10 @@ def lazy_bankrupt_prep_hook(resolve: Callable[[], BankruptPrepHook]) -> Bankrupt
 
 def lazy_wealthy_reader(resolve: Callable[[], WealthyReader]) -> WealthyReader:
     return lambda guild_id: resolve()(guild_id)
+
+
+def lazy_working_capital_reader(resolve: Callable[[], WorkingCapitalReader]) -> WorkingCapitalReader:
+    return lambda guild_id, user_id, now: resolve()(guild_id, user_id, now)
 
 
 def lazy_excess_loss_sink(resolve: Callable[[], ExcessLossSink]) -> ExcessLossSink:

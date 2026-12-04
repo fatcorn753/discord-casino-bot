@@ -32,6 +32,7 @@ from domain.ports.contracts import (
     KyosaiOfferFill,
     KyosaiOfferPurchaseResult,
     KyosaiSellableOffer,
+    KyosaiStandbyBidRow,
     KyosaiStatus,
     LoanBook,
     LoanCollectRow,
@@ -214,6 +215,14 @@ class IKyosaiRepo(IGuildScopedRepo):
     def units_of_for(self, guild_id: int, user_id: int) -> int:
         raise NotImplementedError
 
+    def locked_units_of_for(self, guild_id: int, user_id: int) -> int:
+        """その人の進行中の売り入札（side='sell' かつ active）の譲渡ロック口数の合計（#239）。"""
+        raise NotImplementedError
+
+    def transferable_units_of_for(self, guild_id: int, user_id: int) -> int:
+        """譲渡可能口数 = max(0, 保有口数 H − locked)。売却・売りオファーの実効・新規売り入札はすべてこの口数で行う（#239）。"""
+        raise NotImplementedError
+
     def recover_units_for(self, guild_id: int, user_id: int, now: float) -> int:
         raise NotImplementedError
 
@@ -289,9 +298,27 @@ class IKyosaiRepo(IGuildScopedRepo):
     def kyosai_offer_cross(self, owner: int, frame_id: int, now: float) -> list[KyosaiOfferFill]:
         raise NotImplementedError
 
+    def kyosai_post_cross_scan(self, now: float) -> list[KyosaiOfferFill]:
+        """事後交差スキャン（#251）: 公開定価末端の売り枠と買い枠が P_b >= P_s なら幾何平均単価で自動約定した分を返す。"""
+        raise NotImplementedError
+
     def kyosai_offer_bid(
         self, buyer: int, frame_id: int, unit_price: int, units: int, now: float
     ) -> Outcome[KyosaiOfferBidResult]:
+        raise NotImplementedError
+
+    def kyosai_offer_ask(
+        self, seller: int, frame_id: int, ask_price: int, units: int, now: float
+    ) -> Outcome[KyosaiOfferBidResult]:
+        """買いオファーの逆競り枠へ、希望売却単価 × 希望口数で売り入札する（譲渡ロック。0 <= ask_price <= 枠の unit_price。#239）。"""
+        raise NotImplementedError
+
+    def kyosai_standby_bids_of(self, bidder: int, now: float) -> list[KyosaiStandbyBidRow]:
+        """その人の待機中（返金済み補欠 standby）のオファー競り入札の一覧（#255）。"""
+        raise NotImplementedError
+
+    def cancel_standby_bid(self, bidder: int, bid_id: int, now: float) -> Outcome[int]:
+        """その人自身の standby 入札を手動キャンセルする（#255）。成功時は取り消した入札の board_frame_id。"""
         raise NotImplementedError
 
     def kyosai_settle_offer_auctions(self, now: float) -> list[KyosaiOfferAuctionResult]:
