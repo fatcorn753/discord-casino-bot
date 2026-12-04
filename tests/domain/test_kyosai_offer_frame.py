@@ -1319,3 +1319,32 @@ def test_band_netting_child_caps_and_pair_rooms_limit_and_result_is_commutative(
     assert {a.bid_id: (a.won_units, a.status) for a in res2.allocations} == {
         a.bid_id: (a.won_units, a.status) for a in res.allocations
     }
+
+
+def test_band_netting_pairs_exceed_band_single_side_caps_and_skip_broke_standby():
+    """共有バンド [-3, +3] の単体上限を超えてもペア相殺なら子枠上限まで成立し、残高不足 standby はスキップして後続と組む。"""
+    sell_caps = {1: 3, 2: 6}
+    buy_caps = {1: 3, 3: 6}
+    res = kyosai.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=0,
+        owner_cash=0,
+        total_units=TOTAL,
+        active_buy_bids=[_bid(1, B, 200, 3, (1, 2))],
+        active_sell_bids=[_bid(2, C, 100, 3, (1, 3))],
+        standby_buy_bids=[
+            _bid(3, 4, 250, 3, (1, 2)),  # 残高 100 で 1口も買えないためスキップされるべき
+            _bid(4, 5, 200, 3, (1, 2)),  # 後続の standby 買いが 3口ペア成立
+        ],
+        standby_sell_bids=[_bid(5, 6, 100, 3, (1, 3))],
+        bidder_cash={4: 100, 5: 1_000},
+        seller_transferable={C: 3, 6: 3},
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    assert by_id[1].won_units == 3 and by_id[2].won_units == 3
+    assert by_id[3].won_units == 0 and by_id[3].status == "lost"
+    assert by_id[4].won_units == 3 and by_id[4].wallet_charge == 600
+    assert by_id[5].won_units == 3
+    assert res.won_sell_units == 6 and res.won_buy_units == 6
+    assert res.consumed_sell == {1: 6, 2: 6} and res.consumed_buy == {1: 6, 3: 6}

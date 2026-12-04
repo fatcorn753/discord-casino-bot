@@ -959,6 +959,54 @@ def _owner_cash_limited_pair_units(cash: int, buy_price: int, sell_price: int, c
     return lo
 
 
+def _band_buy_bid_cap(
+    w: _BandWorkBid,
+    sell_caps: Mapping[int, int],
+    chain_ids: tuple[int, ...],
+    buy_room: Mapping[int, int] | None,
+    cash_map: Mapping[int, int] | None,
+) -> int:
+    cap = w.rem
+    if chain_ids:
+        cap = min(cap, min((sell_caps.get(nid, 0) for nid in chain_ids), default=0))
+    if w.bid.unit_price > 0 and buy_room is not None:
+        cap = min(cap, max(0, buy_room.get(w.bid.bidder, 0)) // w.bid.unit_price)
+    if cash_map is not None and w.standby and w.bid.unit_price > 0:
+        cap = min(cap, max(0, cash_map.get(w.bid.bidder, 0)) // w.bid.unit_price)
+    return max(0, cap)
+
+
+def _band_sell_bid_cap(
+    w: _BandWorkBid,
+    buy_caps: Mapping[int, int],
+    chain_ids: tuple[int, ...],
+    transferable: Mapping[int, int] | None,
+    sell_room: Mapping[int, int] | None,
+) -> int:
+    cap = w.rem
+    if chain_ids:
+        cap = min(cap, min((buy_caps.get(nid, 0) for nid in chain_ids), default=0))
+    if transferable is not None:
+        cap = min(cap, transferable.get(w.bid.bidder, 0))
+    if w.bid.unit_price > 0 and sell_room is not None:
+        cap = min(cap, max(0, sell_room.get(w.bid.bidder, 0)) // w.bid.unit_price)
+    return max(0, cap)
+
+
+def _shift_band_caps(
+    caps_dec: dict[int, int],
+    caps_inc: dict[int, int],
+    node_ids: Sequence[int],
+    units: int,
+    max_cap: int,
+) -> None:
+    """片側の枠を消費した分、反対側の枠余白（net_delta 変化の反対方向）を同量だけ戻す。"""
+    for nid in node_ids:
+        caps_dec[nid] = caps_dec.get(nid, 0) - units
+        if nid in caps_inc:
+            caps_inc[nid] = min(max_cap, caps_inc[nid] + units)
+
+
 def allocate_band_auction_netting(
     *,
     node_sell_caps: Mapping[int, int],
@@ -1006,9 +1054,15 @@ def allocate_band_auction_netting(
     def chain_cap(caps: Mapping[int, int], chain_ids: tuple[int, ...]) -> int:
         return min((caps.get(nid, 0) for nid in chain_ids), default=0)
 
-    def consume(caps: dict[int, int], consumed: dict[int, int], chain_ids: tuple[int, ...], units: int) -> None:
+    def consume(
+        caps: dict[int, int],
+        other_caps: dict[int, int],
+        consumed: dict[int, int],
+        chain_ids: tuple[int, ...],
+        units: int,
+    ) -> None:
+        _shift_band_caps(caps, other_caps, chain_ids, units, total_units)
         for nid in chain_ids:
-            caps[nid] = caps.get(nid, 0) - units
             consumed[nid] = consumed.get(nid, 0) + units
 
     def spend(room: dict[int, int] | None, uid: int, amount: int) -> None:
@@ -1028,26 +1082,29 @@ def allocate_band_auction_netting(
             if s.rem <= 0 or not eligible(s.bid.bidder):
                 j += 1
                 continue
-            cap = min(b.rem, s.rem, chain_cap(sell_caps, b.bid.chain_ids), chain_cap(buy_caps, s.bid.chain_ids))
-            if transferable is not None:
-                cap = min(cap, transferable.get(s.bid.bidder, 0))
-            if b.bid.unit_price > 0 and buy_room is not None:
-                cap = min(cap, max(0, buy_room.get(b.bid.bidder, 0)) // b.bid.unit_price)
-            if s.bid.unit_price > 0 and sell_room is not None:
-                cap = min(cap, max(0, sell_room.get(s.bid.bidder, 0)) // s.bid.unit_price)
-            if cash_map is not None and b.standby and b.bid.unit_price > 0:
-                cap = min(cap, max(0, cash_map.get(b.bid.bidder, 0)) // b.bid.unit_price)
-            won = _owner_cash_limited_pair_units(cash, b.bid.unit_price, s.bid.unit_price, cap)
-            if won <= 0:
-                advanced = _advance_pair_pointers(i, j, b, s, sell_caps, buy_caps, transferable, buy_room, sell_room)
-                if advanced is None:
-                    break  # オーナーのネットキャッシュ制約（以降のペアはさらに不利）
-                i, j = advanced
+            # 共有ノード（band 親と祖先）は +1 と -1 が相殺されて net_delta が変わらないため、ペア上限から外す
+            shared = set(b.bid.chain_ids) & set(s.bid.chain_ids)
+            b_only = tuple(nid for nid in b.bid.chain_ids if nid not in shared)
+            s_only = tuple(nid for nid in s.bid.chain_ids if nid not in shared)
+            buy_cap = _band_buy_bid_cap(b, sell_caps, b_only, buy_room, cash_map)
+            if buy_cap <= 0:
+                i += 1
                 continue
+            sell_cap = _band_sell_bid_cap(s, buy_caps, s_only, transferable, sell_room)
+            if sell_cap <= 0:
+                j += 1
+                continue
+            won = _owner_cash_limited_pair_units(cash, b.bid.unit_price, s.bid.unit_price, min(buy_cap, sell_cap))
+            if won <= 0:
+                break  # buy_cap > 0 かつ sell_cap > 0 なので確実にオーナーのネットキャッシュ制約（以降のペアはさらに不利）
             b.rem -= won
             s.rem -= won
-            consume(sell_caps, consumed_sell, b.bid.chain_ids, won)
-            consume(buy_caps, consumed_buy, s.bid.chain_ids, won)
+            _shift_band_caps(sell_caps, buy_caps, b_only, won, total_units)
+            _shift_band_caps(buy_caps, sell_caps, s_only, won, total_units)
+            for nid in b.bid.chain_ids:
+                consumed_sell[nid] = consumed_sell.get(nid, 0) + won
+            for nid in s.bid.chain_ids:
+                consumed_buy[nid] = consumed_buy.get(nid, 0) + won
             total_b = won * b.bid.unit_price
             cash += total_b - p2p.fee_of(total_b) - won * s.bid.unit_price
             if transferable is not None:
@@ -1060,32 +1117,6 @@ def allocate_band_auction_netting(
                 i += 1
             if s.rem <= 0:
                 j += 1
-
-    def _advance_pair_pointers(
-        i: int,
-        j: int,
-        b: _BandWorkBid,
-        s: _BandWorkBid,
-        caps_sell: Mapping[int, int],
-        caps_buy: Mapping[int, int],
-        transf: Mapping[int, int] | None,
-        room_b: Mapping[int, int] | None,
-        room_s: Mapping[int, int] | None,
-    ) -> tuple[int, int] | None:
-        """ペアが組めないときに進めるポインタ。買い側の枠切れなら i、売り側の枠切れなら j、現金制約なら None（打ち切り）。"""
-        buy_side_stuck = chain_cap(caps_sell, b.bid.chain_ids) <= 0 or (
-            room_b is not None and room_b.get(b.bid.bidder, 0) <= 0
-        )
-        sell_side_stuck = (
-            chain_cap(caps_buy, s.bid.chain_ids) <= 0
-            or (transf is not None and transf.get(s.bid.bidder, 0) <= 0)
-            or (room_s is not None and room_s.get(s.bid.bidder, 0) <= 0)
-        )
-        if buy_side_stuck:
-            return i + 1, j
-        if sell_side_stuck:
-            return i, j + 1
-        return None  # オーナーのネットキャッシュ制約（以降のペアはさらに不利なので打ち切り）
 
     def sell_leg_pass(buys: list[_BandWorkBid]) -> None:
         """買い入札の片側精算（オーナーが売る）。売り余枠・保有 H・ペア上限の範囲で高単価・先着順に約定する。"""
@@ -1103,7 +1134,7 @@ def allocate_band_auction_netting(
                 continue
             w.rem -= won
             holdings -= won
-            consume(sell_caps, consumed_sell, w.bid.chain_ids, won)
+            consume(sell_caps, buy_caps, consumed_sell, w.bid.chain_ids, won)
             total = won * w.bid.unit_price
             cash += total - p2p.fee_of(total)
             spend(buy_room, w.bid.bidder, total)
@@ -1132,7 +1163,7 @@ def allocate_band_auction_netting(
             if transferable is not None:
                 transferable[w.bid.bidder] = max(0, transferable.get(w.bid.bidder, 0) - won)
             spend(sell_room, w.bid.bidder, won * w.bid.unit_price)
-            consume(buy_caps, consumed_buy, w.bid.chain_ids, won)
+            consume(buy_caps, sell_caps, consumed_buy, w.bid.chain_ids, won)
 
     active_buys = [_BandWorkBid(b, b.units, False) for b in active_buy_bids]
     active_sells = [_BandWorkBid(s, s.units, False) for s in active_sell_bids]
