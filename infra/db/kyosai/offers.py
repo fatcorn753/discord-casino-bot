@@ -237,8 +237,9 @@ class KyosaiRepo(Base):
     ) -> Outcome[OfferFrame]:
         """新しいオファー枠（ルートまたは子枠）を作成する。保有口数も残高もロックしない。
 
-        side は売り（既定）・買い・バンド。sell / buy / band は任意にネストできる。
-        min_delta / max_delta は設定上限（売りは min_delta=-S、買いは max_delta=+B、バンドは [L, U]）。
+        side は売り（既定）・買い・バンド・絶対バンド。sell / buy / band / band_abs は任意にネストできる。
+        min_delta / max_delta は設定上限（売りは min_delta=-S、買いは max_delta=+B、バンドは [L, U]、
+        絶対バンドは保有口数の絶対区間 [H_min, H_max]。#238）。
         作成時の保有口数チェックはせず、実効口数で動的に絞る。
         """
         with self._db.tx():
@@ -378,6 +379,9 @@ class KyosaiRepo(Base):
                 and _has_auction_descendant(frame)
             ):
                 return False, fail("kyosai_mixed_band_no_auction")
+            if spec.side == kyosai.SIDE_BAND_ABS and _has_auction_descendant(frame):
+                # 絶対バンドを祖先に持つ競りは非単調になるため一時ガード（#238）。既存競り子孫を持つ枠の band_abs 化もここで弾く
+                return False, fail("kyosai_band_abs_no_auction")
             if self._adding_auction_to_bidded_board(gid, seller, chain, spec.auction):
                 return False, fail("kyosai_frame_has_bids")
             self._conn.execute(
@@ -590,6 +594,8 @@ class KyosaiRepo(Base):
         for chain in chains:
             sign = -1 if chain[-1].side == kyosai.SIDE_SELL else 1  # 売り約定で net_delta -= k、買い約定で += k
             for node in chain:
+                if node.side == kyosai.SIDE_BAND_ABS:
+                    continue  # band_abs は net_delta の範囲ではなく保有口数 H を直接参照するため 0 のまま維持（#238）
                 self._conn.execute(
                     "UPDATE kyosai_offer_frames SET net_delta = net_delta + ? WHERE id=?", (sign * units, node.id)
                 )

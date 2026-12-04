@@ -8,8 +8,8 @@ from typing import Literal, TypedDict
 
 OfferTargetKind = Literal["public", "user"]
 OfferSide = Literal[
-    "sell", "buy", "band"
-]  # 売り（口を売る）/ 買い（口を買う。#234）/ バンド（符号付き相対区間の親コンテナ。#255 v15）
+    "sell", "buy", "band", "band_abs"
+]  # 売り（口を売る）/ 買い（口を買う。#234）/ バンド（符号付き相対区間の親コンテナ。#255 v15）/ 絶対バンド（保有口数の絶対区間の親コンテナ。#238 v16）
 
 
 @dataclass(frozen=True)
@@ -22,11 +22,14 @@ class OfferTarget:
 
 @dataclass(frozen=True)
 class OfferFrame:
-    """Composite パターンによるネスト可能なオファー枠ノード（#193・#194・#255 v15）。
+    """Composite パターンによるネスト可能なオファー枠ノード（#193・#194・#255 v15・#238 v16）。
 
     口数変化の符号は「買い = +、売り = -」で、枠は設定上限の区間 [min_delta, max_delta] と
     累積純変化量 net_delta を持つ（従来の units は廃止）。
     - band: [L, U]（unit_price = None 固定の親コンテナ。直接約定しない）
+    - band_abs: [H_min, H_max]（0 <= H_min <= H_max <= 総口数。unit_price = None 固定の親コンテナ。#238）。
+      min_delta / max_delta は net_delta の範囲ではなく現在保有口数 H の絶対区間で、net_delta は 0 のまま維持する。
+      実効への寄与は売り上限 max(0, H - H_min)・買い上限 max(0, H_max - H)（H を直接参照）。
     - sell: min_delta = -S（子枠で省略時は親委譲 None）、max_delta = 0
     - buy:  min_delta = 0、max_delta = +B（子枠で省略時は親委譲 None）
     """
@@ -56,6 +59,10 @@ class OfferFrame:
         """有効な子枠を持たない末端ノードか（子枠がすべて期限切れ/削除なら末端に戻る）。"""
         return len(self.active_children(now)) == 0
 
+    def is_container(self) -> bool:
+        """単価を持たない親コンテナ（⇄ バンド / 📍 絶対バンド）か。直接約定せず、子枠 0 件でも半板へ露出しない。"""
+        return self.side in ("band", "band_abs")
+
     def visible_to(self, buyer_id: int) -> bool:
         """相手 buyer_id に提示・購入・入札可能か（出品者本人は不可）。"""
         if buyer_id == self.seller:
@@ -64,8 +71,22 @@ class OfferFrame:
             return True
         return self.target.user_id == buyer_id
 
-    def _narrow_caps(self, sell_cap: int | None, buy_cap: int | None) -> tuple[int | None, int | None]:
-        """この枠の区間で (売り側上限, 買い側上限) を絞り込む（None は親委譲で制約なし）。"""
+    def _narrow_caps(
+        self, sell_cap: int | None, buy_cap: int | None, owner_holdings: int
+    ) -> tuple[int | None, int | None]:
+        """この枠の区間で (売り側上限, 買い側上限) を絞り込む（None は親委譲で制約なし）。
+
+        band_abs は net_delta ではなく現在保有口数 H = owner_holdings を直接参照し、
+        売り上限 max(0, H - H_min)・買い上限 max(0, H_max - H) で絞る（#238）。
+        """
+        if self.side == "band_abs":
+            if self.min_delta is not None:
+                room = max(0, owner_holdings - self.min_delta)
+                sell_cap = room if sell_cap is None else min(sell_cap, room)
+            if self.max_delta is not None:
+                room = max(0, self.max_delta - owner_holdings)
+                buy_cap = room if buy_cap is None else min(buy_cap, room)
+            return sell_cap, buy_cap
         if self.min_delta is not None:
             room = self.net_delta - self.min_delta
             sell_cap = room if sell_cap is None else min(sell_cap, room)
@@ -116,14 +137,14 @@ class OfferFrame:
 
         ツリーを降りながら (sell_cap, buy_cap) を同時に絞り込み、末端枠の実効口数をその枠の向きで決める。
         - auction=False（定価）: 有効な子枠を持つ間は中間ノードとして隠れ、末端枠のみ提示する（子0件なら復活）。
-          band は子枠が 0 件でも半板へ露出しない。
+          band / band_abs は子枠が 0 件でも半板へ露出しない。
         - auction=True（競り）: 公開の枠として有効にしつつ、配下の子枠が auction=True なら親競り盤（board）へ統合し、
           auction=False なら即決バイアウト定価枠として並立させる。
         physical=False は交差検索など「枠があるか」だけを調べるとき用（保有口数・残高では絞らない）。
         """
         if not self.is_active(now):
             return []
-        sell_cap, buy_cap = self._narrow_caps(sell_cap, buy_cap)
+        sell_cap, buy_cap = self._narrow_caps(sell_cap, buy_cap, owner_holdings)
         children = self.active_children(now)
         if self.auction:
             return self._collect_auction_offers(
@@ -159,7 +180,7 @@ class OfferFrame:
                     )
                 )
             return found
-        if self.side == "band":
+        if self.is_container():
             return []
         if self.side == "buy":
             eff = self._buy_eff(owner_holdings, total_units, owner_cash, physical, buy_cap)
@@ -188,7 +209,7 @@ class OfferFrame:
         cap = self._sell_eff(owner_holdings, total_units, physical, sell_cap)
         cur_board_cap = cap if board is None else (board_cap if board_cap is not None else cap)
         found: list[AvailableOffer] = []
-        if self.side != "band" and cap > 0 and self.visible_to(buyer_id):
+        if not self.is_container() and cap > 0 and self.visible_to(buyer_id):
             found.append(AvailableOffer(self, cur_board, cap, cur_board_cap, None))
         for child in children:
             next_board = cur_board if child.auction else None
@@ -243,7 +264,7 @@ class OfferFrame:
         """ツリーを DFS 順で (枠, 深さ, 実効売り口数, 実効買い口数, 末端か) の列へ展開する。"""
         if not self.is_active(now):
             return []
-        sell_cap, buy_cap = self._narrow_caps(sell_cap, buy_cap)
+        sell_cap, buy_cap = self._narrow_caps(sell_cap, buy_cap, owner_holdings)
         children = self.active_children(now)
         rows: list[tuple[OfferFrame, int, int, int, bool]] = [
             (
@@ -301,7 +322,7 @@ class KyosaiAuctionRow(TypedDict):
 
 
 class KyosaiOfferFrameRow(TypedDict):
-    """オファー枠（kyosai_offer_frames 表の行。v15: 符号付き相対バンド #255）。"""
+    """オファー枠（kyosai_offer_frames 表の行。v15: 符号付き相対バンド #255、v16: 絶対バンド band_abs #238）。"""
 
     id: int
     guild_id: int

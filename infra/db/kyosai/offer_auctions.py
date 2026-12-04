@@ -97,15 +97,20 @@ def _collect_chain_entries(frame: OfferFrame, chain: list[OfferFrame], out: list
 
 class KyosaiRepo(Base):
     def _seller_frame_lookup(self, guild_id: int, seller: int) -> tuple[dict[int, int | None], dict[int, int]]:
-        """(親マップ, 各枠の売り側の残り上限)。min_delta が None（親委譲）の枠は総口数を上限として扱う。"""
+        """(親マップ, 各枠の売り側の残り上限)。min_delta が None（親委譲）の枠は総口数を上限として扱う。
+
+        band_abs は net_delta の区間ではなく保有口数 H を直接参照する制約なので、競りの残り上限には関与させない（#238）。
+        """
         rows = self._all(
-            "SELECT id, parent_id, min_delta, net_delta FROM kyosai_offer_frames WHERE guild_id=? AND seller=?",
+            "SELECT id, parent_id, min_delta, net_delta, side FROM kyosai_offer_frames WHERE guild_id=? AND seller=?",
             (guild_id, seller),
         )
         parent_map = {int(r["id"]): (int(r["parent_id"]) if r["parent_id"] is not None else None) for r in rows}
         node_caps = {
             int(r["id"]): (
-                int(r["net_delta"]) - int(r["min_delta"]) if r["min_delta"] is not None else kyosai.TOTAL_UNITS
+                kyosai.TOTAL_UNITS
+                if r["side"] == "band_abs" or r["min_delta"] is None
+                else int(r["net_delta"]) - int(r["min_delta"])
             )
             for r in rows
         }
@@ -532,8 +537,11 @@ class KyosaiRepo(Base):
             self._notify_settlement_bid(gid, board_id, a)
         for nid, used_u in consumed.items():
             if used_u > 0:
-                # 売りの競り精算: チェーン全祖先の net_delta を売った分だけ減らす（v15）
-                self._conn.execute("UPDATE kyosai_offer_frames SET net_delta = net_delta - ? WHERE id=?", (used_u, nid))
+                # 売りの競り精算: チェーン全祖先の net_delta を売った分だけ減らす（v15。band_abs は H を直接参照するため 0 のまま維持 #238）
+                self._conn.execute(
+                    "UPDATE kyosai_offer_frames SET net_delta = net_delta - ? WHERE id=? AND side != 'band_abs'",
+                    (used_u, nid),
+                )
         self._close_board_frames(gid, seller, board_id, "expired")
         if sold_units > 0:
             self._note.note_for(
