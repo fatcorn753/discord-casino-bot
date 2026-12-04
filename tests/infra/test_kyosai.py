@@ -648,8 +648,9 @@ def test_premium_must_be_positive_but_has_no_policy_cap(eco):
 
 
 # ----------------------------- 画面 ----------------------------- #
-def test_status_embed_shows_units_auction_motions_and_offers(eco):
+def test_status_embed_shows_units_auction_motions_and_board_guidance(eco):
     from cogs.kyosai.cog import motion_embed, status_embed
+    from domain import kyosai as kyosai_mod
 
     give(eco, A, 150)
     eco.wallet.balance(B)
@@ -659,9 +660,11 @@ def test_status_embed_shows_units_auction_motions_and_offers(eco):
     eco.kyosai.kyosai_offer_frame_create(A, NOW, min_delta=-1, unit_price=300, target=kyosai.PUBLIC_TARGET)
     s = eco.kyosai.kyosai_status(A, NOW)
     assert s["units"] == 150 and s["total"] == TOTAL and s["holders"] == 1
-    text = status_embed(s, eco.kyosai.kyosai_buyable_offers(B, NOW), 1).description or ""
-    assert "150口" in text and "1.50%" in text and "競り" in text and "動議 #" in text and "オファー #" in text
+    depth = kyosai_mod.depth_board(eco.kyosai.kyosai_depth_quotes(NOW), A)
+    text = status_embed(s, 1, depth=depth).description or ""
+    assert "150口" in text and "1.50%" in text and "競り" in text and "動議 #" in text
     assert "あなたのオファー枠: **1件**" in text
+    assert "最良気配: 最良売り @300" in text and "`/共済 板`" in text  # 最良気配サマリと板への案内（#253）
     motion = eco.kyosai.kyosai_motion(m["id"], NOW)
     assert motion is not None and motion["yes"] == 150
     assert f"#{m['id']}" in (motion_embed(motion).title or "")

@@ -67,7 +67,7 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     ),
     "kyosai_frame_not_found": lambda p: "そのオファー枠は見つかりません（期限切れか、削除されたか、購入対象外です）。",
     "kyosai_frame_not_leaf": lambda p: "この枠には子枠があるため直接買えません。配下の子枠から選んで購入してください。",
-    "kyosai_frame_is_auction": lambda p: "この枠は競り形式です。`/共済 状況` の「🔨 競りに入札」から入札してください。",
+    "kyosai_frame_is_auction": lambda p: "この枠は競り形式です。`/共済 板` の「📥 買う板」から入札してください。",
     "kyosai_frame_not_auction": lambda p: "この枠は定価オファーです。「🛒 購入する」から購入してください。",
     "kyosai_frame_has_bids": lambda p: "すでに入札が付いている競り枠のため、条件の編集・手動削除はできません。",
     "kyosai_frame_price_required": lambda p: (
