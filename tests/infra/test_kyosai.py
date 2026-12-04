@@ -1760,3 +1760,31 @@ def test_service_tick_runs_post_cross_scan(eco):
     assert [(t["frame_id"], t["unit_price"], t["units"], t["seller"], t["buyer"]) for t in trades] == [
         (sell.id, 200, 10, B, A)
     ]
+
+
+def test_post_cross_after_teiai_auction_tick_skips_when_gate_locked(eco):
+    """流動性ゲート封鎖中は帝愛競りの落札自体が進んでも、直後の事後交差スキャンは走らない。"""
+    _bal(eco, A, 100_000)
+    _bal(eco, B, 50_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    create(
+        A,
+        NOW,
+        max_delta=5,
+        unit_price=300,
+        target=kyosai.PUBLIC_TARGET,
+        side=kyosai.SIDE_BUY,
+        expiration=NOW + 7 * DAY,
+    )
+    create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 7 * DAY)
+    assert [e["event"] for e in eco.kyosai.kyosai_auction_tick(NOW)] == ["listed"]
+    assert eco.kyosai.kyosai_bid(B, 1_000, NOW)[0]
+    later = NOW + kyosai.AUCTION_HOURS * 3600 + 1
+    with eco.db.tx():
+        eco.wallet.balance(D)
+        set_test_debt(eco, D, 100_000, guild_id=G)
+        set_test_grace(eco, D, later + DAY, guild_id=G)
+    events = eco.kyosai.kyosai_auction_tick(later)
+    assert any(e["event"] == "sold" and e["top_bidder"] == B for e in events)
+    assert units(eco, B) == 100 and units(eco, A) == 0
+    assert eco.db.conn.execute("SELECT COUNT(*) FROM kyosai_offer_trades").fetchone()[0] == 0

@@ -877,6 +877,9 @@ class KyosaiRepo(Base):
 
     def _post_cross_scan_for(self, gid: int, now: float) -> list[KyosaiOfferFill]:
         """事後交差スキャンの本体（外側のトランザクション内で呼ぶ）。約定した分を返す。"""
+        self._expire_offer_frames_for(gid, now)
+        if self._gate_locked_for(gid, now):
+            return []
         fills: list[KyosaiOfferFill] = []
         for _ in range(kyosai.POST_CROSS_MAX_FILLS):  # 無限往復防止の安全弁（#251）
             pair = self._best_post_cross_pair_for(gid, now)
