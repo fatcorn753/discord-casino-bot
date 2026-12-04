@@ -6,13 +6,15 @@
 from dataclasses import dataclass
 from typing import Literal, TypedDict
 
-OfferTargetKind = Literal["public", "private", "user"]
-OfferSide = Literal["sell", "buy"]  # 売りオファー（口を売る）/ 買いオファー（口を買う。#234）
+OfferTargetKind = Literal["public", "user"]
+OfferSide = Literal[
+    "sell", "buy", "band"
+]  # 売り（口を売る）/ 買い（口を買う。#234）/ バンド（符号付き相対区間の親コンテナ。#255 v15）
 
 
 @dataclass(frozen=True)
 class OfferTarget:
-    """オファー枠の公開範囲・対象（単数: 1名 / 全員公開 / 非公開）。"""
+    """オファー枠の公開範囲・対象（単数: 1名 / 全員公開）。"""
 
     kind: OfferTargetKind
     user_id: int | None = None
@@ -20,12 +22,21 @@ class OfferTarget:
 
 @dataclass(frozen=True)
 class OfferFrame:
-    """Composite パターンによるネスト可能なオファー枠ノード（#193・#194）。"""
+    """Composite パターンによるネスト可能なオファー枠ノード（#193・#194・#255 v15）。
+
+    口数変化の符号は「買い = +、売り = -」で、枠は設定上限の区間 [min_delta, max_delta] と
+    累積純変化量 net_delta を持つ（従来の units は廃止）。
+    - band: [L, U]（unit_price = None 固定の親コンテナ。直接約定しない）
+    - sell: min_delta = -S（子枠で省略時は親委譲 None）、max_delta = 0
+    - buy:  min_delta = 0、max_delta = +B（子枠で省略時は親委譲 None）
+    """
 
     id: int
     seller: int
-    units: int
-    unit_price: int
+    min_delta: int | None
+    max_delta: int | None
+    net_delta: int
+    unit_price: int | None
     target: OfferTarget
     expiration: float
     parent_id: int | None = None
@@ -46,40 +57,84 @@ class OfferFrame:
         return len(self.active_children(now)) == 0
 
     def visible_to(self, buyer_id: int) -> bool:
-        """買い手 buyer_id に提示・購入・入札可能か（非公開枠・出品者本人は不可）。"""
-        if self.target.kind == "private" or buyer_id == self.seller:
+        """相手 buyer_id に提示・購入・入札可能か（出品者本人は不可）。"""
+        if buyer_id == self.seller:
             return False
         if self.target.kind == "public":
             return True
         return self.target.user_id == buyer_id
 
+    def _narrow_caps(self, sell_cap: int | None, buy_cap: int | None) -> tuple[int | None, int | None]:
+        """この枠の区間で (売り側上限, 買い側上限) を絞り込む（None は親委譲で制約なし）。"""
+        if self.min_delta is not None:
+            room = self.net_delta - self.min_delta
+            sell_cap = room if sell_cap is None else min(sell_cap, room)
+        if self.max_delta is not None:
+            room = self.max_delta - self.net_delta
+            buy_cap = room if buy_cap is None else min(buy_cap, room)
+        return sell_cap, buy_cap
+
+    def _sell_eff(self, owner_holdings: int, total_units: int, physical: bool, sell_cap: int | None) -> int:
+        """この枠までのチェーンの売り側実効口数。physical なら保有口数でも絞る。"""
+        base = total_units if sell_cap is None else sell_cap
+        if not physical:
+            return max(0, base)
+        return max(0, min(max(0, owner_holdings), base))
+
+    def _buy_eff(
+        self,
+        owner_holdings: int,
+        total_units: int,
+        owner_cash: int | None,
+        physical: bool,
+        buy_cap: int | None,
+    ) -> int:
+        """この枠までのチェーンの買い側実効口数。physical なら総口数-保有と残高でも絞る。"""
+        base = total_units if buy_cap is None else buy_cap
+        if not physical:
+            return max(0, base)
+        price = self.unit_price or 0
+        cash_cap = total_units if owner_cash is None or price <= 0 else max(0, owner_cash) // price
+        return max(0, min(total_units - max(0, owner_holdings), cash_cap, base))
+
     def collect_available_offers(
         self,
         buyer_id: int,
-        seller_units: int,
+        owner_holdings: int,
         now: float,
         *,
-        ceiling: int | None = None,
+        total_units: int,
+        owner_cash: int | None = None,
+        physical: bool = True,
+        sell_cap: int | None = None,
+        buy_cap: int | None = None,
         board: "OfferFrame | None" = None,
         board_cap: int | None = None,
         buyout_of: "OfferFrame | None" = None,
     ) -> list["AvailableOffer"]:
-        """買い手に見えるオファー（定価・即決バイアウト・競り参加枠）を収集する。
+        """相手に見えるオファー（定価・即決バイアウト・競り参加枠）を収集する。
 
+        ツリーを降りながら (sell_cap, buy_cap) を同時に絞り込み、末端枠の実効口数をその枠の向きで決める。
         - auction=False（定価）: 有効な子枠を持つ間は中間ノードとして隠れ、末端枠のみ提示する（子0件なら復活）。
-        - auction=True（競り）: 自身が非公開でなければ公開競り/直接入札枠として有効にしつつ、
-          配下の子枠が auction=True なら親競り盤（board）へ統合し、auction=False なら即決バイアウト定価枠として並立させる。
+          band は子枠が 0 件でも半板へ露出しない。
+        - auction=True（競り）: 公開の枠として有効にしつつ、配下の子枠が auction=True なら親競り盤（board）へ統合し、
+          auction=False なら即決バイアウト定価枠として並立させる。
+        physical=False は交差検索など「枠があるか」だけを調べるとき用（保有口数・残高では絞らない）。
         """
         if not self.is_active(now):
             return []
-        cap = min(self.units, seller_units) if ceiling is None else min(ceiling, self.units, seller_units)
+        sell_cap, buy_cap = self._narrow_caps(sell_cap, buy_cap)
         children = self.active_children(now)
         if self.auction:
             return self._collect_auction_offers(
                 buyer_id,
-                seller_units,
+                owner_holdings,
                 now,
-                cap=cap,
+                total_units=total_units,
+                owner_cash=owner_cash,
+                physical=physical,
+                sell_cap=sell_cap,
+                buy_cap=buy_cap,
                 children=children,
                 board=board,
                 board_cap=board_cap,
@@ -91,34 +146,49 @@ class OfferFrame:
                 found.extend(
                     child.collect_available_offers(
                         buyer_id,
-                        seller_units,
+                        owner_holdings,
                         now,
-                        ceiling=cap,
+                        total_units=total_units,
+                        owner_cash=owner_cash,
+                        physical=physical,
+                        sell_cap=sell_cap,
+                        buy_cap=buy_cap,
                         board=None,
                         board_cap=None,
                         buyout_of=next_buyout,
                     )
                 )
             return found
-        if cap <= 0 or not self.visible_to(buyer_id):
+        if self.side == "band":
             return []
-        return [AvailableOffer(self, None, cap, cap, buyout_of)]
+        if self.side == "buy":
+            eff = self._buy_eff(owner_holdings, total_units, owner_cash, physical, buy_cap)
+        else:
+            eff = self._sell_eff(owner_holdings, total_units, physical, sell_cap)
+        if eff <= 0 or not self.visible_to(buyer_id):
+            return []
+        return [AvailableOffer(self, None, eff, eff, buyout_of)]
 
     def _collect_auction_offers(
         self,
         buyer_id: int,
-        seller_units: int,
+        owner_holdings: int,
         now: float,
         *,
-        cap: int,
+        total_units: int,
+        owner_cash: int | None,
+        physical: bool,
+        sell_cap: int | None,
+        buy_cap: int | None,
         children: tuple["OfferFrame", ...],
         board: "OfferFrame | None",
         board_cap: int | None,
     ) -> list["AvailableOffer"]:
         cur_board = self if board is None else board
+        cap = self._sell_eff(owner_holdings, total_units, physical, sell_cap)
         cur_board_cap = cap if board is None else (board_cap if board_cap is not None else cap)
         found: list[AvailableOffer] = []
-        if cap > 0 and self.visible_to(buyer_id):
+        if self.side != "band" and cap > 0 and self.visible_to(buyer_id):
             found.append(AvailableOffer(self, cur_board, cap, cur_board_cap, None))
         for child in children:
             next_board = cur_board if child.auction else None
@@ -127,9 +197,13 @@ class OfferFrame:
             found.extend(
                 child.collect_available_offers(
                     buyer_id,
-                    seller_units,
+                    owner_holdings,
                     now,
-                    ceiling=cap,
+                    total_units=total_units,
+                    owner_cash=owner_cash,
+                    physical=physical,
+                    sell_cap=sell_cap,
+                    buy_cap=buy_cap,
                     board=next_board,
                     board_cap=next_board_cap,
                     buyout_of=next_buyout,
@@ -140,34 +214,58 @@ class OfferFrame:
     def collect_buyable_leaves(
         self,
         buyer_id: int,
-        seller_units: int,
+        owner_holdings: int,
         now: float,
         *,
-        ceiling: int | None = None,
+        total_units: int,
+        owner_cash: int | None = None,
     ) -> list[tuple["OfferFrame", int]]:
-        """買い手に見える定価末端枠（即決バイアウト含む）と実効購入可能上限を収集する。"""
+        """相手に見える定価末端枠（即決バイアウト含む）と実効口数を収集する。"""
         return [
             (offer.frame, offer.effective_units)
-            for offer in self.collect_available_offers(buyer_id, seller_units, now, ceiling=ceiling)
+            for offer in self.collect_available_offers(
+                buyer_id, owner_holdings, now, total_units=total_units, owner_cash=owner_cash
+            )
             if offer.board is None
         ]
 
     def flatten(
         self,
-        seller_units: int,
+        owner_holdings: int,
         now: float,
         *,
+        total_units: int,
+        owner_cash: int = 0,
         depth: int = 0,
-        ceiling: int | None = None,
-    ) -> list[tuple["OfferFrame", int, int, bool]]:
-        """ツリーを DFS 順で (枠, 深さ, 実効残口数, 末端か) の列へ展開する。"""
+        sell_cap: int | None = None,
+        buy_cap: int | None = None,
+    ) -> list[tuple["OfferFrame", int, int, int, bool]]:
+        """ツリーを DFS 順で (枠, 深さ, 実効売り口数, 実効買い口数, 末端か) の列へ展開する。"""
         if not self.is_active(now):
             return []
-        cap = max(0, min(self.units, seller_units) if ceiling is None else min(ceiling, self.units, seller_units))
+        sell_cap, buy_cap = self._narrow_caps(sell_cap, buy_cap)
         children = self.active_children(now)
-        rows: list[tuple[OfferFrame, int, int, bool]] = [(self, depth, cap, len(children) == 0)]
+        rows: list[tuple[OfferFrame, int, int, int, bool]] = [
+            (
+                self,
+                depth,
+                self._sell_eff(owner_holdings, total_units, True, sell_cap),
+                self._buy_eff(owner_holdings, total_units, owner_cash, True, buy_cap),
+                len(children) == 0,
+            )
+        ]
         for child in children:
-            rows.extend(child.flatten(seller_units, now, depth=depth + 1, ceiling=cap))
+            rows.extend(
+                child.flatten(
+                    owner_holdings,
+                    now,
+                    total_units=total_units,
+                    owner_cash=owner_cash,
+                    depth=depth + 1,
+                    sell_cap=sell_cap,
+                    buy_cap=buy_cap,
+                )
+            )
         return rows
 
 
@@ -203,14 +301,16 @@ class KyosaiAuctionRow(TypedDict):
 
 
 class KyosaiOfferFrameRow(TypedDict):
-    """オファー枠（kyosai_offer_frames 表の行）。"""
+    """オファー枠（kyosai_offer_frames 表の行。v15: 符号付き相対バンド #255）。"""
 
     id: int
     guild_id: int
     seller: int
     parent_id: int | None
-    units: int
-    unit_price: int
+    min_delta: int | None
+    max_delta: int | None
+    net_delta: int
+    unit_price: int | None
     target_kind: OfferTargetKind
     target_user_id: int | None
     expiration: float
@@ -251,7 +351,9 @@ class KyosaiBuyableOffer(TypedDict):
 
     id: int
     seller: int
-    units: int
+    min_delta: int | None
+    max_delta: int | None
+    net_delta: int
     effective_units: int
     unit_price: int
     target_kind: OfferTargetKind
@@ -259,7 +361,9 @@ class KyosaiBuyableOffer(TypedDict):
     expiration: float
     auction: bool
     board_id: int | None
-    board_units: int
+    board_min_delta: int | None
+    board_max_delta: int | None
+    board_net_delta: int
     board_effective_units: int
     board_expiration: float
     buyout_of_id: int | None
@@ -273,8 +377,10 @@ class KyosaiSellableOffer(TypedDict):
 
     id: int
     buyer: int
-    units: int
-    effective_units: int  # 枠と祖先枠の残口数、買い手の残高 // 単価 のうち最小
+    min_delta: int | None
+    max_delta: int | None
+    net_delta: int
+    effective_units: int  # チェーン全祖先の区間と総口数-保有・買い手の残高 // 単価 のうち最小
     unit_price: int
     target_kind: OfferTargetKind
     target_user_id: int | None

@@ -23,19 +23,23 @@ def _to_buyable(frame: OfferFrame, eff: int) -> KyosaiBuyableOffer:
     return {
         "id": frame.id,
         "seller": frame.seller,
-        "units": frame.units,
+        "min_delta": frame.min_delta,
+        "max_delta": frame.max_delta,
+        "net_delta": frame.net_delta,
         "effective_units": eff,
-        "unit_price": frame.unit_price,
+        "unit_price": frame.unit_price or 0,
         "target_kind": frame.target.kind,
         "target_user_id": frame.target.user_id,
         "expiration": frame.expiration,
         "auction": frame.auction,
         "board_id": None,
-        "board_units": frame.units,
+        "board_min_delta": frame.min_delta,
+        "board_max_delta": frame.max_delta,
+        "board_net_delta": frame.net_delta,
         "board_effective_units": eff,
         "board_expiration": frame.expiration,
         "buyout_of_id": None,
-        "min_bid_unit_price": frame.unit_price,
+        "min_bid_unit_price": frame.unit_price or 0,
         "bid_count": 0,
         "top_bids": [],
     }
@@ -45,9 +49,11 @@ def _to_sellable(frame: OfferFrame, eff: int) -> KyosaiSellableOffer:
     return {
         "id": frame.id,
         "buyer": frame.seller,
-        "units": frame.units,
+        "min_delta": frame.min_delta,
+        "max_delta": frame.max_delta,
+        "net_delta": frame.net_delta,
         "effective_units": eff,
-        "unit_price": frame.unit_price,
+        "unit_price": frame.unit_price or 0,
         "target_kind": frame.target.kind,
         "target_user_id": frame.target.user_id,
         "expiration": frame.expiration,
@@ -59,7 +65,7 @@ def _to_depth_quote(frame: OfferFrame, eff: int) -> KyosaiDepthQuote:
         "frame_id": frame.id,
         "owner": frame.seller,
         "side": frame.side,
-        "unit_price": frame.unit_price,
+        "unit_price": frame.unit_price or 0,
         "units": eff,
     }
 
@@ -67,14 +73,19 @@ def _to_depth_quote(frame: OfferFrame, eff: int) -> KyosaiDepthQuote:
 _PUBLIC_VIEWER = -1  # 公開の枠だけを拾うための、だれでもない見る人
 
 
-def _public_fixed_entries(forest: list[OfferFrame], owner_units: int, now: float) -> list[tuple[OfferFrame, int]]:
-    """半板に出る公開の定価末端枠と、祖先枠と owner_units で縮めた実効口数（競り盤・即決バイアウトを除く。0 口は除く）。
+def _public_fixed_entries(
+    forest: list[OfferFrame], owner_units: int, owner_cash: int | None, now: float, *, physical: bool = True
+) -> list[tuple[OfferFrame, int]]:
+    """半板に出る公開の定価末端枠と、祖先チェーンの区間と物理制約で縮めた実効口数（競り盤・即決バイアウトを除く。0 口は除く）。
 
+    対象オーナーの全有効枠（side フィルタなし）から森を作り、collect_available_offers が末端枠を拾う。
     交差の自動約定と気配板（#252）が、同じ「公開の定価」の範囲を見るように、ここで1か所に決める。
     """
     out: list[tuple[OfferFrame, int]] = []
     for root in forest:
-        for entry in root.collect_available_offers(_PUBLIC_VIEWER, owner_units, now):
+        for entry in root.collect_available_offers(
+            _PUBLIC_VIEWER, owner_units, now, total_units=kyosai.TOTAL_UNITS, owner_cash=owner_cash, physical=physical
+        ):
             frame = entry.frame
             if entry.board is None and entry.buyout_of is None and frame.target.kind == kyosai.TARGET_PUBLIC:
                 out.append((frame, entry.effective_units))
@@ -82,25 +93,21 @@ def _public_fixed_entries(forest: list[OfferFrame], owner_units: int, now: float
 
 
 def _public_fixed_leaves(forest: list[OfferFrame], now: float) -> list[OfferFrame]:
-    """半板に出る公開の定価末端枠（競り盤・即決バイアウトを除く）。交差の自動約定の対象。"""
-    return [frame for frame, _ in _public_fixed_entries(forest, kyosai.TOTAL_UNITS, now)]
+    """半板に出る公開の定価末端枠（競り盤・即決バイアウトを除く。保有口数・残高では絞らない）。交差の自動約定の対象。"""
+    return [frame for frame, _ in _public_fixed_entries(forest, kyosai.TOTAL_UNITS, None, now, physical=False)]
 
 
-def _chain_units_cap(chain: list[OfferFrame], seller_units: int) -> int:
-    """子枠に配れる口数の上限。売りは保有口数でも縮め、買いは枠の残口数だけで決める（残高は約定時に見る）。"""
-    if chain[-1].side == kyosai.SIDE_BUY:
-        return kyosai.units_cap_of_chain(chain)
-    return kyosai.effective_units_of_chain(chain, seller_units)
-
-
-def _buy_entries(forest: list[OfferFrame], viewer: int, budget: int, now: float) -> list[KyosaiSellableOffer]:
-    """買いオファーの森から、viewer に見える末端枠を実効口数つきで拾う（実効口数 0 は除く）。"""
+def _buy_entries(
+    forest: list[OfferFrame], viewer: int, owner_units: int, owner_cash: int, now: float
+) -> list[KyosaiSellableOffer]:
+    """買いオファーの森から、viewer に見える買い末端枠を実効口数つきで拾う（実効口数 0 は除く）。"""
     out: list[KyosaiSellableOffer] = []
     for root in forest:
-        for entry in root.collect_available_offers(viewer, kyosai.TOTAL_UNITS, now):
-            eff = kyosai.buy_effective_units(entry.effective_units, budget, entry.frame.unit_price)
-            if entry.board is None and eff > 0:
-                out.append(_to_sellable(entry.frame, eff))
+        for entry in root.collect_available_offers(
+            viewer, owner_units, now, total_units=kyosai.TOTAL_UNITS, owner_cash=owner_cash
+        ):
+            if entry.board is None and entry.frame.side == kyosai.SIDE_BUY and entry.effective_units > 0:
+                out.append(_to_sellable(entry.frame, entry.effective_units))
     return out
 
 
@@ -109,6 +116,10 @@ def _subtree_ids(frame: OfferFrame) -> set[int]:
     for child in frame.children:
         ids.update(_subtree_ids(child))
     return ids
+
+
+def _has_auction_descendant(frame: OfferFrame) -> bool:
+    return any(child.auction or _has_auction_descendant(child) for child in frame.children)
 
 
 class KyosaiRepo(Base):
@@ -216,7 +227,8 @@ class KyosaiRepo(Base):
         now: float,
         *,
         parent_id: int | None = None,
-        units: int | None = None,
+        min_delta: int | None = None,
+        max_delta: int | None = None,
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
@@ -225,7 +237,9 @@ class KyosaiRepo(Base):
     ) -> Outcome[OfferFrame]:
         """新しいオファー枠（ルートまたは子枠）を作成する。保有口数も残高もロックしない。
 
-        side は売り（既定）か買い。子枠は親の向きを継ぐ。買いのルート枠の口数は「総口数 − 自分の保有口数」まで。
+        side は売り（既定）・買い・バンド。sell / buy / band は任意にネストできる。
+        min_delta / max_delta は設定上限（売りは min_delta=-S、買いは max_delta=+B、バンドは [L, U]）。
+        作成時の保有口数チェックはせず、実効口数で動的に絞る。
         """
         with self._db.tx():
             gid = self._g()
@@ -239,18 +253,20 @@ class KyosaiRepo(Base):
             if self._seller_active_count_for(gid, seller, now) >= kyosai.OFFER_MAX_FRAMES_PER_USER:
                 return False, fail("kyosai_frame_max_active", max=kyosai.OFFER_MAX_FRAMES_PER_USER)
             seller_units = self.units_of_for(gid, seller)
-            parent, parent_eff = self._resolve_parent_for(gid, seller, parent_id, seller_units, now)
-            if parent_id is not None and parent is None:
-                return False, fail("kyosai_frame_not_found")
-            root_side = side if parent is None else parent.side
-            root_limit = kyosai.buy_root_unit_limit(seller_units) if root_side == kyosai.SIDE_BUY else seller_units
+            seller_cash = self._account.raw_balance(gid, seller)
+            parent_chain = None
+            if parent_id is not None:
+                parent_chain = kyosai.find_frame_chain(self._seller_forest_for(gid, seller, now), parent_id, now)
+                if parent_chain is None:
+                    return False, fail("kyosai_frame_not_found")
             ok, spec = kyosai.resolve_offer_frame_spec(
                 seller=seller,
-                seller_units=root_limit,
+                seller_units=seller_units,
+                seller_cash=seller_cash,
                 now=now,
-                parent=parent,
-                parent_effective_units=parent_eff,
-                units=units,
+                parent_chain=parent_chain,
+                min_delta=min_delta,
+                max_delta=max_delta,
                 unit_price=unit_price,
                 target=target,
                 expiration=expiration,
@@ -263,14 +279,16 @@ class KyosaiRepo(Base):
                 return False, spec
             cur = self._conn.execute(
                 "INSERT INTO kyosai_offer_frames "
-                "(guild_id, seller, parent_id, units, unit_price, target_kind, target_user_id, expiration, created_at, "
-                "auction, side) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "(guild_id, seller, parent_id, min_delta, max_delta, net_delta, unit_price, target_kind, "
+                "target_user_id, expiration, created_at, auction, side) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     gid,
                     seller,
                     parent_id,
-                    spec.units,
+                    spec.min_delta,
+                    spec.max_delta,
+                    spec.net_delta,
                     spec.unit_price,
                     spec.target.kind,
                     spec.target.user_id,
@@ -285,7 +303,9 @@ class KyosaiRepo(Base):
             return True, OfferFrame(
                 id=frame_id,
                 seller=seller,
-                units=spec.units,
+                min_delta=spec.min_delta,
+                max_delta=spec.max_delta,
+                net_delta=spec.net_delta,
                 unit_price=spec.unit_price,
                 target=spec.target,
                 expiration=spec.expiration,
@@ -294,17 +314,6 @@ class KyosaiRepo(Base):
                 auction=spec.auction,
                 side=spec.side,
             )
-
-    def _resolve_parent_for(
-        self, guild_id: int, seller: int, parent_id: int | None, seller_units: int, now: float
-    ) -> tuple[OfferFrame | None, int | None]:
-        if parent_id is None:
-            return None, None
-        forest = self._seller_forest_for(guild_id, seller, now)
-        chain = kyosai.find_frame_chain(forest, parent_id, now)
-        if chain is None:
-            return None, None
-        return chain[-1], _chain_units_cap(chain, seller_units)
 
     def _adding_auction_to_bidded_board(
         self, guild_id: int, seller: int, chain: list[OfferFrame], new_auction: bool
@@ -323,13 +332,14 @@ class KyosaiRepo(Base):
         frame_id: int,
         now: float,
         *,
-        units: int | None = None,
+        min_delta: int | None = None,
+        max_delta: int | None = None,
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
         auction: bool | None = None,
     ) -> Outcome[OfferFrame]:
-        """既存オファー枠を編集する。親の期限を縮めた場合は子孫の期限も再帰的に丸める。"""
+        """既存オファー枠を編集する。net_delta は維持し、入力は設定上限（残口数ではない）。親の期限を縮めた場合は子孫の期限も再帰的に丸める。"""
         with self._db.tx():
             gid = self._g()
             self.bank_sync(gid, now)
@@ -339,27 +349,20 @@ class KyosaiRepo(Base):
             self._account.ensure(gid, seller)
             if not self._is_katagi_for(gid, seller, now):
                 return False, fail("kyosai_katagi_only")
-            seller_units = self.units_of_for(gid, seller)
             chain = kyosai.find_frame_chain(self._seller_forest_for(gid, seller, now), frame_id, now)
             if chain is None:
                 return False, fail("kyosai_frame_not_found")
             if self._frame_locked_by_bids_for(gid, seller, frame_id):
                 return False, fail("kyosai_frame_has_bids")
             frame = chain[-1]
-            if len(chain) > 1:
-                max_units = _chain_units_cap(chain[:-1], seller_units)
-            elif frame.side == kyosai.SIDE_BUY:
-                max_units = kyosai.buy_root_unit_limit(seller_units)
-            else:
-                max_units = seller_units
-            parent_exp = chain[-2].expiration if len(chain) > 1 else None
+            parent_chain = chain[:-1] if len(chain) > 1 else None
             ok, spec = kyosai.resolve_offer_frame_edit(
                 frame=frame,
+                parent_chain=parent_chain,
                 seller=seller,
-                max_units=max_units,
                 now=now,
-                parent_exp=parent_exp,
-                units=units,
+                min_delta=min_delta,
+                max_delta=max_delta,
                 unit_price=unit_price,
                 target=target,
                 expiration=expiration,
@@ -369,13 +372,21 @@ class KyosaiRepo(Base):
             if not ok or isinstance(spec, Failure):
                 assert isinstance(spec, Failure)
                 return False, spec
+            if (
+                spec.side == kyosai.SIDE_BAND
+                and (spec.max_delta is None or spec.max_delta > 0)
+                and _has_auction_descendant(frame)
+            ):
+                return False, fail("kyosai_mixed_band_no_auction")
             if self._adding_auction_to_bidded_board(gid, seller, chain, spec.auction):
                 return False, fail("kyosai_frame_has_bids")
             self._conn.execute(
                 "UPDATE kyosai_offer_frames "
-                "SET units=?, unit_price=?, target_kind=?, target_user_id=?, expiration=?, auction=? WHERE id=?",
+                "SET min_delta=?, max_delta=?, unit_price=?, target_kind=?, target_user_id=?, expiration=?, auction=? "
+                "WHERE id=?",
                 (
-                    spec.units,
+                    spec.min_delta,
+                    spec.max_delta,
                     spec.unit_price,
                     spec.target.kind,
                     spec.target.user_id,
@@ -447,17 +458,21 @@ class KyosaiRepo(Base):
             return []
         out: list[KyosaiBuyableOffer] = []
         for root in kyosai.build_offer_forest(rows, now):
-            for leaf, eff in root.collect_buyable_leaves(buyer, seller_units, now):
-                out.append(_to_buyable(leaf, eff))
+            for leaf, eff in root.collect_buyable_leaves(buyer, seller_units, now, total_units=kyosai.TOTAL_UNITS):
+                if leaf.side == kyosai.SIDE_SELL:
+                    out.append(_to_buyable(leaf, eff))
         return out
 
     def kyosai_buyable_offers(self, buyer: int, now: float) -> list[KyosaiBuyableOffer]:
-        """買い手 buyer が購入・入札可能なオファーの一覧を返す（非公開・中間ノード・残0は除く）。"""
+        """買い手 buyer が購入・入札可能な売りオファーの一覧を返す（中間ノード・残0は除く）。
+
+        対象オーナーの全有効枠（side フィルタなし）から森を作り、collect_available_offers が売り末端枠を拾う。
+        """
         with self._lock:
             gid = self._g()
             rows: list[KyosaiOfferFrameRow] = self._all(
                 "SELECT * FROM kyosai_offer_frames "
-                "WHERE guild_id=? AND seller!=? AND status='active' AND expiration>? AND side='sell' ORDER BY id",
+                "WHERE guild_id=? AND seller!=? AND status='active' AND expiration>? ORDER BY id",
                 (gid, buyer, now),
             )
             by_seller: dict[int, list[KyosaiOfferFrameRow]] = {}
@@ -470,7 +485,7 @@ class KyosaiRepo(Base):
             return offers
 
     def kyosai_offer_buy(self, buyer: int, frame_id: int, units: int, now: float) -> Outcome[KyosaiOfferPurchaseResult]:
-        """末端定価オファー枠から指定口数を分割購入する。"""
+        """末端定価の売りオファー枠から指定口数を分割購入する。"""
         if units <= 0:
             return False, fail("kyosai_bad_units")
         with self._db.tx():
@@ -483,8 +498,7 @@ class KyosaiRepo(Base):
             if not self._is_katagi_for(gid, buyer, now):
                 return False, fail("kyosai_katagi_only")
             row = self._one(
-                "SELECT seller FROM kyosai_offer_frames "
-                "WHERE id=? AND guild_id=? AND status='active' AND expiration>? AND side='sell'",
+                "SELECT seller FROM kyosai_offer_frames WHERE id=? AND guild_id=? AND status='active' AND expiration>?",
                 (frame_id, gid, now),
             )
             if row is None:
@@ -496,13 +510,15 @@ class KyosaiRepo(Base):
             if chain is None:
                 return False, fail("kyosai_frame_not_found")
             frame = chain[-1]
+            if frame.side != kyosai.SIDE_SELL:
+                return False, fail("kyosai_frame_not_found")
             if frame.auction:
                 return False, fail("kyosai_frame_is_auction")
             if not frame.is_leaf(now) or bool(_subtree_ids(frame) & self._active_bid_boards_for(gid, seller)):
                 return False, fail("kyosai_frame_not_leaf")
             if not frame.visible_to(buyer):
                 return False, fail("kyosai_frame_not_found")
-            eff = kyosai.effective_units_of_chain(chain, self.units_of_for(gid, seller))
+            eff = kyosai.effective_sell_units(chain, self.units_of_for(gid, seller))
             if eff <= 0:
                 return False, fail("kyosai_frame_sold_out")
             if units > eff:
@@ -519,7 +535,8 @@ class KyosaiRepo(Base):
         now: float,
     ) -> Outcome[KyosaiOfferPurchaseResult]:
         frame = chain[-1]
-        total = units * frame.unit_price
+        price = frame.unit_price or 0
+        total = units * price
         bal = self._account.raw_balance(gid, buyer)
         if bal < total:
             return False, fail("insufficient_balance_need", need=total, balance=bal)
@@ -531,7 +548,7 @@ class KyosaiRepo(Base):
             seller=frame.seller,
             buyer=buyer,
             units=units,
-            unit_price=frame.unit_price,
+            unit_price=price,
             chains=(chain,),
             trade_frame_id=frame.id,
             now=now,
@@ -541,7 +558,7 @@ class KyosaiRepo(Base):
             "seller": frame.seller,
             "buyer": buyer,
             "units": units,
-            "unit_price": frame.unit_price,
+            "unit_price": price,
             "total": total,
             "fee": fee,
             "remaining_effective_units": eff - units,
@@ -571,8 +588,11 @@ class KyosaiRepo(Base):
                 self._bank.bank_income_for(gid, fee, now)
         self._move_units_for(gid, seller, buyer, units, now)
         for chain in chains:
+            sign = -1 if chain[-1].side == kyosai.SIDE_SELL else 1  # 売り約定で net_delta -= k、買い約定で += k
             for node in chain:
-                self._conn.execute("UPDATE kyosai_offer_frames SET units=units-? WHERE id=?", (units, node.id))
+                self._conn.execute(
+                    "UPDATE kyosai_offer_frames SET net_delta = net_delta + ? WHERE id=?", (sign * units, node.id)
+                )
         self._conn.execute(
             "INSERT INTO kyosai_offer_trades (guild_id, frame_id, seller, buyer, units, unit_price, total, fee, traded_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
@@ -582,14 +602,16 @@ class KyosaiRepo(Base):
 
     # 買いオファー（#234）: 口を持つ人が、自分に見える買い枠へ売る
 
-    def _buy_frame_effective_for(self, gid: int, chain: list[OfferFrame], unit_price: int) -> int:
-        return kyosai.buy_effective_units(
-            kyosai.units_cap_of_chain(chain), self._account.raw_balance(gid, chain[-1].seller), unit_price
+    def _buy_frame_effective_for(self, gid: int, chain: list[OfferFrame]) -> int:
+        owner = chain[-1].seller
+        return kyosai.effective_buy_units(
+            chain, self.units_of_for(gid, owner), self._account.raw_balance(gid, owner), chain[-1].unit_price
         )
 
     def kyosai_sellable_offers(self, seller: int, now: float) -> list[KyosaiSellableOffer]:
         """口を持つ seller に見える買いオファーの一覧（売り手向けの半板）。口が 0 なら空。
 
+        対象オーナーの全有効枠（side フィルタなし）から森を作り、collect_available_offers が買い末端枠を拾う。
         あなた宛ての枠を先頭に、その下を単価の高い順に並べる。買い手がカタギでない枠と、実効口数が 0 の枠は出さない。
         """
         with self._lock:
@@ -598,7 +620,7 @@ class KyosaiRepo(Base):
                 return []
             rows: list[KyosaiOfferFrameRow] = self._all(
                 "SELECT * FROM kyosai_offer_frames "
-                "WHERE guild_id=? AND seller!=? AND status='active' AND expiration>? AND side='buy' ORDER BY id",
+                "WHERE guild_id=? AND seller!=? AND status='active' AND expiration>? ORDER BY id",
                 (gid, seller, now),
             )
             by_buyer: dict[int, list[KyosaiOfferFrameRow]] = {}
@@ -609,15 +631,20 @@ class KyosaiRepo(Base):
                 if not self._is_katagi_for(gid, buyer, now):
                     continue
                 budget = self._account.raw_balance(gid, buyer)
-                offers.extend(_buy_entries(kyosai.build_offer_forest(buyer_rows, now), seller, budget, now))
+                offers.extend(
+                    _buy_entries(
+                        kyosai.build_offer_forest(buyer_rows, now), seller, self.units_of_for(gid, buyer), budget, now
+                    )
+                )
             offers.sort(key=lambda o: (0 if o["target_kind"] == kyosai.TARGET_USER else 1, -o["unit_price"], o["id"]))
             return offers
 
     def kyosai_depth_quotes(self, now: float) -> list[KyosaiDepthQuote]:
-        """気配板（#252）に載せる、全員公開・定価・末端の枠と実効口数（特定ユーザー宛て・非公開・競り・子を持つ親は除く）。
+        """気配板（#252）に載せる、全員公開・定価・末端の枠と実効口数（特定ユーザー宛て・競り・子を持つ親は除く）。
 
-        実効口数は半板と同じ: 売りは min(枠と祖先枠の残口数, 出品者の保有口数)、
-        買いは min(枠と祖先枠の残口数, 買い手の残高 // 単価)。買い手がカタギでない買い枠と、実効口数 0 の枠は入れない。
+        対象オーナーの全有効枠（side フィルタなし）から森を作るので、バンドの木の中の売り子・買い子も漏らさない。
+        実効口数は半板と同じ: 売りは min(チェーンの売り区間, 出品者の保有口数)、
+        買いは min(チェーンの買い区間, 総口数-保有口数, 買い手の残高 // 単価)。買い手がカタギでない買い枠と、実効口数 0 の枠は入れない。
         """
         with self._lock:
             gid = self._g()
@@ -631,17 +658,13 @@ class KyosaiRepo(Base):
             quotes: list[KyosaiDepthQuote] = []
             for owner, owner_rows in by_owner.items():
                 forest = kyosai.build_offer_forest(owner_rows, now)
-                sells = [f for f in forest if f.side == kyosai.SIDE_SELL]
-                for frame, eff in _public_fixed_entries(sells, self.units_of_for(gid, owner), now):
+                owner_units = self.units_of_for(gid, owner)
+                owner_cash = self._account.raw_balance(gid, owner)
+                katagi = self._is_katagi_for(gid, owner, now)
+                for frame, eff in _public_fixed_entries(forest, owner_units, owner_cash, now):
+                    if eff <= 0 or (frame.side == kyosai.SIDE_BUY and not katagi):
+                        continue
                     quotes.append(_to_depth_quote(frame, eff))
-                buys = [f for f in forest if f.side == kyosai.SIDE_BUY]
-                if not buys or not self._is_katagi_for(gid, owner, now):
-                    continue
-                budget = self._account.raw_balance(gid, owner)
-                for frame, cap in _public_fixed_entries(buys, kyosai.TOTAL_UNITS, now):
-                    eff = kyosai.buy_effective_units(cap, budget, frame.unit_price)
-                    if eff > 0:
-                        quotes.append(_to_depth_quote(frame, eff))
             return quotes
 
     def kyosai_offer_sell(
@@ -660,8 +683,7 @@ class KyosaiRepo(Base):
             if not self._is_katagi_for(gid, seller, now):
                 return False, fail("kyosai_katagi_only")
             row = self._one(
-                "SELECT seller FROM kyosai_offer_frames "
-                "WHERE id=? AND guild_id=? AND status='active' AND expiration>? AND side='buy'",
+                "SELECT seller FROM kyosai_offer_frames WHERE id=? AND guild_id=? AND status='active' AND expiration>?",
                 (frame_id, gid, now),
             )
             if row is None:
@@ -673,18 +695,21 @@ class KyosaiRepo(Base):
             if chain is None or not chain[-1].visible_to(seller):
                 return False, fail("kyosai_frame_not_found")
             frame = chain[-1]
+            if frame.side != kyosai.SIDE_BUY:
+                return False, fail("kyosai_frame_not_found")
             if not frame.is_leaf(now):
                 return False, fail("kyosai_frame_not_leaf")
             have = self.units_of_for(gid, seller)
             if have <= 0:
                 return False, fail("kyosai_no_units")
-            eff = self._buy_frame_effective_for(gid, chain, frame.unit_price)
+            eff = self._buy_frame_effective_for(gid, chain)
             if eff <= 0 or not self._is_katagi_for(gid, buyer, now):
                 return False, fail("kyosai_buy_frame_exhausted")
             limit = min(eff, have)
             if units > limit:
                 return False, fail("kyosai_frame_sell_limit", max_units=limit)
-            total = units * frame.unit_price
+            price = frame.unit_price or 0
+            total = units * price
             used = self._pair_total_for(gid, seller, buyer, now)
             if used + total > p2p.PAIR_DAILY_LIMIT:
                 return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used, amount=total)
@@ -693,7 +718,7 @@ class KyosaiRepo(Base):
                 seller=seller,
                 buyer=buyer,
                 units=units,
-                unit_price=frame.unit_price,
+                unit_price=price,
                 chains=(chain,),
                 trade_frame_id=frame.id,
                 now=now,
@@ -704,7 +729,7 @@ class KyosaiRepo(Base):
                 "kyosai_offer_bought",
                 frame_id=frame.id,
                 units=units,
-                unit_price=frame.unit_price,
+                unit_price=price,
                 total=total,
             )
             return True, {
@@ -712,7 +737,7 @@ class KyosaiRepo(Base):
                 "seller": seller,
                 "buyer": buyer,
                 "units": units,
-                "unit_price": frame.unit_price,
+                "unit_price": price,
                 "total": total,
                 "fee": fee,
                 "remaining_effective_units": eff - units,
@@ -721,15 +746,22 @@ class KyosaiRepo(Base):
     # 交差の自動約定（#234）: 公開の定価どうしで、買い単価 >= 売り単価になったら、先に出ていた枠の単価で約定させる
 
     def kyosai_offer_cross(self, owner: int, frame_id: int, now: float) -> list[KyosaiOfferFill]:
-        """作成・編集した枠 frame_id が反対側の公開の定価枠と交差していれば、自動で約定させる。約定した分を返す。"""
+        """作成・編集した枠 frame_id が反対側の公開の定価枠と交差していれば、自動で約定させる。約定した分を返す。
+
+        バンド（unit_price IS NULL）を作成・編集したときは何もしない。
+        """
         with self._db.tx():
             gid = self._g()
             self.bank_sync(gid, now)
             self._expire_offer_frames_for(gid, now)
             if self._gate_locked_for(gid, now) or not self._is_katagi_for(gid, owner, now):
                 return []
+            forest = self._seller_forest_for(gid, owner, now)
+            target = kyosai.find_frame_chain(forest, frame_id, now)
+            if target is None or target[-1].unit_price is None:
+                return []
             taker = next(
-                (f for f in _public_fixed_leaves(self._seller_forest_for(gid, owner, now), now) if f.id == frame_id),
+                (f for f in _public_fixed_leaves(forest, now) if f.id == frame_id),
                 None,
             )
             if taker is None:
@@ -742,42 +774,51 @@ class KyosaiRepo(Base):
             return fills
 
     def _crossing_makers_for(self, gid: int, taker: OfferFrame, now: float) -> list[OfferFrame]:
-        """taker と交差する、ほかの人の公開の定価末端枠。約定させる順（買う側から見て有利な単価順、同じ単価は古い枠から）。"""
+        """taker と交差する、ほかの人の公開の定価末端枠。約定させる順（買う側から見て有利な単価順、同じ単価は古い枠から）。
+
+        対象オーナーの全有効枠（side フィルタなし）から森を作り、反対側の末端枠だけを拾う。
+        """
         opposite = kyosai.SIDE_SELL if taker.side == kyosai.SIDE_BUY else kyosai.SIDE_BUY
         owners = self._all(
             "SELECT DISTINCT seller FROM kyosai_offer_frames "
-            "WHERE guild_id=? AND seller!=? AND status='active' AND expiration>? AND side=?",
-            (gid, taker.seller, now, opposite),
+            "WHERE guild_id=? AND seller!=? AND status='active' AND expiration>?",
+            (gid, taker.seller, now),
         )
         makers: list[OfferFrame] = []
         for r in owners:
             for frame in _public_fixed_leaves(self._seller_forest_for(gid, int(r["seller"]), now), now):
+                if frame.side != opposite or frame.unit_price is None or taker.unit_price is None:
+                    continue
                 buy_price, sell_price = (
                     (taker.unit_price, frame.unit_price)
                     if taker.side == kyosai.SIDE_BUY
                     else (frame.unit_price, taker.unit_price)
                 )
-                if frame.side == opposite and kyosai.offers_cross(buy_price, sell_price):
+                if kyosai.offers_cross(buy_price, sell_price):
                     makers.append(frame)
         if taker.side == kyosai.SIDE_BUY:
-            makers.sort(key=lambda f: (f.unit_price, f.id))
+            makers.sort(key=lambda f: (f.unit_price or 0, f.id))
         else:
-            makers.sort(key=lambda f: (-f.unit_price, f.id))
+            makers.sort(key=lambda f: (-(f.unit_price or 0), f.id))
         return makers
 
     def _fill_crossing_for(self, gid: int, taker: OfferFrame, maker: OfferFrame, now: float) -> KyosaiOfferFill | None:
-        """taker と maker を、いまの残り・保有口数・残高・ペア上限の範囲で約定させる（できなければ None）。"""
+        """taker と maker を、いまの実効売り/買い口数・ペア上限の範囲で約定させる（できなければ None）。"""
         t_chain = kyosai.find_frame_chain(self._seller_forest_for(gid, taker.seller, now), taker.id, now)
         m_chain = kyosai.find_frame_chain(self._seller_forest_for(gid, maker.seller, now), maker.id, now)
         if t_chain is None or m_chain is None or not self._is_katagi_for(gid, maker.seller, now):
             return None
-        seller, buyer = (maker.seller, taker.seller) if taker.side == kyosai.SIDE_BUY else (taker.seller, maker.seller)
-        price = maker.unit_price
+        sell_chain, buy_chain = (m_chain, t_chain) if taker.side == kyosai.SIDE_BUY else (t_chain, m_chain)
+        seller, buyer = sell_chain[-1].seller, buy_chain[-1].seller
+        price = maker.unit_price or 0
         units = kyosai.fill_units(
-            taker_units=kyosai.units_cap_of_chain(t_chain),
-            maker_units=kyosai.units_cap_of_chain(m_chain),
-            seller_units=self.units_of_for(gid, seller),
-            buyer_budget=self._account.raw_balance(gid, buyer),
+            sell_cap=kyosai.effective_sell_units(sell_chain, self.units_of_for(gid, seller)),
+            buy_cap=kyosai.effective_buy_units(
+                buy_chain,
+                self.units_of_for(gid, buyer),
+                self._account.raw_balance(gid, buyer),
+                buy_chain[-1].unit_price,
+            ),
             pair_room=p2p.PAIR_DAILY_LIMIT - self._pair_total_for(gid, seller, buyer, now),
             unit_price=price,
         )
