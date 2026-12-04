@@ -1024,13 +1024,23 @@ def test_buy_offer_root_and_child_inherit_side_fixed_price_only_and_unit_limit(e
         A, NOW, parent_id=root.id, min_delta=-5, unit_price=70, side=kyosai.SIDE_SELL
     )
     assert ok_m2 and m2.side == kyosai.SIDE_SELL and m2.unit_price == 70
-    # 買いは定価だけ（作成・編集とも競りにできない）
-    ok_a, why_a = eco.kyosai.kyosai_offer_frame_create(
+    # #239 Phase A: ルートの買い枠は逆競り（auction=True）にできる（作成・編集とも）
+    ok_a, auc_b = eco.kyosai.kyosai_offer_frame_create(
         A, NOW, max_delta=1, unit_price=100, auction=True, side=kyosai.SIDE_BUY
     )
-    assert not ok_a and why_a.code == "kyosai_buy_no_auction"
-    ok_ea, why_ea = eco.kyosai.kyosai_offer_frame_edit(A, root.id, NOW, auction=True)
-    assert not ok_ea and why_ea.code == "kyosai_buy_no_auction"
+    assert ok_a and auc_b.auction is True and auc_b.side == kyosai.SIDE_BUY
+    ok_ea, ed_a = eco.kyosai.kyosai_offer_frame_edit(A, root.id, NOW, auction=True)
+    assert ok_ea and ed_a.auction is True
+    # 逆バイアウト子枠: buy 競り親の直下の買い定価子は許可（auction=True の競り親直下の異サイド混在は Phase B まで不可）
+    ok_bo, bo = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, parent_id=auc_b.id, max_delta=1, unit_price=90, side=kyosai.SIDE_BUY, auction=False
+    )
+    assert ok_bo and bo.auction is False
+    # buy 競り親の直下の買い競り子は不可（盤統合は Phase B）
+    ok_ca, why_ca = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, parent_id=auc_b.id, max_delta=1, unit_price=90, side=kyosai.SIDE_BUY, auction=True
+    )
+    assert not ok_ca and why_ca.code == "kyosai_buy_no_auction"
     # ルート枠の口数は作成時の保有チェックなしで総口数まで自由（実効口数で動的に絞る）
     ok_l, why_l = eco.kyosai.kyosai_offer_frame_create(A, NOW, max_delta=TOTAL + 1, unit_price=1, side=kyosai.SIDE_BUY)
     assert not ok_l and why_l.code == "kyosai_bad_units"
