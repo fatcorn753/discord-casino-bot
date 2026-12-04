@@ -8,7 +8,10 @@
 - 売買: 口は、ほかの人へ値段をつけて譲れる。準備率が低いとき・破産猶予中の人がいるときは止める（流動性ゲート）
 - オファー枠: 売り・買い・バンド（符号付き相対区間 [L, U] の親コンテナ。#255 v15）の3種を任意にネストでき、
   口数変化は「買い = +、売り = -」の net_delta で累積する（#234・#255）。売り枠だけでなく買い枠も競り（逆競り）にでき、
-  逆競りへの売り入札は現金ではなく「譲渡ロック」（locked_units。所有権は本人のまま）で担保する（#239 Phase A）
+  逆競りへの売り入札は現金ではなく「譲渡ロック」（locked_units。所有権は本人のまま）で担保する（#239 Phase A）。
+  混合バンド自身も競り盤にでき（#239 Phase B）、その配下では売り競り子・逆競り子・バイアウト子を両建てで並べられる。
+  締切では買い入札と売り入札を同時ネッティングで相殺約定し（ペアは net_delta・保有口数ともに不変）、
+  余った片側はバンド区間 [-S, +B] の余白の範囲で精算する
 - 動議: 口を一定以上持つ人が、帝愛信託の上乗せ金利を変える動議を出せる（いくつも並行できる。#94）。
   賛成・反対を口数で数え、賛成が反対より多く、かつ賛成が流通口数の一定割合以上なら可決。締めた順に後勝ちで決まる
 """
@@ -16,7 +19,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from domain import yield_curve
+from domain import p2p, yield_curve
 from domain.errors import Failure, Outcome, fail
 from domain.ports import get_catalogs
 from domain.ports.contracts import (
@@ -396,26 +399,26 @@ def resolve_offer_side(parent: OfferFrame | None, side: OfferSide | None) -> Out
     return True, parent.side if parent is not None else SIDE_SELL
 
 
-def _check_auction(
-    parent_chain: Sequence[OfferFrame] | None, side: OfferSide, max_delta: int | None, auction: bool
-) -> Outcome[bool]:
-    """競りフラグのガード（#239 Phase A: 単独の buy 逆競りを解禁。#255: 混合バンド配下の売り競りは standby モデルで解禁済み）。
+def _check_auction(parent_chain: Sequence[OfferFrame] | None, side: OfferSide, auction: bool) -> Outcome[bool]:
+    """競りフラグのガード（#239 Phase B: すべての band 自身の競りを解禁し、band 競り親の配下は両サイド自由に配置できる）。
 
-    - 買い枠の競り（逆競り）はルートまたは auction=False の親の直下なら許可。auction=True の競り親の直下は
-     買いの競りも買い定価も作れない（ただし親が buy 競りなら買い定価の子枠だけは許す＝逆バイアウト子枠。
-      競り親直下の異サイド混在は Phase B まで制限）
-    - バンド自身の競りは売り専用バンド（max_delta があり 0 以下）だけ（混合バンド自身の auction=True は Phase B）
-    - 混合バンド（max_delta が None か 0 より大きいバンド）を祖先に持つ売り競りは許可する
-      （押し出し入札は standby として盤に残り、増枠時のみ締切で繰り上がる）
+    - band 自身の auction=True はすべてのバンド（混合 [-S, +B]・片側上限なし含む）で許可する
+    - 競り親の直下のルール: band 競り親の配下には売り競り子・逆競り子・即決買い/売却バイアウト子を自由に置ける
+      （両建て統合は band(auction=True) 親で行う）。売り競り親の直下に買いは不可、買い競り親の直下に売りは不可
+      （買い競り親の直下には買い定価子＝逆バイアウト子枠だけ許す）
     """
     parent = parent_chain[-1] if parent_chain else None
-    if side == SIDE_BUY:
-        if parent is not None and parent.auction and (auction or parent.side != SIDE_BUY):
-            return False, fail("kyosai_buy_no_auction")
+    if parent is None or not parent.auction:
         return True, bool(auction)
-    if side == SIDE_BAND and auction and not (max_delta is not None and max_delta <= 0):
-        return False, fail("kyosai_mixed_band_no_auction")
-    return True, auction
+    if parent.side == SIDE_BAND:
+        return True, bool(auction)
+    if side == SIDE_BUY:
+        if parent.side == SIDE_SELL or auction:
+            return False, fail("kyosai_buy_no_auction")
+        return True, False
+    if side == SIDE_SELL and parent.side == SIDE_BUY:
+        return False, fail("kyosai_sell_no_auction")
+    return True, bool(auction)
 
 
 def _resolve_create_caps(
@@ -562,7 +565,7 @@ def resolve_offer_frame_spec(
         return False, caps
     new_min, new_max = caps
     raw_auction = (parent.auction if parent is not None else False) if auction is None else auction
-    ok_a, resolved_auction = _check_auction(parent_chain, resolved_side, new_max, raw_auction)
+    ok_a, resolved_auction = _check_auction(parent_chain, resolved_side, raw_auction)
     if not ok_a or isinstance(resolved_auction, Failure):
         assert isinstance(resolved_auction, Failure)
         return False, resolved_auction
@@ -626,7 +629,7 @@ def resolve_offer_frame_edit(
         return False, caps
     new_min, new_max = caps
     raw_auction = frame.auction if auction is None else auction
-    ok_a, resolved_auction = _check_auction(parent_chain, frame.side, new_max, raw_auction)
+    ok_a, resolved_auction = _check_auction(parent_chain, frame.side, raw_auction)
     if not ok_a or isinstance(resolved_auction, Failure):
         assert isinstance(resolved_auction, Failure)
         return False, resolved_auction
@@ -907,3 +910,283 @@ def allocate_reverse_auction_bids(
                 )
             )
     return allocations, {nid: n for nid, n in consumed.items() if n > 0}
+
+
+# ----------------------------- 両建て band 競り盤の同時ネッティング精算（#239 Phase B） ----------------------------- #
+
+
+@dataclass(frozen=True)
+class BandBidAllocation(BidAllocation):
+    """両建て band 競り盤の各入札のネッティング約定結果。side でどちらの脚（買い入札/売り入札）かを表す。"""
+
+    side: str = "buy"  # buy = 買い入札（売り子経由・現金エスクロー）／ sell = 売り入札（買い子経由・譲渡ロック）
+
+
+@dataclass(frozen=True)
+class BandNettingResult:
+    """両建て band 競り盤の同時ネッティング精算の結果（#239 Phase B）。"""
+
+    allocations: tuple[BandBidAllocation, ...]  # 全入札（買い入札・売り入札の両サイド）
+    won_sell_units: int  # オーナーが売り約定した口数（買い入札側。band の net_delta はこの分だけ減る）
+    won_buy_units: int  # オーナーが買い約定した口数（売り入札側。band の net_delta はこの分だけ増える）
+    consumed_sell: dict[int, int]  # ノードごとの売り側消費量（買い入札の entry チェーン。net_delta をこの分だけ減らす）
+    consumed_buy: dict[int, int]  # ノードごとの買い側消費量（売り入札の entry チェーン。net_delta をこの分だけ増やす）
+
+
+@dataclass
+class _BandWorkBid:
+    """ネッティング精算の途中状態（残り希望口数）。"""
+
+    bid: AuctionBidInput
+    rem: int
+    standby: bool
+
+
+def _owner_cash_limited_pair_units(cash: int, buy_price: int, sell_price: int, cap: int) -> int:
+    """オーナーのネットキャッシュが負にならない最大のペア口数。
+
+    ペア1口あたりのオーナーのネット現金変化は u*buy_price - fee_of(u*buy_price) - u*sell_price で、
+    u に関して単調（0.95*buy_price - sell_price の符号で決まる）なので二分探索できる。
+    """
+    lo, hi = 0, cap
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        net = mid * buy_price - p2p.fee_of(mid * buy_price) - mid * sell_price
+        if cash + net >= 0:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def allocate_band_auction_netting(
+    *,
+    node_sell_caps: Mapping[int, int],
+    node_buy_caps: Mapping[int, int],
+    owner_holdings: int,
+    owner_cash: int,
+    total_units: int,
+    active_buy_bids: Sequence[AuctionBidInput],
+    active_sell_bids: Sequence[AuctionBidInput],
+    standby_buy_bids: Sequence[AuctionBidInput] = (),
+    standby_sell_bids: Sequence[AuctionBidInput] = (),
+    eligible_bidders: frozenset[int] | None = None,
+    bidder_cash: Mapping[int, int] | None = None,
+    seller_transferable: Mapping[int, int] | None = None,
+    buyer_pair_room: Mapping[int, int] | None = None,
+    seller_pair_room: Mapping[int, int] | None = None,
+) -> BandNettingResult:
+    """両建て band 競り盤の締切同時ネッティング精算（#239 Phase B。順序不変・可換）。
+
+    band の net_delta は [L, U] に収まるよう node_sell_caps / node_buy_caps（バンド自身と全祖先を含む各ノードの
+    残り枠）で表現されている前提。処理順:
+    1. active の買い入札（高単価・先着順）と active の売り入札（安単価・先着順）をペアで同時相殺する。
+       ペアは net_delta も保有口数 H も不変なので、子枠の個別上限・ペア日次上限・カタギ・売り手の譲渡可能口数・
+       オーナーのネットキャッシュ（cash + bid_total - fee_owner - ask_total >= 0）が満たされる限り H=0 でも約定する
+       （手数料は両脚それぞれにかかり、買い脚（オーナーが売る側）はオーナー負担・売り脚は売り手負担）
+    2. ペア相殺後に余った片側の active 入札を、band の売り/買い余枠・保有 H・総口数-H・オーナー残高・子枠上限の
+       範囲で価格・先着順に約定する
+    3. standby（返金/ロック解除済み）もその時点の残高・譲渡可能口数・カタギ・ペア上限で遅延評価し、
+       まず残存ペア相殺分を、続いてバンド余白分を約定する
+    """
+    sell_caps = dict(node_sell_caps)
+    buy_caps = dict(node_buy_caps)
+    cash = max(0, owner_cash)
+    holdings = max(0, owner_holdings)
+    cash_map = dict(bidder_cash) if bidder_cash is not None else None
+    transferable = dict(seller_transferable) if seller_transferable is not None else None
+    buy_room = dict(buyer_pair_room) if buyer_pair_room is not None else None
+    sell_room = dict(seller_pair_room) if seller_pair_room is not None else None
+    consumed_sell: dict[int, int] = {}
+    consumed_buy: dict[int, int] = {}
+
+    def eligible(bidder: int) -> bool:
+        return eligible_bidders is None or bidder in eligible_bidders
+
+    def chain_cap(caps: Mapping[int, int], chain_ids: tuple[int, ...]) -> int:
+        return min((caps.get(nid, 0) for nid in chain_ids), default=0)
+
+    def consume(caps: dict[int, int], consumed: dict[int, int], chain_ids: tuple[int, ...], units: int) -> None:
+        for nid in chain_ids:
+            caps[nid] = caps.get(nid, 0) - units
+            consumed[nid] = consumed.get(nid, 0) + units
+
+    def spend(room: dict[int, int] | None, uid: int, amount: int) -> None:
+        if room is not None and amount > 0:
+            room[uid] = max(0, room.get(uid, 0) - amount)
+
+    def pair_pass(buys: list[_BandWorkBid], sells: list[_BandWorkBid]) -> None:
+        nonlocal cash
+        ordered_buys = sorted(buys, key=lambda w: (-w.bid.unit_price, w.bid.bid_id))  # 高単価・先着順
+        ordered_sells = sorted(sells, key=lambda w: (w.bid.unit_price, w.bid.bid_id))  # 安単価・先着順
+        i = j = 0
+        while i < len(ordered_buys) and j < len(ordered_sells):
+            b, s = ordered_buys[i], ordered_sells[j]
+            if b.rem <= 0 or not eligible(b.bid.bidder):
+                i += 1
+                continue
+            if s.rem <= 0 or not eligible(s.bid.bidder):
+                j += 1
+                continue
+            cap = min(b.rem, s.rem, chain_cap(sell_caps, b.bid.chain_ids), chain_cap(buy_caps, s.bid.chain_ids))
+            if transferable is not None:
+                cap = min(cap, transferable.get(s.bid.bidder, 0))
+            if b.bid.unit_price > 0 and buy_room is not None:
+                cap = min(cap, max(0, buy_room.get(b.bid.bidder, 0)) // b.bid.unit_price)
+            if s.bid.unit_price > 0 and sell_room is not None:
+                cap = min(cap, max(0, sell_room.get(s.bid.bidder, 0)) // s.bid.unit_price)
+            if cash_map is not None and b.standby and b.bid.unit_price > 0:
+                cap = min(cap, max(0, cash_map.get(b.bid.bidder, 0)) // b.bid.unit_price)
+            won = _owner_cash_limited_pair_units(cash, b.bid.unit_price, s.bid.unit_price, cap)
+            if won <= 0:
+                advanced = _advance_pair_pointers(i, j, b, s, sell_caps, buy_caps, transferable, buy_room, sell_room)
+                if advanced is None:
+                    break  # オーナーのネットキャッシュ制約（以降のペアはさらに不利）
+                i, j = advanced
+                continue
+            b.rem -= won
+            s.rem -= won
+            consume(sell_caps, consumed_sell, b.bid.chain_ids, won)
+            consume(buy_caps, consumed_buy, s.bid.chain_ids, won)
+            total_b = won * b.bid.unit_price
+            cash += total_b - p2p.fee_of(total_b) - won * s.bid.unit_price
+            if transferable is not None:
+                transferable[s.bid.bidder] = max(0, transferable.get(s.bid.bidder, 0) - won)
+            spend(buy_room, b.bid.bidder, total_b)
+            spend(sell_room, s.bid.bidder, won * s.bid.unit_price)
+            if b.standby:
+                spend(cash_map, b.bid.bidder, total_b)
+            if b.rem <= 0:
+                i += 1
+            if s.rem <= 0:
+                j += 1
+
+    def _advance_pair_pointers(
+        i: int,
+        j: int,
+        b: _BandWorkBid,
+        s: _BandWorkBid,
+        caps_sell: Mapping[int, int],
+        caps_buy: Mapping[int, int],
+        transf: Mapping[int, int] | None,
+        room_b: Mapping[int, int] | None,
+        room_s: Mapping[int, int] | None,
+    ) -> tuple[int, int] | None:
+        """ペアが組めないときに進めるポインタ。買い側の枠切れなら i、売り側の枠切れなら j、現金制約なら None（打ち切り）。"""
+        buy_side_stuck = chain_cap(caps_sell, b.bid.chain_ids) <= 0 or (
+            room_b is not None and room_b.get(b.bid.bidder, 0) <= 0
+        )
+        sell_side_stuck = (
+            chain_cap(caps_buy, s.bid.chain_ids) <= 0
+            or (transf is not None and transf.get(s.bid.bidder, 0) <= 0)
+            or (room_s is not None and room_s.get(s.bid.bidder, 0) <= 0)
+        )
+        if buy_side_stuck:
+            return i + 1, j
+        if sell_side_stuck:
+            return i, j + 1
+        return None  # オーナーのネットキャッシュ制約（以降のペアはさらに不利なので打ち切り）
+
+    def sell_leg_pass(buys: list[_BandWorkBid]) -> None:
+        """買い入札の片側精算（オーナーが売る）。売り余枠・保有 H・ペア上限の範囲で高単価・先着順に約定する。"""
+        nonlocal cash, holdings
+        for w in sorted(buys, key=lambda x: (-x.bid.unit_price, x.bid.bid_id)):
+            if w.rem <= 0 or not eligible(w.bid.bidder):
+                continue
+            cap = min(w.rem, chain_cap(sell_caps, w.bid.chain_ids), holdings)
+            if w.bid.unit_price > 0 and buy_room is not None:
+                cap = min(cap, max(0, buy_room.get(w.bid.bidder, 0)) // w.bid.unit_price)
+            if cash_map is not None and w.standby and w.bid.unit_price > 0:
+                cap = min(cap, max(0, cash_map.get(w.bid.bidder, 0)) // w.bid.unit_price)
+            won = max(0, cap)
+            if won <= 0:
+                continue
+            w.rem -= won
+            holdings -= won
+            consume(sell_caps, consumed_sell, w.bid.chain_ids, won)
+            total = won * w.bid.unit_price
+            cash += total - p2p.fee_of(total)
+            spend(buy_room, w.bid.bidder, total)
+            if w.standby:
+                spend(cash_map, w.bid.bidder, total)
+
+    def buy_leg_pass(sells: list[_BandWorkBid]) -> None:
+        """売り入札の片側精算（オーナーが買う）。買い余枠・総口数-H・オーナー残高・譲渡可能口数の範囲で安単価・先着順に約定する。"""
+        nonlocal cash, holdings
+        for w in sorted(sells, key=lambda x: (x.bid.unit_price, x.bid.bid_id)):
+            if w.rem <= 0 or not eligible(w.bid.bidder):
+                continue
+            cap = min(w.rem, chain_cap(buy_caps, w.bid.chain_ids), total_units - holdings)
+            if transferable is not None:
+                cap = min(cap, transferable.get(w.bid.bidder, 0))
+            if w.bid.unit_price > 0:
+                cap = min(cap, cash // w.bid.unit_price)
+                if sell_room is not None:
+                    cap = min(cap, max(0, sell_room.get(w.bid.bidder, 0)) // w.bid.unit_price)
+            won = max(0, cap)
+            if won <= 0:
+                continue
+            w.rem -= won
+            holdings += won
+            cash -= won * w.bid.unit_price
+            if transferable is not None:
+                transferable[w.bid.bidder] = max(0, transferable.get(w.bid.bidder, 0) - won)
+            spend(sell_room, w.bid.bidder, won * w.bid.unit_price)
+            consume(buy_caps, consumed_buy, w.bid.chain_ids, won)
+
+    active_buys = [_BandWorkBid(b, b.units, False) for b in active_buy_bids]
+    active_sells = [_BandWorkBid(s, s.units, False) for s in active_sell_bids]
+    standby_buys = [_BandWorkBid(b, b.units, True) for b in standby_buy_bids]
+    standby_sells = [_BandWorkBid(s, s.units, True) for s in standby_sell_bids]
+    all_buys = active_buys + standby_buys
+    all_sells = active_sells + standby_sells
+    pair_pass(active_buys, active_sells)  # 1. active 同士の同時ペア相殺
+    sell_leg_pass(active_buys)  # 2a. 余った active 買い入札の片側精算（オーナーが売る）
+    buy_leg_pass(active_sells)  # 2b. 余った active 売り入札の片側精算（オーナーが買う）
+    pair_pass(all_buys, all_sells)  # 3. 残存（active・standby）どうしのペア相殺
+    sell_leg_pass(all_buys)  # 4a. standby のバンド売り余白分
+    buy_leg_pass(all_sells)  # 4b. standby のバンド買い余白分
+
+    allocations: list[BandBidAllocation] = []
+    won_sell_units = won_buy_units = 0
+    for w in all_buys:
+        won = w.bid.units - w.rem
+        status = "won" if won == w.bid.units else ("partial" if won > 0 else "lost")
+        allocations.append(
+            BandBidAllocation(
+                bid_id=w.bid.bid_id,
+                bidder=w.bid.bidder,
+                unit_price=w.bid.unit_price,
+                requested_units=w.bid.units,
+                won_units=won,
+                refund_amount=0 if w.standby else (w.bid.units - won) * w.bid.unit_price,
+                status=status,
+                wallet_charge=won * w.bid.unit_price if w.standby else 0,
+                side="buy",
+            )
+        )
+        won_sell_units += won
+    for w in all_sells:
+        won = w.bid.units - w.rem
+        status = "won" if won == w.bid.units else ("partial" if won > 0 else "lost")
+        allocations.append(
+            BandBidAllocation(
+                bid_id=w.bid.bid_id,
+                bidder=w.bid.bidder,
+                unit_price=w.bid.unit_price,
+                requested_units=w.bid.units,
+                won_units=won,
+                refund_amount=0,  # 売り入札はエスクローなし（譲渡ロックのみ）
+                status=status,
+                wallet_charge=0,
+                side="sell",
+            )
+        )
+        won_buy_units += won
+    return BandNettingResult(
+        allocations=tuple(allocations),
+        won_sell_units=won_sell_units,
+        won_buy_units=won_buy_units,
+        consumed_sell={nid: n for nid, n in consumed_sell.items() if n > 0},
+        consumed_buy={nid: n for nid, n in consumed_buy.items() if n > 0},
+    )
