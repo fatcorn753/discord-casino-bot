@@ -57,10 +57,12 @@ from domain.ports.bridges.margin import (
     NoOpMarginCollateralGuard,
     ValuationSource,
     WealthyReader,
+    WorkingCapitalReader,
     compose_asset_collectors,
     compose_valuation_sources,
     noop_margin_ratio_reader,
     noop_wealthy_reader,
+    noop_working_capital_reader,
 )
 from domain.ports.bridges.seizure import (
     AssetSeizureStep,
@@ -119,6 +121,7 @@ __all__ = [
     "ShopBelongings",
     "ValuationSource",
     "WealthyReader",
+    "WorkingCapitalReader",
     "compose_asset_collectors",
     "compose_asset_seizure_steps",
     "compose_bankrupt_prep_hooks",
@@ -139,4 +142,5 @@ __all__ = [
     "noop_margin_ratio_reader",
     "noop_seizure_value_step",
     "noop_wealthy_reader",
+    "noop_working_capital_reader",
 ]

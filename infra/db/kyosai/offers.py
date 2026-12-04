@@ -164,17 +164,21 @@ class KyosaiRepo(Base):
             and self._account.debt(guild_id, user_id) == 0
         )
 
-    def _pair_total_for(self, guild_id: int, a: int, b: int, now: float) -> int:
-        """この2人（どちらが売り手でも）の、24時間の取引額の合計。P2P の取引と共済オファー購入を合算する。"""
+    def _pair_total_for(self, guild_id: int, seller: int, buyer: int, now: float) -> int:
+        """支払う側 buyer から受取側 seller への、24時間の取引額の合計（方向別）。P2P の取引と共済オファー購入を合算する。"""
         kyosai_sum = self._scalar(
             sql("kyosai/offers", "sum_pair_kyosai_volume"),
-            (guild_id, now - DAY, a, b, b, a),
+            (guild_id, now - DAY, seller, buyer),
         )
         market_sum = self._scalar(
             sql("kyosai/offers", "sum_pair_market_volume"),
-            (guild_id, now - DAY, a, b, b, a),
+            (guild_id, now - DAY, seller, buyer),
         )
         return kyosai_sum + market_sum
+
+    def _pair_limit_for(self, guild_id: int, buyer: int, now: float) -> int:
+        """支払う側（買い手）の運転資本から求める、この相手への24時間の支払い上限。"""
+        return p2p.pair_daily_limit_for(self._working_capital_reader(guild_id, buyer, now))
 
     def _seller_forest_for(self, guild_id: int, seller: int, now: float) -> list[OfferFrame]:
         rows: list[KyosaiOfferFrameRow] = self._all(
@@ -271,7 +275,7 @@ class KyosaiRepo(Base):
                 target=target,
                 expiration=expiration,
                 auction=auction,
-                max_unit_price=p2p.PAIR_DAILY_LIMIT,
+                max_unit_price=None,  # 単価の固定上限は設けない（約定・入札時に支払う側の動的上限で見る）
                 side=side,
             )
             if not ok or isinstance(spec, Failure):
@@ -367,7 +371,7 @@ class KyosaiRepo(Base):
                 target=target,
                 expiration=expiration,
                 auction=auction,
-                max_unit_price=p2p.PAIR_DAILY_LIMIT,
+                max_unit_price=None,  # 単価の固定上限は設けない（約定・入札時に支払う側の動的上限で見る）
             )
             if not ok or isinstance(spec, Failure):
                 assert isinstance(spec, Failure)
@@ -541,8 +545,9 @@ class KyosaiRepo(Base):
         if bal < total:
             return False, fail("insufficient_balance_need", need=total, balance=bal)
         used = self._pair_total_for(gid, frame.seller, buyer, now)
-        if used + total > p2p.PAIR_DAILY_LIMIT:
-            return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used, amount=total)
+        limit = self._pair_limit_for(gid, buyer, now)
+        if used + total > limit:
+            return False, fail("p2p_pair_limit", limit=limit, used=used, amount=total)
         total, fee = self._settle_fill_for(
             gid,
             seller=frame.seller,
@@ -711,8 +716,10 @@ class KyosaiRepo(Base):
             price = frame.unit_price or 0
             total = units * price
             used = self._pair_total_for(gid, seller, buyer, now)
-            if used + total > p2p.PAIR_DAILY_LIMIT:
-                return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used, amount=total)
+            limit = self._pair_limit_for(gid, buyer, now)
+            if used + total > limit:
+                # 売り手には相手（買い手）の上限額・運転資本を漏らさない専用エラーを返す
+                return False, fail("p2p_pair_limit_counterparty")
             total, fee = self._settle_fill_for(
                 gid,
                 seller=seller,
@@ -819,7 +826,7 @@ class KyosaiRepo(Base):
                 self._account.raw_balance(gid, buyer),
                 buy_chain[-1].unit_price,
             ),
-            pair_room=p2p.PAIR_DAILY_LIMIT - self._pair_total_for(gid, seller, buyer, now),
+            pair_room=self._pair_limit_for(gid, buyer, now) - self._pair_total_for(gid, seller, buyer, now),
             unit_price=price,
         )
         if units <= 0:

@@ -264,7 +264,8 @@ class P2pSection(P2pSectionContract):
     min_increment_rate: float = Field(ge=0)
     min_increment: int = Field(gt=0)
     snipe_seconds: int = Field(ge=0)
-    pair_daily_limit: int = Field(gt=0)
+    pair_daily_limit_floor: int = Field(gt=0)
+    pair_daily_limit_rate: float = Field(gt=0, le=1)
     min_price: int = Field(gt=0)
     item_price_range: tuple[float, float]
     horse_price_range: tuple[int, int]

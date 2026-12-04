@@ -29,7 +29,7 @@ from domain.types import (
 from domain.types import (
     LIQUID_KEYS as LIQUID_KEYS,
 )
-from domain.types import PART_KEYS
+from domain.types import PART_KEYS, asset_groups
 from infra.db.base import EcoDb, ScopedRepo, fetch_all, fetch_one
 
 
@@ -233,3 +233,17 @@ class AssetRepo(ScopedRepo, IAssetRepo):
             if uid == user_id:
                 return i + 1, total, len(ranked)
         return None
+
+    def working_capital_for(self, guild_id: int, user_id: int, now: float) -> int:
+        """その人の運転資本（流動資産 − 負債。固定資産は含まない）。未登録なら 0。P2P・共済のペア上限の算定に使う。"""
+        with self._lock:
+            if self._one("SELECT 1 FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id)) is None:
+                return 0
+            parts: dict[str, int] = dict.fromkeys(PART_KEYS, 0)
+
+            def add(uid: int, key: str, value: int) -> None:
+                if uid == user_id and value:
+                    parts[key] += value
+
+            self._collector(guild_id, add, now)
+        return asset_groups(parts)["liquid_net"]

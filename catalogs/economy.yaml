@@ -79,7 +79,8 @@ p2p:
   min_increment_rate: 0.05
   min_increment: 100
   snipe_seconds: 300
-  pair_daily_limit: 100000
+  pair_daily_limit_floor: 20000   # 支払う側の24時間ペア上限の下限（運転資本が低い人でもここまでは取引できる）
+  pair_daily_limit_rate: 0.20     # 支払う側の運転資本（流動資産−負債）に対する、24時間ペア上限の割合
   min_price: 100
   item_price_range: [0.10, 5.0]
   horse_price_range: [3000, 300000]

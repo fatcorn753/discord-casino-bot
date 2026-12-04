@@ -358,8 +358,9 @@ class KyosaiRepo(Base):
 
         used = self._pair_total_for(gid, seller, buyer, now)
         own_kept = self._seller_pair_active_escrow(gid, seller, buyer) - own_refund
-        if used + own_kept + escrow > p2p.PAIR_DAILY_LIMIT:
-            return False, fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used + own_kept, amount=escrow)
+        limit = self._pair_limit_for(gid, buyer, now)
+        if used + own_kept + escrow > limit:
+            return False, fail("p2p_pair_limit", limit=limit, used=used + own_kept, amount=escrow)
 
         self._refund_outbid_rows(gid, board.id, buyer, unit_price, pruned_rows, now)
         if escrow > 0:
@@ -485,7 +486,8 @@ class KyosaiRepo(Base):
         bidders = {b["bidder"] for b in bids}
         eligible = frozenset(uid for uid in bidders if self._is_katagi_for(gid, uid, now))
         pelica_room = {
-            uid: max(0, p2p.PAIR_DAILY_LIMIT - self._pair_total_for(gid, seller, uid, now)) for uid in bidders
+            uid: max(0, self._pair_limit_for(gid, uid, now) - self._pair_total_for(gid, seller, uid, now))
+            for uid in bidders
         }
         allocs, consumed = kyosai.allocate_auction_bids(
             seller_units,
