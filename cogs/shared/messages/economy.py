@@ -89,13 +89,24 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_buy_frame_exhausted": lambda p: (
         "この買いオファーは、いま買える口が残っていません（買い手の残高不足や、カタギでなくなった場合を含みます）。"
     ),
-    "kyosai_buy_no_auction": lambda p: "買いオファーは定価だけです（競りにも、競り枠の直下にも作れません）。",
+    "kyosai_buy_no_auction": lambda p: (
+        "買いオファーを競り（逆競り）にできるのは単独のルート枠か、定価バンドの子枠だけです"
+        "（競り枠の直下には買い枠・買いの競り枠を作れません）。"
+    ),
     "kyosai_mixed_band_no_auction": lambda p: (
         "混合バンド（上限が 0 より大きい・または上限のないバンド）自身を競りにすることはできません。"
         "競りにできるのは売り枠と、売り専用バンド（上限が 0 以下）だけです。"
     ),
     "kyosai_frame_bid_limit": lambda p: f"この競り枠に入札できるのは最大 {p['max_units']:,}口 までです。",
     "kyosai_offer_bid_low": lambda p: f"入札単価は最低開始単価（{p['need']:,}ペリカ/口）以上にしてください。",
+    "kyosai_offer_ask_high": lambda p: f"希望売却単価は買い提示上限単価（{p['need']:,}ペリカ/口）以下にしてください。",
+    "kyosai_offer_ask_outbid": lambda p: (
+        f"この逆競り枠では希望売却単価 {p['need']:,}ペリカ/口 以下の売り入札が必要です（安い単価ほど優先されます）。"
+    ),
+    "kyosai_offer_ask_full": lambda p: "この逆競り枠はいま満杯のため、これ以上の売り入札はできません。",
+    "kyosai_frame_ask_limit": lambda p: (
+        f"この逆競り枠へ入札できるのは最大 {p['max_units']:,}口 までです（譲渡可能口数の範囲内です）。"
+    ),
     "kyosai_offer_bid_outbid": lambda p: f"この競り枠では単価 {p['need']:,}ペリカ/口 以上の入札が必要です。",
     "kyosai_bid_not_found": lambda p: "その入札は見つかりません（締切済みか、取り消されたか、他人の入札です）。",
     "kyosai_bid_not_standby": lambda p: "その入札は待機中（standby）ではないため、この操作はできません。",

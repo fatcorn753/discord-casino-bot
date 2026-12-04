@@ -559,7 +559,7 @@ def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_p
     assert band.side == kyosai.SIDE_BAND and band.min_delta == -20 and band.max_delta == 20 and band.unit_price is None
     assert "[-20..+20]" in must(it_add.origin_edits[0]["embed"].description)  # ツリーに設定バンドが表示される
 
-    # 📥 買いのルート枠: 買い口数を入れると max_delta が設定され、方式ボタンは出ない
+    # 📥 買いのルート枠: 買い口数を入れると max_delta が設定される。方式ボタン（定価/競り）が出る（#239）
     it_add2 = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(panel) if b.label == "➕ 追加"), as_interaction(it_add2)))
     side_picker2 = it_add2.followup.sent[0][1]["view"]
@@ -567,7 +567,8 @@ def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_p
     it_buy = interaction(A, guild, ch)
     asyncio.run(invoke(buy_btn, as_interaction(it_buy)))
     picker2 = it_buy.response.edited[0]["view"]
-    assert not [b for b in buttons(picker2) if b.label in ("🏷️ 定価", "🔨 競り")]  # 買いは定価だけ
+    mode_labels = [b.label for b in buttons(picker2) if b.label in ("🏷️ 定価", "🔨 競り")]
+    assert mode_labels == ["🏷️ 定価", "🔨 競り"]  # 買いも方式（定価/逆競り）を選べる（#239）
     it_pub2 = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(picker2) if b.label == "🌐 全員公開"), as_interaction(it_pub2)))
     modal2 = it_pub2.response.modals[-1]
@@ -800,7 +801,7 @@ def test_status_panel_lists_standby_bids_and_row2_select_cancels_one(tmp_path, m
 
     # Embed に自分の待機入札の一覧が出る
     desc = must(panel_embed(cog._kyosai, G, B).description)
-    assert "待機中の競り入札" in desc and f"盤 #{auc.id}" in desc and "200" in desc
+    assert "待機中の入札" in desc and f"盤 #{auc.id}" in desc and "200" in desc
 
     # パネルの row 2（タブ row0・動議 row1・オファー row3・ボタン row4 とは別）に取消 Select が出る
     panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)

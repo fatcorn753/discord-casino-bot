@@ -66,6 +66,30 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
             else f"（預かっていた {p['refund']:,}ペリカ を返金しました）。"
         )
     ),
+    "kyosai_offer_ask_standby": lambda p: (
+        f"⏳ 逆競りオファー #{p['frame_id']} で希望売却単価 {p['unit_price']:,}ペリカ/口 の売り入札が、"
+        f"より安い売り入札に押し出されました（ロックしていた {p['locked']:,}口 は解除済みで、いまは待機中です）。"
+        "枠が増えたり上位の入札が取り消されたりした場合、締切時に繰り上がって約定することがあります。"
+        "`/共済 状況` の「↩️ 待機入札を取消」からいつでも取り消せます。"
+    ),
+    "kyosai_offer_ask_won": lambda p: (
+        f"🔨 逆競りオファー #{p['frame_id']} で **{p['units']:,}口** が合計 {p['total']:,}ペリカ"
+        f"（手数料控除後を受け取り済み）で買い約定しました。"
+        + ("（待機からの繰り上げ約定です）" if p.get("standby") else "")
+    ),
+    "kyosai_offer_ask_partial": lambda p: (
+        f"🔨 逆競りオファー #{p['frame_id']} で希望 {p['requested_units']:,}口 のうち "
+        f"**{p['won_units']:,}口** が {p['total']:,}ペリカ（手数料控除後を受け取り済み）で買い約定しました"
+        + ("（待機からの繰り上げ約定です）。" if p.get("standby") else "。")
+    ),
+    "kyosai_offer_ask_lost": lambda p: (
+        f"🏛️ 逆競りオファー #{p['frame_id']} の売り入札は約定しませんでした"
+        + ("（待機していた入札で、ロックはすでに解除済みです）。" if p.get("standby") else "（ロックは解除済みです）。")
+    ),
+    "kyosai_offer_auction_bought": lambda p: (
+        f"🔨 逆競りオファー #{p['frame_id']} が締切となり、**{p['units']:,}口** を合計 {p['total']:,}ペリカ"
+        f"（手数料 {p['fee']:,}ペリカ）で買い上げました（支払い {p['spent']:,}ペリカ）。"
+    ),
     "kyosai_offer_auction_sold": lambda p: (
         f"🔨 共済オファー競り #{p['frame_id']} が締切となり、**{p['units']:,}口** が合計 {p['total']:,}ペリカ で約定しました"
         f"（手数料 {p['fee']:,}ペリカ・受け取り {p['net']:,}ペリカ）。"
