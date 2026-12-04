@@ -887,12 +887,11 @@ def allocate_reverse_auction_bids(
             buyer_rem -= won
             if bid.unit_price > 0:
                 cash_rem -= won * bid.unit_price
-                if room is not None and won > 0:
-                    room[bid.bidder] = max(0, room.get(bid.bidder, 0) - won * bid.unit_price)
+            if room is not None and won > 0 and bid.unit_price > 0:
+                room[bid.bidder] = max(0, room.get(bid.bidder, 0) - won * bid.unit_price)
             for nid in bid.chain_ids:
                 rem[nid] = rem.get(nid, 0) - won
-                if won > 0:
-                    consumed[nid] = consumed.get(nid, 0) + won
+                consumed[nid] = consumed.get(nid, 0) + won
             status = "won" if won == bid.units else ("partial" if won > 0 else "lost")
             allocations.append(
                 BidAllocation(
@@ -905,4 +904,4 @@ def allocate_reverse_auction_bids(
                     status=status,
                 )
             )
-    return allocations, consumed
+    return allocations, {nid: n for nid, n in consumed.items() if n > 0}

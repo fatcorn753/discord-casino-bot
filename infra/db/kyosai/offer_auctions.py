@@ -1039,8 +1039,8 @@ class KyosaiRepo(Base):
                     self._account.apply(
                         gid, a.bidder, net, "共済:口の売却（逆競り）", income=net, kind="kyosai_unit_sell"
                     )
-                    if fee > 0:
-                        self._bank.bank_income_for(gid, fee, now)
+                if fee > 0:
+                    self._bank.bank_income_for(gid, fee, now)
                 self._move_units_for(gid, a.bidder, owner, a.won_units, now)
                 self._conn.execute(
                     "INSERT INTO kyosai_offer_trades (guild_id, frame_id, seller, buyer, units, unit_price, total, fee, traded_at) "
