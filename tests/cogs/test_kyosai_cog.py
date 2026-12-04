@@ -931,7 +931,9 @@ def test_status_panel_lists_standby_sell_bid_and_row2_cancels_it(tmp_path, monke
     auc = saved.frame
     assert cog._kyosai.ask_offer(G, B, auc.id, 90, 10)[0]
     ok_c, res_c = cog._kyosai.ask_offer(G, C, auc.id, 80, 10)
-    assert ok_c and not isinstance(res_c, kyosai.Failure) and res_c["pruned_count"] == 1  # 安い C が枠を埋め、B は standby へ
+    assert (
+        ok_c and not isinstance(res_c, kyosai.Failure) and res_c["pruned_count"] == 1
+    )  # 安い C が枠を埋め、B は standby へ
 
     desc = must(panel_embed(cog._kyosai, G, B).description)
     assert "待機中の入札" in desc and "ロック解除済み" in desc and f"盤 #{auc.id}" in desc
