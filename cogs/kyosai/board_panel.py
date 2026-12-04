@@ -73,6 +73,21 @@ def _format_offer_line(o: KyosaiBuyableOffer) -> str:
 def _format_sellable_line(o: KyosaiSellableOffer) -> str:
     badge = _target_badge(o["target_kind"])
     head = f"（{badge}）" if badge else ""
+    if o["auction"]:  # 逆競り枠（#239）: 売り手が希望売却単価を付けて競う
+        if o["max_ask_unit_price"] is None:
+            ask_note = "いまはこれ以上の売り入札が入れません（枠が満杯）"
+        else:
+            ask_note = f"希望売却単価は {ui.pelica(o['max_ask_unit_price'])} 以下"
+        if o["top_bids"]:
+            tops = " / ".join(f"{b['unit_price']:,}×{b['units']:,}口" for b in o["top_bids"][:3])
+            bid_note = f"　売り入札 {o['bid_count']}件（最安: {tops}）"
+        else:
+            bid_note = "　まだ売り入札なし"
+        return (
+            f"🔨 逆競りオファー #{o['id']}{head}: <@{o['buyer']}> が 最大 **{o['effective_units']:,}口** を"
+            f"買い上限単価 {ui.pelica(o['unit_price'])} で買い上げます{bid_note}・{ask_note}"
+            f"（締切 <t:{int(o['expiration'])}:R>）"
+        )
     return (
         f"📤 買いオファー #{o['id']}{head}: <@{o['buyer']}> が 最大 **{o['effective_units']:,}口** を"
         f"単価 {ui.pelica(o['unit_price'])} で買います（期限 <t:{int(o['expiration'])}:R>）"
@@ -80,8 +95,13 @@ def _format_sellable_line(o: KyosaiSellableOffer) -> str:
 
 
 def _format_standby_line(b: KyosaiStandbyBidRow) -> str:
-    """待機中（返金済み standby）の競り入札の1行（#255）。"""
+    """待機中（standby）の競り入札の1行（#255。#239: side='sell' はロック解除済みの売り入札）。"""
     badge = "🎯 あなた宛て" if b["board_target_kind"] == kyosai.TARGET_USER else "🌐 全員公開"
+    if b["side"] == "sell":
+        return (
+            f"⏳ 逆競り盤 #{b['board_frame_id']}（{badge}）: <@{b['seller']}> の盤へ 希望売却単価 {ui.pelica(b['unit_price'])} × "
+            f"**{b['units']:,}口**（締切 <t:{int(b['board_expiration'])}:R>・ロック解除済みで待機中）"
+        )
     return (
         f"⏳ 競り盤 #{b['board_frame_id']}（{badge}）: <@{b['seller']}> の盤へ 単価 {ui.pelica(b['unit_price'])} × "
         f"**{b['units']:,}口**（締切 <t:{int(b['board_expiration'])}:R>・預かり金なしで待機中）"
@@ -152,8 +172,8 @@ def board_embed(svc: KyosaiService, guild_id: int, uid: int, side: BoardTab = "b
         lines += [_format_offer_line(o) for o in svc.buyable_offers(guild_id, uid)]
     if standby:
         lines.append(
-            f"**⏳ 待機中の競り入札（返金済み）: {len(standby)}件**（増枠・上位取消時は締切で繰り上がることがあります。"
-            "下の「↩️ 待機入札を取消」からいつでも取消できます）"
+            f"**⏳ 待機中の入札: {len(standby)}件**（買い入札は返金済み・売り入札はロック解除済み。"
+            "増枠・上位取消時は締切で繰り上がることがあります。下の「↩️ 待機入札を取消」からいつでも取消できます）"
         )
         lines += [_format_standby_line(b) for b in standby[:5]]
         if len(standby) > 5:
@@ -246,6 +266,45 @@ class BidOfferModal(discord.ui.Modal):
         await self.panel.do_bid_offer(interaction, self.offer["id"], unit_price, qty)
 
 
+class AskOfferModal(discord.ui.Modal):
+    """逆競り枠（買いオファーの競り）への売り入札（希望売却単価 × 希望口数）の入力（#239）。
+
+    希望売却単価は 0 〜 min(買い上限単価, いま入札できる上限) ペリカ/口。安い単価ほど締切時に優先して約定される。
+    """
+
+    def __init__(self, panel: "BoardPanel", offer: KyosaiSellableOffer, max_units: int):
+        ceiling = offer["unit_price"]
+        max_ask = offer["max_ask_unit_price"]
+        top = min(ceiling, max_ask) if max_ask is not None else ceiling
+        super().__init__(title=f"🔨 逆競りオファー #{offer['id']} に売り入札")
+        self.panel = panel
+        self.offer = offer
+        self.max_units = max_units
+        self.unit_price: discord.ui.TextInput[AskOfferModal] = discord.ui.TextInput(
+            label=f"希望売却単価（0〜{top:,}ペリカ/口）",
+            default=str(top),
+            required=True,
+            max_length=12,
+        )
+        self.units: discord.ui.TextInput[AskOfferModal] = discord.ui.TextInput(
+            label=f"希望口数（1〜{max_units:,}口）",
+            default=str(max_units),
+            required=False,
+            max_length=10,
+        )
+        self.add_item(self.unit_price)
+        self.add_item(self.units)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        unit_price = typed_amount(self.unit_price.value)
+        ok_u, units = optional_amount(self.units.value or "")
+        if unit_price is None or not ok_u:
+            await reject_bad_amount(interaction)
+            return
+        qty = self.max_units if units is None else units
+        await self.panel.do_ask(interaction, self.offer["id"], unit_price, qty)
+
+
 class BoardPanel(ui.OwnerView):
     """`/共済 板` のパネルの下の部品（押せるのはコマンドを使った本人だけ）。
 
@@ -277,7 +336,8 @@ class BoardPanel(ui.OwnerView):
                 options=[
                     discord.SelectOption(
                         label=(
-                            f"⏳ 盤 #{b['board_frame_id']} 単価 {ui.pelica(b['unit_price'])}×{b['units']:,}口"
+                            f"⏳ {'売り入札' if b['side'] == 'sell' else '入札'} 盤 #{b['board_frame_id']} "
+                            f"単価 {ui.pelica(b['unit_price'])}×{b['units']:,}口"
                             f"（締切 <t:{int(b['board_expiration'])}:R>）"
                         )[:100],
                         value=str(b["id"]),
@@ -340,6 +400,12 @@ class BoardPanel(ui.OwnerView):
 
     def _sellable_label(self, o: KyosaiSellableOffer) -> str:
         mark = "🎯 " if o["target_kind"] == kyosai.TARGET_USER else ""  # 全員公開の 🌐 表記は省略（#237）
+        if o["auction"]:  # 逆競り枠（#239）
+            ask = "上限で満杯" if o["max_ask_unit_price"] is None else f"〜{o['max_ask_unit_price']:,}"
+            return (
+                f"{mark}🔨 #{o['id']} 最大 {o['effective_units']:,}口 買い上限 {ui.pelica(o['unit_price'])}"
+                f" 希望売却単価 {ask}・入札 {o['bid_count']}件"
+            )
         return f"{mark}#{o['id']} 最大 {o['effective_units']:,}口 単価 {ui.pelica(o['unit_price'])}"
 
     def _offer_label(self, o: KyosaiBuyableOffer) -> str:
@@ -367,22 +433,29 @@ class BoardPanel(ui.OwnerView):
             await interaction.followup.send(embed=notice, ephemeral=True)
 
     async def _on_pick_standby_cancel(self, interaction: discord.Interaction) -> None:
-        """row 2 の「↩️ 待機入札を取消」Select。選んだ自分の standby 入札をその場でキャンセルして描き直す（#255）。"""
+        """row 2 の「↩️ 待機入札を取消」Select。選んだ自分の standby 入札をその場でキャンセルして描き直す（#255・#239）。"""
         if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
             return
         bid_id = int(ui.selected_values(interaction)[0])
         gid = ui.guild_id_of(interaction)
+        row = self._standby_by_id.get(bid_id)
         ok, result = self.svc.cancel_standby_bid(gid, self.uid, bid_id)
         if not ok:
             return await ui.reply_error(interaction, format_failure(result), title="取消できません")
         assert not isinstance(result, Failure)
+        if row is not None and row["side"] == "sell":
+            detail = (
+                f"逆競り盤 **#{result}** の待機中の売り入札（入札 #{bid_id}）を取り消しました。"
+                "ロックはすでに解除済みのため、譲渡可能口数は変わりません。"
+            )
+        else:
+            detail = (
+                f"競り盤 **#{result}** の待機入札（入札 #{bid_id}）を取り消しました。"
+                "預かり金はすでに全額返金済みのため、残高は変わりません。"
+            )
         await self._redraw(
             interaction,
-            notice=ui.ok_embed(
-                "↩️ 待機入札を取り消しました",
-                f"競り盤 **#{result}** の待機入札（入札 #{bid_id}）を取り消しました。"
-                "預かり金はすでに全額返金済みのため、残高は変わりません。",
-            ),
+            notice=ui.ok_embed("↩️ 待機入札を取り消しました", detail),
         )
 
     async def _on_pick_buy_offer(self, interaction: discord.Interaction) -> None:
@@ -409,23 +482,40 @@ class BoardPanel(ui.OwnerView):
         await interaction.response.send_modal(BuyOfferModal(self, offer))
 
     async def _on_pick_sell_offer(self, interaction: discord.Interaction) -> None:
-        """「📤 売る板」の選択肢を選んだ瞬間に売却モーダルを開く 1 ステップ方式（#237）。
+        """「📤 売る板」の選択肢を選んだ瞬間にモーダルを開く 1 ステップ方式（#237・#239）。
 
-        売れるのは 1 〜 min(買い枠の実効口数, 自分の保有口数) 口。
+        定価の買い枠なら売却モーダル、逆競り枠（🔨）なら売り入札モーダル（希望売却単価 × 希望口数）。
+        売れる/入札できるのは 1 〜 min(買い枠の実効口数, 自分の譲渡可能口数) 口。
         """
         if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
             return
         gid = ui.guild_id_of(interaction)
         offer_id = int(ui.selected_values(interaction)[0])
         offer = next((o for o in self.svc.sellable_offers(gid, self.uid) if o["id"] == offer_id), None)
-        units = self.svc.status(gid, self.uid)["units"]
-        if offer is None or units <= 0:
+        transferable = self.svc.status(gid, self.uid)["transferable"]
+        if offer is None:
             return await ui.reply_error(
                 interaction,
                 "その買いオファーはもう見つかりません（期限切れか、買い手の残高が足りないか、取り消されました）。",
                 title="売却できません",
             )
-        await interaction.response.send_modal(SellOfferModal(self, offer, min(offer["effective_units"], units)))
+        if transferable <= 0:
+            return await ui.reply_error(
+                interaction,
+                "いまは譲渡可能な口がありません（売り入札の譲渡ロック中の口ばかりです）。",
+                title="売却できません",
+            )
+        max_units = min(offer["effective_units"], transferable)
+        if offer["auction"]:
+            if offer["max_ask_unit_price"] is None:
+                return await ui.reply_error(
+                    interaction,
+                    "この逆競り枠はいま満杯のため、これ以上の売り入札はできません。",
+                    title="入札できません",
+                )
+            await interaction.response.send_modal(AskOfferModal(self, offer, max_units))
+            return
+        await interaction.response.send_modal(SellOfferModal(self, offer, max_units))
 
     async def do_buy(self, interaction: discord.Interaction, frame_id: int, units: int) -> None:
         """モーダルから渡された口数でオファー枠から分割購入する。"""
@@ -519,3 +609,60 @@ class BoardPanel(ui.OwnerView):
                 f"受け取り {ui.pelica(result['total'] - result['fee'])}）。",
             ),
         )
+
+    async def do_ask(self, interaction: discord.Interaction, frame_id: int, ask_price: int, units: int) -> None:
+        """モーダルから渡された（希望売却単価 × 希望口数）で逆競り枠へ売り入札する（譲渡ロック。#239）。"""
+        ok, result = self.svc.ask_offer(ui.guild_id_of(interaction), interaction.user.id, frame_id, ask_price, units)
+        if not ok:
+            return await ui.reply_error(interaction, format_failure(result), title="売り入札できません")
+        assert not isinstance(result, Failure)
+        pruned_note = (
+            f"\n押し出された {result['pruned_count']}件 の高い希望売却単価の入札は待機中（standby）に移りました。"
+            if result["pruned_count"]
+            else ""
+        )
+        await self._redraw(
+            interaction,
+            notice=ui.ok_embed(
+                "🔨 逆競りに売り入札しました",
+                f"<@{result['seller']}> の逆競りオファー **#{result['frame_id']}**（盤 #{result['board_id']}）へ "
+                f"希望売却単価 **{ui.pelica(result['unit_price'])} × {result['units']:,}口** で売り入札しました。\n"
+                f"譲渡ロック: **{result['locked_units']:,}口**（締切 <t:{int(result['board_expiration'])}:R> まで"
+                f"その口は売却・譲渡できません。預かり金はありません）。{pruned_note}",
+            ),
+        )
+        await self._announce_offer_ask(interaction, result)
+
+    async def _announce_offer_ask(self, interaction: discord.Interaction, bid: KyosaiOfferBidResult) -> None:
+        """全員公開の逆競り枠への売り入札を、告知チャンネルに知らせる（#239）。"""
+        guild = interaction.guild
+        if guild is None:
+            return
+        gid = ui.guild_id_of(interaction)
+        stack, board = list(self.svc.offer_frames(gid, bid["seller"])), None
+        while stack and board is None:  # 競り盤は子枠のこともあるので、木をたどって探す
+            f = stack.pop()
+            board = f if f.id == bid["board_id"] else None
+            stack.extend(f.children)
+        if board is None or board.target.kind != kyosai.TARGET_PUBLIC:
+            return
+        channel = announce_channel(guild, self._guild_repo)
+        if channel is None:
+            return
+        try:
+            await ui.send_channel(
+                channel,
+                embed=ui.embed(
+                    "🔨 共済オファー逆競りに売り入札がありました",
+                    f"<@{bid['seller']}> の逆競りオファー **#{bid['board_id']}**"
+                    f"（買い上限単価 {ui.pelica(board.unit_price or 0)}）に、<@{bid['bidder']}> が "
+                    f"希望売却単価 **{ui.pelica(bid['unit_price'])} × {bid['units']:,}口** で売り入札しました"
+                    f"（締切 <t:{int(bid['board_expiration'])}:R>）。\n"
+                    "`/共済 板` の「📤 売る板」でこの逆競り枠を選ぶと、もっと安い希望売却単価で入札できます。",
+                ),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        except discord.HTTPException as exc:
+            logthrottle.warn(
+                ("kyosai-offer-ask", gid), f"共済オファー逆競りの売り入札を告知できません: guild={gid}: {exc!r}"
+            )

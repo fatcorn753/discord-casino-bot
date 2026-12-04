@@ -55,8 +55,10 @@ def status_embed(
     standby があれば、待機中（返金済み）競り入札の件数だけを出し、確認・取消は `/共済 板` へ案内する（#255）。
     """
     share = s["units"] / s["total"] if s["total"] else 0.0
+    lock_note = f"（🔒 売り入札でロック中 {s['locked_units']:,}口）" if s["locked_units"] > 0 else ""
     lines = [
-        f"あなたの口: **{s['units']:,}口**（全 {s['total']:,}口 の {share:.2%}）　持っている人 {s['holders']}人",
+        f"あなたの口: **{s['units']:,}口**（全 {s['total']:,}口 の {share:.2%}）　持っている人 {s['holders']}人"
+        f"　譲渡可能 **{s['transferable']:,}口**{lock_note}",
         f"次の配当の見込み: 全体で {ui.pelica(s['pool'])}"
         + (f"（<t:{int(s['next_dividend'])}:R>）" if s["next_dividend"] else "")
         + f"　これまでの配当 {ui.pelica(int(s['paid']))}　これまでの負担 {ui.pelica(int(s['charged']))}",
@@ -211,6 +213,30 @@ def auction_post(event: Mapping[str, Any]) -> tuple[str, str] | None:
 
 def offer_auction_post(event: KyosaiOfferAuctionResult) -> tuple[str, str] | None:
     """オファー枠競りの締切精算・自動取消の告知メッセージを組み立てる。"""
+    if event.get("side") == kyosai.SIDE_BUY:  # 逆競り（買い枠の競り。#239）
+        if event["status"] == "settled":
+            sellers = "、".join(
+                f"<@{w['buyer']}> {w['units']:,}口（希望売却単価 {ui.pelica(w['unit_price'])}）"
+                for w in event["winners"][:5]
+            )
+            if len(event["winners"]) > 5:
+                sellers += f" ほか {len(event['winners']) - 5}名"
+            return (
+                "🔨 共済オファー逆競りの結果",
+                f"<@{event['seller']}> の逆競りオファー **#{event['frame_id']}** で合計 **{event['sold_units']:,}口** "
+                f"（支払い総額 {ui.pelica(event['total'])}・手数料 {ui.pelica(event['fee'])}）が買い約定しました。\n売り手: {sellers}",
+            )
+        if (
+            event["status"] == "cancelled"
+            and event["refunded_bids"] > 0
+            and event["target_kind"] == kyosai.TARGET_PUBLIC
+        ):
+            return (
+                "⚠️ 共済オファー逆競りの中止",
+                f"<@{event['seller']}> の逆競りオファー **#{event['frame_id']}** は有効な売り入札が 0件 となったため"
+                "自動取り消しとなりました（ロック中だった口数はすべて解除済みです）。",
+            )
+        return None
     if event["status"] == "settled":
         winners = "、".join(
             f"<@{w['buyer']}> {w['units']:,}口（単価 {ui.pelica(w['unit_price'])}）" for w in event["winners"][:5]

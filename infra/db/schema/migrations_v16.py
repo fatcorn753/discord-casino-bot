@@ -8,7 +8,7 @@ import sqlite3
 from infra.db.schema.ddl import (
     KYOSAI_OFFER_BIDS_BIDDER_INDEX_DDL,
     KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL,
-    KYOSAI_OFFER_BIDS_DDL,
+    KYOSAI_OFFER_BIDS_V16_DDL,
 )
 
 _BID_COLUMNS = (
@@ -30,7 +30,7 @@ def _already_v16(conn: sqlite3.Connection) -> bool:
 def migrate_v15_to_v16(conn: sqlite3.Connection) -> None:
     """kyosai_offer_bids を v16 仕様で作り直し、v15 の全行をそのまま入れ直す（id は維持）。"""
     if not _table_exists(conn, "kyosai_offer_bids"):
-        conn.execute(KYOSAI_OFFER_BIDS_DDL)
+        conn.execute(KYOSAI_OFFER_BIDS_V16_DDL)
         conn.execute(KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL)
         conn.execute(KYOSAI_OFFER_BIDS_BIDDER_INDEX_DDL)
         return
@@ -38,7 +38,7 @@ def migrate_v15_to_v16(conn: sqlite3.Connection) -> None:
         return
     rows = conn.execute(f"SELECT {_BID_COLUMNS} FROM kyosai_offer_bids").fetchall()
     conn.execute("DROP TABLE kyosai_offer_bids")
-    conn.execute(KYOSAI_OFFER_BIDS_DDL)
+    conn.execute(KYOSAI_OFFER_BIDS_V16_DDL)
     conn.execute(KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL)
     conn.execute(KYOSAI_OFFER_BIDS_BIDDER_INDEX_DDL)
     conn.executemany(

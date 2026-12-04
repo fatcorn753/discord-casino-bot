@@ -151,6 +151,20 @@ class KyosaiService:
     ) -> Outcome[KyosaiOfferBidResult]:
         return self._kyosai.for_guild(guild_id).kyosai_offer_bid(buyer, frame_id, unit_price, units, self._now())
 
+    def ask_offer(
+        self, guild_id: int, seller: int, frame_id: int, ask_price: int, units: int
+    ) -> Outcome[KyosaiOfferBidResult]:
+        """買いオファーの逆競り枠へ、希望売却単価 × 希望口数で売り入札する（譲渡ロック。#239）。"""
+        return self._kyosai.for_guild(guild_id).kyosai_offer_ask(seller, frame_id, ask_price, units, self._now())
+
+    def locked_units(self, guild_id: int, user_id: int) -> int:
+        """その人の進行中の売り入札（逆競り）の譲渡ロック口数の合計（#239）。"""
+        return self._kyosai.for_guild(guild_id).locked_units_of_for(guild_id, user_id)
+
+    def transferable_units(self, guild_id: int, user_id: int) -> int:
+        """譲渡可能口数 = max(0, 保有口数 − ロック口数)（#239）。"""
+        return self._kyosai.for_guild(guild_id).transferable_units_of_for(guild_id, user_id)
+
     def standby_bids(self, guild_id: int, user_id: int) -> list[KyosaiStandbyBidRow]:
         """自分の待機中（返金済み補欠）のオファー競り入札の一覧（#255）。"""
         return self._kyosai.for_guild(guild_id).kyosai_standby_bids_of(user_id, self._now())

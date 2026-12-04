@@ -1,4 +1,9 @@
-"""オファー枠の競り（auction=True）入札・押し出しの standby（返金済み補欠）降格・締切の active 優先＋standby 遅延評価精算（#194・#255）。"""
+"""オファー枠の競り（auction=True）入札・押し出しの standby（返金済み補欠）降格・締切の active 優先＋standby 遅延評価精算（#194・#255）。
+
+#239 Phase A では買い枠の逆競り（buy auction）も扱う: 売り入札（side='sell'）は現金エスクローではなく譲渡ロック
+（locked_units。所有権は本人のまま）で担保し、安い希望売却単価順（同単価先着）に優先し、締切で買い手の残高と
+買い枠上限の範囲で約定する。押し出し時はロック解除＋standby 降格。
+"""
 
 from collections.abc import Sequence
 from typing import cast
@@ -11,7 +16,6 @@ from domain.ports.contracts import (
     KyosaiOfferAuctionWinner,
     KyosaiOfferBidResult,
     KyosaiOfferBidRow,
-    KyosaiOfferBidSummary,
     KyosaiOfferBoardStatus,
     KyosaiOfferFrameRow,
     KyosaiStandbyBidRow,
@@ -19,32 +23,7 @@ from domain.ports.contracts import (
 )
 
 from .auction import KyosaiRepo as Base
-from .offers import _subtree_ids
-
-
-def _chain_ids_of(frame_id: int, parent_map: dict[int, int | None]) -> tuple[int, ...]:
-    rev: list[int] = []
-    cur: int | None = frame_id
-    while cur is not None:
-        rev.append(cur)
-        cur = parent_map.get(cur)
-    rev.reverse()
-    return tuple(rev)
-
-
-def _to_bid_inputs(
-    rows: Sequence[KyosaiOfferBidRow], parent_map: dict[int, int | None]
-) -> list[kyosai.AuctionBidInput]:
-    return [
-        kyosai.AuctionBidInput(
-            bid_id=r["id"],
-            bidder=r["bidder"],
-            unit_price=r["unit_price"],
-            units=r["units"],
-            chain_ids=_chain_ids_of(r["entry_frame_id"], parent_map),
-        )
-        for r in rows
-    ]
+from .offers import _bid_summaries, _chain_ids_of, _subtree_ids, _to_bid_inputs
 
 
 def _board_closure_ids(frame: OfferFrame) -> list[int]:
@@ -55,12 +34,6 @@ def _board_closure_ids(frame: OfferFrame) -> list[int]:
             continue
         ids.extend(_board_closure_ids(child))
     return ids
-
-
-def _bid_summaries(rows: Sequence[KyosaiOfferBidRow], limit: int = 5) -> list[KyosaiOfferBidSummary]:
-    return [
-        {"id": r["id"], "bidder": r["bidder"], "unit_price": r["unit_price"], "units": r["units"]} for r in rows[:limit]
-    ]
 
 
 def _fixed_to_buyable(frame: OfferFrame, eff: int, buyout_of: OfferFrame | None) -> KyosaiBuyableOffer:
@@ -97,42 +70,28 @@ def _collect_chain_entries(frame: OfferFrame, chain: list[OfferFrame], out: list
 
 
 class KyosaiRepo(Base):
-    def _seller_frame_lookup(self, guild_id: int, seller: int) -> tuple[dict[int, int | None], dict[int, int]]:
-        """(親マップ, 各枠の売り側の残り上限)。min_delta が None（親委譲）の枠は総口数を上限として扱う。"""
-        rows = self._all(
-            "SELECT id, parent_id, min_delta, net_delta FROM kyosai_offer_frames WHERE guild_id=? AND seller=?",
-            (guild_id, seller),
-        )
-        parent_map = {int(r["id"]): (int(r["parent_id"]) if r["parent_id"] is not None else None) for r in rows}
-        node_caps = {
-            int(r["id"]): (
-                int(r["net_delta"]) - int(r["min_delta"]) if r["min_delta"] is not None else kyosai.TOTAL_UNITS
-            )
-            for r in rows
-        }
-        return parent_map, node_caps
-
-    def _active_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
+    def _active_bids_for_board(self, guild_id: int, board_id: int, side: str = "buy") -> list[KyosaiOfferBidRow]:
+        """盤上の active 入札。売り競り盤は side='buy'（買い入札）、逆競り盤は side='sell'（売り入札。#239）。"""
         return self._all(
-            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND status='active' "
+            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND side=? AND status='active' "
             "ORDER BY unit_price DESC, id ASC",
-            (guild_id, board_id),
+            (guild_id, board_id, side),
         )
 
-    def _standby_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
+    def _standby_bids_for_board(self, guild_id: int, board_id: int, side: str = "buy") -> list[KyosaiOfferBidRow]:
         """盤上の待機中（返金済み補欠）入札。active とは別に遅延評価する（#255）。"""
         return self._all(
-            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND status='standby' "
+            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND side=? AND status='standby' "
             "ORDER BY unit_price DESC, id ASC",
-            (guild_id, board_id),
+            (guild_id, board_id, side),
         )
 
-    def _open_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
-        """盤上の未精算の入札すべて（active + standby。取消時の返金対象）。"""
+    def _open_bids_for_board(self, guild_id: int, board_id: int, side: str = "buy") -> list[KyosaiOfferBidRow]:
+        """盤上の未精算の入札すべて（active + standby。取消時の返金/ロック解除対象）。"""
         return self._all(
-            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND status IN ('active', 'standby') "
+            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND side=? AND status IN ('active', 'standby') "
             "ORDER BY unit_price DESC, id ASC",
-            (guild_id, board_id),
+            (guild_id, board_id, side),
         )
 
     def _collect_seller_buyable(
@@ -146,9 +105,15 @@ class KyosaiRepo(Base):
         seller_units = self.units_of_for(guild_id, seller)
         if seller_units <= 0:
             return []
+        # #239: 売り側の実効口数は譲渡可能口数（保有 − 売り入札のロック）で絞る
+        seller_sellable = self.transferable_units_of_for(guild_id, seller)
         available = []
         for root in kyosai.build_offer_forest(rows, now):
-            available.extend(root.collect_available_offers(buyer, seller_units, now, total_units=kyosai.TOTAL_UNITS))
+            available.extend(
+                root.collect_available_offers(
+                    buyer, seller_units, now, total_units=kyosai.TOTAL_UNITS, sell_holdings=seller_sellable
+                )
+            )
         available = [e for e in available if e.frame.side == kyosai.SIDE_SELL]
         if not available:
             return []
@@ -223,13 +188,16 @@ class KyosaiRepo(Base):
             return out
 
     def _board_stats_for(self, gid: int, board_ids: set[int]) -> dict[int, tuple[int, int | None]]:
+        """各盤の (active 入札件数, 代表単価)。売り競り盤は最高買い単価、逆競り盤（buy 枠）は最安の希望売却単価（#239）。"""
         if not board_ids:
             return {}
         placeholders = ",".join("?" * len(board_ids))
         rows = self._all(
-            f"SELECT board_frame_id, COUNT(*) AS cnt, MAX(unit_price) AS top_price "
-            f"FROM kyosai_offer_bids WHERE guild_id=? AND status='active' AND board_frame_id IN ({placeholders}) "
-            f"GROUP BY board_frame_id",
+            f"SELECT b.board_frame_id, COUNT(*) AS cnt, "
+            f"CASE WHEN f.side='buy' THEN MIN(b.unit_price) ELSE MAX(b.unit_price) END AS top_price "
+            f"FROM kyosai_offer_bids b JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
+            f"WHERE b.guild_id=? AND b.status='active' AND b.board_frame_id IN ({placeholders}) "
+            f"GROUP BY b.board_frame_id",
             (gid, *sorted(board_ids)),
         )
         return {int(r["board_frame_id"]): (int(r["cnt"]), int(r["top_price"])) for r in rows}
@@ -265,13 +233,16 @@ class KyosaiRepo(Base):
         pruned_rows: Sequence[KyosaiOfferBidRow],
         now: float,
     ) -> None:
-        """押し出された下位入札を standby（返金済み補欠）へ降格する（#255）。
+        """押し出された下位入札を standby（返金済み補欠）へ降格する（#255・#239）。
 
-        エスクローは全額即時返金して escrow=0 にし（資金を拘束しない）、レコードは盤に残す。
-        standby は min_required_bid_price・top_bids・ペア上限・B/S 預かり金の計算対象外（active のみ）。
+        エスクローは全額即時返金して escrow=0 にし（資金を拘束しない）、売り入札（side='sell'。#239）は
+        locked_units=0 で譲渡ロックも解除する。レコードは盤に残す。
+        standby は min_required_bid_price / max_required_ask_price・top_bids・ペア上限・B/S 預かり金の計算対象外（active のみ）。
         """
         for r in pruned_rows:
-            self._conn.execute("UPDATE kyosai_offer_bids SET status='standby', escrow=0 WHERE id=?", (r["id"],))
+            self._conn.execute(
+                "UPDATE kyosai_offer_bids SET status='standby', escrow=0, locked_units=0 WHERE id=?", (r["id"],)
+            )
             if r["escrow"] > 0:
                 self._account.ensure(gid, r["bidder"])
                 self._account.apply(
@@ -282,28 +253,43 @@ class KyosaiRepo(Base):
                     kind="kyosai_auction_refund",
                 )
             if r["bidder"] != new_bidder:
-                self._note.note_for(
-                    gid,
-                    r["bidder"],
-                    "kyosai_offer_bid_standby",
-                    frame_id=board_id,
-                    unit_price=new_unit_price,
-                    refund=r["escrow"],
-                )
+                if r["side"] == "sell":
+                    self._note.note_for(
+                        gid,
+                        r["bidder"],
+                        "kyosai_offer_ask_standby",
+                        frame_id=board_id,
+                        unit_price=new_unit_price,
+                        locked=r["locked_units"],
+                    )
+                else:
+                    self._note.note_for(
+                        gid,
+                        r["bidder"],
+                        "kyosai_offer_bid_standby",
+                        frame_id=board_id,
+                        unit_price=new_unit_price,
+                        refund=r["escrow"],
+                    )
 
-    def _seller_pair_active_escrow(self, gid: int, seller: int, bidder: int) -> int:
+    def _seller_pair_active_reserved(self, gid: int, seller: int, bidder: int) -> int:
+        """その枠作成者（seller）の盤に乗っている、bidder の active 入札の「予約額」合計（#239: ペア上限の計算用）。
+
+        買い入札（side='buy'）は現金エスクロー（escrow = 単価×口数）、売り入札（side='sell'。逆競り）は
+        成立時の代金見込み（units × unit_price）を数える。どちらも active の間だけ拘束対象。
+        """
         return self._scalar(
-            "SELECT COALESCE(SUM(b.escrow), 0) "
+            "SELECT COALESCE(SUM(CASE WHEN b.side='buy' THEN b.escrow ELSE b.units * b.unit_price END), 0) "
             "FROM kyosai_offer_bids b "
             "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
             "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND f.seller=?",
             (gid, bidder, seller),
         )
 
-    def _seller_pair_active_escrow_outside_board(self, gid: int, seller: int, bidder: int, board_id: int) -> int:
-        """その売り手のほかの競り盤に残っている、その人の active 預かり金の合計（#255: standby 繰り上げ時のペア上限計算用）。"""
+    def _seller_pair_active_reserved_outside_board(self, gid: int, seller: int, bidder: int, board_id: int) -> int:
+        """その売り手のほかの競り盤に残っている、その人の active 予約額の合計（#255・#239: standby 繰り上げ時のペア上限計算用）。"""
         return self._scalar(
-            "SELECT COALESCE(SUM(b.escrow), 0) "
+            "SELECT COALESCE(SUM(CASE WHEN b.side='buy' THEN b.escrow ELSE b.units * b.unit_price END), 0) "
             "FROM kyosai_offer_bids b "
             "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
             "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND f.seller=? AND b.board_frame_id<>?",
@@ -347,7 +333,8 @@ class KyosaiRepo(Base):
             board_chain = kyosai.find_auction_board_chain(chain)
             assert board_chain is not None
             board = board_chain[-1]
-            eff = kyosai.effective_sell_units(chain, self.units_of_for(gid, seller))
+            # #239: 売り競り精算時の保有判定も譲渡可能口数（保有 − ロック）で行う
+            eff = kyosai.effective_sell_units(chain, self.transferable_units_of_for(gid, seller))
             if eff <= 0:
                 return False, fail("kyosai_frame_sold_out")
             if units > eff:
@@ -389,7 +376,7 @@ class KyosaiRepo(Base):
             return False, fail("insufficient_balance_need", need=escrow, balance=bal)
 
         used = self._pair_total_for(gid, seller, buyer, now)
-        own_kept = self._seller_pair_active_escrow(gid, seller, buyer) - own_refund
+        own_kept = self._seller_pair_active_reserved(gid, seller, buyer) - own_refund
         limit = self._pair_limit_for(gid, buyer, now)
         if used + own_kept + escrow > limit:
             return False, fail("p2p_pair_limit", limit=limit, used=used + own_kept, amount=escrow)
@@ -399,8 +386,8 @@ class KyosaiRepo(Base):
             self._account.apply(gid, buyer, -escrow, "共済:オファー競りの入札（預かり）", kind="kyosai_auction_bid")
         cur = self._conn.execute(
             "INSERT INTO kyosai_offer_bids "
-            "(guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, escrow, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "(guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, escrow, created_at, side, locked_units) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'buy', 0)",
             (gid, board.id, frame.id, buyer, unit_price, units, escrow, now),
         )
         bid_id = cur.lastrowid
@@ -416,6 +403,135 @@ class KyosaiRepo(Base):
             "escrow": escrow,
             "board_expiration": board.expiration,
             "pruned_count": len(pruned_rows),
+            "side": "buy",
+            "locked_units": 0,
+        }
+
+    def kyosai_offer_ask(
+        self, seller: int, frame_id: int, ask_price: int, units: int, now: float
+    ) -> Outcome[KyosaiOfferBidResult]:
+        """買いオファーの逆競り枠へ、希望売却単価 × 希望口数で売り入札する（#239 Phase A）。
+
+        0 <= ask_price <= 枠の unit_price（買い手の提示上限単価）。入札口数は譲渡ロック（locked_units）され、
+        所有権・配当・投票権は本人のまま。現金の預かり（escrow）はない。units は自分の譲渡可能口数まで。
+        """
+        if units <= 0:
+            return False, fail("kyosai_bad_units")
+        if ask_price < 0:
+            return False, fail("kyosai_bad_price")
+        with self._db.tx():
+            gid = self._g()
+            self.bank_sync(gid, now)
+            self._expire_offer_frames_for(gid, now)
+            if self._gate_locked_for(gid, now):
+                return False, fail("kyosai_gate_locked")
+            self._account.ensure(gid, seller)
+            if not self._is_katagi_for(gid, seller, now):
+                return False, fail("kyosai_katagi_only")
+            row = self._one(
+                "SELECT seller FROM kyosai_offer_frames WHERE id=? AND guild_id=? AND status='active' AND expiration>?",
+                (frame_id, gid, now),
+            )
+            if row is None:
+                return False, fail("kyosai_frame_not_found")
+            owner = int(row["seller"])
+            if owner == seller:
+                return False, fail("kyosai_bad_buyer")
+            chain = kyosai.find_frame_chain(self._seller_forest_for(gid, owner, now), frame_id, now)
+            if chain is None or not chain[-1].visible_to(seller):
+                return False, fail("kyosai_frame_not_found")
+            frame = chain[-1]
+            if frame.side != kyosai.SIDE_BUY:
+                return False, fail("kyosai_frame_not_found")
+            if not frame.auction:
+                return False, fail("kyosai_frame_not_auction")
+            ceiling = frame.unit_price or 0
+            if ask_price > ceiling:
+                return False, fail("kyosai_offer_ask_high", need=ceiling)
+            board_chain = kyosai.find_auction_board_chain(chain)
+            assert board_chain is not None
+            board = board_chain[-1]
+            parent_map, node_caps = self._seller_frame_lookup(gid, owner, side=kyosai.SIDE_BUY)
+            board_room = min((node_caps.get(nid, 0) for nid in _chain_ids_of(frame.id, parent_map)), default=0)
+            if board_room <= 0:
+                return False, fail("kyosai_frame_sold_out")
+            if units > board_room:
+                return False, fail("kyosai_frame_bid_limit", max_units=board_room)
+            # #239: 保有口数が 0 なら即拒否。譲渡可能口数（保有 − 既存ロック + 今回押し出す自分分）は _place_offer_ask で判定
+            if self.units_of_for(gid, seller) <= 0:
+                return False, fail("kyosai_no_units")
+            return self._place_offer_ask(gid, seller, owner, frame, board, ask_price, units, now)
+
+    def _place_offer_ask(
+        self,
+        gid: int,
+        seller: int,
+        owner: int,
+        frame: OfferFrame,
+        board: OfferFrame,
+        ask_price: int,
+        units: int,
+        now: float,
+    ) -> Outcome[KyosaiOfferBidResult]:
+        """逆競り盤への売り入札を置く。安い希望売却単価ほど優先し、枠上限を超えた高単価側は standby へ押し出す（#239）。"""
+        parent_map, node_caps = self._seller_frame_lookup(gid, owner, side=kyosai.SIDE_BUY)
+        active_rows = self._active_sell_bids_for_board(gid, board.id)
+        existing_inputs = _to_bid_inputs(active_rows, parent_map)
+        entry_chain = _chain_ids_of(frame.id, parent_map)
+        ceiling = frame.unit_price or 0
+        max_req = kyosai.max_required_ask_price(ceiling, entry_chain, node_caps, existing_inputs)
+        if max_req is None:
+            return False, fail("kyosai_offer_ask_full")
+        if ask_price > max_req:
+            return False, fail("kyosai_offer_ask_outbid", need=max_req)
+
+        sentinel_id = (max(b.bid_id for b in existing_inputs) + 1) if existing_inputs else 1
+        candidate = kyosai.AuctionBidInput(sentinel_id, seller, ask_price, units, entry_chain)
+        pruned_ids = set(kyosai.find_outbid_ask_ids(node_caps, [*existing_inputs, candidate]))
+        if sentinel_id in pruned_ids:
+            return False, fail("kyosai_offer_ask_outbid", need=max_req)
+
+        pruned_rows = [r for r in active_rows if r["id"] in pruned_ids]
+        own_pruned_locked = sum(r["locked_units"] for r in pruned_rows if r["bidder"] == seller)
+        # 売り入札は現金エスクローなし。ペア日次上限は支払う側（買い手=owner）の運転資本ベースで評価（相手情報は漏らさない）
+        used = self._pair_total_for(gid, seller, owner, now)
+        own_kept = self._seller_pair_active_reserved(gid, owner, seller) - sum(
+            r["units"] * r["unit_price"] for r in pruned_rows if r["bidder"] == seller
+        )
+        ask_value = ask_price * units
+        limit = self._pair_limit_for(gid, owner, now)
+        if used + own_kept + ask_value > limit:
+            return False, fail("p2p_pair_limit_counterpart")
+
+        # 譲渡可能口数の検証は押し出し更新の前に行う（失敗時に他人の入札を降格させず、own_pruned_locked の二重加算も防ぐ）
+        transferable_now = self.transferable_units_of_for(gid, seller) + own_pruned_locked
+        if transferable_now <= 0:
+            return False, fail("kyosai_no_units")
+        if units > transferable_now:
+            return False, fail("kyosai_frame_ask_limit", max_units=transferable_now)
+        self._demote_outbid_rows_to_standby(gid, board.id, seller, ask_price, pruned_rows, now)
+        # 譲渡ロック: locked_units に入札口数を記録（escrow は 0 のまま。所有権は移さない）
+        cur = self._conn.execute(
+            "INSERT INTO kyosai_offer_bids "
+            "(guild_id, board_frame_id, entry_frame_id, bidder, unit_price, units, escrow, created_at, side, locked_units) "
+            "VALUES (?, ?, ?, ?, ?, ?, 0, ?, 'sell', ?)",
+            (gid, board.id, frame.id, seller, ask_price, units, now, units),
+        )
+        bid_id = cur.lastrowid
+        assert bid_id is not None
+        return True, {
+            "bid_id": bid_id,
+            "frame_id": frame.id,
+            "board_id": board.id,
+            "seller": owner,
+            "bidder": seller,
+            "unit_price": ask_price,
+            "units": units,
+            "escrow": 0,
+            "board_expiration": board.expiration,
+            "pruned_count": len(pruned_rows),
+            "side": "sell",
+            "locked_units": units,
         }
 
     def kyosai_standby_bids_of(self, bidder: int, now: float) -> list[KyosaiStandbyBidRow]:
@@ -432,9 +548,10 @@ class KyosaiRepo(Base):
                     "units": int(r["units"]),
                     "board_expiration": float(r["expiration"]),
                     "board_target_kind": cast(kyosai.OfferTargetKind, r["target_kind"]),
+                    "side": str(r["side"]),
                 }
                 for r in self._all(
-                    "SELECT b.id, b.board_frame_id, b.entry_frame_id, b.unit_price, b.units, "
+                    "SELECT b.id, b.board_frame_id, b.entry_frame_id, b.unit_price, b.units, b.side, "
                     "f.seller, f.expiration, f.target_kind "
                     "FROM kyosai_offer_bids b JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
                     "WHERE b.guild_id=? AND b.bidder=? AND b.status='standby' AND f.status='active' "
@@ -458,8 +575,10 @@ class KyosaiRepo(Base):
                 return False, fail("kyosai_bid_not_found")
             if row["status"] != "standby":
                 return False, fail("kyosai_bid_not_standby")
+            # #239: standby の売り入札はロック解除済み（locked_units=0）だが、明示的に 0 へ更新しておく
             self._conn.execute(
-                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=? WHERE id=?", (now, bid_id)
+                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=?, locked_units=0 WHERE id=?",
+                (now, bid_id),
             )
             return True, int(row["board_frame_id"])
 
@@ -475,7 +594,7 @@ class KyosaiRepo(Base):
             if self._gate_locked_for(gid, now):
                 return []
             due_boards = self._all(
-                "SELECT f.id, f.seller, f.target_kind "
+                "SELECT f.id, f.seller, f.target_kind, f.side "
                 "FROM kyosai_offer_frames f "
                 "LEFT JOIN kyosai_offer_frames p ON p.id = f.parent_id "
                 "WHERE f.guild_id=? AND f.status='active' AND f.auction=1 AND f.expiration<=? "
@@ -486,7 +605,14 @@ class KyosaiRepo(Base):
             results: list[KyosaiOfferAuctionResult] = []
             for row in due_boards:
                 target_kind = cast(kyosai.OfferTargetKind, row["target_kind"])
-                results.append(self._settle_single_board(gid, int(row["id"]), int(row["seller"]), target_kind, now))
+                side = str(row["side"])
+                if side == kyosai.SIDE_BUY:
+                    # 逆競り盤（buy 枠の競り。#239）: 安い売り入札順に買い手の残高と枠上限の範囲で約定する
+                    results.append(
+                        self._settle_single_reverse_board(gid, int(row["id"]), int(row["seller"]), target_kind, now)
+                    )
+                else:
+                    results.append(self._settle_single_board(gid, int(row["id"]), int(row["seller"]), target_kind, now))
             self._post_cross_scan_for(gid, now)  # 競り精算で口が動いて復活した待機枠の事後交差を拾う（#251）
             return results
 
@@ -510,10 +636,13 @@ class KyosaiRepo(Base):
         target_kind: kyosai.OfferTargetKind,
         bids: Sequence[KyosaiOfferBidRow],
         now: float,
+        side: str = kyosai.SIDE_SELL,
     ) -> KyosaiOfferAuctionResult:
         for b in bids:
+            # #239: 自動取消時も売り入札の譲渡ロックは必ず解除する（escrow=0 の売り入札には返金なし）
             self._conn.execute(
-                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=? WHERE id=?", (now, b["id"])
+                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=?, locked_units=0 WHERE id=?",
+                (now, b["id"]),
             )
             if b["escrow"] > 0:
                 self._account.ensure(gid, b["bidder"])
@@ -531,6 +660,7 @@ class KyosaiRepo(Base):
                 frame_id=board_id,
                 refund=b["escrow"],
                 standby=b["status"] == "standby",
+                side=b["side"],
             )
         self._close_board_frames(gid, seller, board_id, "deleted")
         return {
@@ -544,21 +674,23 @@ class KyosaiRepo(Base):
             "fee": 0,
             "refunded_bids": len(bids),
             "winners": [],
+            "side": side,
         }
 
     def _settle_single_board(
         self, gid: int, board_id: int, seller: int, target_kind: kyosai.OfferTargetKind, now: float
     ) -> KyosaiOfferAuctionResult:
         """1つの競り盤を精算する（#255: active 優先配分 → 余剰があれば standby を遅延評価）。"""
-        bids = self._active_bids_for_board(gid, board_id)
-        standby = self._standby_bids_for_board(gid, board_id)
+        bids = self._active_bids_for_board(gid, board_id, side="buy")
+        standby = self._standby_bids_for_board(gid, board_id, side="buy")
         parent_map, node_caps = self._seller_frame_lookup(gid, seller)
         board_chain = _chain_ids_of(board_id, parent_map)
-        seller_units = self.units_of_for(gid, seller)
+        # #239: 売り競り精算時の保有判定は譲渡可能口数（保有 − 売り入札ロック）で行う
+        seller_units = self.transferable_units_of_for(gid, seller)
         available_units = max(0, min(seller_units, *(node_caps.get(nid, 0) for nid in board_chain)))
         if available_units <= 0 or not self._is_katagi_for(gid, seller, now):
             return self._cancel_due_board(
-                gid, board_id, seller, target_kind, self._open_bids_for_board(gid, board_id), now
+                gid, board_id, seller, target_kind, self._open_bids_for_board(gid, board_id, side="buy"), now
             )
         if not bids and not standby:
             self._close_board_frames(gid, seller, board_id, "expired")
@@ -573,6 +705,7 @@ class KyosaiRepo(Base):
                 "fee": 0,
                 "refunded_bids": 0,
                 "winners": [],
+                "side": kyosai.SIDE_SELL,
             }
         bidders = {b["bidder"] for b in (*bids, *standby)}
         eligible = frozenset(uid for uid in bidders if self._is_katagi_for(gid, uid, now))
@@ -587,7 +720,7 @@ class KyosaiRepo(Base):
                 0,
                 self._pair_limit_for(gid, uid, now)
                 - self._pair_total_for(gid, seller, uid, now)
-                - self._seller_pair_active_escrow_outside_board(gid, seller, uid, board_id),
+                - self._seller_pair_active_reserved_outside_board(gid, seller, uid, board_id),
             )
             for uid in standby_bidders
         }
@@ -612,6 +745,7 @@ class KyosaiRepo(Base):
             consumed,
             now,
             standby_ids={b["id"] for b in standby},
+            side=kyosai.SIDE_SELL,
         )
 
     def _apply_auction_allocations(
@@ -625,13 +759,15 @@ class KyosaiRepo(Base):
         consumed: dict[int, int],
         now: float,
         standby_ids: set[int] | None = None,
+        side: str = kyosai.SIDE_SELL,
     ) -> KyosaiOfferAuctionResult:
         standby_ids = standby_ids or set()
         winners: list[KyosaiOfferAuctionWinner] = []
         sold_units = total_sum = fee_sum = refunded_bids = 0
         for a in allocs:
+            # #239: 精算で確定した入札は譲渡ロックも解除する（売り入札の locked_units=0）
             self._conn.execute(
-                "UPDATE kyosai_offer_bids SET won_units=?, status=?, settled_at=? WHERE id=?",
+                "UPDATE kyosai_offer_bids SET won_units=?, status=?, settled_at=?, locked_units=0 WHERE id=?",
                 (a.won_units, a.status, now, a.bid_id),
             )
             if a.won_units > 0:
@@ -685,6 +821,7 @@ class KyosaiRepo(Base):
             "fee": fee_sum,
             "refunded_bids": refunded_bids,
             "winners": winners,
+            "side": side,
         }
 
     def _settle_winning_bid(
@@ -749,12 +886,205 @@ class KyosaiRepo(Base):
         )
 
     def collect_bid_escrow(self, guild_id: int, totals: dict[int, int]) -> None:
-        """進行中のオファー競り入札預かり金を B/S の預かり金（escrow）へ加算する。"""
+        """進行中のオファー競り入札の現金預かり金を B/S の預かり金（escrow）へ加算する。
+
+        #239: 売り入札（side='sell'。逆競り）は escrow=0（譲渡ロックのみ）なので対象外。
+        """
         with self._lock:
             for r in self._all(
                 "SELECT bidder, COALESCE(SUM(escrow), 0) AS total "
-                "FROM kyosai_offer_bids WHERE guild_id=? AND status='active' GROUP BY bidder",
+                "FROM kyosai_offer_bids WHERE guild_id=? AND status='active' AND side='buy' GROUP BY bidder",
                 (guild_id,),
             ):
                 if r["total"] > 0:
                     totals[r["bidder"]] = totals.get(r["bidder"], 0) + int(r["total"])
+
+    # ----------------------------- 逆競り盤（buy 枠の競り）の締切精算（#239 Phase A） ----------------------------- #
+
+    def _settle_single_reverse_board(
+        self, gid: int, board_id: int, owner: int, target_kind: kyosai.OfferTargetKind, now: float
+    ) -> KyosaiOfferAuctionResult:
+        """1つの逆競り盤（buy 枠の auction=True）を精算する（#239）。
+
+        安い売り入札（unit_price ASC, id ASC）優先で、買い枠の実買い上限（max_delta − net_delta の祖先 chain）と
+        買い手（枠作成者）の残高 // 単価・総口数 − 保有口数・売り手の譲渡可能口数・カタギ資格・ペア日次上限の範囲で約定する。
+        まず active を配分し、余剰が残った場合のみ standby をその時点の譲渡可能口数等で遅延評価する。
+        """
+        bids = self._active_sell_bids_for_board(gid, board_id)
+        standby = self._standby_bids_for_board(gid, board_id, side="sell")
+        parent_map, node_caps = self._seller_frame_lookup(gid, owner, side=kyosai.SIDE_BUY)
+        board_chain = _chain_ids_of(board_id, parent_map)
+        buyer_units_cap = max(0, kyosai.TOTAL_UNITS - self.units_of_for(gid, owner))
+        buyer_cash = self._account.raw_balance(gid, owner)
+        available_units = max(0, min(buyer_units_cap, *(node_caps.get(nid, 0) for nid in board_chain)))
+        if available_units <= 0 or not self._is_katagi_for(gid, owner, now):
+            return self._cancel_due_board(
+                gid,
+                board_id,
+                owner,
+                target_kind,
+                self._open_bids_for_board(gid, board_id, side="sell"),
+                now,
+                side=kyosai.SIDE_BUY,
+            )
+        if not bids and not standby:
+            self._close_board_frames(gid, owner, board_id, "expired")
+            return {
+                "frame_id": board_id,
+                "seller": owner,
+                "target_kind": target_kind,
+                "status": "unsold",
+                "available_units": available_units,
+                "sold_units": 0,
+                "total": 0,
+                "fee": 0,
+                "refunded_bids": 0,
+                "winners": [],
+                "side": kyosai.SIDE_BUY,
+            }
+        bidders = {b["bidder"] for b in (*bids, *standby)}
+        eligible = frozenset(uid for uid in bidders if self._is_katagi_for(gid, uid, now))
+        # #239: 各売り手のその時点の譲渡可能口数とペア日次上限の残枠。この盤自体のロックは精算で解除される
+        # 成立に使われるので、自分のこの盤へのロック分は譲渡可能に足し戻す
+        own_locked: dict[int, int] = {}
+        for b in (*bids, *standby):
+            own_locked[b["bidder"]] = own_locked.get(b["bidder"], 0) + int(b["locked_units"])
+        transferable = {uid: self.transferable_units_of_for(gid, uid) + own_locked.get(uid, 0) for uid in bidders}
+        owner_limit = self._pair_limit_for(gid, owner, now)
+        pair_room = {
+            uid: max(
+                0,
+                owner_limit
+                - self._pair_total_for(gid, uid, owner, now)
+                - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id),
+            )
+            for uid in bidders
+        }
+        allocs, consumed = kyosai.allocate_reverse_auction_bids(
+            buyer_units_cap,
+            buyer_cash,
+            node_caps,
+            _to_bid_inputs(bids, parent_map),
+            seller_transferable=transferable,
+            eligible_sellers=eligible,
+            seller_pair_room=pair_room,
+            standby_bids=_to_bid_inputs(standby, parent_map),
+        )
+        return self._apply_reverse_allocations(
+            gid,
+            board_id,
+            owner,
+            target_kind,
+            available_units,
+            allocs,
+            consumed,
+            now,
+            standby_ids={b["id"] for b in standby},
+        )
+
+    def _apply_reverse_allocations(
+        self,
+        gid: int,
+        board_id: int,
+        owner: int,
+        target_kind: kyosai.OfferTargetKind,
+        available_units: int,
+        allocs: Sequence[kyosai.BidAllocation],
+        consumed: dict[int, int],
+        now: float,
+        standby_ids: set[int] | None = None,
+    ) -> KyosaiOfferAuctionResult:
+        """逆競り盤の配分結果を適用する（#239）。買い手から代金を引き落とし、売り手へ手数料 5% 控除後を支払い、
+        保有口数を売り手→買い手へ移転し、売り手の locked_units を解除する。買い枠なので祖先チェーンの net_delta は +won。"""
+        standby_ids = standby_ids or set()
+        winners: list[KyosaiOfferAuctionWinner] = []
+        sold_units = total_sum = fee_sum = 0
+        for a in allocs:
+            self._conn.execute(
+                "UPDATE kyosai_offer_bids SET won_units=?, status=?, settled_at=?, locked_units=0 WHERE id=?",
+                (a.won_units, a.status, now, a.bid_id),
+            )
+            if a.won_units > 0:
+                total = a.won_units * a.unit_price
+                fee = p2p.fee_of(total)
+                if total > 0:
+                    # 買い手（枠作成者）から代金を引き落とし、売り手へ手数料控除後を支払う
+                    self._account.ensure(gid, owner)
+                    self._account.apply(gid, owner, -total, "共済:オファー逆競りの買い代金", kind="kyosai_unit_buy")
+                    net = total - fee
+                    self._account.ensure(gid, a.bidder)
+                    self._account.apply(
+                        gid, a.bidder, net, "共済:口の売却（逆競り）", income=net, kind="kyosai_unit_sell"
+                    )
+                if fee > 0:
+                    self._bank.bank_income_for(gid, fee, now)
+                self._move_units_for(gid, a.bidder, owner, a.won_units, now)
+                self._conn.execute(
+                    "INSERT INTO kyosai_offer_trades (guild_id, frame_id, seller, buyer, units, unit_price, total, fee, traded_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (gid, board_id, a.bidder, owner, a.won_units, a.unit_price, total, fee, now),
+                )
+                winners.append(
+                    {"buyer": a.bidder, "units": a.won_units, "unit_price": a.unit_price, "total": total, "fee": fee}
+                )
+                sold_units += a.won_units
+                total_sum += total
+                fee_sum += fee
+            self._notify_reverse_bid(gid, board_id, a, standby=a.bid_id in standby_ids)
+        for nid, used_u in consumed.items():
+            if used_u > 0:
+                # 逆競り（買い枠）の精算: チェーン全祖先の net_delta を買った分だけ増やす（買い = +）
+                self._conn.execute("UPDATE kyosai_offer_frames SET net_delta = net_delta + ? WHERE id=?", (used_u, nid))
+        self._close_board_frames(gid, owner, board_id, "expired")
+        if sold_units > 0:
+            self._note.note_for(
+                gid,
+                owner,
+                "kyosai_offer_auction_bought",
+                frame_id=board_id,
+                units=sold_units,
+                total=total_sum,
+                fee=fee_sum,
+                spent=total_sum,
+            )
+        return {
+            "frame_id": board_id,
+            "seller": owner,
+            "target_kind": target_kind,
+            "status": "settled" if sold_units > 0 else "unsold",
+            "available_units": available_units,
+            "sold_units": sold_units,
+            "total": total_sum,
+            "fee": fee_sum,
+            "refunded_bids": 0,
+            "winners": winners,
+            "side": kyosai.SIDE_BUY,
+        }
+
+    def _notify_reverse_bid(self, gid: int, board_id: int, alloc: kyosai.BidAllocation, *, standby: bool) -> None:
+        """逆競りの各売り入札者へ結果を通知する（#239）。"""
+        total = alloc.won_units * alloc.unit_price
+        if alloc.status == "won":
+            self._note.note_for(
+                gid,
+                alloc.bidder,
+                "kyosai_offer_ask_won",
+                frame_id=board_id,
+                units=alloc.won_units,
+                total=total,
+                standby=standby,
+            )
+            return
+        if alloc.status == "partial":
+            self._note.note_for(
+                gid,
+                alloc.bidder,
+                "kyosai_offer_ask_partial",
+                frame_id=board_id,
+                won_units=alloc.won_units,
+                requested_units=alloc.requested_units,
+                total=total,
+                standby=standby,
+            )
+            return
+        self._note.note_for(gid, alloc.bidder, "kyosai_offer_ask_lost", frame_id=board_id, standby=standby)

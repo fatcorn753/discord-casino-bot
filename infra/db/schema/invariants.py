@@ -391,6 +391,51 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
             ),
         ),
     ),
+    (
+        # v17（#239）: 進行中の売り入札（side='sell' AND status='active'）の譲渡ロック口数の合計。
+        # v16 には side 列がないので移行前は評価せず（スキップ）、移行後は既存行がすべて side='buy' なので 0。
+        "kyosai_offer_bids_sell_locked_active_sum",
+        (
+            (
+                "kyosai_offer_bids",
+                ("side", "locked_units", "status"),
+                "COALESCE(SUM(CASE WHEN side='sell' AND status='active' THEN locked_units ELSE 0 END), 0)",
+            ),
+        ),
+    ),
+    (
+        # v17（#239）: standby は押し出し時にロック解除済みなので locked_units=0 が不変（DDL の CHECK でも強制）。
+        "kyosai_offer_bids_standby_locked_sum",
+        (
+            (
+                "kyosai_offer_bids",
+                ("locked_units", "status"),
+                "COALESCE(SUM(CASE WHEN status='standby' THEN locked_units ELSE 0 END), 0)",
+            ),
+        ),
+    ),
+    (
+        # v17（#239）: 買い入札（side='buy'）は口をロックしないので locked_units=0 が不変（DDL の CHECK でも強制）。
+        "kyosai_offer_bids_buy_locked_sum",
+        (
+            (
+                "kyosai_offer_bids",
+                ("side", "locked_units"),
+                "COALESCE(SUM(CASE WHEN side='buy' THEN locked_units ELSE 0 END), 0)",
+            ),
+        ),
+    ),
+    (
+        # v17（#239）: 売り入札（side='sell'）は現金を預からないので escrow=0 が不変（DDL の CHECK でも強制）。
+        "kyosai_offer_bids_sell_escrow_sum",
+        (
+            (
+                "kyosai_offer_bids",
+                ("side", "escrow"),
+                "COALESCE(SUM(CASE WHEN side='sell' THEN escrow ELSE 0 END), 0)",
+            ),
+        ),
+    ),
 )
 
 
