@@ -838,6 +838,7 @@ def test_interest_auto_seizure_protects_company_shop_and_kyosai(eco, monkeypatch
     eco.wallet.credit(U, 5_000_000, "テスト")
     ok, _ = eco.company.company_found(U, "帝愛対策商事", "mine", now[0])
     assert ok
+    eco.company.company_withdraw(U, None, now[0])
     item = shop.BY_ID["title_regular"]
     assert eco.shop.purchase(U, item.id, item.name, item.price, True).ok
     with eco.db.tx():
