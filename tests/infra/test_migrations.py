@@ -1897,7 +1897,7 @@ def build_v9_db(path: str) -> None:
         "VALUES (1, ?, ?, ?, 10, ?, ?, 'done', ?), "
         "(2, ?, ?, ?, 5, 1000, ?, 'open', 0), "
         "(3, ?, ?, ?, 2, 500, ?, 'cancelled', 0)",
-        (G, U1, U2, p2p.PAIR_DAILY_LIMIT, EXPIRY_FUTURE, NOW, G, U1, U3, EXPIRY_FUTURE, G, U1, U3, EXPIRY_FUTURE),
+        (G, U1, U2, 100_000, EXPIRY_FUTURE, NOW, G, U1, U3, EXPIRY_FUTURE, G, U1, U3, EXPIRY_FUTURE),
     )
     c.execute("PRAGMA user_version = 9")
     c.commit()
@@ -1924,7 +1924,7 @@ def test_v9_to_v10_migrates_kyosai_offers_to_offer_frames_and_trades(tmp_path):
         trades = conn.execute("SELECT * FROM kyosai_offer_trades WHERE guild_id=?", (G,)).fetchall()
         assert len(trades) == 1
         assert trades[0]["seller"] == U1 and trades[0]["buyer"] == U2
-        assert trades[0]["total"] == p2p.PAIR_DAILY_LIMIT and trades[0]["fee"] == p2p.fee_of(p2p.PAIR_DAILY_LIMIT)
+        assert trades[0]["total"] == 100_000 and trades[0]["fee"] == p2p.fee_of(100_000)
 
         g = eco.for_guild(G)
         # 移行済みの成立取引が P2P ペア上限に合算されていること
@@ -2565,6 +2565,7 @@ def test_stage3_additive_schema_upgrade_is_idempotent_at_current_version(tmp_pat
         assert conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION
         tables = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert "teiai_loan_tranches" in tables
+        assert "living_cost_runs" in tables
         assert {"unseasoned_amount", "seasoned_ts"} <= {
             r["name"] for r in conn.execute("PRAGMA table_info(teiai_deposits)")
         }

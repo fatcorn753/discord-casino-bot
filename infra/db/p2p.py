@@ -12,6 +12,7 @@ from domain.ports.bridges import (
     GraceReader,
     IBankCashFlow,
     IStatusReader,
+    WorkingCapitalReader,
 )
 from domain.ports.contracts import ListingRow, P2PMine
 from domain.ports.repos import IP2PRepo
@@ -61,6 +62,7 @@ class P2PRepo(ScopedRepo, IP2PRepo):
         *,
         inventory: InventoryCore | None = None,
         profile: ProfileCore | None = None,
+        working_capital_reader: WorkingCapitalReader | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
@@ -71,6 +73,12 @@ class P2PRepo(ScopedRepo, IP2PRepo):
         self._notices = notices
         self._inventory = inventory or InventoryCore(db)
         self._profile = profile or ProfileCore(db)
+        # 未注入時のフォールバックは現金 − 借金（流動性の運転資本の近似。LSP 準拠）
+        self._working_capital_reader: WorkingCapitalReader = (
+            working_capital_reader
+            if working_capital_reader is not None
+            else lambda gid, uid, now: account.raw_balance(gid, uid) - account.debt(gid, uid)
+        )
 
     def prepare(self, guild_id: int, user_id: int, now: float) -> None:
         self.p2p_pull_back_for(guild_id, user_id, now)
@@ -78,21 +86,25 @@ class P2PRepo(ScopedRepo, IP2PRepo):
     def on_grace_enter(self, guild_id: int, user_id: int, now: float) -> None:
         self.p2p_pull_back_for(guild_id, user_id, now)
 
-    def _p2p_pair_total(self, guild_id: int, a: int, b: int, now: float) -> int:
-        """この2人（どちらが売り手でも）の、24時間の取引額の合計。共済のオファー購入（kyosai_offer_trades）と合わせて数える。"""
+    def _p2p_pair_total(self, guild_id: int, buyer_id: int, seller_id: int, now: float) -> int:
+        """支払う側 buyer_id から受取側 seller_id への、24時間の取引額の合計（方向別）。共済のオファー購入（kyosai_offer_trades）と合わせて数える。"""
         market_sum = self._scalar(
             "SELECT COALESCE(SUM(c.sold_price), 0) "
             "FROM market_listings l JOIN market_closures c ON c.listing_id = l.id "
             "WHERE l.guild_id=? AND l.status='sold' AND c.closed_at>? "
-            "AND ((l.seller_id=? AND c.buyer_id=?) OR (l.seller_id=? AND c.buyer_id=?))",
-            (guild_id, now - 86400, a, b, b, a),
+            "AND l.seller_id=? AND c.buyer_id=?",
+            (guild_id, now - 86400, seller_id, buyer_id),
         )
         kyosai_sum = self._scalar(
             "SELECT COALESCE(SUM(total), 0) FROM kyosai_offer_trades WHERE guild_id=? AND traded_at>? "
-            "AND ((seller=? AND buyer=?) OR (seller=? AND buyer=?))",
-            (guild_id, now - 86400, a, b, b, a),
+            "AND seller=? AND buyer=?",
+            (guild_id, now - 86400, seller_id, buyer_id),
         )
         return market_sum + kyosai_sum
+
+    def _pair_limit_for(self, guild_id: int, buyer_id: int, now: float) -> int:
+        """支払う側（買い手）の運転資本から求める、この相手への24時間の支払い上限。"""
+        return p2p.pair_daily_limit_for(self._working_capital_reader(guild_id, buyer_id, now))
 
     def _p2p_can_receive(self, guild_id: int, buyer_id: int, row: Any) -> Failure | None:
         """買い手が、この出品を受け取れないなら Failure。受け取れるなら None。"""
@@ -118,9 +130,10 @@ class P2PRepo(ScopedRepo, IP2PRepo):
             return reason
         if row["seller_id"] == tm.TEIAI_SELLER:  # 帝愛からの購入は、送金の抜け道にならない
             return None
-        used = self._p2p_pair_total(guild_id, row["seller_id"], buyer_id, now)
-        if used + amount > p2p.PAIR_DAILY_LIMIT:
-            return fail("p2p_pair_limit", limit=p2p.PAIR_DAILY_LIMIT, used=used, amount=amount)
+        used = self._p2p_pair_total(guild_id, buyer_id, row["seller_id"], now)
+        limit = self._pair_limit_for(guild_id, buyer_id, now)
+        if used + amount > limit:
+            return fail("p2p_pair_limit", limit=limit, used=used, amount=amount)
         return None
 
     def p2p_list(
@@ -402,8 +415,8 @@ class P2PRepo(ScopedRepo, IP2PRepo):
                     continue
                 buyer = row["bidder_id"]
                 reason = self._p2p_can_receive(gid, buyer, row)
-                used = 0 if teiai_row else self._p2p_pair_total(gid, row["seller_id"], buyer, now)
-                if not reason and not teiai_row and used + row["bid"] > p2p.PAIR_DAILY_LIMIT:
+                used = 0 if teiai_row else self._p2p_pair_total(gid, buyer, row["seller_id"], now)
+                if not reason and not teiai_row and used + row["bid"] > self._pair_limit_for(gid, buyer, now):
                     reason = fail("p2p_pair_limit_short")
                 if not reason:
                     self._p2p_sell(gid, row, buyer, row["bid"], now)

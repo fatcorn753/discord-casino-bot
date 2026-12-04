@@ -8,7 +8,7 @@ from domain.errors import Outcome, fail
 from domain.ports.contracts import KyosaiAuctionEventRow, KyosaiAuctionRow
 from infra.db.sql_loader import sql
 
-from .daily import KyosaiRepo as Base
+from .offers import KyosaiRepo as Base
 
 
 class KyosaiRepo(Base):
@@ -56,6 +56,7 @@ class KyosaiRepo(Base):
                 # 売れ残りの出し直しは告知しない（同じ口の出し直しで、告知チャンネルを埋めないように）
                 if not any(e["event"] == "unsold" for e in events):
                     events.append({**listed, "event": "listed"})
+            self._post_cross_scan_for(gid, now)  # 落札で口が動いて復活した待機枠の事後交差を幾何平均で拾う（#251）
         return events
 
     def kyosai_bid(self, user_id: int, amount: int, now: float) -> Outcome[KyosaiAuctionRow]:

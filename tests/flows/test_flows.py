@@ -549,8 +549,8 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "ルーレット",
     }
     kyosai = next(p for p in payloads if p["name"] == "共済")
-    # 入札・投票・購入は /共済 状況 のパネルに集約し、オファー枠管理は /共済 オファー に配置（#191・#193）
-    assert {o["name"] for o in kyosai["options"]} == {"状況", "オファー", "動議"}
+    # 口座・ガバナンスは /共済 状況、P2P 市場は /共済 板、オファー枠管理は /共済 オファー に配置（#191・#193・#253）
+    assert {o["name"] for o in kyosai["options"]} == {"状況", "板", "オファー", "動議"}
 
 
 # ----------------- 抜け道・競合に対する回帰テスト ----------------- #

@@ -874,13 +874,16 @@ def test_ordinary_workers_find_relics_by_chance_and_the_foreman_does_not_dig():
     assert 0.004 < per_hour < 0.01  # 職人1人で、1週間に1つほど
 
 
-def test_relic_table_is_ordered_by_rarity_and_values_fit_the_pair_cap():
+def test_relic_table_is_ordered_by_rarity_and_price_range_is_the_list_band():
     ps = [r[3] for r in lab.RELICS]
     vs = [r[4] for r in lab.RELICS]
     assert ps == sorted(ps, reverse=True) and vs == sorted(vs)  # 珍しいほど価値が高い
-    from domain import p2p
+    from domain import p2p, shop
 
-    assert max(vs) <= p2p.PAIR_DAILY_LIMIT  # 一番高い発掘品も、1回の取引の上限に収まる
+    # 出品単価は固定の上限では切らず定価の5倍まで（#254。ペア上限は約定時に支払う側の運転資本で見る）
+    top = max(shop.RELIC_VALUE, key=lambda key: shop.RELIC_VALUE[key])
+    lo, hi = p2p.price_range("item", top, 1)
+    assert hi == shop.RELIC_VALUE[top] * 5 and lo <= hi
 
 
 def test_foreman_luck_raises_relic_chances_too():

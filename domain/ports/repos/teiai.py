@@ -298,6 +298,10 @@ class IKyosaiRepo(IGuildScopedRepo):
     def kyosai_offer_cross(self, owner: int, frame_id: int, now: float) -> list[KyosaiOfferFill]:
         raise NotImplementedError
 
+    def kyosai_post_cross_scan(self, now: float) -> list[KyosaiOfferFill]:
+        """事後交差スキャン（#251）: 公開定価末端の売り枠と買い枠が P_b >= P_s なら幾何平均単価で自動約定した分を返す。"""
+        raise NotImplementedError
+
     def kyosai_offer_bid(
         self, buyer: int, frame_id: int, unit_price: int, units: int, now: float
     ) -> Outcome[KyosaiOfferBidResult]:

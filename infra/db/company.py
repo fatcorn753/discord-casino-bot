@@ -398,6 +398,32 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                     bankrupt.append({"user_id": c["user_id"], "name": c["name"]})
         return bankrupt
 
+    def company_collect_living_costs(self, day: str, amounts: dict[int, int]) -> dict[int, int]:
+        """生活費を回収し、実際に引けた額だけ帝愛物産のプールへ入れる。"""
+        collected: dict[int, int] = {}
+        with self._db.tx():
+            gid = self._g()
+            last_day = self._scalar("SELECT day FROM living_cost_runs WHERE guild_id=?", (gid,))
+            if last_day is not None and last_day >= day:
+                return collected
+            for user_id, amount in amounts.items():
+                if amount <= 0 or self._account.debt(gid, user_id) > 0:
+                    continue
+                balance = self._account.raw_balance(gid, user_id)
+                paid = min(amount, balance)
+                if paid <= 0:
+                    continue
+                self._account.apply(gid, user_id, -paid, "資産比例の生活費", kind="living_cost")
+                self._house.house_receive_for(gid, paid)
+                self._notice_sink.note_for(gid, user_id, "living_cost", amount=paid)
+                collected[user_id] = paid
+            self._conn.execute(
+                "INSERT INTO living_cost_runs (guild_id, day) VALUES (?, ?) "
+                "ON CONFLICT(guild_id) DO UPDATE SET day=excluded.day",
+                (gid, day),
+            )
+        return collected
+
     # ------------------------------------------------------------------ #
     # 純資産・差し押さえ（ValuationSource / 強制執行・破産のステップから使う）
     # ------------------------------------------------------------------ #

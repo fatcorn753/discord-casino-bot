@@ -1348,3 +1348,34 @@ def test_band_netting_pairs_exceed_band_single_side_caps_and_skip_broke_standby(
     assert by_id[5].won_units == 3
     assert res.won_sell_units == 6 and res.won_buy_units == 6
     assert res.consumed_sell == {1: 6, 2: 6} and res.consumed_buy == {1: 6, 3: 6}
+
+
+# ----------------------------- 事後交差の幾何平均約定価格（#251） ----------------------------- #
+def test_geometric_cross_price_is_symmetric_and_matches_equal_log_returns():
+    import math
+
+    assert kyosai.geometric_cross_price(100, 400) == 200
+    assert kyosai.geometric_cross_price(400, 100) == 200  # 対称（売り・買いを入れ替えても同じ）
+    assert kyosai.geometric_cross_price(100, 300) == 173  # round(sqrt(30000))
+    assert kyosai.geometric_cross_price(200, 250) == 224  # round(sqrt(50000))
+    assert kyosai.geometric_cross_price(1, 10_000) == 100
+    for s, b in ((100, 400), (37, 913), (999, 1000), (10_000, 90_000)):
+        p = kyosai.geometric_cross_price(s, b)
+        # 整数丸めの分だけ誤差があるが、対数リターンの絶対値はほぼ一致する（等対数リターン）
+        assert abs(math.log(p / s) + math.log(p / b)) < 0.02
+    assert kyosai.geometric_cross_price(250, 1_000) == 500  # sqrt が整数なら対数リターンは厳密に一致
+
+
+def test_geometric_cross_price_handles_zero_and_equal_prices():
+    assert kyosai.geometric_cross_price(0, 500) == 0  # P_s = 0 なら 0
+    assert kyosai.geometric_cross_price(500, 0) == 0
+    assert kyosai.geometric_cross_price(0, 0) == 0
+    assert kyosai.geometric_cross_price(-5, 100) == 0  # 負の単価も 0
+    assert kyosai.geometric_cross_price(777, 777) == 777  # P_s = P_b ならその値
+
+
+def test_geometric_cross_price_stays_within_sell_and_buy_range():
+    for s in range(0, 2_001, 7):
+        for b in range(0, 2_001, 13):
+            p = kyosai.geometric_cross_price(s, b)
+            assert min(s, b) <= p <= max(s, b)  # 交差時は P_s <= P <= P_b を厳密に保証
