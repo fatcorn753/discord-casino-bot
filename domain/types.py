@@ -29,21 +29,35 @@ FIXED_KEYS = (
     "tools",
     "loans_lent_long",
 )  # 固定資産（長期貸付金・延滞債権を含む）
-LIABILITY_KEYS = ("debt", "loans_owed", "margin_owed")  # 負債（parts の値はマイナスで持つ）
+CURRENT_LIABILITY_KEYS = (
+    "debt",
+    "loans_owed_short",
+    "margin_owed",
+)  # 流動負債（短期借入金・帝愛借金・信用担保不足。parts の値はマイナスで持つ）
+FIXED_LIABILITY_KEYS = ("loans_owed_long",)  # 固定負債（長期借入金・延滞債務。parts の値はマイナスで持つ）
+LIABILITY_KEYS: tuple[str, ...] = CURRENT_LIABILITY_KEYS + FIXED_LIABILITY_KEYS
 PART_KEYS: tuple[str, ...] = LIQUID_KEYS + FIXED_KEYS + LIABILITY_KEYS
 
 
 def asset_groups(parts: dict) -> dict[str, int]:
-    """内訳を、貸借対照表の区分に小計する。{liquid, fixed, gross（liquid+fixed）, liabilities（正の額）, liquid_net（運転資本 = liquid−liabilities）, net（=parts の合計）}。"""
+    """内訳を、貸借対照表の区分に小計する。
+
+    {liquid, fixed, gross（liquid+fixed）, current_liabilities, fixed_liabilities,
+    liabilities（正の額）, liquid_net（運転資本 = liquid − current_liabilities）, net（=parts の合計）}。
+    """
     liquid = sum(parts.get(k, 0) for k in LIQUID_KEYS)
     fixed = sum(parts.get(k, 0) for k in FIXED_KEYS)
-    liabilities = -sum(parts.get(k, 0) for k in LIABILITY_KEYS)
+    current_liabilities = -sum(parts.get(k, 0) for k in CURRENT_LIABILITY_KEYS)
+    fixed_liabilities = -sum(parts.get(k, 0) for k in FIXED_LIABILITY_KEYS)
+    liabilities = current_liabilities + fixed_liabilities
     return {
         "liquid": liquid,
         "fixed": fixed,
         "gross": liquid + fixed,
+        "current_liabilities": current_liabilities,
+        "fixed_liabilities": fixed_liabilities,
         "liabilities": liabilities,
-        "liquid_net": liquid - liabilities,
+        "liquid_net": liquid - current_liabilities,
         "net": liquid + fixed - liabilities,
     }
 

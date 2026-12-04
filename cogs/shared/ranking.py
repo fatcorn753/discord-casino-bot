@@ -16,16 +16,16 @@ _GROUP_KEYS = {
     "net": ("liquid", "fixed", "liabilities"),
     "gross": ("liquid", "fixed"),
     "liquid": ("fixed", "liabilities"),
-    "liquid_net": ("liquid", "liabilities"),
+    "liquid_net": ("liquid", "current_liabilities"),
 }
-_GROUP_NAMES = {"liquid": "流動", "fixed": "固定", "liabilities": "負債"}
+_GROUP_NAMES = {"liquid": "流動", "fixed": "固定", "liabilities": "負債", "current_liabilities": "流動負債"}
 
 
 def _groups_text(g: dict[str, int], measure: str = "net") -> str:
     """主数値の内訳になる区分の小計（0 の区分は省く）。主数値と同額になる区分だけのときは、重複なので出さない。
 
     net（純資産）は 流動・固定・負債、gross（総資産）は 流動・固定、liquid（流動資産）は 固定・負債、
-    liquid_net（運転資本 = 流動資産 − 負債）は 流動・負債を括弧に出す。
+    liquid_net（運転資本 = 流動資産 − 流動負債）は 流動・流動負債を括弧に出す。
     """
     keys = _GROUP_KEYS.get(measure, _GROUP_KEYS["net"])
     parts = [(k, g[k]) for k in keys if g[k]]
@@ -47,7 +47,7 @@ def build_embed(
 ) -> discord.Embed:
     """上位 TOP_N 人のランキングの埋め込みを作る。guild_ids を渡すと、その人たちの中での順位。
 
-    measure は "net"（純資産）・"gross"（総資産）・"liquid"（流動資産）・"liquid_net"（運転資本 = 流動資産 − 負債。負債が上回ればマイナス表示）のどれか（domain.types.asset_groups のキー）。
+    measure は "net"（純資産）・"gross"（総資産）・"liquid"（流動資産）・"liquid_net"（運転資本 = 流動資産 − 流動負債。流動負債が上回ればマイナス表示）のどれか（domain.types.asset_groups のキー）。
     viewer_id を渡すと、その人が圏外のときに、自分の順位を最後に足す。
     """
     ranked = repos.ranked_assets(measure, guild_ids)

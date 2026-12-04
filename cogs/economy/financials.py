@@ -15,7 +15,7 @@ import discord
 from cogs.shared import ui
 from cogs.shared.ranking import section_lines
 from domain import financials as fin
-from domain.types import FIXED_KEYS, LIABILITY_KEYS, LIQUID_KEYS, asset_groups
+from domain.types import CURRENT_LIABILITY_KEYS, FIXED_KEYS, FIXED_LIABILITY_KEYS, LIQUID_KEYS, asset_groups
 from services.financials import CashFlowReport, FinancialsService, ProfitLossReport
 from services.ranking import RankingService
 
@@ -139,7 +139,7 @@ def _period_range_text(since: float, until: float) -> str:
 
 
 def bs_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:
-    """貸借対照表（B/S）。ランキングの内訳と同じ区分に、運転資本（流動資産 − 負債）も載せる。時点の数字なので期間はない。"""
+    """貸借対照表（B/S）。ランキングと同じ区分に、運転資本（流動資産 − 流動負債）も載せる。時点の数字なので期間はない。"""
     found = next(((total, parts) for uid, total, parts in repos.net_assets() if uid == user_id), None)
     if found is None:
         return ui.embed(
@@ -155,14 +155,16 @@ def bs_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:
     lines.append("\n**🏛️ 固定資産**")
     lines += section(FIXED_KEYS) or ["（なし）"]
     lines.append(f"\n**総資産（流動＋固定）: {ui.pelica(g['gross'])}**")
-    lines.append(f"**⚖️ 運転資本（流動 − 負債）: {ui.pelica(g['liquid_net'])}**")
-    lines.append("\n**📉 負債**")
-    lines += section(LIABILITY_KEYS, negate=True) or ["（なし）"]
+    lines.append(f"**⚖️ 運転資本（流動資産 − 流動負債）: {ui.pelica(g['liquid_net'])}**")
+    lines.append("\n**📉 流動負債**")
+    lines += section(CURRENT_LIABILITY_KEYS, negate=True) or ["（なし）"]
+    lines.append("\n**🧱 固定負債**")
+    lines += section(FIXED_LIABILITY_KEYS, negate=True) or ["（なし）"]
     lines.append(f"\n**負債合計: {ui.pelica(g['liabilities'])}**")
     lines.append(f"\n**🧾 純資産（総資産 − 負債）: {ui.pelica(g['net'])}**")
     e = ui.embed(f"🧾 {name} の貸借対照表（B/S）", "\n".join(lines), ui.GOLD)
     e.set_footer(
-        text="短期貸付金（3日以下）は流動、長期・延滞は固定 ｜ 着せ替え等は買値、馬は購入価格＋引退金の見込み、発掘品は目安の価値、工具・寮は強化費用"
+        text="短期貸借（3日以下）は流動、長期・延滞は固定 ｜ 着せ替え等は買値、馬は購入価格＋引退金の見込み、発掘品は目安の価値、工具・寮は強化費用"
     )
     return e
 

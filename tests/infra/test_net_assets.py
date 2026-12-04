@@ -79,12 +79,12 @@ def test_horse_is_worth_price_plus_retire_value_and_stays_while_listed(eco):
 def test_loans_are_split_into_lent_asset_and_owed_liability(eco):
     insert_test_loan(eco, A, B, 1000, guild_id=G, term_days=7, accepted_at=time.time(), due=time.time() + 86400)
     eco.db.conn.commit()
-    # 期間7日 > 3日なので固定資産（長期貸付金）側に集計される
-    assert parts(eco, A)["loans_lent_long"] == 1000 and parts(eco, B)["loans_owed"] == -1000
+    # 期間7日 > 3日なので固定資産（長期貸付金）／固定負債（長期借入金）側に集計される
+    assert parts(eco, A)["loans_lent_long"] == 1000 and parts(eco, B)["loans_owed_long"] == -1000
 
 
 def test_loans_split_at_3_days_into_liquid_short_and_fixed_long_or_overdue(eco):
-    """3日以下の正常な貸付は流動（短期貸付金）、3日超と延滞中は固定（長期貸付金・延滞債権）。純資産は区分移動のみで不変。"""
+    """3日以下の正常な貸借は流動（短期貸付金／短期借入金）、3日超と延滞中は固定（長期・延滞）。運転資本は流動資産 − 流動負債。"""
     from domain.types import asset_groups
 
     now = time.time()
@@ -94,13 +94,19 @@ def test_loans_split_at_3_days_into_liquid_short_and_fixed_long_or_overdue(eco):
         eco, A, B, 4000, guild_id=G, term_days=1, status="overdue", accepted_at=now, due=now + 86400
     )  # 延滞: 固定
     eco.db.conn.commit()
-    p = parts(eco, A)
-    assert p["loans_lent_short"] == 1000 and p["loans_lent_long"] == 2000 + 4000
-    assert parts(eco, B)["loans_owed"] == -(1000 + 2000 + 4000)
-    g = asset_groups(p)
-    assert g["liquid"] == 1000 + 1000  # 現金 1,000 + 短期貸付金 1,000
-    assert g["fixed"] == 6000
-    assert g["net"] == sum(p.values()) == g["liquid"] + g["fixed"] - g["liabilities"]  # 純資産の不変条件
+    p_a = parts(eco, A)
+    assert p_a["loans_lent_short"] == 1000 and p_a["loans_lent_long"] == 2000 + 4000
+    p_b = parts(eco, B)
+    assert p_b["loans_owed_short"] == -1000 and p_b["loans_owed_long"] == -(2000 + 4000)
+    g_a = asset_groups(p_a)
+    assert g_a["liquid"] == 1000 + 1000  # 現金 1,000 + 短期貸付金 1,000
+    assert g_a["fixed"] == 6000
+    assert g_a["net"] == sum(p_a.values()) == g_a["liquid"] + g_a["fixed"] - g_a["liabilities"]
+    g_b = asset_groups(p_b)
+    assert g_b["current_liabilities"] == 1000 and g_b["fixed_liabilities"] == 6000
+    assert g_b["liabilities"] == 7000
+    assert g_b["liquid_net"] == g_b["liquid"] - 1000  # 固定負債（長期・延滞）は運転資本から引かない
+    assert g_b["net"] == sum(p_b.values()) == g_b["liquid"] + g_b["fixed"] - g_b["liabilities"]
 
 
 def test_net_ranking_and_bs_embeds(eco):
@@ -329,7 +335,7 @@ def test_liquid_net_ranking_puts_debtors_below_and_hides_duplicates(eco):
     assert [(u, t) for u, t, _g in repos.ranked_assets("liquid_net")] == [(B, 1500), (A, 1000)]
     text = must(ranking.build_embed(repos, None, "t", measure="liquid_net").description)
     assert text.index(f"<@{B}>") < text.index(f"<@{A}>")
-    assert "**1,000ペリカ**（流動 1,900・負債 900）" in text  # 主数値は運転資本。括弧は固定を省く
+    assert "**1,000ペリカ**（流動 1,900・流動負債 900）" in text  # 主数値は運転資本。括弧は流動・流動負債のみ
     assert "固定" not in text
     assert (
         "**1,500ペリカ**\n" in text + "\n" and "**1,500ペリカ**（" not in text
@@ -364,12 +370,30 @@ def test_liquid_tab_ranks_by_liquid_and_hides_the_liquid_subtotal(eco):
 def test_groups_text_suppresses_subtotals_that_duplicate_the_main_value():
     from cogs.shared.ranking import _groups_text
 
-    g = {"liquid": 1900, "fixed": 0, "gross": 1900, "liabilities": 900, "liquid_net": 1000, "net": 1000}
+    g = {
+        "liquid": 1900,
+        "fixed": 0,
+        "gross": 1900,
+        "current_liabilities": 900,
+        "fixed_liabilities": 0,
+        "liabilities": 900,
+        "liquid_net": 1000,
+        "net": 1000,
+    }
     assert _groups_text(g, "net") == "（流動 1,900・負債 900）"
     assert _groups_text(g, "gross") == ""  # 流動だけで総資産と同額なので重複
     assert _groups_text(g, "liquid") == "（負債 900）"  # 流動は主数値なので出さず、固定・負債だけ出す
-    assert _groups_text(g, "liquid_net") == "（流動 1,900・負債 900）"
-    only_liquid = {"liquid": 1500, "fixed": 0, "gross": 1500, "liabilities": 0, "liquid_net": 1500, "net": 1500}
+    assert _groups_text(g, "liquid_net") == "（流動 1,900・流動負債 900）"
+    only_liquid = {
+        "liquid": 1500,
+        "fixed": 0,
+        "gross": 1500,
+        "current_liabilities": 0,
+        "fixed_liabilities": 0,
+        "liabilities": 0,
+        "liquid_net": 1500,
+        "net": 1500,
+    }
     assert _groups_text(only_liquid, "net") == ""  # 流動だけで純資産と同額なので重複
     assert _groups_text(only_liquid, "gross") == ""
     assert _groups_text(only_liquid, "liquid") == ""
