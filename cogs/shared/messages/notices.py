@@ -7,6 +7,7 @@ NoticeFormatter = MessageEntry
 
 
 NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
+    "living_cost": lambda p: f"💸 資産比例の生活費として {p['amount']:,}ペリカを帝愛物産に納めました。",
     "grace_entered": lambda p: (
         f"⚠️ 借金が {p['grace_debt']:,}ペリカ に達し、**破産猶予**に入りました。"
         f"<t:{int(p['until'])}:R> までに借金を {p['grace_debt']:,}ペリカ 未満へ戻せなければ、強制破産です。"

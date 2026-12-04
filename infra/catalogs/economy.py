@@ -11,6 +11,7 @@ from domain.ports.catalog_types.economy import (
     BondsCatalogContract,
     EconomyCatalogContract,
     KyosaiSectionContract,
+    LivingCostSectionContract,
     LoansSectionContract,
     P2pSectionContract,
     PollSectionContract,
@@ -187,6 +188,12 @@ class TransferSection(TransferSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class LivingCostSection(LivingCostSectionContract):
+    exemption: int = Field(ge=0)
+    rate: float = Field(ge=0, le=1)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class LoansSection(LoansSectionContract):
     user_min_principal: int = Field(gt=0)
     min_term_days: int = Field(gt=0)
@@ -292,6 +299,7 @@ class StreamSection(StreamSectionContract):
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class EconomyCatalog(EconomyCatalogContract):
     wallet: WalletSection
+    living_cost: LivingCostSection
     transfer: TransferSection
     loans: LoansSection
     quizpay: QuizpaySection
