@@ -229,3 +229,55 @@ def test_legacy_empty_kind_rows_are_classified_by_reason(eco):
     assert pl.statement.expense.by_kind["transfer_fee"] == 10
     assert "trust_deposit" not in pl.statement.revenue.by_kind
     assert "trust_deposit" not in pl.statement.expense.by_kind
+
+
+def test_gains_tax_is_recorded_as_actual_expense_and_operating_cf(eco):
+    """#281: 現物売却・信用決済のキャピタルゲイン税が P/L 費用・営業 CF に実額で計上され、C/F 恒等式が成り立つ。"""
+    now = eco.db.clock.now_ts()
+    eco.wallet.credit(1, 1_000_000, "テスト")
+    assert eco.crypto.crypto_buy(1, 200_000, 1000.0, "cs").ok
+    sell = eco.crypto.crypto_sell(1, None, 1300.0, "cs")
+    assert sell.ok and sell.tax > 0
+
+    assert eco.margin.long_open(1, 400_000, 1000.0, 5, "cs").ok
+    close = eco.margin.long_close(1, None, 1300.0, "cs")
+    assert close.ok and close.tax > 0
+
+    total_tax = sell.tax + close.tax
+    svc = _service(eco)
+    pl = svc.profit_loss(0, 1, 0.0, now + 100.0)
+    cf = svc.cash_flow(0, 1, 0.0, now + 100.0)
+    assert pl.statement.expense.by_kind["gains_tax"] == total_tax
+    assert cf.statement.operating.by_kind["gains_tax"] == -total_tax
+    assert cf.statement.investing.by_kind["crypto_sell"] == sell.money + sell.tax
+    assert cf.statement.net == (cf.cash_end or 0)
+
+
+def test_pinhane_on_daily_and_labor_is_recorded_as_actual_expense_and_operating_cf(eco):
+    """#281: デイリー・地下作業のピンハネが総額入金＋費用支出行（pinhane）として P/L・営業 CF に実額計上される。"""
+    now = eco.db.clock.now_ts()
+    eco.wallet.balance(1)
+    with eco.db.tx():
+        eco.debt.owe_for(0, 1, 5_000, "テスト")
+    today = eco.db.clock.now().date()
+    daily = eco.wallet.claim_daily(1, today, today.toordinal())
+    assert daily.ok and daily.skimmed > 0
+
+    # 地下作業の稼ぎもピンハネ込みで精算
+    eco.db.conn.execute(
+        "INSERT INTO labor_pot (guild_id, user_id, pot) VALUES (0, 1, 1000) "
+        "ON CONFLICT(guild_id, user_id) DO UPDATE SET pot=1000"
+    )
+    eco.db.conn.commit()
+    flushed = eco.labor.labor_collect(1, now + 1, str(today), detail=True)
+    assert isinstance(flushed, dict) and flushed["skimmed"] > 0
+
+    total_skim = daily.skimmed + flushed["skimmed"]
+    svc = _service(eco)
+    pl = svc.profit_loss(0, 1, 0.0, now + 100.0)
+    cf = svc.cash_flow(0, 1, 0.0, now + 100.0)
+    assert pl.statement.expense.by_kind["pinhane"] == total_skim
+    assert cf.statement.operating.by_kind["pinhane"] == -total_skim
+    assert pl.statement.revenue.by_kind["daily"] == daily.amount
+    assert pl.statement.revenue.by_kind["labor_earn"] == 1000
+    assert cf.statement.net == (cf.cash_end or 0)

@@ -183,25 +183,24 @@ class WalletRepo(ScopedRepo, IWalletRepo):
             )  # 発掘品（王家の黄金冠）の効果
             debt_before = self._account.debt(gid, user_id)
             skimmed = teiai.skim(amount) if debt_before > 0 else 0  # 借金中は、帝愛がピンハネ（借金の元本は減らない）
-            if skimmed:
-                self._account.ledger(
-                    gid,
-                    user_id,
-                    0,
-                    self._account.raw_balance(gid, user_id),
-                    f"帝愛のピンハネ（デイリー {skimmed:,}ペリカ）",
-                    kind="pinhane_memo",
-                )
-                self._bank.bank_income_for(gid, skimmed, self._now())  # 帝愛銀行へ入る（サーモスタット経由）
             credit = amount - skimmed
             self._account.apply(
                 gid,
                 user_id,
-                credit,
+                amount,
                 f"デイリー（{streak}日連続{'・2倍券' if boosted else ''}{'・連続守り券' + str(guarded) + '枚' if guarded else ''}）",
                 income=credit,
                 kind="daily",
             )
+            if skimmed:
+                self._account.apply(
+                    gid,
+                    user_id,
+                    -skimmed,
+                    f"帝愛のピンハネ（デイリー {skimmed:,}ペリカ）",
+                    kind="pinhane",
+                )
+                self._bank.bank_income_for(gid, skimmed, self._now())  # 帝愛銀行へ入る（サーモスタット経由）
             repaid = debt_before - self._account.debt(gid, user_id)
             seed = self._debt.topup_seed_for(gid, user_id)  # 借金中で、手元が種銭の枠に満たなければ、枠まで貸す
             self._conn.execute(
