@@ -66,19 +66,23 @@ def _fixed_to_buyable(frame: OfferFrame, eff: int, buyout_of: OfferFrame | None)
     return {
         "id": frame.id,
         "seller": frame.seller,
-        "units": frame.units,
+        "min_delta": frame.min_delta,
+        "max_delta": frame.max_delta,
+        "net_delta": frame.net_delta,
         "effective_units": eff,
-        "unit_price": frame.unit_price,
+        "unit_price": frame.unit_price or 0,
         "target_kind": frame.target.kind,
         "target_user_id": frame.target.user_id,
         "expiration": frame.expiration,
         "auction": False,
         "board_id": None,
-        "board_units": frame.units,
+        "board_min_delta": frame.min_delta,
+        "board_max_delta": frame.max_delta,
+        "board_net_delta": frame.net_delta,
         "board_effective_units": eff,
         "board_expiration": frame.expiration,
         "buyout_of_id": buyout_of.id if buyout_of is not None else None,
-        "min_bid_unit_price": frame.unit_price,
+        "min_bid_unit_price": frame.unit_price or 0,
         "bid_count": 0,
         "top_bids": [],
     }
@@ -93,12 +97,18 @@ def _collect_chain_entries(frame: OfferFrame, chain: list[OfferFrame], out: list
 
 class KyosaiRepo(Base):
     def _seller_frame_lookup(self, guild_id: int, seller: int) -> tuple[dict[int, int | None], dict[int, int]]:
+        """(親マップ, 各枠の売り側の残り上限)。min_delta が None（親委譲）の枠は総口数を上限として扱う。"""
         rows = self._all(
-            "SELECT id, parent_id, units FROM kyosai_offer_frames WHERE guild_id=? AND seller=?",
+            "SELECT id, parent_id, min_delta, net_delta FROM kyosai_offer_frames WHERE guild_id=? AND seller=?",
             (guild_id, seller),
         )
         parent_map = {int(r["id"]): (int(r["parent_id"]) if r["parent_id"] is not None else None) for r in rows}
-        node_caps = {int(r["id"]): int(r["units"]) for r in rows}
+        node_caps = {
+            int(r["id"]): (
+                int(r["net_delta"]) - int(r["min_delta"]) if r["min_delta"] is not None else kyosai.TOTAL_UNITS
+            )
+            for r in rows
+        }
         return parent_map, node_caps
 
     def _active_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
@@ -121,7 +131,8 @@ class KyosaiRepo(Base):
             return []
         available = []
         for root in kyosai.build_offer_forest(rows, now):
-            available.extend(root.collect_available_offers(buyer, seller_units, now))
+            available.extend(root.collect_available_offers(buyer, seller_units, now, total_units=kyosai.TOTAL_UNITS))
+        available = [e for e in available if e.frame.side == kyosai.SIDE_SELL]
         if not available:
             return []
         parent_map, node_caps = self._seller_frame_lookup(guild_id, seller)
@@ -133,22 +144,27 @@ class KyosaiRepo(Base):
                 continue
             bid_rows, bid_inputs = self._cached_board_bids(guild_id, entry.board.id, parent_map, bid_cache)
             entry_chain = _chain_ids_of(entry.frame.id, parent_map)
-            min_req = kyosai.min_required_bid_price(entry.frame.unit_price, entry_chain, node_caps, bid_inputs)
+            min_req = kyosai.min_required_bid_price(entry.frame.unit_price or 0, entry_chain, node_caps, bid_inputs)
+            board = entry.board
             out.append(
                 {
                     "id": entry.frame.id,
                     "seller": entry.frame.seller,
-                    "units": entry.frame.units,
+                    "min_delta": entry.frame.min_delta,
+                    "max_delta": entry.frame.max_delta,
+                    "net_delta": entry.frame.net_delta,
                     "effective_units": entry.effective_units,
-                    "unit_price": entry.frame.unit_price,
+                    "unit_price": entry.frame.unit_price or 0,
                     "target_kind": entry.frame.target.kind,
                     "target_user_id": entry.frame.target.user_id,
                     "expiration": entry.frame.expiration,
                     "auction": True,
-                    "board_id": entry.board.id,
-                    "board_units": entry.board.units,
+                    "board_id": board.id,
+                    "board_min_delta": board.min_delta,
+                    "board_max_delta": board.max_delta,
+                    "board_net_delta": board.net_delta,
                     "board_effective_units": entry.board_effective_units,
-                    "board_expiration": entry.board.expiration,
+                    "board_expiration": board.expiration,
                     "buyout_of_id": None,
                     "min_bid_unit_price": min_req,
                     "bid_count": len(bid_rows),
@@ -292,18 +308,20 @@ class KyosaiRepo(Base):
             if chain is None or not chain[-1].visible_to(buyer):
                 return False, fail("kyosai_frame_not_found")
             frame = chain[-1]
+            if frame.side != kyosai.SIDE_SELL:
+                return False, fail("kyosai_frame_not_found")
             if not frame.auction:
                 return False, fail("kyosai_frame_not_auction")
             board_chain = kyosai.find_auction_board_chain(chain)
             assert board_chain is not None
             board = board_chain[-1]
-            eff = kyosai.effective_units_of_chain(chain, self.units_of_for(gid, seller))
+            eff = kyosai.effective_sell_units(chain, self.units_of_for(gid, seller))
             if eff <= 0:
                 return False, fail("kyosai_frame_sold_out")
             if units > eff:
                 return False, fail("kyosai_frame_bid_limit", max_units=eff)
-            if unit_price < frame.unit_price:
-                return False, fail("kyosai_offer_bid_low", need=frame.unit_price)
+            if unit_price < (frame.unit_price or 0):
+                return False, fail("kyosai_offer_bid_low", need=frame.unit_price or 0)
             return self._place_offer_bid(gid, buyer, seller, frame, board, unit_price, units, now)
 
     def _place_offer_bid(
@@ -321,7 +339,7 @@ class KyosaiRepo(Base):
         active_rows = self._active_bids_for_board(gid, board.id)
         existing_inputs = _to_bid_inputs(active_rows, parent_map)
         entry_chain = _chain_ids_of(frame.id, parent_map)
-        min_req = kyosai.min_required_bid_price(frame.unit_price, entry_chain, node_caps, existing_inputs)
+        min_req = kyosai.min_required_bid_price(frame.unit_price or 0, entry_chain, node_caps, existing_inputs)
         if unit_price < min_req:
             return False, fail("kyosai_offer_bid_outbid", need=min_req)
 
@@ -516,7 +534,8 @@ class KyosaiRepo(Base):
             self._notify_settlement_bid(gid, board_id, a)
         for nid, used_u in consumed.items():
             if used_u > 0:
-                self._conn.execute("UPDATE kyosai_offer_frames SET units = MAX(0, units - ?) WHERE id=?", (used_u, nid))
+                # 売りの競り精算: チェーン全祖先の net_delta を売った分だけ減らす（v15）
+                self._conn.execute("UPDATE kyosai_offer_frames SET net_delta = net_delta - ? WHERE id=?", (used_u, nid))
         self._close_board_frames(gid, seller, board_id, "expired")
         if sold_units > 0:
             self._note.note_for(

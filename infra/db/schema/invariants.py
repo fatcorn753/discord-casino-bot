@@ -356,11 +356,17 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
     ),
     ("kyosai_offer_frames_count", (("kyosai_offer_frames", (), "COUNT(*)"),)),
     (
-        # v14 で side 列を足しても、既存の枠はすべて売りオファーのまま（#234）
-        "kyosai_offer_frames_sell_count",
+        # v15（#255）で units → min_delta/max_delta に変わるため、区間の幅の合計も不変条件にする。
+        # v15 は COALESCE(max_delta, 0) - COALESCE(min_delta, 0) の合計、v14 以前は units の合計で、
+        # 売りは 0-(-units)=units、買いは units-0=units、private→band 変換でも一致する。
+        "kyosai_offer_frames_span_sum",
         (
-            ("kyosai_offer_frames", ("side",), "COALESCE(SUM(CASE WHEN side='sell' THEN 1 ELSE 0 END), 0)"),
-            ("kyosai_offer_frames", (), "COUNT(*)"),
+            (
+                "kyosai_offer_frames",
+                ("max_delta", "min_delta"),
+                "COALESCE(SUM(COALESCE(max_delta, 0) - COALESCE(min_delta, 0)), 0)",
+            ),
+            ("kyosai_offer_frames", ("units",), "COALESCE(SUM(units), 0)"),
         ),
     ),
     (

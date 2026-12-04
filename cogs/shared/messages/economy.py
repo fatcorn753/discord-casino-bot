@@ -59,7 +59,6 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_bad_buyer": lambda p: "自分や帝愛には譲れません。",
     "kyosai_no_auction": lambda p: "いま競りに出ている口はありません。",
     "kyosai_bid_low": lambda p: f"入札は {p['need']:,}ペリカ 以上にしてください。",
-    "kyosai_units_short": lambda p: f"譲れる口は {p['have']:,}口 です。",
     "kyosai_gate_locked": lambda p: (
         "いまは口の売買が止まっています（帝愛銀行の準備率が低いか、破産猶予中の人がいます）。"
     ),
@@ -71,8 +70,13 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_frame_is_auction": lambda p: "この枠は競り形式です。`/共済 状況` の「🔨 競りに入札」から入札してください。",
     "kyosai_frame_not_auction": lambda p: "この枠は定価オファーです。「🛒 購入する」から購入してください。",
     "kyosai_frame_has_bids": lambda p: "すでに入札が付いている競り枠のため、条件の編集・手動削除はできません。",
-    "kyosai_frame_price_required": lambda p: "ルート枠を作成するときは単価の指定が必要です。",
-    "kyosai_frame_units_exceeded": lambda p: f"指定できる口数は親枠の残口数（{p['limit']:,}口）までです。",
+    "kyosai_frame_price_required": lambda p: (
+        "この枠は単価の指定が必要です（ルート枠、または同じ向きの祖先がいない・直接の親が逆向きの子枠です）。"
+    ),
+    "kyosai_frame_band_required": lambda p: "バンド枠は下限 L と上限 U の両方を指定してください。",
+    "kyosai_bad_band": lambda p: (
+        f"バンドの範囲は -{p['total']:,}..{p['total']:,} の中で、下限 L <= 上限 U にしてください。"
+    ),
     "kyosai_frame_bad_expiration": lambda p: "有効期限は現在時刻より先を指定してください。",
     "kyosai_frame_expiration_too_long": lambda p: f"有効期限は最長 {p['max_days']}日 までです。",
     "kyosai_frame_expiration_exceeds_parent": lambda p: (
@@ -85,11 +89,11 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_buy_frame_exhausted": lambda p: (
         "この買いオファーは、いま買える口が残っていません（買い手の残高不足や、カタギでなくなった場合を含みます）。"
     ),
-    "kyosai_buy_units_too_many": lambda p: (
-        f"買いオファーで買える口数は {p['limit']:,}口 までです（総口数から自分の保有口数を引いた数）。"
+    "kyosai_buy_no_auction": lambda p: "買いオファーは定価だけです（競りにも、競り枠の直下にも作れません）。",
+    "kyosai_mixed_band_no_auction": lambda p: (
+        "上限が 0 より大きい（または上限のない）混合バンドを祖先に持つ枠は競りにできません。"
+        "競りにできるのは売り枠と、売り専用バンド（上限が 0 以下）だけです。"
     ),
-    "kyosai_buy_no_auction": lambda p: "買いオファーは定価だけです（競りにはできません）。",
-    "kyosai_frame_side_mismatch": lambda p: "子枠は親枠と同じ向き（売り / 買い）にしかできません。",
     "kyosai_frame_bid_limit": lambda p: f"この競り枠に入札できるのは最大 {p['max_units']:,}口 までです。",
     "kyosai_offer_bid_low": lambda p: f"入札単価は最低開始単価（{p['need']:,}ペリカ/口）以上にしてください。",
     "kyosai_offer_bid_outbid": lambda p: f"この競り枠では単価 {p['need']:,}ペリカ/口 以上の入札が必要です。",
