@@ -71,6 +71,15 @@ def test_price_range_follows_the_list_price_and_the_fee_and_increment_rules():
     assert p2p.end_after_bid(1_000.0, 900.0) == 1_200.0  # 締切の5分前を切ったら、5分延びる
 
 
+def test_pair_daily_limit_for_is_the_working_capital_rate_with_a_floor():
+    assert p2p.PAIR_DAILY_LIMIT_FLOOR == 20_000 and p2p.PAIR_DAILY_LIMIT_RATE == 0.20
+    assert p2p.pair_daily_limit_for(0) == 20_000  # 運転資本ゼロでも床の 20,000
+    assert p2p.pair_daily_limit_for(-5_000) == 20_000  # 運転資本が負でも床（支払いは 0 扱い）
+    assert p2p.pair_daily_limit_for(50_000) == 20_000  # 10,000 は床に負ける
+    assert p2p.pair_daily_limit_for(500_000) == 100_000
+    assert p2p.pair_daily_limit_for(1_234_567) == 246_913  # floor(1,234,567 × 0.20)
+
+
 # ----------------------------- 出品 ----------------------------- #
 def test_listing_an_item_takes_it_from_the_inventory_and_cancel_returns_it(eco):
     give(eco, S, CARROT, 5)
@@ -241,37 +250,95 @@ def test_winner_who_can_no_longer_receive_gets_a_refund_and_the_item_goes_back(e
     )
 
 
-# ----------------------------- 送金の抜け道 ----------------------------- #
-def test_same_pair_trades_are_capped_per_day_so_the_market_is_not_a_transfer_loophole(eco):
-    give(eco, S, shop.INSURANCE, 30)
-    price = shop.BY_ID[shop.INSURANCE].price * 5  # 定価の幅の上限いっぱい
-    total = 0
-    bought = 0
-    while True:
-        ok, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
-        assert ok
-        ok, why = eco.p2p.p2p_buy(B, lid, NOW + bought + 1)
-        if not ok:
-            assert why.code == "p2p_pair_limit" and why.params["limit"] == p2p.PAIR_DAILY_LIMIT
-            break
-        total += price
-        bought += 1
-        assert bought < 30
-    assert total <= p2p.PAIR_DAILY_LIMIT
-    ok, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
-    assert eco.p2p.p2p_buy(C, lid, NOW + 100)[0]  # 別の相手なら、買える（上限は、2人の組ごと）
+# ----------------------------- 送金の抜け道（運転資本ベース・方向別） ----------------------------- #
+def test_pair_limit_floor_applies_to_low_working_capital_buyers(eco):
+    """運転資本が低い買い手は、最低額（FLOOR=2万）までしかその相手へ支払えない。20,001 で拒否される。"""
+    D = 4
+    eco.wallet.balance(D)
+    with eco.db.tx():
+        set_test_balance(eco, D, 30_000, guild_id=G)  # 運転資本 30,000 → 上限は床の 20,000
+    assert eco.assets.working_capital_for(G, D, NOW) == 30_000
+    assert eco.p2p._pair_limit_for(G, D, NOW) == p2p.PAIR_DAILY_LIMIT_FLOOR == 20_000
+    hid = horse(eco, S)
+    ok, lid = eco.p2p.p2p_list(S, "horse", str(hid), 1, "fixed", 20_001, None, NOW)
+    assert ok  # 単価の固定上限はなく、床超えの値段も出品できる
+    ok_buy, why = eco.p2p.p2p_buy(D, lid, NOW + 1)
+    assert not ok_buy and why.code == "p2p_pair_limit"
+    assert why.params == {"limit": 20_000, "used": 0, "amount": 20_001}  # 20,001 で拒否される
+    hid2 = horse(eco, S)
+    _, lid2 = eco.p2p.p2p_list(S, "horse", str(hid2), 1, "fixed", 20_000, None, NOW)
+    assert eco.p2p.p2p_buy(D, lid2, NOW + 2)[0]  # 20,000 ちょうどは買える
+
+
+def test_pair_limit_scales_with_the_payers_working_capital_over_100k(eco):
+    """現金を多く持つ高運転資本の買い手は運転資本の20%まで大口取引できる（旧10万固定上限を超える）。"""
+    with eco.db.tx():
+        set_test_balance(eco, B, 1_500_000, guild_id=G)  # 運転資本 1,500,000 → 上限 300,000
+    assert eco.assets.working_capital_for(G, B, NOW) == 1_500_000
+    limit = eco.p2p._pair_limit_for(G, B, NOW)
+    assert limit == 300_000 and limit > 100_000
+    hid = horse(eco, S)
+    ok, lid = eco.p2p.p2p_list(S, "horse", str(hid), 1, "fixed", 150_000, None, NOW)  # 10万超の高額出品
+    assert ok and eco.p2p.p2p_buy(B, lid, NOW + 1)[0]  # 約定時に支払う側の動的上限で通る
+    hid2 = horse(eco, S)
+    _, lid2 = eco.p2p.p2p_list(S, "horse", str(hid2), 1, "fixed", 150_000, None, NOW)
+    ok2, why = eco.p2p.p2p_buy(B, lid2, NOW + 2)
+    assert (
+        not ok2 and why.code == "p2p_pair_limit" and why.params["used"] == 150_000 and why.params["amount"] == 150_000
+    )
+
+
+def test_pair_limit_ignores_fixed_assets_and_subtracts_liabilities(eco):
+    """持ち物・馬・発掘品などの固定資産は運転資本に含めず、負債（帝愛借金）は差し引かれる。"""
+    D = 4
+    eco.wallet.balance(D)
+    with eco.db.tx():
+        set_test_balance(eco, D, 200_000, guild_id=G)
+    give(eco, D, shop.CARROT, 10)  # 持ち物（固定資産）
+    horse(eco, D)  # 馬（固定資産）
+    give(eco, D, "relic_vase", 1)  # 発掘品（固定資産）
+    assert eco.assets.working_capital_for(G, D, NOW) == 200_000  # 固定資産は運転資本に含まれない
+    assert eco.p2p._pair_limit_for(G, D, NOW) == 40_000  # 200,000 × 20%
+    with eco.db.tx():
+        set_test_debt(eco, D, 60_000, guild_id=G)
+    assert eco.assets.working_capital_for(G, D, NOW) == 140_000  # 負債 60,000 が差し引かれる
+    assert eco.p2p._pair_limit_for(G, D, NOW) == 28_000
+
+
+def test_pair_limit_is_counted_per_direction_and_per_pair(eco):
+    """A→B の支払いが上限に達しても、B→A は別枠（B の上限まで）。別の相手とも別枠。"""
+    D = 4
+    eco.wallet.balance(D)
+    with eco.db.tx():
+        set_test_balance(eco, D, 30_000, guild_id=G)  # D の上限は床の 20,000
+    give(eco, S, shop.INSURANCE, 5)
+    price = shop.BY_ID[shop.INSURANCE].price * 5  # 10,000
+    for i in range(2):
+        _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+        assert eco.p2p.p2p_buy(D, lid, NOW + i + 1)[0]  # D→S が 20,000 に達する
+    _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+    ok, why = eco.p2p.p2p_buy(D, lid, NOW + 3)
+    assert not ok and why.code == "p2p_pair_limit" and why.params["limit"] == 20_000  # D→S は上限
+    ok, lid2 = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+    assert eco.p2p.p2p_buy(C, lid2, NOW + 4)[0]  # 別の相手（C→S）なら買える
+    give(eco, D, shop.CARROT, 1)
+    _, lid3 = eco.p2p.p2p_list(D, "item", shop.CARROT, 1, "fixed", 1_000, None, NOW)
+    assert eco.p2p.p2p_buy(S, lid3, NOW + 5)[0]  # 逆方向 S→D は S の上限の別枠なので買える
 
 
 def test_the_pair_cap_resets_after_24_hours(eco):
-    give(eco, S, shop.INSURANCE, 30)
-    price = shop.BY_ID[shop.INSURANCE].price * 5
-    n = p2p.PAIR_DAILY_LIMIT // price
-    for i in range(n):
+    D = 4
+    eco.wallet.balance(D)
+    with eco.db.tx():
+        set_test_balance(eco, D, 30_000, guild_id=G)
+    give(eco, S, shop.INSURANCE, 5)
+    price = shop.BY_ID[shop.INSURANCE].price * 5  # 10,000
+    for i in range(2):
         _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
-        assert eco.p2p.p2p_buy(B, lid, NOW + i + 1)[0]
+        assert eco.p2p.p2p_buy(D, lid, NOW + i + 1)[0]
     _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
-    assert not eco.p2p.p2p_buy(B, lid, NOW + 100)[0]
-    assert eco.p2p.p2p_buy(B, lid, NOW + 86_400 + 100)[0]
+    assert not eco.p2p.p2p_buy(D, lid, NOW + 3)[0]  # 20,000 使い切りで拒否
+    assert eco.p2p.p2p_buy(D, lid, NOW + 86_400 + 3)[0]  # 24時間たてばまた買える
 
 
 # ----------------------------- 一覧 ----------------------------- #
@@ -474,7 +541,7 @@ def test_relics_can_be_traded_within_their_reference_value_range(eco):
     value = shop.RELIC_VALUE[rid]
     give(eco, S, rid, 2)
     lo, hi = p2p.price_range("item", rid, 1)
-    assert lo == max(p2p.MIN_PRICE, int(value * 0.10)) and hi == min(p2p.PAIR_DAILY_LIMIT, value * 5)
+    assert lo == max(p2p.MIN_PRICE, int(value * 0.10)) and hi == value * 5  # 固定のペア上限では切らない
     assert not eco.p2p.p2p_list(S, "item", rid, 1, "fixed", lo - 1, None, NOW)[0]  # 安すぎる
     ok, lid = eco.p2p.p2p_list(S, "item", rid, 1, "fixed", value, None, NOW)
     assert ok and eco.shop.inventory(S)[rid] == 1
@@ -484,13 +551,31 @@ def test_relics_can_be_traded_within_their_reference_value_range(eco):
     assert eco.p2p.p2p_settle(NOW + 7 * 3600)[0][1] == "sold" and eco.shop.inventory(B)[rid] == 2
 
 
-def test_the_most_valuable_relic_still_fits_under_the_pair_cap(eco):
+def test_price_range_is_the_list_price_band_without_a_fixed_pair_cap(eco):
+    """出品単価に10万の固定上限は設けない（★つきの高価な発掘品も定価の5倍まで出せる）。ペア上限は約定時に支払う側で見る。"""
     top = max(shop.RELIC_VALUE, key=lambda key: shop.RELIC_VALUE[key])
     lo, hi = p2p.price_range("item", top, 1)
-    assert hi <= p2p.PAIR_DAILY_LIMIT and lo <= hi  # ★つきの高価な品も、売れない値段の幅にならない
+    assert hi == shop.RELIC_VALUE[top] * 5 and lo <= hi
     plain = "relic_fossil"
     lo, hi = p2p.price_range("item", plain, 1)
-    assert hi <= p2p.PAIR_DAILY_LIMIT and lo < shop.RELIC_VALUE[plain] <= hi
+    assert hi == shop.RELIC_VALUE[plain] * 5 and lo < shop.RELIC_VALUE[plain] <= hi
+
+
+def test_listing_over_100k_is_allowed_and_rejected_only_by_the_payers_dynamic_limit(eco):
+    """10万超の出品も作成でき、買うときに支払う側の運転資本ベースの上限でのみ拒否される。"""
+    give(eco, S, "relic_vase", 1)  # 目安 25,000 → 定価の5倍 = 125,000 まで出せる
+    price = 125_000
+    ok, lid = eco.p2p.p2p_list(S, "item", "relic_vase", 1, "fixed", price, None, NOW)
+    assert ok and price > 100_000
+    # C は運転資本 500,000 → 上限 100,000 なので 125,000 は買えない
+    with eco.db.tx():
+        set_test_balance(eco, C, 500_000, guild_id=G)
+    ok_c, why_c = eco.p2p.p2p_buy(C, lid, NOW + 1)
+    assert not ok_c and why_c.code == "p2p_pair_limit" and why_c.params["limit"] == 100_000
+    # 高運転資本の B なら買える
+    with eco.db.tx():
+        set_test_balance(eco, B, 1_500_000, guild_id=G)  # 運転資本 1,500,000 → 上限 300,000
+    assert eco.p2p.p2p_buy(B, lid, NOW + 2)[0]
 
 
 # ----------------------------- 競売の画面（タブ・絞り込み・並び順） ----------------------------- #
@@ -800,7 +885,7 @@ def test_teiai_relic_auction_pays_the_bank_and_skips_the_pair_limit(eco, daily):
     eco.wallet.credit(B, 200_000, "テスト")
     [lid] = eco.p2p.p2p_teiai_daily(NOW, random.Random(1))
     relic = eco.p2p.p2p_get(lid)["ref"]
-    bid = p2p.PAIR_DAILY_LIMIT + 1_000  # 帝愛からなら、同じ2人の1日の上限を超えても買える
+    bid = 500_000  # 帝愛からなら、支払う側の1日の上限を超えても買える
     assert eco.p2p.p2p_bid(B, lid, bid, NOW + 10)[0]
     b0, st0 = eco.wallet.balance(B), eco.bank.bank_status(time.time())
     assert [res for _r, res in eco.p2p.p2p_settle(NOW + 2 * 86400)] == ["sold"]

@@ -1,10 +1,12 @@
 """経済・デイリー・送金・週間ランキング補完のアプリケーションサービス。"""
 
 import datetime
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from domain import living_cost
 from domain import missions as missions_mod
 from domain.earnings import MemoInfo
+from domain.errors import Notice
 from domain.ports.clock import IClock
 from domain.ports.contracts import (
     LedgerEntry,
@@ -17,6 +19,7 @@ from domain.ports.contracts import (
 from domain.ports.repos import (
     IAssetRepo,
     IBondRepo,
+    ICompanyRepo,
     ICryptoRepo,
     IEarningsRepo,
     INoticeRepo,
@@ -24,7 +27,7 @@ from domain.ports.repos import (
     IShopRepo,
     IWalletRepo,
 )
-from domain.types import INITIAL_BALANCE, DailyResult, TransferResult, asset_groups
+from domain.types import INITIAL_BALANCE, LIABILITY_KEYS, LIQUID_KEYS, DailyResult, TransferResult, asset_groups
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,7 @@ class MissionBoard:
 class DailyClaimOutcome:
     result: DailyResult
     memo: MemoInfo | None = None
+    notices: list[Notice] = field(default_factory=list)
 
 
 class EconomyService:
@@ -73,6 +77,7 @@ class EconomyService:
         crypto: ICryptoRepo,
         bonds: IBondRepo,
         assets: IAssetRepo,
+        company: ICompanyRepo | None = None,
     ) -> None:
         self._wallet = wallet
         self._notices = notices
@@ -83,6 +88,7 @@ class EconomyService:
         self._crypto = crypto
         self._bonds = bonds
         self._assets = assets
+        self._company = company
 
     # ------------------------------ 残高・履歴（読み取り） ------------------------------ #
     def balance_of(self, guild_id: int, user_id: int) -> int:
@@ -142,9 +148,36 @@ class EconomyService:
         result = self._wallet.for_guild(guild_id).claim_daily(user_id, now.date(), slot)
         if not result.ok:
             return DailyClaimOutcome(result=result)
-        self._notices.for_guild(guild_id).take_notices(user_id)
+        notices = self._notices.for_guild(guild_id).take_notices(user_id)
         memo = self._earnings.for_guild(guild_id).earnings_memo(user_id, now.timestamp())
-        return DailyClaimOutcome(result=result, memo=memo)
+        return DailyClaimOutcome(result=result, memo=memo, notices=notices)
+
+    def collect_living_costs(
+        self,
+        guild_id: int,
+        today: datetime.date,
+        exemption: int,
+        rate: float,
+    ) -> dict[int, int]:
+        """直近7日以内にデイリーを受け取った人から、資産比例の生活費を回収する。"""
+        if self._company is None:
+            raise RuntimeError("生活費回収には会社リポジトリが必要です")
+        wallet = self._wallet.for_guild(guild_id)
+        since = today - datetime.timedelta(days=7)
+        active = wallet.active_daily_users(since, today)
+        parts = self._assets.for_guild(guild_id).asset_parts(self.clock.now_ts())
+        charges: dict[int, int] = {}
+        for user_id in active:
+            user_parts = parts.get(user_id)
+            if user_parts is None:
+                continue
+            liquid = sum(user_parts.get(key, 0) for key in LIQUID_KEYS)
+            liabilities = -sum(user_parts.get(key, 0) for key in LIABILITY_KEYS)
+            debt = max(0, -user_parts.get("debt", 0))
+            amount = living_cost.calculate(liquid, liabilities, debt, True, exemption, rate)
+            if amount:
+                charges[user_id] = amount
+        return self._company.for_guild(guild_id).company_collect_living_costs(today.isoformat(), charges)
 
     def transfer(
         self,

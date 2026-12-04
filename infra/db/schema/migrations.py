@@ -8,6 +8,7 @@ import time
 from domain import kyosai, labor
 from domain.types import INITIAL_BALANCE
 from infra.db.schema.ddl import TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL, TEIAI_LOAN_TRANCHES_DDL
+from infra.db.schema.ddl.company import LIVING_COST_RUNS_DDL
 from infra.db.schema.tables import INVENTORY_DDL, PROFILE_DDL, USERS_DDL, new_quiz_order
 
 
@@ -245,7 +246,7 @@ def _cols_of(conn: sqlite3.Connection, table: str) -> set[str]:
 
 def stage3_schema_needs_sync(conn: sqlite3.Connection) -> bool:
     """Stage 3 の追加列・追加表が未反映かどうかを返す（#154 v8 予約との共存用）。"""
-    if not _table_exists(conn, "teiai_loan_tranches"):
+    if not _table_exists(conn, "teiai_loan_tranches") or not _table_exists(conn, "living_cost_runs"):
         return True
     checks = (
         ("teiai_deposits", ("unseasoned_amount", "seasoned_ts")),
@@ -280,6 +281,7 @@ def ensure_stage3_schema(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE margin_positions ADD COLUMN unpaid_fee REAL NOT NULL DEFAULT 0")
     conn.execute(TEIAI_LOAN_TRANCHES_DDL)
     conn.execute(TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL)
+    conn.execute(LIVING_COST_RUNS_DDL)
 
 
 # 銘柄を足す前の表（主キーに symbol がない）。CSトークンだけだった頃の記録は、すべて symbol='cs' として移す

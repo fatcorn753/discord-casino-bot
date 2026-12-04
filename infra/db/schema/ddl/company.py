@@ -60,7 +60,14 @@ COMPANY_STAKES_DDL = """
         FOREIGN KEY (guild_id, investor_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
 
+LIVING_COST_RUNS_DDL = """
+    CREATE TABLE IF NOT EXISTS living_cost_runs (
+        guild_id INTEGER PRIMARY KEY,
+        day      TEXT NOT NULL
+    )"""
+
 STATEMENTS: tuple[str, ...] = (
     COMPANIES_DDL,
     COMPANY_STAKES_DDL,
+    LIVING_COST_RUNS_DDL,
 )
