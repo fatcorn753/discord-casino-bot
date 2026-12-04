@@ -1051,3 +1051,26 @@ def test_allocate_reverse_auction_bids_cheap_first_with_caps_and_standby():
         seller_transferable={B: 10},
     )
     assert allocs4[0].won_units == 5 and allocs4[0].status == "won" and consumed4 == {1: 5}
+
+
+def test_max_required_ask_price_uses_min_bottleneck_across_chain():
+    node_caps = {1: 10, 2: 5}
+    bids = [
+        kyosai.AuctionBidInput(1, B, 150, 5, (1, 2)),
+        kyosai.AuctionBidInput(2, C, 200, 5, (1,)),
+    ]
+    assert kyosai.max_required_ask_price(300, (1, 2), node_caps, bids) == 149
+
+
+def test_allocate_reverse_auction_bids_deducts_seller_transferable_across_bids():
+    allocs, consumed = kyosai.allocate_reverse_auction_bids(
+        buyer_units_cap=10,
+        buyer_cash=100_000,
+        node_caps={1: 10},
+        active_bids=[kyosai.AuctionBidInput(1, B, 80, 4, (1,))],
+        seller_transferable={B: 5},
+        standby_bids=[kyosai.AuctionBidInput(2, B, 90, 4, (1,))],
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    assert by_id[1].won_units == 4 and by_id[2].won_units == 1 and by_id[2].status == "partial"
+    assert consumed == {1: 5}

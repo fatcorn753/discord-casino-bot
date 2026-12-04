@@ -818,7 +818,7 @@ def max_required_ask_price(
     bottlenecks = [exhaust_price[nid] for nid in entry_chain_ids if rem.get(nid, 0) <= 0 and nid in exhaust_price]
     if not bottlenecks:
         return ceiling_price
-    p = max(bottlenecks)
+    p = min(bottlenecks)
     if p <= 0:
         return None
     return min(p - 1, ceiling_price)
@@ -885,6 +885,8 @@ def allocate_reverse_auction_bids(
         for bid in sorted(phase, key=lambda b: (b.unit_price, b.bid_id)):
             won = _won_of(bid)
             buyer_rem -= won
+            if transferable is not None and won > 0:
+                transferable[bid.bidder] = max(0, transferable.get(bid.bidder, 0) - won)
             if bid.unit_price > 0:
                 cash_rem -= won * bid.unit_price
             if room is not None and won > 0 and bid.unit_price > 0:
