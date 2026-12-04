@@ -281,8 +281,8 @@ KYOSAI_OFFER_FRAMES_V10_DDL = """
         FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""
 
-KYOSAI_OFFER_FRAMES_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194・#234）
+KYOSAI_OFFER_FRAMES_V14_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（v14 互換: v15 で符号付き相対バンドへ再構築。#255）
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id       INTEGER NOT NULL,
         seller         INTEGER NOT NULL CHECK (seller > 0),
@@ -300,6 +300,33 @@ KYOSAI_OFFER_FRAMES_DDL = """
         CHECK (
             (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
             OR (target_kind IN ('public', 'private') AND target_user_id IS NULL)
+        ),
+        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
+    )"""
+
+KYOSAI_OFFER_FRAMES_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194・#234・#255 v15: 符号付き相対バンド）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        seller         INTEGER NOT NULL CHECK (seller > 0),
+        parent_id      INTEGER,
+        min_delta      INTEGER,                        -- 区間の下限 L（符号付き。None は親委譲）
+        max_delta      INTEGER,                        -- 区間の上限 U（符号付き。None は親委譲）
+        net_delta      INTEGER NOT NULL DEFAULT 0,     -- 累積純変化量 Δ（買い = +、売り = -）
+        unit_price     INTEGER CHECK (unit_price IS NULL OR unit_price >= 0),  -- band は NULL 固定
+        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'user')),  -- v15 で private 廃止
+        target_user_id INTEGER,
+        expiration     REAL    NOT NULL,
+        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
+        created_at     REAL    NOT NULL DEFAULT 0,
+        auction        INTEGER NOT NULL DEFAULT 0 CHECK (auction IN (0, 1)),
+        side           TEXT    NOT NULL DEFAULT 'sell' CHECK (side IN ('sell', 'buy', 'band')),  -- v15（#255）
+        CHECK ((side = 'band' AND unit_price IS NULL) OR (side IN ('sell', 'buy') AND unit_price IS NOT NULL)),
+        CHECK (min_delta IS NULL OR max_delta IS NULL OR min_delta <= max_delta),
+        CHECK (auction = 0 OR side = 'sell' OR (side = 'band' AND max_delta IS NOT NULL AND max_delta <= 0)),
+        CHECK (
+            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
+            OR (target_kind = 'public' AND target_user_id IS NULL)
         ),
         FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""
