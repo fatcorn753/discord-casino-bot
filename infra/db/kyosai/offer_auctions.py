@@ -977,8 +977,14 @@ class KyosaiRepo(Base):
             }
         bidders = {b["bidder"] for b in (*bids, *standby)}
         eligible = frozenset(uid for uid in bidders if self._is_katagi_for(gid, uid, now))
-        # #239: 各売り手のその時点の譲渡可能口数（ロックは active のみ）とペア日次上限の残枠
-        transferable = {uid: self.transferable_units_of_for(gid, uid) for uid in bidders}
+        # #239: 各売り手のその時点の譲渡可能口数とペア日次上限の残枠。この盤自体のロックは精算で解除される
+        # 成立に使われるので、自分のこの盤へのロック分は譲渡可能に足し戻す
+        own_locked: dict[int, int] = {}
+        for b in (*bids, *standby):
+            own_locked[b["bidder"]] = own_locked.get(b["bidder"], 0) + int(b["locked_units"])
+        transferable = {
+            uid: self.transferable_units_of_for(gid, uid) + own_locked.get(uid, 0) for uid in bidders
+        }
         pair_room = {
             uid: max(
                 0,
