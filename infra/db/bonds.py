@@ -13,15 +13,18 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from domain import bonds as bonds_mod
+from domain import market as market_mod
 from domain import rates, yield_curve
 from domain.errors import Outcome, fail
 from domain.ports.bridges import (
     DebtRepayHook,
+    GainsTaxCollector,
     IBankCashFlow,
     IBondHoldings,
     IMarginCollateralGuard,
     NoOpMarginCollateralGuard,
     noop_debt_repay_hook,
+    noop_gains_tax_collector,
 )
 from domain.ports.contracts import ActiveBond, BondQuote, BondRow, HoldingBook
 from domain.ports.repos import IBondRepo
@@ -49,12 +52,15 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         collateral_guard: IMarginCollateralGuard | None = None,
         guild_id: int = 0,
         strict: bool = False,
+        *,
+        tax: GainsTaxCollector | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
         self._bank = bank
         self._debt_repay: DebtRepayHook = debt_repay or noop_debt_repay_hook
         self._collateral_guard: IMarginCollateralGuard = collateral_guard or NoOpMarginCollateralGuard()
+        self._tax: GainsTaxCollector = tax or noop_gains_tax_collector
 
     def bond_buy(self, user_id: int, kind_key: str, amount: int, now: float) -> Outcome[str]:
         """債券を買う。(成功か, Failure | "") を返す。"""
@@ -149,6 +155,9 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 self._account.apply(
                     gid, row["user_id"], paid, f"債券償還:{kind.name}", income=interest, kind="bond_redemption"
                 )
+                self._tax(
+                    gid, row["user_id"], interest, market_mod.is_taxable_category("bonds"), f"{kind.name}満期利息"
+                )
                 self._debt_repay(gid, row["user_id"], row["principal"], f"帝愛への返済（債券の元本:{kind.name}）")
                 self._conn.execute(sql("bonds", "mark_paid"), (paid, row["id"]))
                 out.append({**row, "status": "paid", "paid": paid})
@@ -199,7 +208,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 reason = self._collateral_guard.check_bond_cancel(gid, user_id, bond_id)
                 if reason is not None:
                     return False, reason
-            return self.bond_cancel_locked_for(gid, user_id, bond_id, now)
+            return self.bond_cancel_locked_for(gid, user_id, bond_id, now, taxable=True)
 
     def active_bonds_for(self, guild_id: int, user_id: int) -> list[ActiveBond]:
         """持っている（status='active' の）債券（古い順）。呼び出し側のトランザクションの中で使う。"""
@@ -235,7 +244,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         self._account.apply(guild_id, user_id, payout, reason, kind=kind)
 
     def bond_cancel_locked_for(
-        self, guild_id: int, user_id: int, bond_id: int, now: float | None = None
+        self, guild_id: int, user_id: int, bond_id: int, now: float | None = None, *, taxable: bool = False
     ) -> Outcome[int]:
         """bond_cancel の本体（呼び出し側が、ロックとトランザクションの中で使う）。"""
         row = self._one(
@@ -251,5 +260,12 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         refund = self._sale_value_for(guild_id, row, at)
         # もともと自分のお金なので、借金の徴収はしない
         self._settle_early_for(guild_id, user_id, row["principal"], refund, at, "返金:債券売却")
+        self._tax(
+            guild_id,
+            user_id,
+            refund - row["principal"],
+            taxable and market_mod.is_taxable_category("bonds"),
+            f"{kind.name}売却",
+        )
         self._conn.execute(sql("bonds", "mark_cancelled"), (refund, bond_id))
         return True, refund

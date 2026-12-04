@@ -75,6 +75,7 @@ class MarketSection(MarketSectionContract):
     short_leverages: tuple[int, ...] = Field(min_length=1)
     short_min_margin: int = Field(gt=0)
     gains_tax_brackets: tuple[TaxBracketConfig, ...] = Field(min_length=1)
+    gains_tax_targets: Mapping[str, bool]
     borrow_rate_per_day: Mapping[str, float]
     short_liquidity_sensitivity: float = Field(ge=0)
     short_pin_gap_fee: float = Field(ge=0)

@@ -182,7 +182,9 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
             f"{name}売却:{market_mod.lots(units)}@{market_mod.fmt(price)}",
             kind="crypto_sell",
         )
-        tax = self._tax(guild_id, user_id, proceeds - removed, taxable, f"{name}売却")
+        tax = self._tax(
+            guild_id, user_id, proceeds - removed, taxable and market_mod.is_taxable_category("spot"), f"{name}売却"
+        )
         if units == have:
             self._conn.execute(
                 "DELETE FROM crypto WHERE guild_id=? AND user_id=? AND symbol=?", (guild_id, user_id, symbol)

@@ -24,7 +24,7 @@ SELECT MAX(ts)
 FROM ledger
 WHERE
     guild_id = ? AND user_id = ?
-    AND kind NOT IN ('kyosai_dividend', 'trust_interest', 'kyosai_excess_charge');
+    AND kind NOT IN ('kyosai_dividend', 'trust_interest', 'kyosai_excess_charge', 'gains_tax');
 
 -- name: select_created_at
 SELECT created_at

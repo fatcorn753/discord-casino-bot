@@ -12,7 +12,14 @@ from domain import market as market_mod
 from domain import options as opt
 from domain.errors import Failure, Outcome, fail
 from domain.options import name_of as name_of
-from domain.ports.bridges import IBankCashFlow, IDebtOps, IOptionHoldings, NoOpDebtOps
+from domain.ports.bridges import (
+    GainsTaxCollector,
+    IBankCashFlow,
+    IDebtOps,
+    IOptionHoldings,
+    NoOpDebtOps,
+    noop_gains_tax_collector,
+)
 from domain.ports.contracts import HoldingBook, OptionBuyResult, OptionRow, OptionSettleRow, OptionWriteResult
 from domain.ports.repos import IOptionRepo
 from infra.db.account import AccountCore
@@ -37,6 +44,8 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         debt: IDebtOps | None = None,
         guild_id: int = 0,
         strict: bool = False,
+        *,
+        tax: GainsTaxCollector | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
@@ -45,6 +54,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         self._earnings = earnings
         self._bank = bank
         self._debt: IDebtOps = debt or NoOpDebtOps()
+        self._tax: GainsTaxCollector = tax or noop_gains_tax_collector
 
     def _option_events(self, now: float) -> list[Any]:
         """オプションの値付けに入れる出来事: ボラティリティ予告 + 満期までにある決算の発表（OPTION_HOURS の間）+ 各銘柄の情報漏洩度 π（#155）。"""
@@ -303,7 +313,9 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             )
         ]
 
-    def option_close_locked_for(self, guild_id: int, user_id: int, option_id: int, now: float) -> Outcome[int]:
+    def option_close_locked_for(
+        self, guild_id: int, user_id: int, option_id: int, now: float, *, taxable: bool = False
+    ) -> Outcome[int]:
         row = self._one(
             sql("options", "get_active_option"),
             (option_id, guild_id, user_id),
@@ -311,6 +323,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         if row is None:
             return False, fail("option_not_found")
         prices = self._market.latest_prices()
+        opt_taxable = taxable and market_mod.is_taxable_category("options")
         if row["side"] == "short":
             cost = self.option_close_cost(row, now, prices)
             back = row["margin"] - cost
@@ -323,6 +336,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 )
             elif back < 0:  # 買い戻しの費用が証拠金を超えた分は、強制執行と借金で払う
                 self._debt.owe_for(guild_id, user_id, -back, f"{name_of(row)}の買い戻し")
+            self._tax(guild_id, user_id, row["premium"] + back - row["margin"], opt_taxable, f"{name_of(row)}買い戻し")
             return True, back
         value = self.option_value(row, now, prices)
         paid = self._bank.bank_pay_for(guild_id, value, now) if value > 0 else 0
@@ -334,6 +348,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 f"{name_of(row)}売却:{market_mod.BY_KEY[row['symbol']].name}",
                 kind="option_sell",
             )
+            self._tax(guild_id, user_id, paid - row["premium"], opt_taxable, f"{name_of(row)}売却")
         self._conn.execute(sql("options", "mark_sold"), (paid, option_id))
         return True, paid
 
@@ -354,7 +369,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 and (reason := self._market.pin_reason(held["symbol"], "sell_call"))
             ):
                 return False, reason
-            return self.option_close_locked_for(gid, user_id, option_id, now)
+            return self.option_close_locked_for(gid, user_id, option_id, now, taxable=True)
 
     def option_settle(self, now: float) -> list[OptionSettleRow]:
         """満期を過ぎたオプションを決済する（このサーバー全員分）。決済した行（status と paid つき）を返す。"""
@@ -399,6 +414,13 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                             self._account.apply(
                                 gid, r["user_id"], paid, f"{name_of(r)}の満期（証拠金の戻り）", kind="option_expiry"
                             )
+                        self._tax(
+                            gid,
+                            r["user_id"],
+                            r["premium"] - gross,
+                            market_mod.is_taxable_category("options"),
+                            f"{name_of(r)}満期",
+                        )
                         if gross > r["margin"]:  # 損失が証拠金を超えた分は、全建玉の確定後に強制執行と借金で払う
                             shortfalls.append((r["user_id"], gross - r["margin"], f"{name_of(r)}の損失"))
                     case _:
@@ -412,6 +434,13 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                                 income=max(0, paid - r["premium"]),
                                 kind="option_payout",
                             )
+                        self._tax(
+                            gid,
+                            r["user_id"],
+                            paid - r["premium"],
+                            paid > 0 and market_mod.is_taxable_category("options"),
+                            f"{name_of(r)}満期配当",
+                        )
                 self._conn.execute(sql("options", "settle_option"), (status, paid, final, r["id"]))
                 out.append({**r, "status": status, "paid": paid, "final": final, "gross": gross})
             if not longs and inflow:

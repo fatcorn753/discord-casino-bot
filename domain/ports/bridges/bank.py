@@ -39,6 +39,11 @@ def noop_grace_enter_hook(guild_id: int, user_id: int, now: float) -> None:
     return None
 
 
+def noop_gains_tax_collector(guild_id: int, user_id: int, profit: int, taxable: bool, what: str) -> int:
+    """課税フック未接続時に 0 を返す LSP 準拠の既定動作。"""
+    return 0
+
+
 def compose_grace_enter_hooks(hooks: tuple[GraceEnterHook, ...]) -> GraceEnterHook:
     """複数の猶予入りフックを順次適用する合成フックを返す（OCP: 既存を修正せず追加できる）。"""
 
