@@ -864,7 +864,7 @@ class OfferFramePanel(ui.OwnerView):
             "🔨 共済オファー競り開始",
             f"<@{frame.seller}> が共済の口を競りに出しました（枠 **#{frame.id}**・{cap_note}・"
             f"{price_note}締切 <t:{int(frame.expiration)}:R>）。\n"
-            "`/共済 状況` の「📥 買う板」で競り枠を選ぶと開く入札画面から「単価 × 希望口数」で入札できます。",
+            "`/共済 板` の「📥 買う板」で競り枠を選ぶと開く入札画面から「単価 × 希望口数」で入札できます。",
         )
         try:
             await ui.send_channel(channel, embed=embed)
