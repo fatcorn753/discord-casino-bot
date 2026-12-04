@@ -545,7 +545,11 @@ def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_p
     asyncio.run(invoke(band_btn, as_interaction(it_band)))
     picker = it_band.response.edited[0]["view"]
     assert "バンド" in must(it_band.response.edited[0]["embed"].description)
-    assert not [b for b in buttons(picker) if b.label in ("🏷️ 定価", "🔨 競り")]  # バンドは方式ボタンを出さない
+    # #239 Phase B: バンドにも方式ボタン（🏷️ 定価 / 🔨 競り）が出る。ここでは 🔨 競りのバンド競り盤を作る
+    mode_labels = [b.label for b in buttons(picker) if b.label in ("🏷️ 定価", "🔨 競り")]
+    assert mode_labels == ["🏷️ 定価", "🔨 競り"]
+    it_auc = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🔨 競り"), as_interaction(it_auc)))
     it_pub = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
     modal = it_pub.response.modals[-1]
@@ -556,8 +560,39 @@ def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_p
     asyncio.run(modal.on_submit(as_interaction(it_sub)))
     assert "オファー枠を追加しました" in must(it_sub.response.edited[0]["embed"].title)
     band = cog._kyosai.offer_frames(G, A)[0]
-    assert band.side == kyosai.SIDE_BAND and band.min_delta == -20 and band.max_delta == 20 and band.unit_price is None
+    assert (
+        band.side == kyosai.SIDE_BAND
+        and band.min_delta == -20
+        and band.max_delta == 20
+        and band.unit_price is None
+        and band.auction is True
+    )
     assert "[-20..+20]" in must(it_add.origin_edits[0]["embed"].description)  # ツリーに設定バンドが表示される
+    assert "[⇄ バンド 🔨]" in must(it_add.origin_edits[0]["embed"].description)  # 競りバンドはツリーで 🔨 付き
+
+    # band 競り盤の配下には売り競り子・逆競り子を追加できる（#239 Phase B）
+    panel_band = OfferFramePanel(cog._kyosai, bot.repos.guild, A, G, selected_id=band.id)
+    it_add_b = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel_band) if b.label == "➕ 追加"), as_interaction(it_add_b)))
+    side_picker_b = it_add_b.followup.sent[0][1]["view"]
+    sell_btn_b = next(b for b in buttons(side_picker_b) if (b.label or "").startswith("📤 売りオファー"))
+    it_sb = interaction(A, guild, ch)
+    asyncio.run(invoke(sell_btn_b, as_interaction(it_sb)))
+    picker_b = it_sb.response.edited[0]["view"]
+    it_auc_b = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker_b) if b.label == "🔨 競り"), as_interaction(it_auc_b)))
+    it_pub_b = interaction(A, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(picker_b) if b.label == "🌐 全員公開"), as_interaction(it_pub_b)))
+    modal_b = it_pub_b.response.modals[-1]
+    modal_b.units._value = "8"
+    modal_b.unit_price._value = "100"
+    modal_b.duration._value = ""
+    it_sub_b = interaction(A, guild, ch)
+    asyncio.run(modal_b.on_submit(as_interaction(it_sub_b)))
+    assert "オファー枠を追加しました" in must(it_sub_b.response.edited[0]["embed"].title)
+    band_after = cog._kyosai.offer_frames(G, A)[0]
+    assert len(band_after.children) == 1 and band_after.children[0].side == kyosai.SIDE_SELL
+    assert band_after.children[0].auction is True and band_after.children[0].unit_price == 100
 
     # 📥 買いのルート枠: 買い口数を入れると max_delta が設定される。方式ボタン（定価/競り）が出る（#239）
     it_add2 = interaction(A, guild, ch)
@@ -949,3 +984,102 @@ def test_status_panel_lists_standby_sell_bid_and_row2_cancels_it(tmp_path, monke
     assert "取り消しました" in notice.title and "ロック" in notice.description
     assert cog._kyosai.standby_bids(G, B) == []
     assert cog._kyosai.locked_units(G, B) == 0 and cog._kyosai.transferable_units(G, B) == 10
+
+
+def test_status_panel_band_auction_board_lists_both_side_children_and_standby_cancel(tmp_path, monkeypatch):
+    """band 競り盤（#239 Phase B）では「📥 買う板」に売り競り子・「📤 売る板」に買い競り子が親競り盤つきで載り、
+    押し出された standby 入札は「待機中の入札」と row 2 の取消 Select でその場で取り消せる。"""
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    C, D = 3, 4
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    _with_announce(guild, ch)
+    bot.repos.for_guild(G).wallet.balance(A)
+    set_test_balance(bot.repos, A, 100_000, guild_id=G)
+    for uid in (B, C, D):
+        bot.repos.for_guild(G).wallet.balance(uid)
+        set_test_balance(bot.repos, uid, 100_000, guild_id=G)
+    give(bot, C, 10)
+    svc = cog._kyosai
+    ok, saved = svc.create_offer_frame(
+        G, A, min_delta=-10, max_delta=10, side=kyosai.SIDE_BAND, auction=True, target=kyosai.PUBLIC_TARGET
+    )
+    assert ok and not isinstance(saved, kyosai.Failure)
+    band = saved.frame
+    ok_s, saved_sc = svc.create_offer_frame(
+        G,
+        A,
+        parent_id=band.id,
+        min_delta=-8,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+    )
+    assert ok_s and not isinstance(saved_sc, kyosai.Failure)
+    sc = saved_sc.frame
+    ok_b, saved_bc = svc.create_offer_frame(
+        G,
+        A,
+        parent_id=band.id,
+        max_delta=6,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+    )
+    assert ok_b and not isinstance(saved_bc, kyosai.Failure)
+    bc = saved_bc.frame
+
+    # 「📥 買う板」には band 自身ではなく売り競り子だけが「親競り盤 #band」つきで載り、選ぶと入札モーダルが開く
+    panel_b = KyosaiPanel(svc, bot.repos.guild, B, G)
+    it = interaction(B, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel_b) if b.label == "📥 買う板"), as_interaction(it)))
+    view = it.response.edited[0]["view"]
+    desc = must(it.response.edited[0]["embed"].description)
+    assert f"🔨 競りオファー #{sc.id}" in desc and f"親競り盤 #{band.id}" in desc
+    assert [o.value for o in offer_select(view).options] == [str(sc.id)]
+    it2 = interaction(B, guild, ch)
+    it2.data = {"values": [str(sc.id)]}
+    asyncio.run(view._on_pick_buy_offer(as_interaction(it2)))
+    modal = it2.response.modals[-1]
+    assert isinstance(modal, BidOfferModal)
+    modal.unit_price._value = "200"
+    modal.units._value = "5"
+    it3 = interaction(B, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it3)))
+    assert "入札しました" in must(it3.followup.sent[0][1]["embed"].title)
+
+    # 「📤 売る板」には買い競り子だけが載り、選ぶと売り入札モーダルが開いて譲渡ロックされる
+    panel_c = KyosaiPanel(svc, bot.repos.guild, C, G)
+    itc = interaction(C, guild, ch)
+    asyncio.run(invoke(next(b for b in buttons(panel_c) if b.label == "📤 売る板"), as_interaction(itc)))
+    viewc = itc.response.edited[0]["view"]
+    assert f"🔨 逆競りオファー #{bc.id}" in must(itc.response.edited[0]["embed"].description)
+    assert [o.value for o in offer_select(viewc).options] == [str(bc.id)]
+    itc2 = interaction(C, guild, ch)
+    itc2.data = {"values": [str(bc.id)]}
+    asyncio.run(viewc._on_pick_sell_offer(as_interaction(itc2)))
+    modalc = itc2.response.modals[-1]
+    assert isinstance(modalc, AskOfferModal)
+    modalc.unit_price._value = "100"
+    modalc.units._value = "5"
+    itc3 = interaction(C, guild, ch)
+    asyncio.run(modalc.on_submit(as_interaction(itc3)))
+    assert "売り入札しました" in must(itc3.followup.sent[0][1]["embed"].title)
+    assert svc.locked_units(G, C) == 5 and svc.transferable_units(G, C) == 5
+
+    # D が高単価で入札すると B は standby へ押し出され、「待機中の入札」に出て row 2 の取消 Select で取消できる
+    ok_d, res_d = svc.bid_offer(G, D, sc.id, 300, 8)
+    assert ok_d and not isinstance(res_d, kyosai.Failure) and res_d["pruned_count"] == 1
+    standby = svc.standby_bids(G, B)
+    assert len(standby) == 1 and standby[0]["board_frame_id"] == band.id and standby[0]["side"] == "buy"
+    desc_b = must(panel_embed(svc, G, B).description)
+    assert "待機中の入札" in desc_b and f"盤 #{band.id}" in desc_b
+    panel_b2 = KyosaiPanel(svc, bot.repos.guild, B, G)
+    row2 = [s for s in selects(panel_b2) if s.row == 2]
+    assert len(row2) == 1 and "↩️ 待機入札を取消" in (row2[0].placeholder or "")
+    it4 = interaction(B, guild, ch)
+    it4.data = {"values": [row2[0].options[0].value]}
+    asyncio.run(panel_b2._on_pick_standby_cancel(as_interaction(it4)))
+    assert "取り消しました" in must(it4.followup.sent[0][1]["embed"].title)
+    assert svc.standby_bids(G, B) == []

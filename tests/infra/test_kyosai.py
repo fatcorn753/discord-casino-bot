@@ -1454,24 +1454,33 @@ def test_band_frame_edit_keeps_net_delta_and_allows_narrowing(eco):
     assert {o["id"]: o["effective_units"] for o in eco.kyosai.kyosai_buyable_offers(B, NOW)}[root.id] == 10
 
 
-def test_band_auction_only_allowed_for_sell_side_band_and_rejects_mixed(eco):
-    """競りは sell と売り専用バンド（max_delta<=0）自身のみ。混合バンド自身の競り・買い競り・auction親直下の買いは拒否（#255 解禁済み）。"""
+def test_band_auction_allowed_for_all_bands_and_band_auction_parent_admits_both_sides(eco):
+    """#239 Phase B: すべてのバンド（混合 [-S, +B] 含む）自身を競り盤にでき、band 競り親の配下は両サイド自由に配置できる。"""
     give(eco, A, 20)
     create = eco.kyosai.kyosai_offer_frame_create
     # 売り専用バンドの競りは許可
     ok_sb, sb = create(A, NOW, min_delta=-6, max_delta=0, side=kyosai.SIDE_BAND, auction=True)
     assert ok_sb and sb.auction is True
-    # 混合バンド（max_delta>0）自身の競りは拒否
-    ok_mb, why_mb = create(A, NOW, min_delta=-6, max_delta=5, side=kyosai.SIDE_BAND, auction=True)
-    assert not ok_mb and why_mb.code == "kyosai_mixed_band_no_auction"
+    # 混合バンド（max_delta>0）自身の競りも Phase B で解禁
+    ok_mb, mb = create(A, NOW, min_delta=-6, max_delta=5, side=kyosai.SIDE_BAND, auction=True)
+    assert ok_mb and mb.auction is True
     # 混合バンド配下の売り競りは解禁（#255: standby モデルで共存できる）
     _, band = create(A, NOW, min_delta=-10, max_delta=10, side=kyosai.SIDE_BAND)
     ok_sa, sa = create(A, NOW, parent_id=band.id, min_delta=-4, unit_price=100, side=kyosai.SIDE_SELL, auction=True)
     assert ok_sa and sa.auction is True
-    # 競り親の直下の買い枠は拒否
+    # band 競り親の配下には売り競り子・逆競り子・バイアウト子をすべて置ける（#239 Phase B）
+    ok_sc, sc = create(A, NOW, parent_id=mb.id, min_delta=-4, unit_price=100, side=kyosai.SIDE_SELL, auction=True)
+    ok_bc2, bc2 = create(A, NOW, parent_id=mb.id, max_delta=3, unit_price=90, side=kyosai.SIDE_BUY, auction=True)
+    ok_bo, bo = create(A, NOW, parent_id=mb.id, min_delta=-2, unit_price=500, side=kyosai.SIDE_SELL, auction=False)
+    ok_bbo, bbo = create(A, NOW, parent_id=mb.id, max_delta=2, unit_price=80, side=kyosai.SIDE_BUY, auction=False)
+    assert ok_sc and ok_bc2 and ok_bo and ok_bbo
+    # 競り親の直下の異サイド混在は引き続き不可: 売り競り親の直下の買い・買い競り親の直下の売りは拒否
     _, auc = create(A, NOW, min_delta=-5, unit_price=100, auction=True)
     ok_bc, why_bc = create(A, NOW, parent_id=auc.id, max_delta=3, unit_price=90, side=kyosai.SIDE_BUY)
     assert not ok_bc and why_bc.code == "kyosai_buy_no_auction"
+    _, auc_b = create(A, NOW, max_delta=5, unit_price=100, side=kyosai.SIDE_BUY, auction=True)
+    ok_sc2, why_sc2 = create(A, NOW, parent_id=auc_b.id, min_delta=-3, unit_price=90, side=kyosai.SIDE_SELL)
+    assert not ok_sc2 and why_sc2.code == "kyosai_sell_no_auction"
     # 売り専用バンド配下の売り競りは許可
     _, sband = create(A, NOW, min_delta=-10, max_delta=0, side=kyosai.SIDE_BAND)
     ok_ok, child_auc = create(
@@ -1546,9 +1555,9 @@ def test_band_auction_cannot_be_bid_directly_and_mixed_band_edit_is_now_allowed(
     assert ok_sc and child_auc.auction is True
     ok_mix1, edited1 = edit(A, sband.id, NOW, max_delta=5)
     assert ok_mix1 and edited1.max_delta == 5
-    # ただしバンド自身が auction=True のまま混合バンド化する編集は拒否（kyosai_mixed_band_no_auction）
-    ok_mix2, why_mix2 = edit(A, sb.id, NOW, max_delta=5)
-    assert not ok_mix2 and why_mix2.code == "kyosai_mixed_band_no_auction"
+    # #239 Phase B: バンド自身が auction=True のまま混合バンド化する編集も許可（band 競り盤は混合バンドでよい）
+    ok_mix2, edited2 = edit(A, sb.id, NOW, max_delta=5)
+    assert ok_mix2 and edited2.max_delta == 5 and edited2.auction is True
 
 
 # ----------------------------- standby（返金済み補欠）遅延評価（#255） ----------------------------- #
@@ -2139,3 +2148,393 @@ def test_offer_ask_validation_failure_does_not_double_count_or_demote_others(eco
         (rev.id,),
     ).fetchall()
     assert [(r["bidder"], r["status"], r["locked_units"]) for r in rows] == [(B, "active", 4), (C, "active", 2)]
+
+
+# ----------------------------- 両建て band 競り盤と同時ネッティング精算（#239 Phase B） ----------------------------- #
+def _frame_row(eco, frame_id):
+    return eco.db.conn.execute("SELECT status, net_delta FROM kyosai_offer_frames WHERE id=?", (frame_id,)).fetchone()
+
+
+def test_band_auction_board_both_sides_pushout_and_netting_settlement(eco):
+    """band 競り盤に買い入札（高単価優先・現金エスクロー）と売り入札（安単価優先・譲渡ロック）が同時に入り、
+    押し出し後に締切でペア相殺ネッティング精算される。保有 0 ・残高 0 のオーナーでもネットキャッシュが
+    非負ならブローカー仲介が成立し、ペア分は net_delta と保有がともに不変になる。"""
+    D = 4
+    for uid in (B, C, D):
+        eco.wallet.credit(uid, 20_000, "テスト")
+    give(eco, C, 10)
+    _bal(eco, A, 0)  # オーナーは保有 0 口・残高 0 のブローカー
+    a0, b0, c0, d0 = (eco.wallet.balance(u) for u in (A, B, C, D))
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, root = create(A, NOW, min_delta=-20, max_delta=20, side=kyosai.SIDE_BAND, target=kyosai.PUBLIC_TARGET)
+    _, band = create(
+        A,
+        NOW,
+        parent_id=root.id,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, sc = create(
+        A,
+        NOW,
+        parent_id=band.id,
+        min_delta=-8,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, bc = create(
+        A,
+        NOW,
+        parent_id=band.id,
+        max_delta=6,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    # band 自身は入札対象に露出せず、両サイドの競り子が board=band で買う板・売る板に出る
+    buyable = {o["id"]: o for o in eco.kyosai.kyosai_buyable_offers(B, NOW)}
+    assert set(buyable) == {sc.id} and buyable[sc.id]["board_id"] == band.id
+    sellable = {o["id"]: o for o in eco.kyosai.kyosai_sellable_offers(C, NOW)}
+    assert set(sellable) == {bc.id} and sellable[bc.id]["board_id"] == band.id
+
+    ok_b, res_b = eco.kyosai.kyosai_offer_bid(B, sc.id, 200, 5, NOW)
+    assert ok_b and res_b["board_id"] == band.id and res_b["escrow"] == 1_000
+    ok_c, res_c = eco.kyosai.kyosai_offer_ask(C, bc.id, 100, 5, NOW + 1)
+    assert ok_c and res_c["board_id"] == band.id and res_c["locked_units"] == 5
+    assert eco.kyosai.locked_units_of_for(G, C) == 5 and units(eco, C) == 10
+    # D の 300×8 で売り側上限 8（min(root20, band10, sc8)）を B+D=13 口が超過し、低い B は即座に standby へ全額返金
+    ok_d, res_d = eco.kyosai.kyosai_offer_bid(D, sc.id, 300, 8, NOW + 2)
+    assert ok_d and res_d["pruned_count"] == 1
+    assert eco.wallet.balance(B) == b0 and _bid_row(eco, B, band.id)["status"] == "standby"
+    assert eco.wallet.balance(D) == d0 - 2_400 and _bid_row(eco, D, band.id)["status"] == "active"
+    assert [n.code for n in eco.notices.take_notices(B)] == ["kyosai_offer_bid_standby"]  # 押し出し通知を消費
+
+    # 締切の同時ネッティング精算: active の D(300×8) と C(100×5) が 5 口ずつペア相殺で約定
+    settled = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
+    assert len(settled) == 1
+    r = settled[0]
+    assert r["frame_id"] == band.id and r["side"] == "band" and r["status"] == "settled"
+    assert r["sold_units"] == 10 and r["fee"] == p2p.fee_of(1_500) + p2p.fee_of(500)
+    assert {(w["buyer"], w["unit_price"]): w["units"] for w in r["winners"]} == {(D, 300): 5, (A, 100): 5}
+    # ペア相殺でオーナーの保有は不変のまま、C→D へ 5 口が移動する
+    assert units(eco, A) == 0 and units(eco, C) == 5 and units(eco, D) == 5 and total_units(eco) == TOTAL
+    # 買い脚はオーナーが売り手（手数料オーナー負担）、売り脚はオーナーが買い手（手数料売り手負担）
+    assert eco.wallet.balance(A) == a0 + (1_500 - p2p.fee_of(1_500)) - 500
+    assert eco.wallet.balance(C) == c0 + 500 - p2p.fee_of(500)
+    assert eco.wallet.balance(D) == d0 - 1_500  # 8 口中 5 口約定で差額 900 は返金済み
+    assert eco.wallet.balance(B) == b0  # standby は返金済みのまま lost
+    d_row = _bid_row(eco, D, band.id)
+    assert d_row["status"] == "partial" and d_row["won_units"] == 5  # 差額 900 は残高へ返金済み（上で検証）
+    c_row = _ask_row(eco, C, band.id)
+    assert c_row["status"] == "won" and c_row["won_units"] == 5 and c_row["locked_units"] == 0
+    assert _bid_row(eco, B, band.id)["status"] == "lost"
+    assert eco.kyosai.locked_units_of_for(G, C) == 0
+    # net_delta は売り子チェーンに -5、買い子チェーンに +5。共有の root は相殺され 0 のまま生き残る
+    assert _frame_row(eco, band.id)["status"] == "expired"
+    assert _frame_row(eco, root.id)["status"] == "active" and _frame_row(eco, root.id)["net_delta"] == 0
+    assert _frame_row(eco, sc.id)["net_delta"] == -5 and _frame_row(eco, bc.id)["net_delta"] == 5
+    assert "kyosai_offer_band_auction_settled" in _notice_codes(eco, A)
+    assert [n.code for n in eco.notices.take_notices(D)] == ["kyosai_offer_bid_partial"]
+    assert [n.code for n in eco.notices.take_notices(C)] == ["kyosai_offer_ask_won"]
+    lost = eco.notices.take_notices(B)
+    assert [n.code for n in lost] == ["kyosai_offer_bid_lost"] and lost[0].params.get("standby") is True
+
+
+def test_band_auction_buyout_children_and_frame_lock_while_bids_active(eco):
+    """band 競り盤の配下では即決バイアウト子（売り定価・買い定価）と競り子が共存でき、active 入札がある間は
+    盤と競り子の編集・削除が kyosai_frame_has_bids で拒否される（#239 Phase B）。"""
+    give(eco, A, 10)
+    give(eco, C, 5)
+    _bal(eco, A, 100_000)
+    _bal(eco, B, 20_000)
+    _bal(eco, C, 20_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, band = create(
+        A,
+        NOW,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, sc = create(
+        A,
+        NOW,
+        parent_id=band.id,
+        min_delta=-4,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, bo = create(
+        A,
+        NOW,
+        parent_id=band.id,
+        min_delta=-2,
+        unit_price=500,
+        side=kyosai.SIDE_SELL,
+        auction=False,
+        target=kyosai.PUBLIC_TARGET,
+    )
+    _, bbo = create(
+        A,
+        NOW,
+        parent_id=band.id,
+        max_delta=2,
+        unit_price=80,
+        side=kyosai.SIDE_BUY,
+        auction=False,
+        target=kyosai.PUBLIC_TARGET,
+    )
+    assert eco.kyosai.kyosai_offer_bid(B, sc.id, 200, 2, NOW)[0]
+    ok_e, why_e = eco.kyosai.kyosai_offer_frame_edit(A, band.id, NOW + 1, max_delta=5)
+    assert not ok_e and why_e.code == "kyosai_frame_has_bids"
+    ok_d, why_d = eco.kyosai.kyosai_offer_frame_delete(A, band.id, NOW + 1)
+    assert not ok_d and why_d.code == "kyosai_frame_has_bids"
+    ok_e2, why_e2 = eco.kyosai.kyosai_offer_frame_edit(A, sc.id, NOW + 1, unit_price=150)
+    assert not ok_e2 and why_e2.code == "kyosai_frame_has_bids"
+    # バイアウト子への即決取引は別サブツリーなので、競り盤の入札と並行して動く
+    ok_buy, _ = eco.kyosai.kyosai_offer_buy(C, bo.id, 2, NOW + 2)
+    assert ok_buy and units(eco, C) == 7 and units(eco, A) == 8
+    ok_sell, _ = eco.kyosai.kyosai_offer_sell(C, bbo.id, 1, NOW + 3)
+    assert ok_sell and units(eco, C) == 6 and units(eco, A) == 9
+    # 締切: band 競り盤は片側（買いのみ）だが保有 9 口・売り枠内なので B が 2 口約定して閉じる
+    settled = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
+    assert len(settled) == 1 and settled[0]["frame_id"] == band.id and settled[0]["status"] == "settled"
+    assert settled[0]["sold_units"] == 2 and units(eco, B) == 2 and units(eco, A) == 7
+    assert _bid_row(eco, B, band.id)["status"] == "won"
+    # 精算で盤が閉じたあとは has_bids ロックはもう効かない（expired なので not_found になる）
+    ok_e3, why_e3 = eco.kyosai.kyosai_offer_frame_edit(A, band.id, NOW + 3602, max_delta=8)
+    assert not ok_e3 and why_e3.code == "kyosai_frame_not_found"
+
+
+def test_band_auction_broker_board_cancels_only_when_nothing_can_settle(eco):
+    """保有 0 ・残高 0 で始まった band 競り盤は、ペア相殺の可能性を評価してから 1 口も約定できない
+    ときだけ自動取消する。片側のみ・またはオーナーのネットキャッシュが負になる組合せでは取消＋全額返金・ロック解除。"""
+    eco.wallet.credit(B, 20_000, "テスト")
+    give(eco, C, 10)
+    _bal(eco, A, 0)  # オーナーは保有 0 口・残高 0
+    b0 = eco.wallet.balance(B)
+    create = eco.kyosai.kyosai_offer_frame_create
+    # 片側（買い入札のみ）: 保有 0 のオーナーには片側売却ができないので不成立 → 自動取消＋エスクロー全額返金
+    _, band1 = create(
+        A,
+        NOW,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, sc1 = create(
+        A,
+        NOW,
+        parent_id=band1.id,
+        min_delta=-8,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    assert eco.kyosai.kyosai_offer_bid(B, sc1.id, 200, 3, NOW)[0]
+    settled = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
+    assert len(settled) == 1 and settled[0]["frame_id"] == band1.id
+    assert settled[0]["status"] == "cancelled" and settled[0]["side"] == "band"
+    assert _bid_row(eco, B, band1.id)["status"] == "cancelled"
+    assert eco.wallet.balance(B) == b0
+    # 両サイドあっても 0.95*bid < ask でオーナーのネットキャッシュが負になる組合せはペア相殺せず取消
+    _, band2 = create(
+        A,
+        NOW + 10,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7200,
+    )
+    _, sc2 = create(
+        A,
+        NOW + 10,
+        parent_id=band2.id,
+        min_delta=-8,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7200,
+    )
+    _, bc2 = create(
+        A,
+        NOW + 10,
+        parent_id=band2.id,
+        max_delta=6,
+        unit_price=200,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7200,
+    )
+    assert eco.kyosai.kyosai_offer_bid(B, sc2.id, 100, 5, NOW + 11)[0]
+    assert eco.kyosai.kyosai_offer_ask(C, bc2.id, 200, 5, NOW + 12)[0]
+    assert eco.kyosai.locked_units_of_for(G, C) == 5
+    settled2 = eco.kyosai.kyosai_settle_offer_auctions(NOW + 7201)
+    assert len(settled2) == 1 and settled2[0]["status"] == "cancelled"
+    assert _bid_row(eco, B, band2.id)["status"] == "cancelled" and eco.wallet.balance(B) == b0
+    c_row = _ask_row(eco, C, band2.id)
+    assert c_row["status"] == "cancelled" and c_row["locked_units"] == 0
+    assert eco.kyosai.locked_units_of_for(G, C) == 0 and units(eco, C) == 10
+
+
+def test_band_auction_bankruptcy_pullback_cancels_both_sides(eco):
+    """band 競り盤で売り手の破産時は売り入札が取消＋ロック解除され、買い手の破産猶予時は買い入札が取消＋
+    エスクロー全額返金される。両サイドの入札がなくなれば締切で盤は自然閉鎖（unsold）になる。"""
+    eco.wallet.credit(B, 20_000, "テスト")
+    give(eco, C, 10)
+    b0 = eco.wallet.balance(B)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, band = create(
+        A,
+        NOW,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, sc = create(
+        A,
+        NOW,
+        parent_id=band.id,
+        min_delta=-8,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, bc = create(
+        A,
+        NOW,
+        parent_id=band.id,
+        max_delta=6,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    assert eco.kyosai.kyosai_offer_bid(B, sc.id, 200, 3, NOW)[0]
+    assert eco.kyosai.kyosai_offer_ask(C, bc.id, 100, 4, NOW + 1)[0]
+    assert eco.kyosai.locked_units_of_for(G, C) == 4
+    # 売り手 C の破産: 売り入札は取消・ロック解除され、保有 10 口は帝愛へ回収される
+    with eco.db.tx():
+        set_test_debt(eco, C, 50_000, guild_id=G)
+    ok_c, _ = eco.debt.bankrupt(C)
+    assert ok_c
+    c_row = _ask_row(eco, C, band.id)
+    assert c_row["status"] == "cancelled" and c_row["locked_units"] == 0
+    assert units(eco, C) == 0 and eco.kyosai.locked_units_of_for(G, C) == 0
+    # 盤は閉じず、B の買い入札は active のまま残る
+    assert _bid_row(eco, B, band.id)["status"] == "active"
+    # 買い手 B の破産猶予: 買い入札が取消されエスクロー 600 が全額返金される
+    with eco.db.tx():
+        eco.debt.owe_for(G, B, b0 + teiai.GRACE_DEBT + 5_000, "テスト猶予")
+    assert _bid_row(eco, B, band.id)["status"] == "cancelled"
+    # 手元を全額差し押さえたうえでの猶予入りなので、入札の返金 600 だけが手元に戻る
+    assert eco.wallet.balance(B) == 600
+    # 猶予中は締切精算が停止されるので、猶予を解除してから精算する
+    with eco.db.tx():
+        set_test_debt(eco, B, 0, guild_id=G)
+        set_test_grace(eco, B, None, guild_id=G)
+    # 両サイドとも入札がなくなったので締切で盤は自然閉鎖（unsold）
+    settled = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
+    assert len(settled) == 1 and settled[0]["frame_id"] == band.id
+    assert settled[0]["status"] == "unsold" and settled[0]["side"] == "band" and settled[0]["sold_units"] == 0
+
+
+def test_simultaneous_deadline_band_boards_settle_in_order_with_net_carryover(eco):
+    """同一 tick の複数 band 競り盤は (expiration ASC, frame_id ASC) で 1 盤ずつ精算され、先に精算された盤の
+    net_delta 更新が共有祖先の売り枠を通じて後の盤の約定可能口数へ即座に反映される（#239 Phase B）。"""
+    give(eco, A, 10)
+    for uid in (B, C):
+        eco.wallet.credit(uid, 20_000, "テスト")
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, root = create(A, NOW, min_delta=-6, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    # あえて「後で締切の盤」を先に作る（frame_id は小さい）: 締切が早い盤が先に精算されることを見る
+    _, band_late = create(
+        A,
+        NOW,
+        parent_id=root.id,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7200,
+    )
+    _, band_early = create(
+        A,
+        NOW,
+        parent_id=root.id,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    assert band_late.id < band_early.id
+    _, sc_late = create(
+        A,
+        NOW,
+        parent_id=band_late.id,
+        min_delta=-10,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7200,
+    )
+    _, sc_early = create(
+        A,
+        NOW,
+        parent_id=band_early.id,
+        min_delta=-10,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    assert eco.kyosai.kyosai_offer_bid(B, sc_early.id, 200, 4, NOW)[0]
+    assert eco.kyosai.kyosai_offer_bid(C, sc_late.id, 150, 5, NOW)[0]
+
+    res = eco.kyosai.kyosai_settle_offer_auctions(NOW + 7201)
+    # (expiration ASC, frame_id ASC) で band_early が先: B が 4 口約定して root の売り残は 2 口になり、
+    # band_late の C は 5 口希望のうち 2 口だけ部分約定になる
+    assert [(r["frame_id"], r["side"], r["sold_units"]) for r in res] == [
+        (band_early.id, "band", 4),
+        (band_late.id, "band", 2),
+    ]
+    assert units(eco, A) == 4 and units(eco, B) == 4 and units(eco, C) == 2 and total_units(eco) == TOTAL
+    assert _bid_row(eco, B, band_early.id)["status"] == "won"
+    c_row = _bid_row(eco, C, band_late.id)
+    assert c_row["status"] == "partial" and c_row["won_units"] == 2
+    assert _frame_row(eco, root.id)["net_delta"] == -6
