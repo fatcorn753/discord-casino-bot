@@ -22,6 +22,7 @@ ExcessLossSink = Callable[[int, int, float], int]
 # (guild_id, user_id, forced, escape) -> (成功か, 結果 | Failure)
 BankruptExecutor = Callable[[int, int, bool, bool], Outcome[BankruptResult]]
 GainsTaxCollector = Callable[[int, int, int, bool, str], int]
+TaxShortfallHook = Callable[[int, int, int, str], int]
 
 
 def noop_market_price_reader() -> dict[str, float]:
@@ -41,6 +42,11 @@ def noop_grace_enter_hook(guild_id: int, user_id: int, now: float) -> None:
 
 def noop_gains_tax_collector(guild_id: int, user_id: int, profit: int, taxable: bool, what: str) -> int:
     """課税フック未接続時に 0 を返す LSP 準拠の既定動作。"""
+    return 0
+
+
+def noop_tax_shortfall_hook(guild_id: int, user_id: int, amount: int, reason: str) -> int:
+    """税不足取り立てフック未接続時に 0 を返す LSP 準拠の既定動作。"""
     return 0
 
 

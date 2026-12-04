@@ -480,7 +480,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             guild_id,
             user_id,
             pnl,
-            taxable and payout_gross > 0 and market_mod.is_taxable_category("margin"),
+            taxable and market_mod.is_taxable_category("margin"),
             self.SIDE_NAME[side] + "決済",
         )
         payout = max(0, payout_gross - tax)

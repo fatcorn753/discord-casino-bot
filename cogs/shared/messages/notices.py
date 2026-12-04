@@ -14,6 +14,14 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
     ),
     "grace_exited": "😮‍💨 借金が減り、破産猶予から抜けました。",
     "cds_self_covered": lambda p: f"🛡️ 自分への CDS が、借金 {p['pay']:,}ペリカ を肩代わりしました（帝愛が払います）。",
+    "weekly_gains_tax": lambda p: (
+        f"🧾 {p['label']} のキャピタルゲイン税 **{p['tax']:,}ペリカ** を徴収しました"
+        f"（期間損益 {p['net_pnl']:+,}ペリカ"
+        + (f"・繰越控除 {p['carry_used']:,}ペリカ" if p.get("carry_used") else "")
+        + f"・課税所得 {p['taxable_income']:,}ペリカ）"
+        + (f"（うち不足 {p['shortfall']:,}ペリカは取り立て・借金へ）" if p.get("shortfall") else "")
+        + "。"
+    ),
     "cds_default_payout": lambda p: (
         f"💀 CDS が的中しました。<@{p['target_id']}> の強制破産で、{p['pay']:,}ペリカ を受け取りました。"
     ),

@@ -100,6 +100,7 @@ PIN_MARK = dict(_CFG.pin_mark)
 # 利益への帝愛の税（キャピタルゲイン税）。現物の売却と信用建玉の決済で、利益が出たときだけ、その利益から天引きする。超過累進（段ごとに税率がかわる）
 GAINS_TAX_BRACKETS = tuple((b.limit, b.rate) for b in _CFG.gains_tax_brackets)  # (段の上限, 税率)
 GAINS_TAX_TARGETS: dict[str, bool] = dict(_CFG.gains_tax_targets)  # 課税対象種別ごとの ON/OFF（catalogs/market.yaml）
+GAINS_TAX_CARRYOVER_WEEKS: int = _CFG.gains_tax_carryover_weeks  # 純損失の繰越期限（週数）
 
 
 def is_taxable_category(category: str) -> bool:
@@ -108,7 +109,7 @@ def is_taxable_category(category: str) -> bool:
 
 
 def capital_gains_tax(profit: int, category: str | None = None) -> int:
-    """1回の決済・配当の利益 profit にかかる税。小口（1万ペリカまで）は非課税。超過累進。"""
+    """課税所得 profit にかかる超過累進税。小口（1万ペリカまで）は非課税。"""
     if profit <= 0 or (category is not None and not is_taxable_category(category)):
         return 0
     tax, low = 0.0, 0
@@ -120,6 +121,49 @@ def capital_gains_tax(profit: int, category: str | None = None) -> int:
             break
         low = limit
     return int(tax)
+
+
+@dataclass(frozen=True)
+class PeriodTaxResult:
+    """週次期間課税（損益通算・繰越控除）の計算結果。"""
+
+    net_pnl: int
+    carry_used: int
+    taxable_income: int
+    tax: int
+    remaining_carries: tuple[tuple[str, int], ...]
+
+
+def settle_period_tax(
+    net_pnl: int,
+    carries: Sequence[tuple[str, int]],
+    week: str,
+    carryover_weeks: int = GAINS_TAX_CARRYOVER_WEEKS,
+) -> PeriodTaxResult:
+    """期間純損益 net_pnl と繰越損失 carries（(発生週, 残額)）から、繰越控除後の課税所得・税額・翌期繰越を計算する。"""
+    import datetime
+
+    cur_date = datetime.date.fromisoformat(week)
+    max_days = carryover_weeks * 7
+    active = [
+        (w, rem)
+        for w, rem in sorted(carries, key=lambda x: x[0])
+        if rem > 0 and 0 < (cur_date - datetime.date.fromisoformat(w)).days <= max_days
+    ]
+    if net_pnl <= 0:
+        if net_pnl < 0 and carryover_weeks > 0:
+            active.append((week, -net_pnl))
+        return PeriodTaxResult(net_pnl, 0, 0, 0, tuple(active))
+    need = net_pnl
+    used = 0
+    left: list[tuple[str, int]] = []
+    for w, rem in active:
+        take = min(rem, need)
+        used += take
+        need -= take
+        if rem - take > 0:
+            left.append((w, rem - take))
+    return PeriodTaxResult(net_pnl, used, need, capital_gains_tax(need), tuple(left))
 
 
 BORROW_RATE_PER_DAY = dict(_CFG.borrow_rate_per_day)

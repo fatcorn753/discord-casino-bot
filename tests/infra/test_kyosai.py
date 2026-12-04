@@ -121,16 +121,10 @@ def test_dividend_is_paid_once_a_day_by_units_without_going_through_the_thermost
     load0 = bank_row(eco, "thermo_load")
     assert eco.kyosai.kyosai_daily(NOW + DAY / 2) is None  # 1日たっていない
     res = eco.kyosai.kyosai_daily(NOW + DAY)
-    from domain import market
-
-    share = kyosai.DIVIDEND_CAP // 2
-    tax = market.capital_gains_tax(share)
     assert res is not None and res["pool"] == kyosai.DIVIDEND_CAP and res["paid"] == kyosai.DIVIDEND_CAP
-    assert eco.wallet.balance(A) - a0 == share - tax == eco.wallet.balance(B) - b0
+    assert eco.wallet.balance(A) - a0 == kyosai.DIVIDEND_CAP // 2 == eco.wallet.balance(B) - b0
     assert bank_row(eco, "kyosai_paid") == kyosai.DIVIDEND_CAP
-    assert (
-        bank_row(eco, "thermo_load") >= load0
-    )  # 配当自体は流出ショックとしてサーモスタットに通さない（税収の流入のみ）
+    assert bank_row(eco, "thermo_load") == pytest.approx(load0)  # 配当は余剰の分配で、損失ではない
 
 
 def test_unseasoned_deposit_cannot_inflate_kyosai_dividend(eco):

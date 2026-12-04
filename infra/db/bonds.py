@@ -130,6 +130,13 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                     kind, (until - since) / 3600, surplus, rates.LIQ_PARAMS
                 ):
                     self._conn.execute(sql("bonds", "mark_defaulted"), (row["id"],))
+                    self._tax(
+                        gid,
+                        row["user_id"],
+                        -row["principal"],
+                        market_mod.is_taxable_category("bonds"),
+                        f"{kind.name}倒産",
+                    )
                     offset += row["principal"]  # 返さなくてよくなった元本は、銀行の儲け（流入）になる
                     out.append({**row, "status": "defaulted", "paid": 0})
                     continue

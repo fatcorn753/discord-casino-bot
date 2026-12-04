@@ -26,6 +26,7 @@ from domain.ports.bridges import (
     LiquidationStep,
     MarginRatioReader,
     SeizureValueStep,
+    TaxShortfallHook,
     WealthyReader,
     WorkingCapitalReader,
 )
@@ -146,3 +147,7 @@ def lazy_working_capital_reader(resolve: Callable[[], WorkingCapitalReader]) -> 
 def lazy_excess_loss_sink(resolve: Callable[[], ExcessLossSink]) -> ExcessLossSink:
     """帝愛共済（#34）は銀行より後に組み立てるので、呼ばれたときに解決する。"""
     return lambda guild_id, amount, now: resolve()(guild_id, amount, now)
+
+
+def lazy_tax_shortfall_hook(resolve: Callable[[], TaxShortfallHook]) -> TaxShortfallHook:
+    return lambda guild_id, user_id, amount, reason: resolve()(guild_id, user_id, amount, reason)

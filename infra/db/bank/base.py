@@ -16,10 +16,12 @@ from domain.ports.bridges import (
     MarginRatioReader,
     NoOpNoticeSink,
     NoOpStatusReader,
+    TaxShortfallHook,
     noop_bankrupt_executor,
     noop_excess_loss_sink,
     noop_grace_enter_hook,
     noop_margin_ratio_reader,
+    noop_tax_shortfall_hook,
 )
 from domain.ports.repos import IBankRepo
 from infra.db.account import AccountCore
@@ -42,6 +44,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         grace_enter_hook: GraceEnterHook | None = None,
         bankrupt_executor: BankruptExecutor | None = None,
         excess_sink: ExcessLossSink | None = None,
+        tax_shortfall_hook: TaxShortfallHook | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -53,6 +56,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         self._grace_enter_hook: GraceEnterHook = grace_enter_hook or noop_grace_enter_hook
         self._bankrupt_executor: BankruptExecutor = bankrupt_executor or noop_bankrupt_executor
         self._excess_sink: ExcessLossSink = excess_sink or noop_excess_loss_sink
+        self._tax_shortfall_hook: TaxShortfallHook = tax_shortfall_hook or noop_tax_shortfall_hook
 
     def _ensure_bank_children(self, guild_id: int) -> None:
         self._conn.execute(sql("bank/base", "ensure_thermostat"), (guild_id,))

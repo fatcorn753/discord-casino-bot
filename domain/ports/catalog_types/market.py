@@ -55,6 +55,7 @@ class MarketSectionContract:
     short_min_margin: int
     gains_tax_brackets: tuple[TaxBracketContract, ...]
     gains_tax_targets: Mapping[str, bool]
+    gains_tax_carryover_weeks: int
     borrow_rate_per_day: Mapping[str, float]
     short_liquidity_sensitivity: float
     short_pin_gap_fee: float

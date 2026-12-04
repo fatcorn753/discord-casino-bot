@@ -77,7 +77,8 @@ market:
     bonds: true
     kyosai_dividend: true
     company_dividend: false
-    trust_interest: false
+    trust_interest: true
+  gains_tax_carryover_weeks: 4
   borrow_rate_per_day:
     long: 0.001
     short: 0.0005

@@ -74,6 +74,7 @@ from infra.db.lazy_bridges import (
     lazy_liquidation_step,
     lazy_margin_ratio_reader,
     lazy_seizure_value_step,
+    lazy_tax_shortfall_hook,
     lazy_wealthy_reader,
     lazy_working_capital_reader,
 )
@@ -229,6 +230,9 @@ def open_repositories(
             (lazy_grace_enter_hook(lambda: p2p.on_grace_enter), lazy_grace_enter_hook(lambda: kyosai.on_grace_enter))
         ),
         bankrupt_executor=lazy_bankrupt_executor(lambda: debt.bankrupt_for),
+        tax_shortfall_hook=lazy_tax_shortfall_hook(
+            lambda: lambda g, u, amt, reason: debt.owe_for(g, u, amt, reason, bank_claim=amt)
+        ),
         strict=strict,
     )
     debt = DebtRepo(
