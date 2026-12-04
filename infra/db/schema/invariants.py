@@ -379,6 +379,18 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
             ),
         ),
     ),
+    (
+        # v16（#255）: standby は押し出し時に全額返金済みなので escrow=0 が不変（DDL の CHECK でも強制）。
+        # v15 には standby が存在しないので移行前は必ず 0、移行後も 0 になる。
+        "kyosai_offer_bids_standby_escrow_sum",
+        (
+            (
+                "kyosai_offer_bids",
+                ("escrow", "status"),
+                "COALESCE(SUM(CASE WHEN status='standby' THEN escrow ELSE 0 END), 0)",
+            ),
+        ),
+    ),
 )
 
 

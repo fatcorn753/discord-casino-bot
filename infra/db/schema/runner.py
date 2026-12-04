@@ -29,8 +29,9 @@ from infra.db.schema.migrations_v12 import migrate_v11_to_v12
 from infra.db.schema.migrations_v13 import migrate_v12_to_v13
 from infra.db.schema.migrations_v14 import migrate_v13_to_v14
 from infra.db.schema.migrations_v15 import migrate_v14_to_v15
+from infra.db.schema.migrations_v16 import migrate_v15_to_v16
 
-CURRENT_SCHEMA_VERSION = 15
+CURRENT_SCHEMA_VERSION = 16
 
 
 @dataclass(frozen=True)
@@ -138,6 +139,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=15,
         name="v14_to_v15_kyosai_offer_relative_band",
         fn=migrate_v14_to_v15,
+    ),
+    MigrationStep(
+        version=16,
+        name="v15_to_v16_kyosai_offer_bids_standby",
+        fn=migrate_v15_to_v16,
     ),
 )
 
