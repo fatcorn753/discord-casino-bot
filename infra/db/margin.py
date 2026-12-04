@@ -461,23 +461,23 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         pnl = market_mod.margin_pnl(side, units, part_entry, price)
         fee = math.ceil(round(units * price / market_mod.UNIT * self._spread_for(symbol), 6))  # 動的スプレッド（#155）
         net_before_tax = part_margin + pnl - unpaid_int - fee
-        payout = max(0, net_before_tax)
-        tax = self._tax(guild_id, user_id, pnl, taxable, self.SIDE_NAME[side] + "決済")
-        payout = max(0, payout - tax)
+        payout_gross = max(0, net_before_tax)
         paid_fee_now = min(unpaid_int, max(0, part_margin + pnl)) if unpaid_int > 0 else 0
         remaining_fee_claim = max(0, unpaid_int - paid_fee_now)
         if paid_fee_now > 0:
             self._bank.bank_income_for(guild_id, paid_fee_now, self._now())
         if fee > 0:
             self._bank.bank_income_for(guild_id, min(fee, max(0, part_margin + pnl - paid_fee_now)), self._now())
-        if payout:
+        if payout_gross:
             self._account.apply(
                 guild_id,
                 user_id,
-                payout,
+                payout_gross,
                 f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}",
                 kind="margin_close",
             )
+        tax = self._tax(guild_id, user_id, pnl, taxable and payout_gross > 0, self.SIDE_NAME[side] + "決済")
+        payout = max(0, payout_gross - tax)
         if whole:
             self._conn.execute(
                 sql("margin", "delete_position"),

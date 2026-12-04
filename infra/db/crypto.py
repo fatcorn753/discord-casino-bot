@@ -175,14 +175,14 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
             cost if units == have else round(cost * units / have)
         )  # 端数の按分は四捨五入（切り捨てだと取得額が少しずつ残る）
         self._account.ensure(guild_id, user_id)
-        tax = self._tax(guild_id, user_id, proceeds - removed, taxable, f"{name}売却")
         self._account.apply(
             guild_id,
             user_id,
-            proceeds - tax,
+            proceeds,
             f"{name}売却:{market_mod.lots(units)}@{market_mod.fmt(price)}",
             kind="crypto_sell",
         )
+        tax = self._tax(guild_id, user_id, proceeds - removed, taxable, f"{name}売却")
         if units == have:
             self._conn.execute(
                 "DELETE FROM crypto WHERE guild_id=? AND user_id=? AND symbol=?", (guild_id, user_id, symbol)

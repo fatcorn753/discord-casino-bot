@@ -92,16 +92,15 @@ class BankRepo(Base):
             return credited
 
     def charge_gains_tax_for(self, guild_id: int, user_id: int, profit: int, taxable: bool, what: str) -> int:
-        """利益 profit にかかる税を、帝愛の銀行（預金者の利回り）へ納める。納めた額を返す。"""
+        """利益 profit にかかる税を口座から差し引き、帝愛の銀行（預金者の利回り）へ納める。納めた額を返す。"""
         tax = market_mod.capital_gains_tax(profit) if taxable else 0
         if tax > 0:
-            self._account.ledger(
+            self._account.apply(
                 guild_id,
                 user_id,
-                0,
-                self._account.raw_balance(guild_id, user_id),
+                -tax,
                 f"帝愛のキャピタルゲイン税（{what} 利益{profit:,} → 税{tax:,}）",
-                kind="gains_tax_memo",
+                kind="gains_tax",
             )
             self.bank_income_for(guild_id, tax, self._now())
         return tax

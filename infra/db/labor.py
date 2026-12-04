@@ -283,17 +283,16 @@ class LaborRepo(ScopedRepo, ILaborRepo):
         self._account.ensure(guild_id, user_id)
         skimmed = teiai.labor_skim(amount)  # 地下労働なので、帝愛がピンハネする（借金の有無に関わらず）
         net = amount - skimmed
+        self._account.apply(guild_id, user_id, amount, "地下作業:稼ぎ", income=net, kind="labor_earn")
         if skimmed:
-            self._account.ledger(
+            self._account.apply(
                 guild_id,
                 user_id,
-                0,
-                self._account.raw_balance(guild_id, user_id),
+                -skimmed,
                 f"慈善団体への寄付（地下作業のピンハネ {skimmed:,}ペリカ）",
-                kind="pinhane_memo",
+                kind="pinhane",
             )
             self._bank.bank_income_for(guild_id, skimmed, self._now())  # 帝愛銀行へ入る（サーモスタット経由）
-        self._account.apply(guild_id, user_id, net, "地下作業:稼ぎ", income=net, kind="labor_earn")
         row["pot"] = 0
         row["pot_workers"] = 0
         row["ores"] = {}
