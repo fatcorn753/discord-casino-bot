@@ -467,6 +467,7 @@ class KyosaiRepo(Base):
         """買い手 buyer が購入・入札可能な売りオファーの一覧を返す（中間ノード・残0は除く）。
 
         対象オーナーの全有効枠（side フィルタなし）から森を作り、collect_available_offers が売り末端枠を拾う。
+        公開枠・個人宛て枠を合算して完全に単価の安い順（同単価は id 昇順）で並べる（#237）。
         """
         with self._lock:
             gid = self._g()
@@ -481,7 +482,7 @@ class KyosaiRepo(Base):
             offers: list[KyosaiBuyableOffer] = []
             for seller, seller_rows in by_seller.items():
                 offers.extend(self._collect_seller_buyable(gid, seller, seller_rows, buyer, now))
-            offers.sort(key=lambda o: (0 if o["target_kind"] == kyosai.TARGET_USER else 1, o["unit_price"], o["id"]))
+            offers.sort(key=lambda o: (o["unit_price"], o["id"]))
             return offers
 
     def kyosai_offer_buy(self, buyer: int, frame_id: int, units: int, now: float) -> Outcome[KyosaiOfferPurchaseResult]:
@@ -612,7 +613,8 @@ class KyosaiRepo(Base):
         """口を持つ seller に見える買いオファーの一覧（売り手向けの半板）。口が 0 なら空。
 
         対象オーナーの全有効枠（side フィルタなし）から森を作り、collect_available_offers が買い末端枠を拾う。
-        あなた宛ての枠を先頭に、その下を単価の高い順に並べる。買い手がカタギでない枠と、実効口数が 0 の枠は出さない。
+        公開枠・個人宛て枠を合算して完全に単価の高い順（同単価は id 昇順）で並べる（#237）。
+        買い手がカタギでない枠と、実効口数が 0 の枠は出さない。
         """
         with self._lock:
             gid = self._g()
@@ -636,7 +638,7 @@ class KyosaiRepo(Base):
                         kyosai.build_offer_forest(buyer_rows, now), seller, self.units_of_for(gid, buyer), budget, now
                     )
                 )
-            offers.sort(key=lambda o: (0 if o["target_kind"] == kyosai.TARGET_USER else 1, -o["unit_price"], o["id"]))
+            offers.sort(key=lambda o: (-o["unit_price"], o["id"]))
             return offers
 
     def kyosai_depth_quotes(self, now: float) -> list[KyosaiDepthQuote]:
