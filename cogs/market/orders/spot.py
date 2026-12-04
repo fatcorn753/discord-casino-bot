@@ -57,7 +57,7 @@ async def buy_spot(
             return
         await reply(
             embed=ui.ok_embed(
-                f"{sym.name}を買いました",
+                f"{interaction.user.display_name} が{sym.name}を買いました",
                 f"**{market.lots(res.units)}**（価格 {market.pel(price)}）\n"
                 f"支払い: {ui.pelica(res.money)}\n残高: **{ui.pelica(res.balance)}**",
             )
@@ -108,7 +108,7 @@ async def sell_spot(
         rest = f"\n\n残りの持ち分\n{spot_position_text(left, left_cost, price)}" if left > 0 else "\n全部売りました。"
         await reply(
             embed=ui.embed(
-                f"{sym.name}を売りました",
+                f"{interaction.user.display_name} が{sym.name}を売りました",
                 f"**{market.lots(res.units)}**（価格 {market.pel(price)}）\n"
                 f"取得 {market.fmt(market.avg_price(have, cost))} → 売値 {market.fmt(price)}　{'🔺' if pct >= 0 else '🔻'}**{pct:+.1f}%**\n"
                 f"受け取り: {ui.pelica(res.money)}\n"

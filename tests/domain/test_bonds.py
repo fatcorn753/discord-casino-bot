@@ -241,10 +241,12 @@ def test_buy_command_settles_first_and_replies(eco):
         async def send_message(self, **kw):
             sent.append(kw["embed"].title)
 
-    inter = SimpleNamespace(user=SimpleNamespace(id=1), guild=SimpleNamespace(id=1), guild_id=1, response=Resp())
+    inter = SimpleNamespace(
+        user=SimpleNamespace(id=1, display_name="テスト"), guild=SimpleNamespace(id=1), guild_id=1, response=Resp()
+    )
     asyncio.run(orders.bond_buy(cog, as_interaction(inter), "junk", 2000))
     asyncio.run(orders.bond_buy(cog, as_interaction(inter), "junk", 9000))  # 上限超え
-    assert sent == ["✅ 🗑️ ジャンク債を買いました", "❌ 買えません"]
+    assert sent == ["✅ 🗑️ テスト がジャンク債を買いました", "❌ 買えません"]
 
 
 def test_ranking_total_and_display_include_the_bond_principal(eco):

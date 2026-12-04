@@ -69,7 +69,7 @@ async def margin_close(
         )
         await reply(
             embed=ui.embed(
-                f"{sym.name}を{verb}ました（{label}の決済）",
+                f"{interaction.user.display_name} が{sym.name}を{verb}ました（{label}の決済）",
                 f"**{market.lots(res.units)}**（価格 {market.pel(price)}）\n"
                 f"戻ってきた額: {ui.pelica(res.money)}（担保 + 損益）\n損益: **{res.profit:+,}ペリカ**\n{tax_line(res)}残高: **{ui.pelica(res.balance)}**{owed}{rest}",
                 ui.OK if res.profit >= 0 else ui.ERROR,
@@ -164,7 +164,7 @@ async def margin_order(
         rate_note = _rate_hint(cog, gid, side, sym.key)
         await reply(
             embed=ui.ok_embed(
-                f"{sym.name}を{label}しました",
+                f"{interaction.user.display_name} が{sym.name}を{label}しました",
                 f"**{market.lots(res.units)}**（価格 {market.pel(price)}・{leverage}倍）\n"
                 f"預けた担保: {ui.pelica(res.money)}\n残高: **{ui.pelica(res.balance)}**\n{rate_note}\n\n"
                 f"{margin_position_text(side, have, entry_value, margin_all, price)}\n\n"
