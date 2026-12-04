@@ -18,6 +18,7 @@ PART_LABELS: dict[str, str] = {
     "tools": "🧰 地下作業の工具・寮（これまでの強化費用）",
     "loans_lent_long": f"🤝 長期貸付金・延滞債権（期間{LIQUID_TERM_MAX_DAYS}日超または延滞中の個人への貸付）",
     "debt": "💳 借入金（帝愛への借金）",
-    "loans_owed": "📉 借入金（個人からの借入）",
+    "loans_owed_short": f"📉 短期借入金（期間{LIQUID_TERM_MAX_DAYS}日以下の個人からの借入）",
+    "loans_owed_long": f"🧱 長期借入金・延滞債務（期間{LIQUID_TERM_MAX_DAYS}日超または延滞中の個人からの借入）",
     "margin_owed": "📈 信用取引の含み損（担保を超えた分）",
 }
