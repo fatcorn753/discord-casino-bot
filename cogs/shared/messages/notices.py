@@ -94,6 +94,10 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
         f"🔨 共済オファー競り #{p['frame_id']} が締切となり、**{p['units']:,}口** が合計 {p['total']:,}ペリカ で約定しました"
         f"（手数料 {p['fee']:,}ペリカ・受け取り {p['net']:,}ペリカ）。"
     ),
+    "kyosai_offer_band_auction_settled": lambda p: (
+        f"⇄ バンド競り盤 #{p['frame_id']} が締切となり、同時ネッティングで売り **{p['sold_units']:,}口** ・買い **{p['bought_units']:,}口**"
+        f"（合計 {p['units']:,}口・総額 {p['total']:,}ペリカ・手数料 {p['fee']:,}ペリカ）が約定しました。"
+    ),
     "kyosai_offer_bought": lambda p: (
         f"📥 共済の買いオファー #{p['frame_id']} で **{p['units']:,}口** を単価 {p['unit_price']:,}ペリカ"
         f"（総額 {p['total']:,}ペリカ）で買いました。"

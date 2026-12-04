@@ -597,8 +597,6 @@ class OfferTargetPickerView(ui.OwnerView):
         self.add_item(pub_btn)
 
         self._mode_buttons: list[tuple[bool | None, discord.ui.Button[OfferTargetPickerView]]] = []
-        if self.side == kyosai.SIDE_BAND:
-            return  # バンドは方式（定価/競り）の切替は出さない（混合バンドの競りは #239 Phase B。売り専用バンドのみ競り可）
         if parent is not None:
             m_inh: discord.ui.Button[OfferTargetPickerView] = discord.ui.Button(label="📎 親の方式を継承", row=2)
             m_inh.callback = self._make_mode(None)
@@ -657,7 +655,11 @@ def target_picker_embed(svc: KyosaiService, guild_id: int, uid: int, parent: Off
     if parent is None:
         heading = f"🌳 新しい{side_label(side)}ルート枠の対象・方式を選んでください"
         if side == kyosai.SIDE_BAND:
-            desc = "特定ユーザー1名か「全員公開」を選びます。バンドは単価を持たない親コンテナで、直接約定しません。"
+            desc = (
+                "特定ユーザー1名か「全員公開」を選び、方式（🏷️ 定価 / 🔨 競り）も選びます。"
+                "バンドは単価を持たない親コンテナで直接約定しません。🔨 競りにすると両建ての band 競り盤になり、"
+                "配下に売り競り子・逆競り子・バイアウト子を並べられます（#239 Phase B）。"
+            )
         elif side == kyosai.SIDE_BUY:
             desc = (
                 "特定ユーザー1名か「全員公開」を選び、方式（🏷️ 定価 / 🔨 競り）も選びます。"
@@ -745,8 +747,6 @@ class OfferEditTargetView(ui.OwnerView):
         self.add_item(pub_btn)
 
         self._mode_buttons: list[tuple[bool, discord.ui.Button[OfferEditTargetView]]] = []
-        if frame.side == kyosai.SIDE_BAND:
-            return  # バンドは切替しない（混合バンドの競りは #239 Phase B。売り専用バンドのみ競り可）
         m_fixed: discord.ui.Button[OfferEditTargetView] = discord.ui.Button(label="🏷️ 定価にする", row=2)
         m_fixed.callback = self._make_mode(False)
         self.add_item(m_fixed)
@@ -876,8 +876,11 @@ class OfferFramePanel(ui.OwnerView):
         if frame.side == kyosai.SIDE_BAND:
             cap_note = f"バンド {_band_setting(frame)}"
             price_note = ""
-            head = f"<@{frame.seller}> が共済の口を競りに出しました（枠 **#{frame.id}**・{cap_note}・"
-            action = "`/共済 状況` の「📥 買う板」で競り枠を選ぶと開く入札画面から「単価 × 希望口数」で入札できます。"
+            head = f"<@{frame.seller}> が共済の口の両建てバンド競り盤を出しました（枠 **#{frame.id}**・{cap_note}・"
+            action = (
+                "`/共済 状況` の「📥 買う板」の売り競り子から「単価 × 希望口数」で買い入札、"
+                "「📤 売る板」の逆競り子から「希望売却単価 × 希望口数」で売り入札できます（#239 Phase B）。"
+            )
         elif frame.side == kyosai.SIDE_BUY:  # 逆競り（#239）: 売り手が希望売却単価を付けて競う
             cap = frame.max_delta
             cap_note = f"**{cap:,}口** を買い上げ" if cap is not None else "親委譲の口数を買い上げ"
