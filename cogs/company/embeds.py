@@ -5,7 +5,7 @@ import discord
 from cogs.company.texts import CONDITION_TEXT, KIND_BLURB, KIND_MARK, PANEL_HINT
 from cogs.shared import ui
 from domain import company as company_mod
-from domain.ports.contracts import CompanyView, StakeHolding
+from domain.ports.contracts import CompanyBondOfferView, CompanyBondView, CompanyView, StakeHolding
 
 
 def kind_label(kind: str) -> str:
@@ -61,16 +61,61 @@ def company_embed(c: CompanyView) -> discord.Embed:
     e.add_field(name="📦 帝愛物産の買取予算", value=ui.pelica(c["budget"]), inline=False)
     if c.get("investors"):
         e.add_field(
-            name="🤝 出資",
+            name="🤝 出資（既存）",
             value=(
                 f"出資者 {c['investors']}人・出資の合計 **{ui.pelica(c['stakes_total'])}**"
                 f"（上限 {ui.pelica(c['stake_cap'])}）\n"
                 f"配当率 **{c.get('dividend_rate') or 0:.0%}**（出荷の買取代金から、出資額の比で配ります）\n"
-                f"個人の残高へ引き出せるのは {ui.pelica(c['withdrawable'])} まで（出資者のお金は増築・維持費だけに使えます）"
+                f"個人の残高へ引き出せるのは {ui.pelica(c['withdrawable'])} まで"
             ),
             inline=False,
         )
+    bond_lines: list[str] = []
+    if c.get("bonds_principal"):
+        overdue_tag = f"　⚠️ **延滞 {c['bond_overdue']}件**" if c.get("bond_overdue") else ""
+        bond_lines.append(
+            f"発行中: 保有者 {c['bond_holders']}人・元本 **{ui.pelica(c['bonds_principal'])}**"
+            f"／未返済残高 **{ui.pelica(c['bonds_owed'])}**（借入上限 {ui.pelica(c['bond_cap'])}）{overdue_tag}"
+        )
+        bond_lines.append(f"個人の残高へ引き出せるのは {ui.pelica(c['withdrawable'])} まで（社債引当分はロック）")
+    offer = c.get("open_bond_offer")
+    if offer is not None:
+        bond_lines.append(
+            f"募集中: 残り **{ui.pelica(offer['remaining'])}**／目標 {ui.pelica(offer['target'])}"
+            f"（{offer['term_days']}日・基礎 {offer['base_rate']:.1%}・業績ボーナス {offer['bonus_rate']:.0%}・締切 <t:{int(offer['expires_at'])}:R>）"
+        )
+    if bond_lines:
+        e.add_field(name="📜 会社債", value="\n".join(bond_lines), inline=False)
     e.set_footer(text=PANEL_HINT)
+    return e
+
+
+def bond_list_embed(offers: list[CompanyBondOfferView], holdings: list[CompanyBondView]) -> discord.Embed:
+    """募集中の会社債と、自分が保有している会社債の一覧（/会社 社債一覧）。"""
+    e = ui.embed("📜 会社債", "帝愛銀行から隔離された、個人 ↔ 会社資金の業績連動型融資です。", ui.INFO)
+    if offers:
+        offer_lines = [
+            f"<@{o['owner_id']}> の **{o['company_name']}**（{kind_label(o['company_kind'])} Lv{o['company_level']}）\n"
+            f"　残り **{ui.pelica(o['remaining'])}**／{ui.pelica(o['target'])}・期間 {o['term_days']}日"
+            f"・基礎 {o['base_rate']:.1%}＋売上ボーナス {o['bonus_rate']:.0%}（上限元本+{company_mod.BOND_BONUS_CAP_RATIO:.0%}）"
+            f"・締切 <t:{int(o['expires_at'])}:R>"
+            for o in offers
+        ]
+        e.add_field(name="📢 募集中（`/会社 融資 社長 金額` で引受）", value="\n".join(offer_lines), inline=False)
+    else:
+        e.add_field(name="📢 募集中", value="いま募集中の会社債はありません。", inline=False)
+    if holdings:
+        hold_lines = [
+            f"<@{b['owner_id']}> の **{b['company_name']}**（{kind_label(b['company_kind'])}）"
+            + (" ⚠️ **延滞中**" if b["status"] == "overdue" else "")
+            + f"\n　元本 {ui.pelica(b['principal'])}・基礎利息 {ui.pelica(b['base_interest'])}"
+            f"・業績ボーナス {ui.pelica(b['accrued_bonus'])}・未返済 **{ui.pelica(b['remaining'])}**"
+            f"（満期 <t:{int(b['due_at'])}:R>）"
+            for b in holdings
+        ]
+        e.add_field(name="💼 あなたの保有社債", value="\n".join(hold_lines), inline=False)
+    else:
+        e.add_field(name="💼 あなたの保有社債", value="保有中の会社債はありません。", inline=False)
     return e
 
 

@@ -17,6 +17,8 @@ from infra.db.schema.ddl import (
 from infra.db.schema.ddl.company import (
     COMPANIES_DDL,
     COMPANIES_V1_DDL,
+    COMPANY_BOND_OFFERS_DDL,
+    COMPANY_BONDS_DDL,
     COMPANY_STAKES_DDL,
     COMPANY_STAKES_V1_DDL,
 )
@@ -285,6 +287,8 @@ _V1_SKIP_SET = frozenset(
         ARENA_BETS_DDL,
         TEIAI_LOAN_TRANCHES_DDL,
         TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL,
+        COMPANY_BOND_OFFERS_DDL,
+        COMPANY_BONDS_DDL,
     )
 )
 

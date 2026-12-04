@@ -7,6 +7,9 @@ from domain.errors import Outcome
 from domain.ports.contracts import (
     AuctionListing,
     CompanyBankrupt,
+    CompanyBondBuyResult,
+    CompanyBondOfferView,
+    CompanyBondView,
     CompanyShipResult,
     CompanyValuation,
     CompanyView,
@@ -426,6 +429,26 @@ class ICompanyRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def company_set_dividend(self, user_id: int, rate: float, now: float) -> Outcome[float]:
+        raise NotImplementedError
+
+    def company_bond_offer(
+        self, owner_id: int, target: int, term_days: int, base_rate: float, bonus_rate: float, now: float
+    ) -> Outcome[CompanyBondOfferView]:
+        raise NotImplementedError
+
+    def company_bond_close_offer(self, owner_id: int, now: float) -> Outcome[int]:
+        raise NotImplementedError
+
+    def company_bond_buy(self, lender_id: int, owner_id: int, amount: int, now: float) -> Outcome[CompanyBondBuyResult]:
+        raise NotImplementedError
+
+    def company_bond_offers_open(self, now: float) -> list[CompanyBondOfferView]:
+        raise NotImplementedError
+
+    def company_bond_holdings(self, lender_id: int, now: float) -> list[CompanyBondView]:
+        raise NotImplementedError
+
+    def company_bonds_issued(self, owner_id: int, now: float) -> list[CompanyBondView]:
         raise NotImplementedError
 
     def company_settle_all(self, now: float) -> list[CompanyBankrupt]:

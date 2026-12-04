@@ -38,12 +38,31 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "company_max_level": lambda p: f"事業所は、もう最大（Lv{p['max']}）です。",
     "company_same_kind": "いまと同じ種類です。",
     "company_funds_locked": lambda p: (
-        f"会社資金は、出資者から預かっている {p['locked']:,}ペリカ を超える分しか引き出せません"
-        "（出資者のお金は、増築や維持費には使えます）。"
+        f"会社資金は、出資者・社債権者の引当分 {p['locked']:,}ペリカ を超える分しか引き出せません"
+        "（増築・維持費・社債償還には使えます）。"
     ),
     "company_withdraw_over": lambda p: (
-        f"引き出せるのは {p['free']:,}ペリカ までです（出資者から預かっている {p['locked']:,}ペリカ は引き出せません）。"
+        f"引き出せるのは {p['free']:,}ペリカ までです（出資者・社債権者の引当分 {p['locked']:,}ペリカ は引き出せません）。"
     ),
+    "company_stake_deprecated": (
+        "新規の `/会社 出資` は終了し、満期付きの業績連動型融資（`/会社 融資`）へ移行しました。"
+        "既存の出資は `/会社 持分` で確認でき、配当も引き続き受け取れます。"
+    ),
+    "company_bond_min": lambda p: f"会社債の金額は {p['min']:,}ペリカ 以上にしてください。",
+    "company_bond_term_range": lambda p: f"満期期間は {p['min']}〜{p['max']}日 で指定してください。",
+    "company_bond_base_rate_range": lambda p: f"基礎利率は 0〜{p['max'] * 100:g}% の範囲で指定してください。",
+    "company_bond_bonus_rate_range": lambda p: f"業績ボーナス率は 0〜{p['max'] * 100:g}% の範囲で指定してください。",
+    "company_bond_offer_exists": "すでに募集中の会社債枠があります。先に `/会社 募集停止` で締め切ってください。",
+    "company_bond_has_overdue": "延滞中の会社債があるため、新しく募集できません。先に返済してください。",
+    "company_bond_cap": lambda p: (
+        f"会社債の借入上限を超えています（あと {p['room']:,}ペリカ まで・上限 {p['cap']:,}ペリカ）。"
+    ),
+    "company_bond_no_open_offer": "募集中の会社債枠がありません。",
+    "company_bond_self": "自分の会社の会社債は引き受けられません。`/会社 状況` の「出資する」を使ってください。",
+    "company_bond_min_games": lambda p: (
+        f"会社債を引き受けられるのは、ゲームを {p['min_games']}回以上遊んだ人だけです。"
+    ),
+    "company_bond_offer_room": lambda p: f"この募集枠で引き受けられるのは、あと {p['room']:,}ペリカ までです。",
     "stake_self": "自分の会社には、`/会社 状況` の「出資」で会社資金を入れてください（持分は付きません）。",
     "stake_min": lambda p: f"出資は、1回 {p['min']:,}ペリカ からです。",
     "stake_no_company": "その人は、会社を持っていません。",

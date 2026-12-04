@@ -37,6 +37,22 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
     "company_capital_grant": lambda p: (
         f"🏢 **{p['name']}** へ設立費改定に伴う資本金 **{p['amount']:,}ペリカ** を会社資金へ付与しました。"
     ),
+    "company_bond_bought": lambda p: (
+        f"📜 **{p['name']}** の会社債が **{p['amount']:,}ペリカ** 引き受けられ、会社資金に入りました。"
+    ),
+    "company_bond_repaid": lambda p: (
+        f"📜 **{p['name']}** の会社債が満期償還されました（合計 **{p['amount']:,}ペリカ** を受け取りました）。"
+    ),
+    "company_bond_overdue": lambda p: (
+        f"⚠️ **{p['name']}** の会社債が満期で返済不足となりました（未返済 **{p['left']:,}ペリカ**）。"
+    ),
+    "company_bond_overdue_owner": lambda p: (
+        f"⚠️ **{p['name']}** の会社債が満期で返済不足です（未返済 **{p['left']:,}ペリカ**）。延滞が続くと倒産します。"
+    ),
+    "company_bond_defaulted": lambda p: (
+        f"🏚️ **{p['name']}** の倒産・解散により会社債がデフォルトしました"
+        f"（配当 **{p['payout']:,}ペリカ**・損失 {p['lost']:,}ペリカ）。"
+    ),
     "seize_margin": lambda p: (
         f"💥 {p['symbol_name']}の{p['side_label']}が強制決済されました（戻り {p['money']:,}ペリカ）。"
     ),

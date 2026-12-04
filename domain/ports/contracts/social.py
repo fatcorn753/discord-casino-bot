@@ -510,6 +510,12 @@ class CompanyView(CompanyRow):
     stakes_total: int  # 出資の合計
     stake_cap: int  # 出資の上限
     investors: int  # 出資者の数
+    bonds_principal: int  # 未償還会社債の元本合計（#273）
+    bonds_owed: int  # 未償還会社債の未返済残高合計（元本＋基礎利息＋業績ボーナス−返済済）
+    bond_cap: int  # 会社債の借入上限（元本）
+    bond_holders: int  # 未償還会社債の保有者数
+    bond_overdue: int  # 延滞中の社債件数
+    open_bond_offer: "CompanyBondOfferView | None"  # 募集中の会社債枠（無ければ None）
     withdrawable: int  # 社長が引き出せる額
 
 
@@ -559,6 +565,70 @@ class CompanyBankrupt(TypedDict):
 
     user_id: int
     name: str
+
+
+class CompanyBondOfferRow(TypedDict):
+    """会社債の募集枠（company_bond_offers 表の行）。"""
+
+    id: int
+    guild_id: int
+    owner_id: int
+    target: int
+    raised: int
+    term_days: int
+    base_rate: float
+    bonus_rate: float
+    created: float
+    expires_at: float
+    status: str  # open / closed / filled / cancelled
+
+
+class CompanyBondOfferView(CompanyBondOfferRow):
+    """募集中の会社債枠の表示用（会社名・業種・残り枠を足したもの）。"""
+
+    company_name: str
+    company_kind: str
+    company_level: int
+    remaining: int
+
+
+class CompanyBondRow(TypedDict):
+    """会社債（company_bonds 表の行）。"""
+
+    id: int
+    guild_id: int
+    owner_id: int
+    lender_id: int
+    offer_id: int | None
+    principal: int
+    base_interest: int
+    bonus_rate: float
+    accrued_bonus: int
+    repaid: int
+    term_days: int
+    issued_at: float
+    due_at: float
+    status: str  # active / overdue / repaid / defaulted / seized
+
+
+class CompanyBondView(CompanyBondRow):
+    """保有中の会社債の表示用（会社名・未返済残高を足したもの）。"""
+
+    company_name: str
+    company_kind: str
+    remaining: int
+
+
+class CompanyBondBuyResult(TypedDict):
+    """会社債引受の結果（company_bond_buy の成功ペイロード）。"""
+
+    bond_id: int
+    company_name: str
+    principal: int
+    base_interest: int
+    bonus_rate: float
+    term_days: int
+    due_at: float
 
 
 class StreamRow(TypedDict):

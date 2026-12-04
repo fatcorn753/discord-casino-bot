@@ -68,8 +68,47 @@ LIVING_COST_RUNS_DDL = """
         day      TEXT NOT NULL
     )"""
 
+COMPANY_BOND_OFFERS_DDL = """
+    CREATE TABLE IF NOT EXISTS company_bond_offers ( -- 会社債の募集枠（#273）
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id   INTEGER NOT NULL DEFAULT 0,
+        owner_id   INTEGER NOT NULL,
+        target     INTEGER NOT NULL CHECK (target > 0),
+        raised     INTEGER NOT NULL DEFAULT 0 CHECK (raised >= 0),
+        term_days  INTEGER NOT NULL CHECK (term_days >= 1),
+        base_rate  REAL    NOT NULL DEFAULT 0 CHECK (base_rate >= 0),
+        bonus_rate REAL    NOT NULL DEFAULT 0 CHECK (bonus_rate >= 0),
+        created    REAL    NOT NULL,
+        expires_at REAL    NOT NULL,
+        status     TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed', 'filled', 'cancelled')),
+        FOREIGN KEY (guild_id, owner_id) REFERENCES companies (guild_id, user_id) ON DELETE CASCADE
+    )"""
+
+COMPANY_BONDS_DDL = """
+    CREATE TABLE IF NOT EXISTS company_bonds ( -- 業績連動型の会社債（#273。帝愛銀行から完全隔離）
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id      INTEGER NOT NULL DEFAULT 0,
+        owner_id      INTEGER NOT NULL,
+        lender_id     INTEGER NOT NULL,
+        offer_id      INTEGER,
+        principal     INTEGER NOT NULL CHECK (principal > 0),
+        base_interest INTEGER NOT NULL DEFAULT 0 CHECK (base_interest >= 0),
+        bonus_rate    REAL    NOT NULL DEFAULT 0 CHECK (bonus_rate >= 0),
+        accrued_bonus INTEGER NOT NULL DEFAULT 0 CHECK (accrued_bonus >= 0),
+        repaid        INTEGER NOT NULL DEFAULT 0 CHECK (repaid >= 0),
+        term_days     INTEGER NOT NULL CHECK (term_days >= 1),
+        issued_at     REAL    NOT NULL,
+        due_at        REAL    NOT NULL,
+        status        TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'overdue', 'repaid', 'defaulted', 'seized')),
+        CHECK (owner_id != lender_id),
+        FOREIGN KEY (guild_id, owner_id) REFERENCES companies (guild_id, user_id) ON DELETE CASCADE,
+        FOREIGN KEY (guild_id, lender_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
+    )"""
+
 STATEMENTS: tuple[str, ...] = (
     COMPANIES_DDL,
     COMPANY_STAKES_DDL,
     LIVING_COST_RUNS_DDL,
+    COMPANY_BOND_OFFERS_DDL,
+    COMPANY_BONDS_DDL,
 )
