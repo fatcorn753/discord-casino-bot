@@ -20,7 +20,8 @@ LIQUID_KEYS = (
     "pot",
     "escrow",
     "loans_lent_short",
-)  # 流動資産（短期貸付金を含む）
+    "company_bonds_short",
+)  # 流動資産（短期貸付金・短期会社債を含む）
 FIXED_KEYS = (
     "items",
     "relics",
@@ -28,7 +29,8 @@ FIXED_KEYS = (
     "company",
     "tools",
     "loans_lent_long",
-)  # 固定資産（長期貸付金・延滞債権を含む）
+    "company_bonds_long",
+)  # 固定資産（長期貸付金・長期会社債・延滞債権を含む）
 CURRENT_LIABILITY_KEYS = (
     "debt",
     "loans_owed_short",

@@ -35,7 +35,13 @@ from infra.db.auction import AuctionRepo
 from infra.db.bank import BankRepo
 from infra.db.base import EcoDb
 from infra.db.bonds import BondRepo
-from infra.db.company import CompanyRepo, company_liquidation_step, company_seizure_step
+from infra.db.company import (
+    CompanyRepo,
+    company_bond_asset_collector,
+    company_bond_seizure_value_step,
+    company_liquidation_step,
+    company_seizure_step,
+)
 from infra.db.crypto import CryptoRepo
 from infra.db.debt import (
     DebtRepo,
@@ -347,7 +353,10 @@ def open_repositories(
         )
     )
     seizure_value_step = compose_seizure_value_steps(
-        (shop_and_horse_seizure_value_step(shop.seize_belongings_for, auction, horses),)
+        (
+            shop_and_horse_seizure_value_step(shop.seize_belongings_for, auction, horses),
+            company_bond_seizure_value_step(company),
+        )
     )
     bankrupt_prep_hook = compose_bankrupt_prep_hooks((p2p.prepare, kyosai.prepare))
 
@@ -359,6 +368,7 @@ def open_repositories(
         valuation_source_collector("bonds", bonds.collect_values),
         valuation_source_collector("options", options.collect_values),
         valuation_source_collector("company", company.collect_values),
+        company_bond_asset_collector(company),
         inventory_asset_collector(db),
         labor_asset_collector(db),
         horse_asset_collector(db, horses.horse_worth),

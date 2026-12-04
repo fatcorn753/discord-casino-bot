@@ -165,18 +165,21 @@ def test_run_once_announces_a_bankruptcy(setup):
 
 
 def test_stake_dividend_and_holdings_commands(setup):
-    """#71: /会社 出資・配当率・持分。"""
+    """#71 新規出資は停止され、既存出資の配当率・持分表示は維持される。"""
     repos, chan, guild, cog, now = setup
     asyncio.run(cog.found.callback(cog, _It(U), "帝愛商事", SimpleNamespace(value="farm")))
     investor = 2
     repos.wallet.credit(investor, 500_000, "テスト")
     owner = SimpleNamespace(id=U, mention=f"<@{U}>")
-    it = _It(investor)
-    asyncio.run(cog.stake.callback(cog, it, owner, 50_000))
-    assert "出資しました" in it.sent[0]["embed"].title and "50,000" in it.sent[0]["embed"].description
-    bad = _It(investor)
-    asyncio.run(cog.stake.callback(cog, bad, owner, 10))
-    assert "出資できません" in bad.sent[0]["embed"].title and bad.sent[0]["ephemeral"]
+    dep = _It(investor)
+    asyncio.run(cog.stake.callback(cog, dep, owner, 50_000))
+    assert "出資できません" in dep.sent[0]["embed"].title and "会社 融資" in dep.sent[0]["embed"].description
+    with repos.db.tx():
+        repos.db.conn.execute(
+            "INSERT INTO company_stakes (guild_id, owner_id, investor_id, amount) VALUES (0, ?, ?, ?)",
+            (U, investor, 50_000),
+        )
+        repos.db.conn.execute("UPDATE companies SET funds = funds + 50000 WHERE guild_id=0 AND user_id=?", (U,))
     rate = _It(U)
     asyncio.run(cog.dividend.callback(cog, rate, 30))
     assert "30%" in rate.sent[0]["embed"].description
@@ -192,7 +195,39 @@ def test_stake_dividend_and_holdings_commands(setup):
     assert "まだどの会社にも出資していません" in nothing.sent[0]["embed"].description
     panel = views.CompanyPanel(cog._company, U, 0)
     fields = {f.name: f.value for f in panel.embed().fields}
-    assert "🤝 出資" in fields and "出資者 1人" in must(fields["🤝 出資"])
+    assert "🤝 出資（既存）" in fields and "出資者 1人" in must(fields["🤝 出資（既存）"])
+
+
+def test_company_bond_commands_flow(setup):
+    """#273: /会社 募集・融資・社債一覧・募集停止の一連のフロー。"""
+    repos, _chan, _guild, cog, now = setup
+    asyncio.run(cog.found.callback(cog, _It(U), "帝愛商事", SimpleNamespace(value="mine")))
+    lender = 2
+    repos.wallet.credit(lender, 500_000, "テスト")
+    with repos.db.tx():
+        repos.db.conn.execute(
+            "INSERT INTO user_play_stats (guild_id, user_id, games_played) VALUES (0, ?, 5)", (lender,)
+        )
+    offer_it = _It(U)
+    asyncio.run(cog.bond_offer.callback(cog, offer_it, 50_000, 3, 2.0, 10.0))
+    assert "募集を開始しました" in offer_it.sent[0]["embed"].title
+
+    list_it = _It(lender)
+    asyncio.run(cog.bond_list.callback(cog, list_it))
+    assert any("帝愛商事" in (f.value or "") for f in list_it.sent[0]["embed"].fields)
+
+    buy_it = _It(lender)
+    owner = SimpleNamespace(id=U, mention=f"<@{U}>")
+    asyncio.run(cog.bond_buy.callback(cog, buy_it, owner, 30_000))
+    assert "引き受けました" in buy_it.sent[0]["embed"].title and "30,000" in buy_it.sent[0]["embed"].description
+
+    panel = views.CompanyPanel(cog._company, U, 0)
+    fields = {f.name: f.value for f in panel.embed().fields}
+    assert "📜 会社債" in fields and "30,000" in must(fields["📜 会社債"])
+
+    close_it = _It(U)
+    asyncio.run(cog.bond_close.callback(cog, close_it))
+    assert "締め切りました" in close_it.sent[0]["embed"].title
 
 
 def test_company_ui_and_help_use_teiai_bussan_pool_wording(setup, monkeypatch):

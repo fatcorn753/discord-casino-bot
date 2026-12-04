@@ -35,4 +35,15 @@ class CompanyCatalogContract:
     stake_min: int
     stake_cap_ratio: float
     dividend_max: float
+    bond_min_amount: int
+    bond_min_term_days: int
+    bond_max_term_days: int
+    bond_liquid_term_max_days: int
+    bond_cap_ratio: float
+    bond_base_rate_max: float
+    bond_bonus_rate_max: float
+    bond_bonus_cap_ratio: float
+    bond_lender_min_games: int
+    bond_max_open_offers: int
+    bond_offer_hours: int
     kinds: tuple[CompanyKindContract, ...]

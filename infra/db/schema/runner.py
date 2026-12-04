@@ -34,8 +34,9 @@ from infra.db.schema.migrations_v17 import migrate_v16_to_v17
 from infra.db.schema.migrations_v18 import migrate_v17_to_v18
 from infra.db.schema.migrations_v19 import migrate_v18_to_v19
 from infra.db.schema.migrations_v20 import migrate_v19_to_v20
+from infra.db.schema.migrations_v21 import migrate_v20_to_v21
 
-CURRENT_SCHEMA_VERSION = 20
+CURRENT_SCHEMA_VERSION = 21
 
 
 @dataclass(frozen=True)
@@ -170,6 +171,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         name="v19_to_v20_company_capital_and_pause",
         fn=migrate_v19_to_v20,
         ignore_invariant_keys=("teiai_house_balance_sum", "companies_funds_sum"),
+    ),
+    MigrationStep(
+        version=21,
+        name="v20_to_v21_company_bonds",
+        fn=migrate_v20_to_v21,
     ),
 )
 

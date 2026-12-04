@@ -51,6 +51,17 @@ class CompanyCatalog(CompanyCatalogContract):
     stake_min: int = Field(gt=0)
     stake_cap_ratio: float = Field(ge=0)
     dividend_max: float = Field(ge=0, le=1)
+    bond_min_amount: int = Field(gt=0)
+    bond_min_term_days: int = Field(gt=0)
+    bond_max_term_days: int = Field(gt=0)
+    bond_liquid_term_max_days: int = Field(gt=0)
+    bond_cap_ratio: float = Field(gt=0)
+    bond_base_rate_max: float = Field(ge=0, le=1)
+    bond_bonus_rate_max: float = Field(ge=0, le=1)
+    bond_bonus_cap_ratio: float = Field(ge=0, le=1)
+    bond_lender_min_games: int = Field(ge=0)
+    bond_max_open_offers: int = Field(gt=0)
+    bond_offer_hours: int = Field(gt=0)
     kinds: tuple[CompanyKind, ...] = Field(min_length=1)
 
 

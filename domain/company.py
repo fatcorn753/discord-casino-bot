@@ -31,6 +31,17 @@ DAILY_GRANT = _CFG.daily_grant  # 帝愛物産の買取プールが足りない�
 STAKE_MIN = _CFG.stake_min  # 1回の出資の最低額
 STAKE_CAP_RATIO = _CFG.stake_cap_ratio  # 1社への出資の合計の上限（建設費の累計に対して）
 DIVIDEND_MAX = _CFG.dividend_max  # 配当率の上限
+BOND_MIN_AMOUNT = _CFG.bond_min_amount
+BOND_MIN_TERM_DAYS = _CFG.bond_min_term_days
+BOND_MAX_TERM_DAYS = _CFG.bond_max_term_days
+BOND_LIQUID_TERM_MAX_DAYS = _CFG.bond_liquid_term_max_days
+BOND_CAP_RATIO = _CFG.bond_cap_ratio
+BOND_BASE_RATE_MAX = _CFG.bond_base_rate_max
+BOND_BONUS_RATE_MAX = _CFG.bond_bonus_rate_max
+BOND_BONUS_CAP_RATIO = _CFG.bond_bonus_cap_ratio
+BOND_LENDER_MIN_GAMES = _CFG.bond_lender_min_games
+BOND_MAX_OPEN_OFFERS = _CFG.bond_max_open_offers
+BOND_OFFER_HOURS = _CFG.bond_offer_hours
 KINDS: dict[str, CompanyKindContract] = {k.key: k for k in _CFG.kinds}
 KIND_NAMES = {k.key: k.name for k in _CFG.kinds}
 
@@ -188,3 +199,65 @@ def stake_values(company_value: int, stakes: dict[int, int]) -> tuple[int, dict[
     scale = min(1.0, max(0, company_value) / total)
     investors = {uid: int(amt * scale) for uid, amt in stakes.items()}
     return max(0, company_value - total), investors
+
+
+# ---------------------------------------------------------------------- #
+# 業績連動型の会社債（#273）
+# ---------------------------------------------------------------------- #
+def bond_cap(level: int) -> int:
+    """1社が発行できる未償還社債元本の上限。"""
+    return int(invested(level) * BOND_CAP_RATIO)
+
+
+def bond_base_interest(principal: int, base_rate: float) -> int:
+    """社債の満期基礎利息。"""
+    return int(principal * max(0.0, min(BOND_BASE_RATE_MAX, base_rate)))
+
+
+def bond_bonus_cap(principal: int) -> int:
+    """1口あたりの業績連動ボーナスの上限（元本比）。"""
+    return int(principal * BOND_BONUS_CAP_RATIO)
+
+
+def bond_bonus_delta(paid: int, bonus_rate: float, principal: int, total_active_principal: int) -> int:
+    """出荷売上 paid に対する1口あたりの業績連動ボーナス加算額（端数切り捨て）。"""
+    if paid <= 0 or bonus_rate <= 0 or principal <= 0 or total_active_principal <= 0:
+        return 0
+    clamped_rate = min(BOND_BONUS_RATE_MAX, bonus_rate)
+    return int(paid * clamped_rate * principal / total_active_principal)
+
+
+def bond_total_due(principal: int, base_interest: int, accrued_bonus: int) -> int:
+    """社債の元利・業績ボーナスの合計額。"""
+    return principal + base_interest + accrued_bonus
+
+
+def bond_remaining(principal: int, base_interest: int, accrued_bonus: int, repaid: int) -> int:
+    """社債の未返済残高。"""
+    return max(0, bond_total_due(principal, base_interest, accrued_bonus) - repaid)
+
+
+def is_short_term_company_bond(term_days: int, status: str) -> bool:
+    """会社債を B/S 上で流動資産（短期会社債）に区分するか（個人貸付と同じ 3 日基準）。"""
+    return status == "active" and term_days <= BOND_LIQUID_TERM_MAX_DAYS
+
+
+def split_bond_payment(principal: int, repaid_before: int, pay: int) -> tuple[int, int]:
+    """社債返済額 pay を (元本償還分, 利息・ボーナス分) に分解する（元本優先充当）。"""
+    if pay <= 0:
+        return 0, 0
+    principal_left = max(0, principal - repaid_before)
+    principal_part = min(pay, principal_left)
+    return principal_part, pay - principal_part
+
+
+def prorate_amounts(pool: int, owed_by_id: dict[int, int]) -> dict[int, int]:
+    """原資 pool を各 ID の未払額比で按分する。全額払えるなら満額を返す。"""
+    positive = {k: v for k, v in owed_by_id.items() if v > 0}
+    total = sum(positive.values())
+    if pool <= 0 or total <= 0:
+        return {}
+    if pool >= total:
+        return positive
+    out = {k: pool * v // total for k, v in positive.items()}
+    return {k: v for k, v in out.items() if v > 0}

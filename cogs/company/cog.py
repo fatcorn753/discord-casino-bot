@@ -10,7 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from cogs.company.embeds import holdings_embed, kind_label
+from cogs.company.embeds import bond_list_embed, holdings_embed, kind_label
 from cogs.company.views import CompanyPanel
 from cogs.shared import ui
 from cogs.shared.announce import announce_channel
@@ -113,6 +113,86 @@ class CompanyCog(commands.Cog):
         gid = ui.guild_id_of(interaction)
         rows = self._company.stake_holdings(gid, interaction.user.id)
         await interaction.response.send_message(embed=holdings_embed(rows), ephemeral=True, allowed_mentions=NONE)
+
+    # ------------------------------ 業績連動型の会社債（#273） ------------------------------ #
+    @group.command(name="募集", description="自分の会社で業績連動型の会社債を募集する（帝愛銀行から完全隔離）")
+    @app_commands.rename(
+        target="目標額", term_days="期間_日", base_pct="基礎利率_パーセント", bonus_pct="業績ボーナス率_パーセント"
+    )
+    @app_commands.describe(
+        target=f"募集する総額（{company_mod.BOND_MIN_AMOUNT:,}ペリカ以上、借入上限＝建設費累計の{company_mod.BOND_CAP_RATIO:g}倍）",
+        term_days=f"満期までの日数（{company_mod.BOND_MIN_TERM_DAYS}〜{company_mod.BOND_MAX_TERM_DAYS}日）",
+        base_pct=f"満期合計の基礎利率（0〜{company_mod.BOND_BASE_RATE_MAX * 100:g}%）",
+        bonus_pct=f"期間中の出荷売上に対する業績ボーナス率（0〜{company_mod.BOND_BONUS_RATE_MAX * 100:g}%、上限元本+{company_mod.BOND_BONUS_CAP_RATIO:.0%}）",
+    )
+    async def bond_offer(
+        self,
+        interaction: discord.Interaction,
+        target: int,
+        term_days: app_commands.Range[int, 1, 30],
+        base_pct: app_commands.Range[float, 0.0, 100.0] = 1.5,
+        bonus_pct: app_commands.Range[float, 0.0, 100.0] = 10.0,
+    ) -> None:
+        gid = ui.guild_id_of(interaction)
+        ok, result = self._company.bond_offer(
+            gid, interaction.user.id, target, term_days, base_pct / 100, bonus_pct / 100
+        )
+        if not ok:
+            await ui.reply_error(interaction, format_failure(result), title="募集できません")
+            return
+        assert not isinstance(result, Failure)
+        await interaction.response.send_message(
+            embed=ui.ok_embed(
+                "📜 会社債の募集を開始しました",
+                f"{interaction.user.mention} の **{result['company_name']}** が会社債を募集しています。\n"
+                f"目標額: **{ui.pelica(result['target'])}**　期間: **{result['term_days']}日**\n"
+                f"基礎利率: **{result['base_rate']:.1%}**　業績ボーナス率: **{result['bonus_rate']:.0%}**（上限元本+{company_mod.BOND_BONUS_CAP_RATIO:.0%}）\n"
+                f"募集締切: <t:{int(result['expires_at'])}:R>　`/会社 融資` で引き受けられます。",
+            ),
+            allowed_mentions=NONE,
+        )
+
+    @group.command(name="募集停止", description="募集中の会社債枠を締め切る")
+    async def bond_close(self, interaction: discord.Interaction) -> None:
+        gid = ui.guild_id_of(interaction)
+        ok, result = self._company.bond_close_offer(gid, interaction.user.id)
+        if not ok:
+            await ui.reply_error(interaction, format_failure(result), title="締め切れません")
+            return
+        await ui.reply_ok(interaction, "募集中の会社債枠を締め切りました。", title="募集を締め切りました")
+
+    @group.command(name="融資", description="募集中の会社債を引き受ける（個人残高から会社資金へ融資）")
+    @app_commands.rename(owner="社長", amount="金額")
+    @app_commands.describe(
+        owner="融資する会社の社長", amount=f"引き受ける額（{company_mod.BOND_MIN_AMOUNT:,}ペリカから）"
+    )
+    async def bond_buy(self, interaction: discord.Interaction, owner: discord.Member, amount: int) -> None:
+        gid = ui.guild_id_of(interaction)
+        ok, result = self._company.bond_buy(gid, interaction.user.id, owner.id, amount)
+        if not ok:
+            await ui.reply_error(interaction, format_failure(result), title="融資できません")
+            return
+        assert not isinstance(result, Failure)
+        await interaction.response.send_message(
+            embed=ui.ok_embed(
+                "📜 会社債を引き受けました",
+                f"{interaction.user.mention} が、{owner.mention} の **{result['company_name']}** に"
+                f" **{ui.pelica(result['principal'])}** を融資しました。\n"
+                f"満期: <t:{int(result['due_at'])}:R>（{result['term_days']}日）　"
+                f"基礎利息: **{ui.pelica(result['base_interest'])}**＋売上ボーナス {result['bonus_rate']:.0%}\n"
+                "満期時に会社資金から自動償還されます（会社が倒産すると元本割れのリスクがあります）。",
+            ),
+            allowed_mentions=NONE,
+        )
+
+    @group.command(name="社債一覧", description="募集中の会社債と、自分が保有している会社債を見る")
+    async def bond_list(self, interaction: discord.Interaction) -> None:
+        gid = ui.guild_id_of(interaction)
+        offers = self._company.bond_offers_open(gid)
+        holdings = self._company.bond_holdings(gid, interaction.user.id)
+        await interaction.response.send_message(
+            embed=bond_list_embed(offers, holdings), ephemeral=True, allowed_mentions=NONE
+        )
 
     # ------------------------------ 定時の精算（維持費・倒産） ------------------------------ #
     @tasks.loop(minutes=10)
