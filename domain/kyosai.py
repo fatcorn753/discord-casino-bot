@@ -6,6 +6,8 @@
 - 配当: 銀行の準備率が目標を超えた分（余剰）の一部を、毎日、口数に応じて配る
 - 超過損失 Δ: 帝愛信託でも払えず、熱浴も肩代わりしない分を、口数に応じて請求する（手元が足りなければ借金）
 - 売買: 口は、ほかの人へ値段をつけて譲れる。準備率が低いとき・破産猶予中の人がいるときは止める（流動性ゲート）
+- オファー枠: 売り・買い・バンド（符号付き相対区間 [L, U] の親コンテナ。#255 v15）の3種を任意にネストでき、
+  口数変化は「買い = +、売り = -」の net_delta で累積する（#234・#255）
 - 動議: 口を一定以上持つ人が、帝愛信託の上乗せ金利を変える動議を出せる（いくつも並行できる。#94）。
   賛成・反対を口数で数え、賛成が反対より多く、かつ賛成が流通口数の一定割合以上なら可決。締めた順に後勝ちで決まる
 """
@@ -46,15 +48,14 @@ MOTION_MAX_OPEN_PER_USER = _CFG.motion_max_open_per_user
 MOTION_COOLDOWN_HOURS = _CFG.motion_cooldown_hours
 
 TARGET_PUBLIC: OfferTargetKind = "public"
-TARGET_PRIVATE: OfferTargetKind = "private"
 TARGET_USER: OfferTargetKind = "user"
-TARGET_KINDS = frozenset({TARGET_PUBLIC, TARGET_PRIVATE, TARGET_USER})
+TARGET_KINDS = frozenset({TARGET_PUBLIC, TARGET_USER})
 PUBLIC_TARGET = OfferTarget(TARGET_PUBLIC, None)
-PRIVATE_TARGET = OfferTarget(TARGET_PRIVATE, None)
-OFFER_MAX_FRAMES_PER_USER = 24  # ルート選択肢 + 最大24枠で Discord Select の25件上限に収める（売り・買い合算）
+OFFER_MAX_FRAMES_PER_USER = 24  # ルート選択肢 + 最大24枠で Discord Select の25件上限に収める（売り・買い・バンド合算）
 SIDE_SELL: OfferSide = "sell"
 SIDE_BUY: OfferSide = "buy"
-OFFER_SIDES = frozenset({SIDE_SELL, SIDE_BUY})
+SIDE_BAND: OfferSide = "band"
+OFFER_SIDES = frozenset({SIDE_SELL, SIDE_BUY, SIDE_BAND})
 OFFER_MAX_DAYS = 30
 DEPTH_LEVELS = 5  # 気配板に出す本数（売り・買いそれぞれ。#252）
 
@@ -66,10 +67,12 @@ def user_target(user_id: int) -> OfferTarget:
 
 @dataclass(frozen=True)
 class ResolvedOfferSpec:
-    """継承・自動算出・検証を経たオファー枠の確定仕様。"""
+    """継承・自動算出・検証を経たオファー枠の確定仕様（v15: 符号付き相対バンド）。"""
 
-    units: int
-    unit_price: int
+    min_delta: int | None
+    max_delta: int | None
+    net_delta: int
+    unit_price: int | None
     target: OfferTarget
     expiration: float
     auction: bool = False
@@ -182,7 +185,9 @@ def _build_node(
     return OfferFrame(
         id=row["id"],
         seller=row["seller"],
-        units=row["units"],
+        min_delta=row["min_delta"],
+        max_delta=row["max_delta"],
+        net_delta=row["net_delta"],
         unit_price=row["unit_price"],
         target=OfferTarget(row["target_kind"], row["target_user_id"]),
         expiration=row["expiration"],
@@ -263,34 +268,35 @@ def find_auction_board_chain(chain: Sequence[OfferFrame]) -> list[OfferFrame] | 
     return list(chain[: idx + 1])
 
 
-def effective_units_of_chain(chain: Sequence[OfferFrame], seller_units: int) -> int:
-    """祖先チェーンと出品者の現在保有口数から実効購入可能上限を算出する。"""
-    if not chain:
-        return 0
-    return max(0, min(seller_units, *(node.units for node in chain)))
+def chain_sell_cap(chain: Sequence[OfferFrame]) -> int:
+    """祖先チェーンの売り側の枠だけの上限（保有口数は含まない）。min_delta を持つ祖先の (net_delta − min_delta) の最小。"""
+    rooms = [v.net_delta - v.min_delta for v in chain if v.min_delta is not None]
+    if not rooms:
+        return TOTAL_UNITS
+    return max(0, min(rooms))
 
 
-def buy_root_unit_limit(own_units: int) -> int:
-    """買いオファーのルート枠に指定できる口数の上限（総口数 − 自分の保有口数）。"""
-    return max(0, TOTAL_UNITS - max(0, own_units))
+def chain_buy_cap(chain: Sequence[OfferFrame]) -> int:
+    """祖先チェーンの買い側の枠だけの上限（残高は含まない）。max_delta を持つ祖先の (max_delta − net_delta) の最小。"""
+    rooms = [v.max_delta - v.net_delta for v in chain if v.max_delta is not None]
+    if not rooms:
+        return TOTAL_UNITS
+    return max(0, min(rooms))
 
 
-def units_cap_of_chain(chain: Sequence[OfferFrame]) -> int:
-    """祖先チェーンの残口数の最小（保有口数・残高を考えない枠だけの上限）。"""
-    if not chain:
-        return 0
-    return max(0, min(node.units for node in chain))
+def effective_sell_units(chain: Sequence[OfferFrame], holdings: int) -> int:
+    """実効売り口数 = max(0, min(保有口数 H, チェーン全祖先の売り側区間の積集合))。"""
+    return max(0, min(max(0, holdings), chain_sell_cap(chain)))
 
 
-def buy_effective_units(units_cap: int, budget: int, unit_price: int) -> int:
-    """買いオファーの実効買付可能口数: min(枠と祖先枠の残口数, 買い手の残高 // 単価)。単価 0 なら残高で縮めない。
+def effective_buy_units(chain: Sequence[OfferFrame], holdings: int, cash: int, unit_price: int | None) -> int:
+    """実効買い口数 = max(0, min(総口数 − 保有口数 H, cash_cap, チェーン全祖先の買い側区間の積集合))。
 
-    残高はロック（事前に預かること）をしないので、ほかの取引で残高が減れば、実効口数も同時に縮む。
+    cash_cap = 残高 // 単価（単価 0 なら総口数で縮めない）。残高はロックしないので、ほかの取引で減れば実効口数も同時に縮む。
     """
-    cap = max(0, units_cap)
-    if unit_price <= 0:
-        return cap
-    return max(0, min(cap, max(0, budget) // unit_price))
+    price = unit_price or 0
+    cash_cap = TOTAL_UNITS if price <= 0 else max(0, cash) // price
+    return max(0, min(TOTAL_UNITS - max(0, holdings), cash_cap, chain_buy_cap(chain)))
 
 
 def offers_cross(buy_unit_price: int, sell_unit_price: int) -> bool:
@@ -298,19 +304,11 @@ def offers_cross(buy_unit_price: int, sell_unit_price: int) -> bool:
     return buy_unit_price >= sell_unit_price
 
 
-def fill_units(
-    *,
-    taker_units: int,
-    maker_units: int,
-    seller_units: int,
-    buyer_budget: int,
-    pair_room: int,
-    unit_price: int,
-) -> int:
-    """交差した2枠で約定させる口数。両枠の残り・売り手の保有口数・買い手の残高・ペア上限の残りのうち最小。"""
-    cap = min(taker_units, maker_units, seller_units)
+def fill_units(*, sell_cap: int, buy_cap: int, pair_room: int, unit_price: int) -> int:
+    """交差した売り枠と買い枠で約定させる口数。売り側実効・買い側実効・ペア上限の残りのうち最小。"""
+    cap = min(max(0, sell_cap), max(0, buy_cap))
     if unit_price > 0:
-        cap = min(cap, max(0, buyer_budget) // unit_price, max(0, pair_room) // unit_price)
+        cap = min(cap, max(0, pair_room) // unit_price)
     return max(0, cap)
 
 
@@ -366,7 +364,7 @@ def _validate_target(seller: int, target: OfferTarget) -> Outcome[OfferTarget]:
     if target.kind not in TARGET_KINDS:
         return False, fail("invalid_spec")
     if target.kind != TARGET_USER:
-        return True, OfferTarget(target.kind, None)
+        return True, OfferTarget(TARGET_PUBLIC, None)
     uid = target.user_id
     if uid is None or uid <= 0 or uid == seller or uid == HOUSE:
         return False, fail("kyosai_bad_buyer")
@@ -383,66 +381,161 @@ def _validate_expiration(now: float, expiration: float, parent_exp: float | None
     return True, expiration
 
 
-def _units_exceeded(max_units: int, *, is_child: bool, side: OfferSide) -> Failure:
-    if is_child:
-        code = "kyosai_frame_units_exceeded"
-    else:
-        code = "kyosai_buy_units_too_many" if side == SIDE_BUY else "kyosai_units_short"
-    return fail(code, have=max_units, limit=max_units)
-
-
-def resolve_offer_side(parent: OfferFrame | None, side: OfferSide | None, auction: bool | None) -> Outcome[OfferSide]:
-    """枠の向きを決める。子枠は親の向きを継ぐ（同じツリーに売りと買いを混ぜない）。買いは定価だけ。"""
+def resolve_offer_side(parent: OfferFrame | None, side: OfferSide | None) -> Outcome[OfferSide]:
+    """枠の向きを決める。子枠で省略時は親の向きを継ぐ（sell / buy / band の任意の親子ネストを許す）。"""
     if side is not None and side not in OFFER_SIDES:
         return False, fail("invalid_spec")
-    if parent is not None and side is not None and side != parent.side:
-        return False, fail("kyosai_frame_side_mismatch")
-    resolved = parent.side if parent is not None else (side or SIDE_SELL)
-    if resolved == SIDE_BUY and auction:
-        return False, fail("kyosai_buy_no_auction")
-    return True, resolved
+    if side is not None:
+        return True, side
+    return True, parent.side if parent is not None else SIDE_SELL
 
 
-def _resolve_units_and_price(
+def _check_auction(
+    parent_chain: Sequence[OfferFrame] | None, side: OfferSide, max_delta: int | None, auction: bool
+) -> Outcome[bool]:
+    """競りフラグのガード（#255 では standby 扱いで一時ガード）。
+
+    - 買いは競りにできないし、auction=True の親の直下にも作れない
+    - バンドの競りは売り専用バンド（max_delta があり 0 以下）だけ
+    - 祖先に混合バンド（max_delta が None か 0 より大きいバンド）がある売り競りは不可
+    """
+    parent = parent_chain[-1] if parent_chain else None
+    if side == SIDE_BUY:
+        if auction or (parent is not None and parent.auction):
+            return False, fail("kyosai_buy_no_auction")
+        return True, False
+    if side == SIDE_BAND and auction and not (max_delta is not None and max_delta <= 0):
+        return False, fail("kyosai_mixed_band_no_auction")
+    if auction:
+        for anc in parent_chain or ():
+            if anc.side == SIDE_BAND and (anc.max_delta is None or anc.max_delta > 0):
+                return False, fail("kyosai_mixed_band_no_auction")
+    return True, auction
+
+
+def _resolve_create_caps(
     *,
-    max_units: int,
+    side: OfferSide,
     parent: OfferFrame | None,
-    units: int | None,
+    seller_units: int,
+    min_delta: int | None,
+    max_delta: int | None,
+) -> Outcome[tuple[int | None, int | None]]:
+    """作成時の区間 [min_delta, max_delta] を決める（入力は設定上限。作成時の保有口数チェックはしない）。
+
+    - band: [L, U] 両方必須で -TOTAL_UNITS <= L <= U <= TOTAL_UNITS
+    - sell: max_delta = 0 固定。min_delta 省略時はルートなら -(保有口数 or 総口数)、子枠なら親委譲 None
+    - buy:  min_delta = 0 固定。max_delta 省略時はルートなら総口数、子枠なら親委譲 None
+    """
+    if side == SIDE_BAND:
+        if min_delta is None or max_delta is None:
+            return False, fail("kyosai_frame_band_required")
+        if not (-TOTAL_UNITS <= min_delta <= max_delta <= TOTAL_UNITS):
+            return False, fail("kyosai_bad_band", total=TOTAL_UNITS)
+        return True, (min_delta, max_delta)
+    if side == SIDE_SELL:
+        if min_delta is None:
+            root_default = seller_units if seller_units > 0 else TOTAL_UNITS
+            return True, (-root_default if parent is None else None, 0)
+        if not (-TOTAL_UNITS <= min_delta <= -1):
+            return False, fail("kyosai_bad_units")
+        return True, (min_delta, 0)
+    if max_delta is None:
+        return True, (0, TOTAL_UNITS if parent is None else None)
+    if not (1 <= max_delta <= TOTAL_UNITS):
+        return False, fail("kyosai_bad_units")
+    return True, (0, max_delta)
+
+
+def _resolve_edit_caps(
+    frame: OfferFrame, min_delta: int | None, max_delta: int | None
+) -> Outcome[tuple[int | None, int | None]]:
+    """編集時の区間を決める（None は現在値を維持。net_delta より狭い範囲への縮小も許す）。"""
+    if frame.side == SIDE_BAND:
+        new_min = frame.min_delta if min_delta is None else min_delta
+        new_max = frame.max_delta if max_delta is None else max_delta
+        if new_min is None or new_max is None or not (-TOTAL_UNITS <= new_min <= new_max <= TOTAL_UNITS):
+            return False, fail("kyosai_bad_band", total=TOTAL_UNITS)
+        return True, (new_min, new_max)
+    if frame.side == SIDE_SELL:
+        new_min = frame.min_delta if min_delta is None else min_delta
+        if new_min is not None and not (-TOTAL_UNITS <= new_min <= -1):
+            return False, fail("kyosai_bad_units")
+        return True, (new_min, 0)
+    new_max = frame.max_delta if max_delta is None else max_delta
+    if new_max is not None and not (1 <= new_max <= TOTAL_UNITS):
+        return False, fail("kyosai_bad_units")
+    return True, (0, new_max)
+
+
+def _nearest_same_side_ancestor(parent_chain: Sequence[OfferFrame], side: OfferSide) -> OfferFrame | None:
+    """バンドを透過した最近接の同じ向きの祖先（逆向きの祖先に遮られたら None）。"""
+    for anc in reversed(parent_chain):
+        if anc.side == SIDE_BAND:
+            continue
+        return anc if anc.side == side else None
+    return None
+
+
+def _parent_effective_units(parent_chain: Sequence[OfferFrame], seller_units: int, seller_cash: int) -> int:
+    """単価の自動算出に使う、親枠の現在の実効残口数（親の向きの物理制約つき）。"""
+    parent = parent_chain[-1]
+    if parent.side == SIDE_BUY:
+        return effective_buy_units(parent_chain, seller_units, seller_cash, parent.unit_price)
+    return effective_sell_units(parent_chain, seller_units)
+
+
+def _resolve_create_price(
+    *,
+    side: OfferSide,
+    parent_chain: Sequence[OfferFrame] | None,
+    parent_eff: int | None,
+    units_specified: int | None,
     unit_price: int | None,
     max_unit_price: int | None,
-    side: OfferSide = SIDE_SELL,
-) -> Outcome[tuple[int, int]]:
-    if units is None:
-        resolved_units = max_units
-    else:
-        if units <= 0:
-            return False, fail("kyosai_bad_units")
-        if units > max_units:
-            return False, _units_exceeded(max_units, is_child=parent is not None, side=side)
-        resolved_units = units
-    if unit_price is None:
-        if parent is None:
-            return False, fail("kyosai_frame_price_required")
-        resolved_price = (
-            parent.unit_price if units is None else auto_unit_price(max_units, parent.unit_price, resolved_units)
-        )
-    else:
+) -> Outcome[int | None]:
+    """作成時の単価を決める。band は None 固定。
+
+    - 直接の親が同じ向きなら、口数指定ありは auto_unit_price（総額保存の切り上げ）、省略は単純継承
+    - 直接の親が band なら、バンドを透過した最近接の同じ向きの祖先から単純継承（自動倍増はしない）
+    - 同じ向きの祖先がいない・直接の親が逆向きなら単価の入力が必須
+    """
+    if side == SIDE_BAND:
+        return True, None
+    if unit_price is not None:
         if unit_price < 0:
             return False, fail("kyosai_bad_price")
-        resolved_price = unit_price
-    if max_unit_price is not None and resolved_price > max_unit_price:
-        return False, fail("p2p_pair_limit", limit=max_unit_price, used=0, amount=resolved_price)
-    return True, (resolved_units, resolved_price)
+        resolved = unit_price
+    else:
+        parent = parent_chain[-1] if parent_chain else None
+        if parent is None:
+            return False, fail("kyosai_frame_price_required")
+        if parent.side == side:
+            if parent.unit_price is None:
+                return False, fail("kyosai_frame_price_required")
+            if units_specified is not None:
+                resolved = auto_unit_price(parent_eff or 0, parent.unit_price, units_specified)
+            else:
+                resolved = parent.unit_price
+        else:
+            anc = _nearest_same_side_ancestor(parent_chain or (), side)
+            if anc is None or anc.unit_price is None:
+                return False, fail("kyosai_frame_price_required")
+            resolved = anc.unit_price
+    if max_unit_price is not None and resolved > max_unit_price:
+        return False, fail("p2p_pair_limit", limit=max_unit_price, used=0, amount=resolved)
+    return True, resolved
 
 
 def resolve_offer_frame_spec(
     *,
     seller: int,
     seller_units: int,
+    seller_cash: int,
     now: float,
-    parent: OfferFrame | None,
-    parent_effective_units: int | None,
-    units: int | None,
+    parent_chain: Sequence[OfferFrame] | None,
+    min_delta: int | None,
+    max_delta: int | None,
     unit_price: int | None,
     target: OfferTarget | None,
     expiration: float | None,
@@ -450,33 +543,45 @@ def resolve_offer_frame_spec(
     max_unit_price: int | None = None,
     side: OfferSide | None = None,
 ) -> Outcome[ResolvedOfferSpec]:
-    """オファー枠（ルート/子）の作成仕様を、省略時の継承・自動算出ルールに従って解決する。
-
-    買いオファーのルート枠では seller_units に「買える口数の上限」（buy_root_unit_limit）を渡す。
-    """
-    ok_s, resolved_side = resolve_offer_side(parent, side, auction)
+    """オファー枠（ルート/子）の作成仕様を、省略時の継承・自動算出ルールに従って解決する。net_delta は 0 で始まる。"""
+    parent = parent_chain[-1] if parent_chain else None
+    ok_s, resolved_side = resolve_offer_side(parent, side)
     if not ok_s or isinstance(resolved_side, Failure):
         assert isinstance(resolved_side, Failure)
         return False, resolved_side
-    max_units = seller_units if parent is None else (parent_effective_units or 0)
-    if max_units <= 0:
-        if parent is None and resolved_side == SIDE_BUY:
-            return False, fail("kyosai_buy_units_too_many", have=0, limit=0)
-        return False, fail("kyosai_units_short", have=0)
-    ok_up, up = _resolve_units_and_price(
-        max_units=max_units,
-        parent=parent,
-        units=units,
+    ok_c, caps = _resolve_create_caps(
+        side=resolved_side, parent=parent, seller_units=seller_units, min_delta=min_delta, max_delta=max_delta
+    )
+    if not ok_c or isinstance(caps, Failure):
+        assert isinstance(caps, Failure)
+        return False, caps
+    new_min, new_max = caps
+    raw_auction = (parent.auction if parent is not None else False) if auction is None else auction
+    ok_a, resolved_auction = _check_auction(parent_chain, resolved_side, new_max, raw_auction)
+    if not ok_a or isinstance(resolved_auction, Failure):
+        assert isinstance(resolved_auction, Failure)
+        return False, resolved_auction
+
+    if resolved_side == SIDE_SELL:
+        units_specified = -new_min if new_min is not None else None
+    elif resolved_side == SIDE_BUY:
+        units_specified = new_max
+    else:
+        units_specified = None
+    parent_eff = _parent_effective_units(parent_chain, seller_units, seller_cash) if parent_chain else None
+    ok_p, resolved_price = _resolve_create_price(
+        side=resolved_side,
+        parent_chain=parent_chain,
+        parent_eff=parent_eff,
+        units_specified=units_specified,
         unit_price=unit_price,
         max_unit_price=max_unit_price,
-        side=resolved_side,
     )
-    if not ok_up or isinstance(up, Failure):
-        assert isinstance(up, Failure)
-        return False, up
-    resolved_units, resolved_price = up
+    if not ok_p or isinstance(resolved_price, Failure):
+        assert isinstance(resolved_price, Failure)
+        return False, resolved_price
 
-    raw_target = (parent.target if parent is not None else PRIVATE_TARGET) if target is None else target
+    raw_target = (parent.target if parent is not None else PUBLIC_TARGET) if target is None else target
     ok_t, resolved_target = _validate_target(seller, raw_target)
     if not ok_t or isinstance(resolved_target, Failure):
         assert isinstance(resolved_target, Failure)
@@ -490,39 +595,43 @@ def resolve_offer_frame_spec(
         assert isinstance(resolved_exp, Failure)
         return False, resolved_exp
 
-    resolved_auction = (parent.auction if parent is not None else False) if auction is None else auction
     return True, ResolvedOfferSpec(
-        resolved_units, resolved_price, resolved_target, resolved_exp, resolved_auction, resolved_side
+        new_min, new_max, 0, resolved_price, resolved_target, resolved_exp, resolved_auction, resolved_side
     )
 
 
 def resolve_offer_frame_edit(
     *,
     frame: OfferFrame,
+    parent_chain: Sequence[OfferFrame] | None,
     seller: int,
-    max_units: int,
     now: float,
-    parent_exp: float | None,
-    units: int | None,
+    min_delta: int | None,
+    max_delta: int | None,
     unit_price: int | None,
     target: OfferTarget | None,
     expiration: float | None,
     auction: bool | None = None,
     max_unit_price: int | None = None,
 ) -> Outcome[ResolvedOfferSpec]:
-    """既存オファー枠の編集仕様を検証・解決する（None の項目は現在値を維持）。"""
-    if frame.side == SIDE_BUY and auction:
-        return False, fail("kyosai_buy_no_auction")
-    resolved_units = frame.units if units is None else units
-    if units is not None:
-        if units <= 0:
-            return False, fail("kyosai_bad_units")
-        if units > max_units:
-            return False, _units_exceeded(max_units, is_child=frame.parent_id is not None, side=frame.side)
+    """既存オファー枠の編集仕様を検証・解決する（None の項目は現在値を維持。net_delta はリセットせず維持する）。"""
+    ok_c, caps = _resolve_edit_caps(frame, min_delta, max_delta)
+    if not ok_c or isinstance(caps, Failure):
+        assert isinstance(caps, Failure)
+        return False, caps
+    new_min, new_max = caps
+    raw_auction = frame.auction if auction is None else auction
+    ok_a, resolved_auction = _check_auction(parent_chain, frame.side, new_max, raw_auction)
+    if not ok_a or isinstance(resolved_auction, Failure):
+        assert isinstance(resolved_auction, Failure)
+        return False, resolved_auction
+
     resolved_price = frame.unit_price if unit_price is None else unit_price
-    if resolved_price < 0:
+    if frame.side == SIDE_BAND:
+        resolved_price = None
+    elif resolved_price is not None and resolved_price < 0:
         return False, fail("kyosai_bad_price")
-    if max_unit_price is not None and resolved_price > max_unit_price:
+    if max_unit_price is not None and resolved_price is not None and resolved_price > max_unit_price:
         return False, fail("p2p_pair_limit", limit=max_unit_price, used=0, amount=resolved_price)
 
     ok_t, resolved_target = _validate_target(seller, frame.target if target is None else target)
@@ -530,14 +639,14 @@ def resolve_offer_frame_edit(
         assert isinstance(resolved_target, Failure)
         return False, resolved_target
 
+    parent_exp = parent_chain[-1].expiration if parent_chain else None
     ok_e, resolved_exp = _validate_expiration(now, frame.expiration if expiration is None else expiration, parent_exp)
     if not ok_e or isinstance(resolved_exp, Failure):
         assert isinstance(resolved_exp, Failure)
         return False, resolved_exp
 
-    resolved_auction = frame.auction if auction is None else auction
     return True, ResolvedOfferSpec(
-        resolved_units, resolved_price, resolved_target, resolved_exp, resolved_auction, frame.side
+        new_min, new_max, frame.net_delta, resolved_price, resolved_target, resolved_exp, resolved_auction, frame.side
     )
 
 
