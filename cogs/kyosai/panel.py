@@ -9,6 +9,8 @@
   サーバー共通の相場観なので、口を持っていない人にも出す
 - 自動の描き直し（#241）: 入札・購入・売却・投票・タブ切替が終わると、パネルを最新の状況で描き直す（更新ボタンはない）。
   ほかの人の出品や入札を取り込みたいときは、選んでいるタブをもう一度押す
+- 待機入札（#255）: 押し出されて返金済みの競り入札（standby）があるとき、Embed に一覧を出し、row 2 の
+  「↩️ 待機入札を取消」Select（選ぶとその場でキャンセル）を出す
 - 告知投稿（`motion_embed` / `motion_view` / `MotionButton`）: 動議を出したときの賛成・反対ボタンつき投稿。
   再起動しても動くよう、動議の番号を custom_id に入れている
 
@@ -36,6 +38,7 @@ from domain.ports.contracts import (
     KyosaiOfferAuctionResult,
     KyosaiOfferBidResult,
     KyosaiSellableOffer,
+    KyosaiStandbyBidRow,
     KyosaiStatus,
 )
 from domain.ports.repos import IGuildRepo
@@ -97,6 +100,15 @@ def _format_sellable_line(o: KyosaiSellableOffer) -> str:
     )
 
 
+def _format_standby_line(b: KyosaiStandbyBidRow) -> str:
+    """待機中（返金済み standby）の競り入札の1行（#255）。"""
+    badge = "🎯 あなた宛て" if b["board_target_kind"] == kyosai.TARGET_USER else "🌐 全員公開"
+    return (
+        f"⏳ 競り盤 #{b['board_frame_id']}（{badge}）: <@{b['seller']}> の盤へ 単価 {ui.pelica(b['unit_price'])} × "
+        f"**{b['units']:,}口**（締切 <t:{int(b['board_expiration'])}:R>・預かり金なしで待機中）"
+    )
+
+
 _DEPTH_RULE = "─" * 30
 
 
@@ -132,8 +144,12 @@ def status_embed(
     side: PanelTab = "buy",
     sellable: Sequence[KyosaiSellableOffer] = (),
     depth: kyosai.DepthBoard | None = None,
+    standby: Sequence[KyosaiStandbyBidRow] = (),
 ) -> discord.Embed:
-    """`/共済 状況` の Embed。side が buy なら売り枠（買える枠）を、sell なら買い枠（売れる枠）を、depth なら気配板を出す。"""
+    """`/共済 状況` の Embed。side が buy なら売り枠（買える枠）を、sell なら買い枠（売れる枠）を、depth なら気配板を出す。
+
+    standby があれば、自分の待機中（返金済み）競り入札の一覧も末尾に出す（#255）。
+    """
     share = s["units"] / s["total"] if s["total"] else 0.0
     lines = [
         f"あなたの口: **{s['units']:,}口**（全 {s['total']:,}口 の {share:.2%}）　持っている人 {s['holders']}人",
@@ -175,6 +191,14 @@ def status_embed(
                 "**📥 買う**（あなたに見える売りオファーを単価の安い順に並べます。選ぶと購入/入札画面が開きます）"
             )
         lines += [_format_offer_line(o) for o in buyable]
+    if standby:
+        lines.append(
+            f"**⏳ 待機中の競り入札（返金済み）: {len(standby)}件**（増枠・上位取消時は締切で繰り上がることがあります。"
+            "下の「↩️ 待機入札を取消」からいつでも取消できます）"
+        )
+        lines += [_format_standby_line(b) for b in standby[:5]]
+        if len(standby) > 5:
+            lines.append(f"（ほか {len(standby) - 5}件あります）")
     embed = ui.embed("🏛️ 帝愛共済", "\n".join(lines))
     embed.set_footer(
         text="共済は帝愛銀行の最後の砦です。平時は余剰から配当を受け、信託でも払えない損失が出たときは口数に応じて負担します（足りなければ借金）。"
@@ -193,11 +217,12 @@ def panel_embed(svc: KyosaiService, guild_id: int, uid: int, side: PanelTab = "b
     """`/共済 状況` の画面（値は KyosaiService から集めて Embed にする）。口がなければ「売る」側は出さない。"""
     own_count = _count_frames(svc.offer_frames(guild_id, uid))
     s = svc.status(guild_id, uid)
+    standby = svc.standby_bids(guild_id, uid)
     if side == TAB_DEPTH:
-        return status_embed(s, (), own_count, side=side, depth=svc.depth_board(guild_id, uid))
+        return status_embed(s, (), own_count, side=side, depth=svc.depth_board(guild_id, uid), standby=standby)
     if side == "sell" and s["units"] > 0:
-        return status_embed(s, (), own_count, side=side, sellable=svc.sellable_offers(guild_id, uid))
-    return status_embed(s, svc.buyable_offers(guild_id, uid), own_count)
+        return status_embed(s, (), own_count, side=side, sellable=svc.sellable_offers(guild_id, uid), standby=standby)
+    return status_embed(s, svc.buyable_offers(guild_id, uid), own_count, standby=standby)
 
 
 def motion_embed(m: Mapping[str, Any]) -> discord.Embed:
@@ -458,6 +483,7 @@ class KyosaiPanel(ui.OwnerView):
     競りが出ていれば「入札する」（モーダルで金額）、投票中の動議があれば動議を選ぶと開く画面の「賛成・反対」で投票、
     自分が買える/入札できるオファー枠があれば選択肢から選ぶと、その枠の種別に応じたモーダルがその場で開く
     （定価→分割購入・競り→単価×希望口数の入札・買い枠→分割売却。1 ステップ。#237）。ID を手で打つ必要はない。
+    自分の待機中（返金済み standby）の競り入札があれば row 2 の Select からその場で取消できる（#255）。
     """
 
     def __init__(self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int, side: PanelTab = "buy"):
@@ -470,6 +496,7 @@ class KyosaiPanel(ui.OwnerView):
         self._guild_repo = guild_repo
         self.uid = uid
         self.guild_id = guild_id
+        self._standby_by_id: dict[int, KyosaiStandbyBidRow] = {}
         s = svc.status(guild_id, uid)
         # 選んでいるタブ（口がなければ売る板は選べない。気配板は口がなくても見られる）
         self.side: PanelTab = "buy" if side == "sell" and s["units"] <= 0 else side
@@ -498,6 +525,26 @@ class KyosaiPanel(ui.OwnerView):
             self._add_sell_side(svc.sellable_offers(guild_id, uid))
         elif self.side == "buy":
             self._add_buy_side(svc.buyable_offers(guild_id, uid))
+        standby = svc.standby_bids(guild_id, uid)
+        if standby:
+            # row 2 は空き行: 待機中（返金済み）入札の取消 Select（選ぶとその場でキャンセル。#255）
+            self._standby_by_id = {b["id"]: b for b in standby}
+            standby_select = discord.ui.Select(
+                placeholder="↩️ 待機入札を取消（選ぶと取り消します）",
+                options=[
+                    discord.SelectOption(
+                        label=(
+                            f"⏳ 盤 #{b['board_frame_id']} 単価 {ui.pelica(b['unit_price'])}×{b['units']:,}口"
+                            f"（締切 <t:{int(b['board_expiration'])}:R>）"
+                        )[:100],
+                        value=str(b["id"]),
+                    )
+                    for b in standby[:25]
+                ],
+                row=2,
+            )
+            standby_select.callback = self._on_pick_standby_cancel
+            self.add_item(standby_select)
         tabs: tuple[tuple[PanelTab, str], ...] = (
             ("buy", "📥 買う板"),
             ("sell", "📤 売る板"),
@@ -647,6 +694,25 @@ class KyosaiPanel(ui.OwnerView):
             content=f"動議 #{result} に **{'賛成' if yes else '反対'}** を入れました（締切のときの口数で数えます）。",
             embed=None,
             view=None,
+        )
+
+    async def _on_pick_standby_cancel(self, interaction: discord.Interaction) -> None:
+        """row 2 の「↩️ 待機入札を取消」Select。選んだ自分の standby 入札をその場でキャンセルして描き直す（#255）。"""
+        if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
+            return
+        bid_id = int(ui.selected_values(interaction)[0])
+        gid = ui.guild_id_of(interaction)
+        ok, result = self.svc.cancel_standby_bid(gid, self.uid, bid_id)
+        if not ok:
+            return await ui.reply_error(interaction, format_failure(result), title="取消できません")
+        assert not isinstance(result, Failure)
+        await self._redraw(
+            interaction,
+            notice=ui.ok_embed(
+                "↩️ 待機入札を取り消しました",
+                f"競り盤 **#{result}** の待機入札（入札 #{bid_id}）を取り消しました。"
+                "預かり金はすでに全額返金済みのため、残高は変わりません。",
+            ),
         )
 
     async def _on_pick_buy_offer(self, interaction: discord.Interaction) -> None:

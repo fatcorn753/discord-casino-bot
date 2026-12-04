@@ -363,8 +363,8 @@ KYOSAI_OFFER_TRADES_PAIR_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_trades_pair
     ON kyosai_offer_trades (guild_id, traded_at, seller, buyer)"""
 
-KYOSAI_OFFER_BIDS_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（単価×希望口数のマルチユニット方式。#194）
+KYOSAI_OFFER_BIDS_V15_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（v11〜v15 互換: v16 で standby を追加。#255）
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id       INTEGER NOT NULL,
         board_frame_id INTEGER NOT NULL,
@@ -378,6 +378,26 @@ KYOSAI_OFFER_BIDS_DDL = """
                                CHECK (status IN ('active', 'won', 'partial', 'lost', 'outbid', 'cancelled')),
         created_at     REAL    NOT NULL DEFAULT 0,
         settled_at     REAL,
+        FOREIGN KEY (board_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE,
+        FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
+    )"""
+
+KYOSAI_OFFER_BIDS_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（単価×希望口数のマルチユニット方式。#194・#255 v16: standby 追加）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        board_frame_id INTEGER NOT NULL,
+        entry_frame_id INTEGER NOT NULL,
+        bidder         INTEGER NOT NULL CHECK (bidder > 0),
+        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
+        units          INTEGER NOT NULL CHECK (units > 0),
+        escrow         INTEGER NOT NULL CHECK (escrow >= 0),
+        won_units      INTEGER NOT NULL DEFAULT 0 CHECK (won_units >= 0),
+        status         TEXT    NOT NULL DEFAULT 'active'
+                               CHECK (status IN ('active', 'standby', 'won', 'partial', 'lost', 'outbid', 'cancelled')),
+        created_at     REAL    NOT NULL DEFAULT 0,
+        settled_at     REAL,
+        CHECK (status <> 'standby' OR escrow = 0), -- standby は押し出し時に全額返金済み（預かり金ゼロ）#255
         FOREIGN KEY (board_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE,
         FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""

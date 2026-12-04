@@ -91,12 +91,14 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     ),
     "kyosai_buy_no_auction": lambda p: "買いオファーは定価だけです（競りにも、競り枠の直下にも作れません）。",
     "kyosai_mixed_band_no_auction": lambda p: (
-        "上限が 0 より大きい（または上限のない）混合バンドを祖先に持つ枠は競りにできません。"
+        "混合バンド（上限が 0 より大きい・または上限のないバンド）自身を競りにすることはできません。"
         "競りにできるのは売り枠と、売り専用バンド（上限が 0 以下）だけです。"
     ),
     "kyosai_frame_bid_limit": lambda p: f"この競り枠に入札できるのは最大 {p['max_units']:,}口 までです。",
     "kyosai_offer_bid_low": lambda p: f"入札単価は最低開始単価（{p['need']:,}ペリカ/口）以上にしてください。",
     "kyosai_offer_bid_outbid": lambda p: f"この競り枠では単価 {p['need']:,}ペリカ/口 以上の入札が必要です。",
+    "kyosai_bid_not_found": lambda p: "その入札は見つかりません（締切済みか、取り消されたか、他人の入札です）。",
+    "kyosai_bid_not_standby": lambda p: "その入札は待機中（standby）ではないため、この操作はできません。",
     "kyosai_bad_premium": lambda p: f"上乗せ金利は 0%/日 より大きく、{p['max_pct']:g}%/日 以下で指定してください。",
     "kyosai_no_units": lambda p: "共済の口を持っている人だけができます。",
     "kyosai_motion_units": lambda p: (

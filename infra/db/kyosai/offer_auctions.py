@@ -1,4 +1,4 @@
-"""オファー枠の競り（auction=True）入札・即時落選返金・締切動的調節精算（#194）。"""
+"""オファー枠の競り（auction=True）入札・押し出しの standby（返金済み補欠）降格・締切の active 優先＋standby 遅延評価精算（#194・#255）。"""
 
 from collections.abc import Sequence
 from typing import cast
@@ -14,6 +14,7 @@ from domain.ports.contracts import (
     KyosaiOfferBidSummary,
     KyosaiOfferBoardStatus,
     KyosaiOfferFrameRow,
+    KyosaiStandbyBidRow,
     OfferFrame,
 )
 
@@ -114,6 +115,22 @@ class KyosaiRepo(Base):
     def _active_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
         return self._all(
             "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND status='active' "
+            "ORDER BY unit_price DESC, id ASC",
+            (guild_id, board_id),
+        )
+
+    def _standby_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
+        """盤上の待機中（返金済み補欠）入札。active とは別に遅延評価する（#255）。"""
+        return self._all(
+            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND status='standby' "
+            "ORDER BY unit_price DESC, id ASC",
+            (guild_id, board_id),
+        )
+
+    def _open_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
+        """盤上の未精算の入札すべて（active + standby。取消時の返金対象）。"""
+        return self._all(
+            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND status IN ('active', 'standby') "
             "ORDER BY unit_price DESC, id ASC",
             (guild_id, board_id),
         )
@@ -239,7 +256,7 @@ class KyosaiRepo(Base):
             return 0, None
         return board_stats.get(bc[-1].id, (0, None))
 
-    def _refund_outbid_rows(
+    def _demote_outbid_rows_to_standby(
         self,
         gid: int,
         board_id: int,
@@ -248,22 +265,27 @@ class KyosaiRepo(Base):
         pruned_rows: Sequence[KyosaiOfferBidRow],
         now: float,
     ) -> None:
+        """押し出された下位入札を standby（返金済み補欠）へ降格する（#255）。
+
+        エスクローは全額即時返金して escrow=0 にし（資金を拘束しない）、レコードは盤に残す。
+        standby は min_required_bid_price・top_bids・ペア上限・B/S 預かり金の計算対象外（active のみ）。
+        """
         for r in pruned_rows:
-            self._conn.execute("UPDATE kyosai_offer_bids SET status='outbid', settled_at=? WHERE id=?", (now, r["id"]))
+            self._conn.execute("UPDATE kyosai_offer_bids SET status='standby', escrow=0 WHERE id=?", (r["id"],))
             if r["escrow"] > 0:
                 self._account.ensure(gid, r["bidder"])
                 self._account.apply(
                     gid,
                     r["bidder"],
                     r["escrow"],
-                    "共済:オファー競りの入札の返金（上回られ）",
+                    "共済:オファー競りの入札の返金（上回られ・待機へ）",
                     kind="kyosai_auction_refund",
                 )
             if r["bidder"] != new_bidder:
                 self._note.note_for(
                     gid,
                     r["bidder"],
-                    "kyosai_offer_bid_outbid",
+                    "kyosai_offer_bid_standby",
                     frame_id=board_id,
                     unit_price=new_unit_price,
                     refund=r["escrow"],
@@ -276,6 +298,16 @@ class KyosaiRepo(Base):
             "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
             "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND f.seller=?",
             (gid, bidder, seller),
+        )
+
+    def _seller_pair_active_escrow_outside_board(self, gid: int, seller: int, bidder: int, board_id: int) -> int:
+        """その売り手のほかの競り盤に残っている、その人の active 預かり金の合計（#255: standby 繰り上げ時のペア上限計算用）。"""
+        return self._scalar(
+            "SELECT COALESCE(SUM(b.escrow), 0) "
+            "FROM kyosai_offer_bids b "
+            "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
+            "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND f.seller=? AND b.board_frame_id<>?",
+            (gid, bidder, seller, board_id),
         )
 
     def kyosai_offer_bid(
@@ -362,7 +394,7 @@ class KyosaiRepo(Base):
         if used + own_kept + escrow > limit:
             return False, fail("p2p_pair_limit", limit=limit, used=used + own_kept, amount=escrow)
 
-        self._refund_outbid_rows(gid, board.id, buyer, unit_price, pruned_rows, now)
+        self._demote_outbid_rows_to_standby(gid, board.id, buyer, unit_price, pruned_rows, now)
         if escrow > 0:
             self._account.apply(gid, buyer, -escrow, "共済:オファー競りの入札（預かり）", kind="kyosai_auction_bid")
         cur = self._conn.execute(
@@ -386,8 +418,57 @@ class KyosaiRepo(Base):
             "pruned_count": len(pruned_rows),
         }
 
+    def kyosai_standby_bids_of(self, bidder: int, now: float) -> list[KyosaiStandbyBidRow]:
+        """その人の待機中（返金済み補欠 standby）のオファー競り入札の一覧（#255）。盤の情報つきで、締切の早い順。"""
+        with self._lock:
+            gid = self._g()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "board_frame_id": int(r["board_frame_id"]),
+                    "entry_frame_id": int(r["entry_frame_id"]),
+                    "seller": int(r["seller"]),
+                    "unit_price": int(r["unit_price"]),
+                    "units": int(r["units"]),
+                    "board_expiration": float(r["expiration"]),
+                    "board_target_kind": cast(kyosai.OfferTargetKind, r["target_kind"]),
+                }
+                for r in self._all(
+                    "SELECT b.id, b.board_frame_id, b.entry_frame_id, b.unit_price, b.units, "
+                    "f.seller, f.expiration, f.target_kind "
+                    "FROM kyosai_offer_bids b JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
+                    "WHERE b.guild_id=? AND b.bidder=? AND b.status='standby' AND f.status='active' "
+                    "ORDER BY f.expiration ASC, b.id ASC",
+                    (gid, bidder),
+                )
+            ]
+
+    def cancel_standby_bid(self, bidder: int, bid_id: int, now: float) -> Outcome[int]:
+        """自分の standby（返金済み補欠）入札をいつでも手動キャンセルする（#255）。成功時は board_frame_id。"""
+        with self._db.tx():
+            gid = self._g()
+            self.bank_sync(gid, now)
+            row = self._one(
+                "SELECT b.board_frame_id, b.status FROM kyosai_offer_bids b "
+                "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
+                "WHERE b.id=? AND b.guild_id=? AND b.bidder=? AND f.status='active'",
+                (bid_id, gid, bidder),
+            )
+            if row is None:
+                return False, fail("kyosai_bid_not_found")
+            if row["status"] != "standby":
+                return False, fail("kyosai_bid_not_standby")
+            self._conn.execute(
+                "UPDATE kyosai_offer_bids SET status='cancelled', settled_at=? WHERE id=?", (now, bid_id)
+            )
+            return True, int(row["board_frame_id"])
+
     def kyosai_settle_offer_auctions(self, now: float) -> list[KyosaiOfferAuctionResult]:
-        """締切を過ぎた競りオファー枠を高単価順（同単価先着）で動的調節配分・精算する。"""
+        """締切を過ぎた競りオファー枠を高単価順（同単価先着）で動的調節配分・精算する。
+
+        同一 tick で複数盤が締切を迎えた場合は (expiration ASC, frame_id ASC) の決定論的順序で 1 盤ずつ精算し、
+        前の盤の net_delta 更新を次の盤の枠評価へ即座に反映させる（#255）。
+        """
         with self._db.tx():
             gid = self._g()
             self.bank_sync(gid, now)
@@ -444,7 +525,12 @@ class KyosaiRepo(Base):
                     kind="kyosai_auction_refund",
                 )
             self._note.note_for(
-                gid, b["bidder"], "kyosai_offer_auction_cancelled", frame_id=board_id, refund=b["escrow"]
+                gid,
+                b["bidder"],
+                "kyosai_offer_auction_cancelled",
+                frame_id=board_id,
+                refund=b["escrow"],
+                standby=b["status"] == "standby",
             )
         self._close_board_frames(gid, seller, board_id, "deleted")
         return {
@@ -463,14 +549,18 @@ class KyosaiRepo(Base):
     def _settle_single_board(
         self, gid: int, board_id: int, seller: int, target_kind: kyosai.OfferTargetKind, now: float
     ) -> KyosaiOfferAuctionResult:
+        """1つの競り盤を精算する（#255: active 優先配分 → 余剰があれば standby を遅延評価）。"""
         bids = self._active_bids_for_board(gid, board_id)
+        standby = self._standby_bids_for_board(gid, board_id)
         parent_map, node_caps = self._seller_frame_lookup(gid, seller)
         board_chain = _chain_ids_of(board_id, parent_map)
         seller_units = self.units_of_for(gid, seller)
         available_units = max(0, min(seller_units, *(node_caps.get(nid, 0) for nid in board_chain)))
         if available_units <= 0 or not self._is_katagi_for(gid, seller, now):
-            return self._cancel_due_board(gid, board_id, seller, target_kind, bids, now)
-        if not bids:
+            return self._cancel_due_board(
+                gid, board_id, seller, target_kind, self._open_bids_for_board(gid, board_id), now
+            )
+        if not bids and not standby:
             self._close_board_frames(gid, seller, board_id, "expired")
             return {
                 "frame_id": board_id,
@@ -484,21 +574,44 @@ class KyosaiRepo(Base):
                 "refunded_bids": 0,
                 "winners": [],
             }
-        bidders = {b["bidder"] for b in bids}
+        bidders = {b["bidder"] for b in (*bids, *standby)}
         eligible = frozenset(uid for uid in bidders if self._is_katagi_for(gid, uid, now))
         pelica_room = {
             uid: max(0, self._pair_limit_for(gid, uid, now) - self._pair_total_for(gid, seller, uid, now))
             for uid in bidders
         }
+        # standby の繰り上げは預かり金ゼロなので、その時点の残高と、ほかの盤に残る active 預かり金もペア上限に数える
+        standby_bidders = {b["bidder"] for b in standby}
+        standby_room = {
+            uid: max(
+                0,
+                self._pair_limit_for(gid, uid, now)
+                - self._pair_total_for(gid, seller, uid, now)
+                - self._seller_pair_active_escrow_outside_board(gid, seller, uid, board_id),
+            )
+            for uid in standby_bidders
+        }
+        bidder_cash = {uid: self._account.raw_balance(gid, uid) for uid in standby_bidders}
         allocs, consumed = kyosai.allocate_auction_bids(
             seller_units,
             node_caps,
             _to_bid_inputs(bids, parent_map),
             bidder_pelica_room=pelica_room,
             eligible_bidders=eligible,
+            standby_bids=_to_bid_inputs(standby, parent_map),
+            standby_bidder_room=standby_room,
+            bidder_cash=bidder_cash,
         )
         return self._apply_auction_allocations(
-            gid, board_id, seller, target_kind, available_units, allocs, consumed, now
+            gid,
+            board_id,
+            seller,
+            target_kind,
+            available_units,
+            allocs,
+            consumed,
+            now,
+            standby_ids={b["id"] for b in standby},
         )
 
     def _apply_auction_allocations(
@@ -511,7 +624,9 @@ class KyosaiRepo(Base):
         allocs: Sequence[kyosai.BidAllocation],
         consumed: dict[int, int],
         now: float,
+        standby_ids: set[int] | None = None,
     ) -> KyosaiOfferAuctionResult:
+        standby_ids = standby_ids or set()
         winners: list[KyosaiOfferAuctionWinner] = []
         sold_units = total_sum = fee_sum = refunded_bids = 0
         for a in allocs:
@@ -522,6 +637,16 @@ class KyosaiRepo(Base):
             if a.won_units > 0:
                 total = a.won_units * a.unit_price
                 fee = p2p.fee_of(total)
+                if a.wallet_charge > 0:
+                    # standby（預かり金ゼロ）の繰り上げ約定分は、ここで wallet から引き落とす（#255）
+                    self._account.ensure(gid, a.bidder)
+                    self._account.apply(
+                        gid,
+                        a.bidder,
+                        -a.wallet_charge,
+                        "共済:オファー競りの落札代金（待機入札の繰り上げ）",
+                        kind="kyosai_auction_bid",
+                    )
                 self._settle_winning_bid(gid, board_id, seller, a, total, fee, now)
                 winners.append(
                     {"buyer": a.bidder, "units": a.won_units, "unit_price": a.unit_price, "total": total, "fee": fee}
@@ -532,7 +657,7 @@ class KyosaiRepo(Base):
             if a.refund_amount > 0:
                 refunded_bids += 1
                 self._refund_settlement_diff(gid, a)
-            self._notify_settlement_bid(gid, board_id, a)
+            self._notify_settlement_bid(gid, board_id, a, standby=a.bid_id in standby_ids)
         for nid, used_u in consumed.items():
             if used_u > 0:
                 # 売りの競り精算: チェーン全祖先の net_delta を売った分だけ減らす（v15）
@@ -593,11 +718,17 @@ class KyosaiRepo(Base):
         self._account.ensure(gid, alloc.bidder)
         self._account.apply(gid, alloc.bidder, alloc.refund_amount, reason, kind="kyosai_auction_refund")
 
-    def _notify_settlement_bid(self, gid: int, board_id: int, alloc: kyosai.BidAllocation) -> None:
+    def _notify_settlement_bid(self, gid: int, board_id: int, alloc: kyosai.BidAllocation, *, standby: bool) -> None:
         total = alloc.won_units * alloc.unit_price
         if alloc.status == "won":
             self._note.note_for(
-                gid, alloc.bidder, "kyosai_offer_bid_won", frame_id=board_id, units=alloc.won_units, total=total
+                gid,
+                alloc.bidder,
+                "kyosai_offer_bid_won",
+                frame_id=board_id,
+                units=alloc.won_units,
+                total=total,
+                standby=standby,
             )
             return
         if alloc.status == "partial":
@@ -610,9 +741,12 @@ class KyosaiRepo(Base):
                 requested_units=alloc.requested_units,
                 total=total,
                 refund=alloc.refund_amount,
+                standby=standby,
             )
             return
-        self._note.note_for(gid, alloc.bidder, "kyosai_offer_bid_lost", frame_id=board_id, refund=alloc.refund_amount)
+        self._note.note_for(
+            gid, alloc.bidder, "kyosai_offer_bid_lost", frame_id=board_id, refund=alloc.refund_amount, standby=standby
+        )
 
     def collect_bid_escrow(self, guild_id: int, totals: dict[int, int]) -> None:
         """進行中のオファー競り入札預かり金を B/S の預かり金（escrow）へ加算する。"""
