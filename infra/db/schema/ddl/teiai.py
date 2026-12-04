@@ -304,8 +304,8 @@ KYOSAI_OFFER_FRAMES_V14_DDL = """
         FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""
 
-KYOSAI_OFFER_FRAMES_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194・#234・#255 v15: 符号付き相対バンド）
+KYOSAI_OFFER_FRAMES_V16_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（v16 互換: v17 で auction の side 制限 CHECK を撤廃。#239）
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id       INTEGER NOT NULL,
         seller         INTEGER NOT NULL CHECK (seller > 0),
@@ -324,6 +324,32 @@ KYOSAI_OFFER_FRAMES_DDL = """
         CHECK ((side = 'band' AND unit_price IS NULL) OR (side IN ('sell', 'buy') AND unit_price IS NOT NULL)),
         CHECK (min_delta IS NULL OR max_delta IS NULL OR min_delta <= max_delta),
         CHECK (auction = 0 OR side = 'sell' OR (side = 'band' AND max_delta IS NOT NULL AND max_delta <= 0)),
+        CHECK (
+            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
+            OR (target_kind = 'public' AND target_user_id IS NULL)
+        ),
+        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
+    )"""
+
+KYOSAI_OFFER_FRAMES_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194・#234・#255 v15・#239 v17）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        seller         INTEGER NOT NULL CHECK (seller > 0),
+        parent_id      INTEGER,
+        min_delta      INTEGER,                        -- 区間の下限 L（符号付き。None は親委譲）
+        max_delta      INTEGER,                        -- 区間の上限 U（符号付き。None は親委譲）
+        net_delta      INTEGER NOT NULL DEFAULT 0,     -- 累積純変化量 Δ（買い = +、売り = -）
+        unit_price     INTEGER CHECK (unit_price IS NULL OR unit_price >= 0),  -- band は NULL 固定
+        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'user')),  -- v15 で private 廃止
+        target_user_id INTEGER,
+        expiration     REAL    NOT NULL,
+        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
+        created_at     REAL    NOT NULL DEFAULT 0,
+        auction        INTEGER NOT NULL DEFAULT 0 CHECK (auction IN (0, 1)),  -- v17（#239）: side 制限は撤廃し domain の _check_auction が Phase ごとに制御（Phase B で混合バンド競りも解禁）
+        side           TEXT    NOT NULL DEFAULT 'sell' CHECK (side IN ('sell', 'buy', 'band')),  -- v15（#255）
+        CHECK ((side = 'band' AND unit_price IS NULL) OR (side IN ('sell', 'buy') AND unit_price IS NOT NULL)),
+        CHECK (min_delta IS NULL OR max_delta IS NULL OR min_delta <= max_delta),
         CHECK (
             (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
             OR (target_kind = 'public' AND target_user_id IS NULL)
@@ -364,7 +390,7 @@ KYOSAI_OFFER_TRADES_PAIR_INDEX_DDL = """
     ON kyosai_offer_trades (guild_id, traded_at, seller, buyer)"""
 
 KYOSAI_OFFER_BIDS_V15_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（v11〜v15 互換: v16 で standby を追加。#255）
+    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（v11〜v15 互換: v16 で standby、v17 で side/locked_units を追加。#255・#239）
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id       INTEGER NOT NULL,
         board_frame_id INTEGER NOT NULL,
@@ -382,8 +408,8 @@ KYOSAI_OFFER_BIDS_V15_DDL = """
         FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""
 
-KYOSAI_OFFER_BIDS_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（単価×希望口数のマルチユニット方式。#194・#255 v16: standby 追加）
+KYOSAI_OFFER_BIDS_V16_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（v16 互換: v17 で side/locked_units を追加。#239）
         id             INTEGER PRIMARY KEY AUTOINCREMENT,
         guild_id       INTEGER NOT NULL,
         board_frame_id INTEGER NOT NULL,
@@ -402,6 +428,30 @@ KYOSAI_OFFER_BIDS_DDL = """
         FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""
 
+KYOSAI_OFFER_BIDS_DDL = """
+    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（単価×希望口数のマルチユニット方式。#194・#255 v16・#239 v17: side/locked_units 追加）
+        id             INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id       INTEGER NOT NULL,
+        board_frame_id INTEGER NOT NULL,
+        entry_frame_id INTEGER NOT NULL,
+        bidder         INTEGER NOT NULL CHECK (bidder > 0),
+        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
+        units          INTEGER NOT NULL CHECK (units > 0),
+        escrow         INTEGER NOT NULL CHECK (escrow >= 0),
+        won_units      INTEGER NOT NULL DEFAULT 0 CHECK (won_units >= 0),
+        status         TEXT    NOT NULL DEFAULT 'active'
+                               CHECK (status IN ('active', 'standby', 'won', 'partial', 'lost', 'outbid', 'cancelled')),
+        created_at     REAL    NOT NULL DEFAULT 0,
+        settled_at     REAL,
+        side           TEXT    NOT NULL DEFAULT 'buy' CHECK (side IN ('buy', 'sell')),  -- v17（#239）: buy = 売り競りへの買い入札（既存行の既定）／ sell = 逆競りへの売り入札
+        locked_units   INTEGER NOT NULL DEFAULT 0 CHECK (locked_units >= 0),          -- v17（#239）: 売り入札が譲渡ロック中の口数（既存行は 0）
+        CHECK (status <> 'standby' OR (escrow = 0 AND locked_units = 0)), -- standby は押し出し時に全額返金・ロック解除済み（#255・#239）
+        CHECK (side <> 'sell' OR escrow = 0),   -- 売り入札は現金を預からない（譲渡ロックのみ）#239
+        CHECK (side <> 'buy' OR locked_units = 0), -- 買い入札は口をロックしない #239
+        FOREIGN KEY (board_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE,
+        FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
+    )"""
+
 KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_board
     ON kyosai_offer_bids (guild_id, board_frame_id, unit_price DESC, id ASC) WHERE status = 'active'"""
@@ -409,6 +459,10 @@ KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL = """
 KYOSAI_OFFER_BIDS_BIDDER_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_bidder
     ON kyosai_offer_bids (guild_id, bidder) WHERE status = 'active'"""
+
+KYOSAI_OFFER_BIDS_SELL_LOCK_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_sell_lock
+    ON kyosai_offer_bids (guild_id, bidder) WHERE side = 'sell' AND status = 'active'"""
 
 KYOSAI_MOTIONS_V1_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_motions (    -- 動議（v1 互換: v6 で UI 列を discord_posts へ分離）
@@ -561,6 +615,7 @@ STATEMENTS: tuple[str, ...] = (
     KYOSAI_OFFER_BIDS_DDL,
     KYOSAI_OFFER_BIDS_BOARD_INDEX_DDL,
     KYOSAI_OFFER_BIDS_BIDDER_INDEX_DDL,
+    KYOSAI_OFFER_BIDS_SELL_LOCK_INDEX_DDL,
     KYOSAI_MOTIONS_DDL,
     KYOSAI_VOTES_DDL,
     SEIZED_ITEMS_DDL,
