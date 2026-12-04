@@ -1,10 +1,12 @@
 """帝愛共済（#34・#93・#94）: 総口数・超過損失の負担・配当・回収・競り・譲渡・動議。"""
 
+import datetime
 import time
 
 import pytest
 
 from domain import kyosai, p2p, shop, teiai
+from domain.ports.clock import IClock
 from infra.db.repositories import open_repositories
 from tests.support import give_test_kyosai_units, set_test_balance, set_test_debt, set_test_grace
 
@@ -1503,3 +1505,258 @@ def test_band_auction_cannot_be_bid_directly_or_edited_to_mixed_with_auction_chi
     assert not ok_mix1 and why_mix1.code == "kyosai_mixed_band_no_auction"
     ok_mix2, why_mix2 = edit(A, sb.id, NOW, max_delta=5)
     assert not ok_mix2 and why_mix2.code == "kyosai_mixed_band_no_auction"
+
+
+# ----------------------------- 事後交差の自動約定（幾何平均・#251） ----------------------------- #
+def test_post_cross_scan_fills_balance_revived_buy_frame_at_geometric_mean(eco):
+    """残高増加（配当・カジノ等）で実効0だった買い枠が復活し、待機していた売り枠と事後交差したら幾何平均で約定する。"""
+    give(eco, B, 10)
+    _bal(eco, A, 0)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, sell = create(B, NOW, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    _, buy = create(A, NOW, max_delta=10, unit_price=400, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    # 作成時は残高0で実効0口なので即時交差は約定しない（メイカー値の100でも約定しない）
+    assert eco.kyosai.kyosai_offer_cross(A, buy.id, NOW) == []
+    b0 = eco.wallet.balance(B)
+    _bal(eco, A, 10_000)  # 残高増加で買い枠が復活
+    fills = eco.kyosai.kyosai_post_cross_scan(NOW)
+    assert [(f["unit_price"], f["units"], f["seller"], f["buyer"]) for f in fills] == [(200, 10, B, A)]
+    assert fills[0]["total"] == 2_000 and fills[0]["fee"] == p2p.fee_of(2_000)  # sqrt(100*400)=200（幾何平均）
+    assert units(eco, A) == 10 and units(eco, B) == 0
+    assert eco.wallet.balance(A) == 10_000 - 2_000 and eco.wallet.balance(B) == b0 + 2_000 - p2p.fee_of(2_000)
+    # 双方へお知らせ・祖先チェーンの net_delta 更新・取引記録は先に出ていた枠の番号
+    assert "kyosai_offer_bought" in _notice_codes(eco, A) and "kyosai_offer_sold" in _notice_codes(eco, B)
+    assert {f.id: f.net_delta for f in eco.kyosai.kyosai_offer_frames_of(A, NOW)}[buy.id] == 10
+    assert {f.id: f.net_delta for f in eco.kyosai.kyosai_offer_frames_of(B, NOW)}[sell.id] == -10
+    trades = eco.db.conn.execute("SELECT frame_id, unit_price, units FROM kyosai_offer_trades").fetchall()
+    assert [(t["frame_id"], t["unit_price"], t["units"]) for t in trades] == [(sell.id, 200, 10)]
+    assert eco.kyosai.kyosai_post_cross_scan(NOW) == []  # もう交差している枠はない
+
+
+def test_house_auction_settlement_triggers_post_cross_scan_at_geometric_mean(eco):
+    """帝愛競りの落札で口を得た人の売り枠が復活し、待機中の買い枠と事後交差したら競り精算直後のスキャンが幾何平均で約定する。"""
+    _bal(eco, A, 1_000_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, buy = create(
+        A, NOW, max_delta=5, unit_price=300, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY, expiration=NOW + 7 * DAY
+    )
+    _, sell = create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 7 * DAY)
+    assert eco.kyosai.kyosai_offer_cross(B, sell.id, NOW) == []  # B はまだ口を持たず実効0口
+    _bal(eco, B, 50_000)
+    assert [e["event"] for e in eco.kyosai.kyosai_auction_tick(NOW)] == ["listed"]
+    ok, _ = eco.kyosai.kyosai_bid(B, 1_000, NOW)
+    assert ok
+    later = NOW + kyosai.AUCTION_HOURS * 3600 + 1
+    events = eco.kyosai.kyosai_auction_tick(later)
+    assert any(e["event"] == "sold" and e["top_bidder"] == B for e in events)
+    # 落札で B が 100口 得て売り枠が復活し、tick 内の事後交差スキャンが round(sqrt(100*300))=173 で約定
+    trades = eco.db.conn.execute(
+        "SELECT frame_id, unit_price, units, seller, buyer FROM kyosai_offer_trades"
+    ).fetchall()
+    assert [(t["frame_id"], t["unit_price"], t["units"], t["seller"], t["buyer"]) for t in trades] == [
+        (min(buy.id, sell.id), 173, 5, B, A)
+    ]
+    assert units(eco, B) == 95 and units(eco, A) == 5
+
+
+def test_create_cross_keeps_maker_price_then_post_cross_picks_revived_band_child_at_geomean(eco):
+    """作成時の即時交差はメイカー値のまま約定し、その結果バンドが回復して玉突き復活した別の待機枠だけを事後交差スキャンが幾何平均で拾う。"""
+    give(eco, B, 10)
+    _bal(eco, B, 100_000)
+    give(eco, C, 10)
+    _bal(eco, A, 100_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, c_sell = create(C, NOW, min_delta=-5, unit_price=200, target=kyosai.PUBLIC_TARGET)
+    _, root = create(B, NOW, min_delta=-10, max_delta=0, side=kyosai.SIDE_BAND, target=kyosai.PUBLIC_TARGET)
+    _, sc = create(
+        B, NOW, parent_id=root.id, min_delta=-10, unit_price=100, side=kyosai.SIDE_SELL, target=kyosai.PUBLIC_TARGET
+    )
+    _, bc = create(
+        B, NOW, parent_id=root.id, max_delta=5, unit_price=250, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET
+    )
+    _, a_buy = create(A, NOW, max_delta=5, unit_price=150, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    fills = eco.kyosai.kyosai_offer_cross(A, a_buy.id, NOW)
+    # 1件目は即時交差（メイカーの売り子枠 sc の単価 100）、2件目は sc の約定でバンドが回復して復活した買い子枠 bc と
+    # C の売り枠の事後交差（round(sqrt(200*250))=224）
+    assert [(f["unit_price"], f["units"]) for f in fills] == [(100, 5), (224, 5)]
+    assert fills[0]["maker_frame_id"] == sc.id and fills[0]["taker_frame_id"] == a_buy.id
+    frames = _flat(eco, B, NOW)
+    assert frames[sc.id].net_delta == -5 and frames[bc.id].net_delta == 5 and frames[root.id].net_delta == 0
+    assert units(eco, A) == 5 and units(eco, B) == 10 and units(eco, C) == 5
+    trades = eco.db.conn.execute("SELECT frame_id, unit_price, units FROM kyosai_offer_trades ORDER BY id").fetchall()
+    assert [(t["frame_id"], t["unit_price"], t["units"]) for t in trades] == [(sc.id, 100, 5), (c_sell.id, 224, 5)]
+
+
+def test_offer_auction_settlement_triggers_post_cross_scan(eco):
+    """オファー競りの精算で落札者に口が移り、その人の待機売り枠が復活して事後交差したら幾何平均で約定する。"""
+    _bal(eco, A, 1_000_000)
+    _bal(eco, C, 1_000)  # C = 落札者 W
+    give(eco, D, 10)  # D = 競りの出品者 S
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, buy = create(
+        A, NOW, max_delta=5, unit_price=300, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY, expiration=NOW + 7 * DAY
+    )
+    _, w_sell = create(C, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 7 * DAY)
+    _, auc = create(
+        D, NOW, min_delta=-5, unit_price=50, target=kyosai.PUBLIC_TARGET, auction=True, expiration=NOW + 3600
+    )
+    ok, _ = eco.kyosai.kyosai_offer_bid(C, auc.id, 60, 5, NOW)
+    assert ok
+    results = eco.kyosai.kyosai_settle_offer_auctions(NOW + 7200)
+    assert results[0]["status"] == "settled" and results[0]["sold_units"] == 5
+    # 競り精算で C に 5口 移った売り枠が復活し、A の買い枠と round(sqrt(100*300))=173 で事後交差
+    trades = eco.db.conn.execute(
+        "SELECT frame_id, unit_price, units, seller, buyer FROM kyosai_offer_trades ORDER BY id"
+    ).fetchall()
+    assert [(t["unit_price"], t["units"], t["seller"], t["buyer"]) for t in trades] == [(60, 5, D, C), (173, 5, C, A)]
+    assert units(eco, C) == 0 and units(eco, A) == 5 and units(eco, D) == 5
+
+
+def test_offer_buy_triggers_post_cross_scan_for_revived_band_buy_child(eco):
+    """オファー購入直後のスキャンで、バンド回復により復活した買い子枠の事後交差を幾何平均で拾う。"""
+    give(eco, B, 10)
+    _bal(eco, B, 100_000)
+    give(eco, C, 10)
+    _bal(eco, A, 100_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, c_sell = create(C, NOW, min_delta=-5, unit_price=200, target=kyosai.PUBLIC_TARGET)
+    _, root = create(B, NOW, min_delta=-10, max_delta=0, side=kyosai.SIDE_BAND, target=kyosai.PUBLIC_TARGET)
+    _, sc = create(
+        B, NOW, parent_id=root.id, min_delta=-10, unit_price=100, side=kyosai.SIDE_SELL, target=kyosai.PUBLIC_TARGET
+    )
+    _, bc = create(
+        B, NOW, parent_id=root.id, max_delta=5, unit_price=250, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET
+    )
+    # A が sc から 5口購入 -> バンドが回復して bc が復活し、C の売り枠 @200 と事後交差（224）
+    ok, _ = eco.kyosai.kyosai_offer_buy(A, sc.id, 5, NOW)
+    assert ok
+    trades = eco.db.conn.execute("SELECT frame_id, unit_price, units FROM kyosai_offer_trades ORDER BY id").fetchall()
+    assert [(t["frame_id"], t["unit_price"], t["units"]) for t in trades] == [(sc.id, 100, 5), (c_sell.id, 224, 5)]
+    assert units(eco, A) == 5 and units(eco, B) == 10 and units(eco, C) == 5
+
+
+def test_offer_sell_triggers_post_cross_scan_for_revived_sell_child(eco):
+    """買いオファーへの売却直後のスキャンで、保有口数の増加により復活した売り子枠の事後交差を幾何平均で拾う。"""
+    give(eco, B, 10)
+    _bal(eco, C, 100_000)
+    _bal(eco, A, 100_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, c_buy = create(C, NOW, max_delta=5, unit_price=200, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    _, root = create(A, NOW, min_delta=-10, max_delta=0, side=kyosai.SIDE_BAND, target=kyosai.PUBLIC_TARGET)
+    _, sc = create(
+        A, NOW, parent_id=root.id, min_delta=-5, unit_price=100, side=kyosai.SIDE_SELL, target=kyosai.PUBLIC_TARGET
+    )
+    _, ab = create(A, NOW, max_delta=5, unit_price=300, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    # B が A の買い枠 ab へ 5口売る -> A の保有が増えて売り子枠 sc が復活し、C の買い枠 @200 と事後交差（141）
+    ok_s, _ = eco.kyosai.kyosai_offer_sell(B, ab.id, 5, NOW)
+    assert ok_s
+    trades = eco.db.conn.execute("SELECT frame_id, unit_price, units FROM kyosai_offer_trades ORDER BY id").fetchall()
+    # 事後交差の取引は先に出ていた枠（ここでは買い枠 c_buy）の番号で記録される
+    assert [(t["frame_id"], t["unit_price"], t["units"]) for t in trades] == [
+        (ab.id, 300, 5),
+        (min(sc.id, c_buy.id), 141, 5),
+    ]
+    # B->A へ 5口動き、続く事後交差で A->C へ 5口動く
+    assert units(eco, A) == 0 and units(eco, B) == 5 and units(eco, C) == 5
+
+
+def test_post_cross_scan_skips_self_user_target_auction_non_katagi_pair_limit_and_gate(eco):
+    """事後交差スキャンの対象外・安全条件: 自己約定・あなた宛て・競り枠・カタギでない人・ペア上限・封鎖中は約定しない。"""
+    give(eco, A, 10)
+    _bal(eco, A, 100_000)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, s_a = create(A, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    _, b_a = create(A, NOW, max_delta=5, unit_price=200, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    assert eco.kyosai.kyosai_post_cross_scan(NOW) == []  # 自分の売り枠と買い枠どうしは約定しない
+    give(eco, B, 5)
+    _bal(eco, B, 100_000)
+    create(B, NOW, min_delta=-5, unit_price=50, target=kyosai.user_target(A))  # あなた宛ては対象外
+    create(B, NOW, min_delta=-5, unit_price=10, target=kyosai.PUBLIC_TARGET, auction=True)  # 競りも対象外
+    assert eco.kyosai.kyosai_post_cross_scan(NOW) == []  # B の公開定価の売り枠がまだない
+    _, s_b = create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    with eco.db.tx():
+        set_test_debt(eco, A, 100, guild_id=G)  # 買い手がカタギでない間は約定しない
+    assert eco.kyosai.kyosai_post_cross_scan(NOW) == []
+    with eco.db.tx():
+        set_test_debt(eco, A, 0, guild_id=G)
+    fills = eco.kyosai.kyosai_post_cross_scan(NOW)
+    assert [(f["unit_price"], f["units"], f["seller"], f["buyer"]) for f in fills] == [(141, 5, B, A)]  # sqrt(100*200)
+    # ペア日次上限: A-B は上限一杯なら約定せず、別ペア A-C なら約定する
+    with eco.db.tx():
+        eco.db.conn.execute(
+            "INSERT INTO kyosai_offer_trades (guild_id, frame_id, seller, buyer, units, unit_price, total, fee, traded_at) "
+            "VALUES (?, ?, ?, ?, 1, ?, ?, 0, ?)",
+            (G, s_b.id, B, A, p2p.PAIR_DAILY_LIMIT, p2p.PAIR_DAILY_LIMIT, NOW),
+        )
+    give(eco, C, 5)
+    _, s_c = create(C, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    give(eco, B, 5)
+    _, s_b2 = create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    _, b_a2 = create(A, NOW, max_delta=5, unit_price=200, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    fills = eco.kyosai.kyosai_post_cross_scan(NOW)
+    assert [(f["unit_price"], f["units"], f["seller"], f["buyer"]) for f in fills] == [
+        (141, 5, C, A)
+    ]  # B とはペア上限で約定しない
+    # 封鎖中（破産猶予の人がいる）はスキャンしない
+    with eco.db.tx():
+        eco.wallet.balance(D)
+        set_test_debt(eco, D, 100_000, guild_id=G)
+        set_test_grace(eco, D, NOW + DAY, guild_id=G)
+    _, b_a3 = create(A, NOW, max_delta=5, unit_price=900, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    give(eco, B, 5)
+    create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    assert eco.kyosai.kyosai_post_cross_scan(NOW) == []
+
+
+def test_post_cross_scan_stops_at_max_fills_safety_valve(eco):
+    """1回のスキャンの約定回数には上限（POST_CROSS_MAX_FILLS）があり、無限往復を防ぐ。"""
+    _bal(eco, A, 0)
+    create = eco.kyosai.kyosai_offer_frame_create
+    for _i in range(kyosai.OFFER_MAX_FRAMES_PER_USER):
+        ok, _ = create(A, NOW, max_delta=10, unit_price=200, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+        assert ok
+    for uid in (B, C, D):
+        for _i in range(kyosai.OFFER_MAX_FRAMES_PER_USER):
+            ok, _ = create(uid, NOW, min_delta=-1, unit_price=100, target=kyosai.PUBLIC_TARGET)
+            assert ok
+    _bal(eco, A, 10_000_000)
+    for uid in (B, C, D):
+        give(eco, uid, 24)
+    fills = eco.kyosai.kyosai_post_cross_scan(NOW)
+    assert len(fills) == kyosai.POST_CROSS_MAX_FILLS  # 72ペア交差しうるが上限で止まる
+    assert sum(f["units"] for f in fills) == kyosai.POST_CROSS_MAX_FILLS
+    assert all(f["unit_price"] == 141 for f in fills)  # round(sqrt(100*200))
+
+
+class _FixedClock(IClock):
+    def __init__(self, ts: float) -> None:
+        self._ts = ts
+
+    def now(self):
+        return datetime.datetime.fromtimestamp(self._ts, tz=datetime.UTC)
+
+    def today(self):
+        return self.now().date()
+
+    def offset_hours(self) -> float:
+        return 0.0
+
+
+def test_service_tick_runs_post_cross_scan(eco):
+    """毎分の見回り tick でも事後交差スキャンが走り、復活した公開定価枠の交差を幾何平均で約定する。"""
+    from services.kyosai import KyosaiService
+
+    give(eco, B, 10)
+    _bal(eco, A, 0)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, sell = create(B, NOW, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    _, buy = create(A, NOW, max_delta=10, unit_price=400, target=kyosai.PUBLIC_TARGET, side=kyosai.SIDE_BUY)
+    _bal(eco, A, 10_000)  # tick までの間に残高が増える（配当・カジノ等）
+    svc = KyosaiService(eco.kyosai, _FixedClock(NOW))
+    svc.tick(G)
+    trades = eco.db.conn.execute(
+        "SELECT frame_id, unit_price, units, seller, buyer FROM kyosai_offer_trades"
+    ).fetchall()
+    assert [(t["frame_id"], t["unit_price"], t["units"], t["seller"], t["buyer"]) for t in trades] == [
+        (sell.id, 200, 10, B, A)
+    ]
