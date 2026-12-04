@@ -13,10 +13,10 @@ import pytest
 
 from cogs.kyosai.cog import KyosaiCog, motion_embed
 from cogs.kyosai.offer_panel import OfferFramePanel
-from cogs.kyosai.panel import KyosaiPanel
+from cogs.kyosai.panel import KyosaiPanel, panel_embed
 from domain import kyosai
 from infra.db.repositories import open_repositories
-from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must
+from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must, selects
 from tests.support import give_test_kyosai_units, make_test_bot, set_test_balance
 
 G, A, B = 10, 1, 2
@@ -753,3 +753,49 @@ def test_status_panel_offer_auction_bid_modal_and_tick_settlement_announcement(t
     asyncio.run(cog._tick_guild(as_guild(guild)))
     assert cog._kyosai.status(G, B)["units"] == 5
     assert any("共済オファー競りの結果" in must(e.title) for e in ch.sent)
+
+
+def test_status_panel_lists_standby_bids_and_row2_select_cancels_one(tmp_path, monkeypatch):
+    """待機中（返金済み standby）の競り入札があると Embed に一覧が出て、row 2 の「↩️ 待機入札を取消」Select からその場で取消できる（#255）。"""
+    monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
+    C = 3
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    give(bot, A, 10)
+    for uid in (B, C):
+        bot.repos.for_guild(G).wallet.balance(uid)
+        set_test_balance(bot.repos, uid, 100_000, guild_id=G)
+    ok, saved = cog._kyosai.create_offer_frame(
+        G, A, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET, auction=True
+    )
+    assert ok and not isinstance(saved, kyosai.Failure)
+    auc = saved.frame
+    assert cog._kyosai.bid_offer(G, B, auc.id, 200, 10)[0]
+    ok_c, res_c = cog._kyosai.bid_offer(G, C, auc.id, 250, 10)
+    assert ok_c and not isinstance(res_c, kyosai.Failure) and res_c["pruned_count"] == 1  # B は返金済み standby へ
+    assert len(cog._kyosai.standby_bids(G, B)) == 1
+
+    # Embed に自分の待機入札の一覧が出る
+    desc = must(panel_embed(cog._kyosai, G, B).description)
+    assert "待機中の競り入札" in desc and f"盤 #{auc.id}" in desc and "200" in desc
+
+    # パネルの row 2（タブ row0・動議 row1・オファー row3・ボタン row4 とは別）に取消 Select が出る
+    panel_b = KyosaiPanel(cog._kyosai, bot.repos.guild, B, G)
+    row2 = [s for s in selects(panel_b) if s.row == 2]
+    assert len(row2) == 1 and "↩️ 待機入札を取消" in (row2[0].placeholder or "")
+    bid_id = int(row2[0].options[0].value)
+
+    # 選ぶとその場でキャンセルされ、パネルが描き直され、本人にだけ結果が出る
+    it = interaction(B, guild, ch)
+    it.data = {"values": [str(bid_id)]}
+    asyncio.run(panel_b._on_pick_standby_cancel(as_interaction(it)))
+    redrawn = it.response.edited[0]
+    assert isinstance(redrawn["view"], KyosaiPanel)
+    assert "取り消しました" in must(it.followup.sent[0][1]["embed"].title)
+    assert cog._kyosai.standby_bids(G, B) == []
+    assert [s for s in selects(redrawn["view"]) if s.row == 2] == []  # もう出ない
+
+    # active 入札や他人の入札は手動キャンセルできない
+    c_bid_id = cog._kyosai.standby_bids(G, C)  # C は active なので standby 一覧は空
+    assert c_bid_id == []
+    ok_x, why_x = cog._kyosai.cancel_standby_bid(G, B, 999999)
+    assert not ok_x and isinstance(why_x, kyosai.Failure) and why_x.code == "kyosai_bid_not_found"
