@@ -79,19 +79,21 @@ class KyosaiService:
         seller: int,
         *,
         parent_id: int | None = None,
-        units: int | None = None,
+        min_delta: int | None = None,
+        max_delta: int | None = None,
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
         auction: bool | None = None,
         side: OfferSide | None = None,
     ) -> Outcome[OfferFrameSaved]:
-        """枠を作り、交差していればその場で自動約定させる。"""
+        """枠を作り、交差していればその場で自動約定させる（min_delta/max_delta は設定上限。#255）。"""
         ok, frame = self._kyosai.for_guild(guild_id).kyosai_offer_frame_create(
             seller,
             self._now(),
             parent_id=parent_id,
-            units=units,
+            min_delta=min_delta,
+            max_delta=max_delta,
             unit_price=unit_price,
             target=target,
             expiration=expiration,
@@ -109,18 +111,20 @@ class KyosaiService:
         seller: int,
         frame_id: int,
         *,
-        units: int | None = None,
+        min_delta: int | None = None,
+        max_delta: int | None = None,
         unit_price: int | None = None,
         target: OfferTarget | None = None,
         expiration: float | None = None,
         auction: bool | None = None,
     ) -> Outcome[OfferFrameSaved]:
-        """枠を直し、交差していればその場で自動約定させる。"""
+        """枠を直し、交差していればその場で自動約定させる（net_delta は維持。入力は設定上限）。"""
         ok, frame = self._kyosai.for_guild(guild_id).kyosai_offer_frame_edit(
             seller,
             frame_id,
             self._now(),
-            units=units,
+            min_delta=min_delta,
+            max_delta=max_delta,
             unit_price=unit_price,
             target=target,
             expiration=expiration,
