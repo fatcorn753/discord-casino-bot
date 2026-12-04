@@ -890,3 +890,18 @@ def test_auction_sell_band_is_never_exposed_as_direct_auction_offer():
     )
     offers = band_with_child.collect_available_offers(B, 10, NOW, total_units=TOTAL)
     assert [o.frame.id for o in offers] == [11]
+
+
+def test_allocate_auction_bids_deducts_active_win_from_separate_standby_room():
+    allocs, _ = kyosai.allocate_auction_bids(
+        seller_units=10,
+        node_caps={1: 10},
+        active_bids=[kyosai.AuctionBidInput(1, B, 200, 4, (1,))],  # 800 ペリカ落札
+        bidder_pelica_room={B: 1_000},
+        standby_bids=[kyosai.AuctionBidInput(2, B, 100, 5, (1,))],  # 残り 200 ペリカ分 = 最大 2 口まで
+        standby_bidder_room={B: 1_000},
+        bidder_cash={B: 10_000},
+    )
+    by_id = {a.bid_id: a for a in allocs}
+    assert by_id[1].won_units == 4
+    assert by_id[2].won_units == 2 and by_id[2].status == "partial" and by_id[2].wallet_charge == 200

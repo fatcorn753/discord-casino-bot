@@ -740,6 +740,8 @@ def allocate_auction_bids(
             consumed[nid] = consumed.get(nid, 0) + won
         if room is not None and won > 0 and bid.unit_price > 0:
             room[bid.bidder] = room.get(bid.bidder, 0) - won * bid.unit_price
+        if standby_room is not None and standby_room is not room and won > 0 and bid.unit_price > 0:
+            standby_room[bid.bidder] = max(0, standby_room.get(bid.bidder, 0) - won * bid.unit_price)
         refund = (bid.units - won) * bid.unit_price
         status = "won" if won == bid.units else ("partial" if won > 0 else "lost")
         allocations.append(
