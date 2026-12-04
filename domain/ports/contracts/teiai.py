@@ -332,9 +332,22 @@ class KyosaiOfferBidRow(TypedDict):
     units: int
     escrow: int
     won_units: int
-    status: str  # active / won / partial / lost / outbid / cancelled
+    status: str  # active / standby / won / partial / lost / outbid / cancelled
     created_at: float
     settled_at: float | None
+
+
+class KyosaiStandbyBidRow(TypedDict):
+    """自分の待機中（返金済み補欠）入札の表示用行（#255）。"""
+
+    id: int
+    board_frame_id: int
+    entry_frame_id: int
+    seller: int
+    unit_price: int
+    units: int
+    board_expiration: float
+    board_target_kind: OfferTargetKind
 
 
 class KyosaiOfferBidSummary(TypedDict):

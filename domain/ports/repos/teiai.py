@@ -32,6 +32,7 @@ from domain.ports.contracts import (
     KyosaiOfferFill,
     KyosaiOfferPurchaseResult,
     KyosaiSellableOffer,
+    KyosaiStandbyBidRow,
     KyosaiStatus,
     LoanBook,
     LoanCollectRow,
@@ -292,6 +293,14 @@ class IKyosaiRepo(IGuildScopedRepo):
     def kyosai_offer_bid(
         self, buyer: int, frame_id: int, unit_price: int, units: int, now: float
     ) -> Outcome[KyosaiOfferBidResult]:
+        raise NotImplementedError
+
+    def kyosai_standby_bids_of(self, bidder: int, now: float) -> list[KyosaiStandbyBidRow]:
+        """その人の待機中（返金済み補欠 standby）のオファー競り入札の一覧（#255）。"""
+        raise NotImplementedError
+
+    def cancel_standby_bid(self, bidder: int, bid_id: int, now: float) -> Outcome[int]:
+        """その人自身の standby 入札を手動キャンセルする（#255）。成功時は取り消した入札の board_frame_id。"""
         raise NotImplementedError
 
     def kyosai_settle_offer_auctions(self, now: float) -> list[KyosaiOfferAuctionResult]:
