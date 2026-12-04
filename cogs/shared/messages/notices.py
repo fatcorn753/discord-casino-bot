@@ -32,7 +32,10 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
     "seize_deposit": lambda p: f"💥 帝愛信託が差し押さえられました（{p['taken']:,}ペリカ）。",
     "seize_company": lambda p: f"💥 会社資金が差し押さえられました（{p['taken']:,}ペリカ）。",
     "company_bankrupt": lambda p: (
-        f"🏚️ **{p['name']}** は、維持費を払えない日が続いたため**倒産**しました。事業所・在庫・会社資金を失いました。"
+        f"🏚️ **{p['name']}** は、維持費・変動費を払えない赤字の日が続いたため**倒産**しました。事業所・在庫・会社資金を失いました。"
+    ),
+    "company_capital_grant": lambda p: (
+        f"🏢 **{p['name']}** へ設立費改定に伴う資本金 **{p['amount']:,}ペリカ** を会社資金へ付与しました。"
     ),
     "seize_margin": lambda p: (
         f"💥 {p['symbol_name']}の{p['side_label']}が強制決済されました（戻り {p['money']:,}ペリカ）。"

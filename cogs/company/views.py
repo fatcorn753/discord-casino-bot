@@ -68,10 +68,14 @@ class CompanyPanel(ui.OwnerView):
         c = self.company.get(self.guild_id, self.user_id)
         if c is None:
             return
+        paused = bool(c.get("paused", 0))
+        pause_label = "▶️ 生産再開" if paused else "⏸️ 生産停止"
+        pause_style = discord.ButtonStyle.success if paused else discord.ButtonStyle.secondary
         buttons = [
             ("📦 出荷する", discord.ButtonStyle.success, self._on_ship, c["stock_value"] <= 0, 0),
             ("💴 出資する", discord.ButtonStyle.primary, self._on_invest, False, 0),
             ("🏧 引き出す", discord.ButtonStyle.secondary, self._on_withdraw, c["funds"] <= 0, 0),
+            (pause_label, pause_style, self._on_toggle_pause, False, 0),
             ("🏗️ 増築する", discord.ButtonStyle.primary, self._on_upgrade, c["upgrade_cost"] is None, 1),
             ("🔁 種類を変える", discord.ButtonStyle.danger, self._on_kind, len(company_mod.KINDS) < 2, 1),
             ("🔄 更新", discord.ButtonStyle.secondary, self._on_refresh, False, 1),
@@ -90,6 +94,20 @@ class CompanyPanel(ui.OwnerView):
 
     async def _fail(self, interaction: discord.Interaction, reason: object) -> None:
         await ui.reply_error(interaction, format_failure(reason), title="できません")
+
+    async def _on_toggle_pause(self, interaction: discord.Interaction) -> None:
+        gid = ui.guild_id_of(interaction)
+        c = self.company.get(gid, interaction.user.id)
+        if c is None:
+            return await self._fail(interaction, fail("company_none"))
+        want = not bool(c.get("paused", 0))
+        ok, res = self.company.set_paused(gid, interaction.user.id, want)
+        if not ok:
+            return await self._fail(interaction, res)
+        await self.redraw(
+            interaction,
+            "生産を一時停止しました（変動費ゼロ・維持費のみ）。" if want else "生産を再開しました。",
+        )
 
     async def _on_ship(self, interaction: discord.Interaction) -> None:
         ok, result = self.company.ship(ui.guild_id_of(interaction), interaction.user.id)

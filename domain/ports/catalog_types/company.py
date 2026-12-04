@@ -23,9 +23,11 @@ class CompanyKindContract:
 @dataclass(frozen=True)
 class CompanyCatalogContract:
     found_fee: int
+    initial_capital: int
     name_max: int
     build_costs: tuple[int, ...]
     upkeep_rate: float
+    variable_cost_rate: float
     pinhane_rate: float
     storage_days: int
     bankrupt_days: int

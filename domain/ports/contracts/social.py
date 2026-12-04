@@ -189,6 +189,7 @@ class CompanyRow(TypedDict):
     sold_total: int
     created: float
     dividend_rate: float
+    paused: int
 
 
 class StakeRow(TypedDict):
@@ -499,6 +500,7 @@ class CompanyView(CompanyRow):
     daily_output: float  # 1日の生産量
     storage_cap: float  # 倉庫の容量
     upkeep: int  # 1日の維持費
+    variable_cost: int  # きょうの変動費（停止中なら 0）
     upgrade_cost: int | None  # 次の増築費（最大なら None）
     condition: str  # きょうの調子
     yield_mult: float

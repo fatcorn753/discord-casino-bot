@@ -18,10 +18,12 @@ from domain.ports.catalog_types.company import CompanyConditionContract, Company
 _CFG = get_catalogs().company()
 
 FOUND_FEE = _CFG.found_fee
+INITIAL_CAPITAL = _CFG.initial_capital
 NAME_MAX = _CFG.name_max
 BUILD_COSTS = tuple(_CFG.build_costs)
 MAX_LEVEL = len(BUILD_COSTS)
 UPKEEP_RATE = _CFG.upkeep_rate
+VARIABLE_COST_RATE = _CFG.variable_cost_rate
 PINHANE_RATE = _CFG.pinhane_rate
 STORAGE_DAYS = _CFG.storage_days
 BANKRUPT_DAYS = _CFG.bankrupt_days
@@ -81,6 +83,25 @@ def storage_cap(kind: str, level: int) -> float:
 
 def daily_upkeep(level: int) -> int:
     return int(invested(level) * UPKEEP_RATE)
+
+
+def found_total_cost() -> int:
+    """設立時に社長が払う総額（登記費＋資本金＋Lv1建設費）。"""
+    return FOUND_FEE + INITIAL_CAPITAL + BUILD_COSTS[0]
+
+
+def daily_variable_cost(kind: str, level: int, guild_id: int, day: str) -> int:
+    """その日の生産量に比例する変動費（帝愛物産の買取プールへ戻る）。"""
+    return int(daily_output(kind, level) * day_state(kind, guild_id, day).yield_mult * VARIABLE_COST_RATE)
+
+
+def expected_daily_net_rate(kind: str) -> float:
+    """その業種の期待純益率（建設費累計に対する 1 日あたりの純益率）。"""
+    k = KINDS[kind]
+    total_w = sum(c.weight for c in k.conditions)
+    exp_rev = sum(c.weight * c.yield_mult * ((c.price_lo + c.price_hi) / 2) for c in k.conditions) / total_w
+    exp_ym = sum(c.weight * c.yield_mult for c in k.conditions) / total_w
+    return k.yield_rate * (exp_rev * (1 - PINHANE_RATE) - exp_ym * VARIABLE_COST_RATE) - UPKEEP_RATE
 
 
 def day_of(ts: float, tz_hours: float) -> str:

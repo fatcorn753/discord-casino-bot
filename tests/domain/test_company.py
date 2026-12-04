@@ -14,7 +14,7 @@ G, U, V = 10, 1, 2
 DAY = 86400
 TZ = 9.0  # 本番の utc_offset_hours
 NOON = co.day_start("2026-11-17", TZ) + DAY / 2  # ある日の正午（現地時間）
-FOUND_COST = co.FOUND_FEE + co.BUILD_COSTS[0]
+FOUND_COST = co.found_total_cost()
 
 
 @pytest.fixture
@@ -103,12 +103,16 @@ def test_found_charges_fee_and_build_cost_and_routes_them_to_teiai(eco):
     rich(eco, U)
     before, bank_before = eco.wallet.balance(U), eco.bank.bank_status(NOON)["cash"]
     ok, c = eco.company.company_found(U, "帝愛商事", "farm", NOON)
-    assert ok and c["name"] == "帝愛商事" and c["kind"] == "farm" and c["level"] == 1 and c["funds"] == 0
+    assert (
+        ok and c["name"] == "帝愛商事" and c["kind"] == "farm" and c["level"] == 1 and c["funds"] == co.INITIAL_CAPITAL
+    )
     assert eco.wallet.balance(U) == before - FOUND_COST
     assert eco.bank.bank_status(NOON)["cash"] == pytest.approx(
         bank_before
     )  # 金融部門とは分離（設立費は銀行に入らない）
-    assert house(eco) == co.FOUND_FEE + co.BUILD_COSTS[0]  # 設立費も建設費も、帝愛物産の買取プールへ
+    assert (
+        house(eco) == co.FOUND_FEE + co.BUILD_COSTS[0]
+    )  # 登記費と建設費が帝愛物産の買取プールへ（資本金は会社資金へ）
     assert eco.company.company_found(U, "二社目", "mine", NOON)[1].code == "company_exists"
 
 
@@ -127,12 +131,13 @@ def test_found_needs_money_a_valid_name_and_no_debt(eco):
 def test_invest_and_withdraw_move_money_between_person_and_company(eco):
     found(eco)
     before = eco.wallet.balance(U)
-    assert eco.company.company_invest(U, 50_000, NOON) == (True, 50_000)
+    cap = co.INITIAL_CAPITAL
+    assert eco.company.company_invest(U, 50_000, NOON) == (True, cap + 50_000)
     assert eco.wallet.balance(U) == before - 50_000
     assert eco.company.company_withdraw(U, 20_000, NOON) == (True, 20_000)
-    assert eco.company.company_withdraw(U, 99_999, NOON)[1].code == "company_funds_short"
-    assert eco.company.company_withdraw(U, None, NOON) == (True, 30_000)  # 空なら全額
-    assert eco.wallet.balance(U) == before
+    assert eco.company.company_withdraw(U, cap + 99_999, NOON)[1].code == "company_funds_short"
+    assert eco.company.company_withdraw(U, None, NOON) == (True, cap + 30_000)  # 空なら全額
+    assert eco.wallet.balance(U) == before + cap
     assert eco.company.company_withdraw(U, None, NOON)[1].code == "company_no_funds"
     assert eco.company.company_invest(U, 0, NOON)[1].code == "company_amount_invalid"
     assert eco.company.company_invest(V, 100, NOON)[1].code == "company_none"
@@ -141,14 +146,14 @@ def test_invest_and_withdraw_move_money_between_person_and_company(eco):
 # ----------------------------- 生産・出荷 ----------------------------- #
 def test_ship_sells_stock_at_todays_price_from_the_house_account(eco):
     found(eco)
-    later = NOON + DAY / 2  # 翌日の 0時ちょうど（維持費の未払いが1日つくが、まだ倒産しない）
+    later = NOON + DAY / 2  # 翌日の 0時ちょうど（維持費＋変動費が資本金から引かれる）
     c = eco.company.company_get(U, later)
     assert c["stock"] == pytest.approx(co.daily_output("mine", 1) / 2)
-    budget = house(eco)
+    funds_before, budget = c["funds"], house(eco)
     ok, r = eco.company.company_ship(U, later)
     assert ok and r["paid"] + r["pinhane"] == int(c["stock"] * c["price"]) and r["left"] == 0
     after = eco.company.company_get(U, later)
-    assert after["funds"] == r["paid"] and after["stock"] == 0 and after["sold_total"] == r["paid"]
+    assert after["funds"] == funds_before + r["paid"] and after["stock"] == 0 and after["sold_total"] == r["paid"]
     assert house(eco) == budget - r["paid"]  # 代金は、買取プールから出る（新しく作らない）
     assert eco.company.company_ship(U, later)[1].code == "company_nothing_to_ship"
 
@@ -156,27 +161,30 @@ def test_ship_sells_stock_at_todays_price_from_the_house_account(eco):
 def test_ship_is_limited_by_the_house_budget(eco, monkeypatch):
     monkeypatch.setattr(co, "DAILY_GRANT", 0)  # 買取枠なし（買取プールだけ）
     found(eco)
+    later = NOON + DAY / 2
+    eco.company.company_get(U, later)  # 先に日次精算（維持費・変動費のプール入金）を済ませる
     with eco.db.tx():
         eco.bank.house_pay_for(G, house(eco) - 500)  # 買取予算を 500 だけ残す
-    ok, r = eco.company.company_ship(U, NOON + DAY / 2)
+    ok, r = eco.company.company_ship(U, later)
     assert ok and r["paid"] <= 500 and r["left"] > 0
     with eco.db.tx():
         eco.bank.house_pay_for(G, house(eco))
-    assert eco.company.company_ship(U, NOON + DAY / 2)[1].code == "company_no_budget"
+    assert eco.company.company_ship(U, later)[1].code == "company_no_budget"
 
 
 def test_daily_grant_covers_the_shortfall_up_to_the_cap_and_resets_next_day(eco, monkeypatch):
     monkeypatch.setattr(co, "DAILY_GRANT", 300)
     found(eco)
+    t = NOON + DAY / 2
+    eco.company.company_get(U, t)  # 先に日次精算を済ませる
     with eco.db.tx():
         eco.bank.house_pay_for(G, house(eco) - 200)  # 買取プールは 200 だけ
-    t = NOON + DAY / 2
     assert eco.company.company_get(U, t)["budget"] == 200 + 300
     ok, r = eco.company.company_ship(U, t)
     assert ok and r["paid"] == 500 and r["left"] > 0  # プールの 200 と、買取枠の 300 まで
     assert house(eco) == 0 and eco.company.company_get(U, t)["budget"] == 0
     assert eco.company.company_ship(U, t)[1].code == "company_no_budget"  # 同じ日は、もう出ない
-    with eco.db.tx():  # 維持費が買取プールに入るので、次の日は空にしてから確かめる
+    with eco.db.tx():  # 維持費・変動費が買取プールに入るので、次の日は空にしてから確かめる
         eco.company.company_get(U, t + DAY)
         eco.bank.house_pay_for(G, house(eco))
     ok, r = eco.company.company_ship(U, t + DAY)
@@ -216,7 +224,7 @@ def test_upgrade_spends_company_funds_and_raises_output(eco):
     budget = house(eco)
     assert eco.company.company_upgrade(U, NOON) == (True, 2)
     c = eco.company.company_get(U, NOON)
-    assert c["funds"] == 0 and c["invested"] == co.invested(2) and house(eco) == budget + cost
+    assert c["funds"] == co.INITIAL_CAPITAL and c["invested"] == co.invested(2) and house(eco) == budget + cost
     assert c["daily_output"] == pytest.approx(co.invested(2) * co.KINDS["mine"].yield_rate)
 
 
@@ -238,37 +246,54 @@ def test_change_kind_resets_level_and_stock(eco):
     assert eco.company.company_change_kind(U, "farm", later) == (True, "")
     c = eco.company.company_get(U, later)
     assert c["kind"] == "farm" and c["level"] == 1 and c["stock"] == 0
-    assert c["funds"] == 1_000_000 - co.BUILD_COSTS[1] - co.BUILD_COSTS[0]
+    assert c["funds"] == co.INITIAL_CAPITAL + 1_000_000 - co.BUILD_COSTS[1] - co.BUILD_COSTS[0]
 
 
-# ----------------------------- 維持費・倒産 ----------------------------- #
+# ----------------------------- 維持費・変動費・倒産 ----------------------------- #
 def test_upkeep_is_charged_each_day_from_company_funds(eco):
     found(eco)
     eco.company.company_invest(U, 10_000, NOON)
     budget = house(eco)
     c = eco.company.company_get(U, NOON + 2 * DAY)
-    fee = co.daily_upkeep(1)
-    assert c["funds"] == 10_000 - 2 * fee and c["unpaid_days"] == 0 and house(eco) == budget + 2 * fee
+    d1 = co.next_day(co.day_of(NOON, TZ))
+    d2 = co.next_day(d1)
+    cost = 2 * co.daily_upkeep(1) + co.daily_variable_cost("mine", 1, G, d1) + co.daily_variable_cost("mine", 1, G, d2)
+    assert c["funds"] == co.INITIAL_CAPITAL + 10_000 - cost and c["unpaid_days"] == 0 and house(eco) == budget + cost
 
 
 def test_three_unpaid_days_bankrupt_the_company_but_not_the_person(eco):
     found(eco)
-    eco.company.company_invest(U, 100, NOON)  # 維持費1日分にも足りない
+    eco.company.company_withdraw(U, None, NOON)  # 資本金を引き出して空にする
+    eco.company.company_invest(U, 100, NOON)  # 維持費＋変動費1日分にも足りない
     personal = eco.wallet.balance(U)
-    assert eco.company.company_get(U, NOON + 2 * DAY)["unpaid_days"] == 2
-    gone = eco.company.company_settle_all(NOON + 3 * DAY)
+    days = co.BANKRUPT_DAYS
+    assert eco.company.company_get(U, NOON + (days - 1) * DAY)["unpaid_days"] == days - 1
+    gone = eco.company.company_settle_all(NOON + days * DAY)
     assert gone == [{"user_id": U, "name": "テスト商事"}]
-    assert eco.company.company_get(U, NOON + 3 * DAY) is None
+    assert eco.company.company_get(U, NOON + days * DAY) is None
     assert eco.wallet.balance(U) == personal  # 個人の資産は巻き込まない
     assert any(n.code == "company_bankrupt" for n in eco.notices.take_notices(U))
-    assert eco.company.company_found(U, "再起商事", "mine", NOON + 3 * DAY)[0]  # もう一度作れる
+    assert eco.company.company_found(U, "再起商事", "mine", NOON + days * DAY)[0]  # もう一度作れる
 
 
 def test_paying_again_clears_the_unpaid_streak(eco):
     found(eco)
+    eco.company.company_withdraw(U, None, NOON)  # 資金を空にして未払いを作る
     assert eco.company.company_get(U, NOON + 2 * DAY)["unpaid_days"] == 2
     eco.company.company_invest(U, 50_000, NOON + 2 * DAY)
     assert eco.company.company_get(U, NOON + 3 * DAY)["unpaid_days"] == 0
+
+
+def test_pause_stops_production_and_variable_cost_while_keeping_upkeep(eco):
+    """#257: 生産停止中は在庫が増えず変動費も 0 になり、維持費のみかかる。"""
+    found(eco)
+    assert eco.company.company_set_paused(U, True, NOON) == (True, True)
+    c = eco.company.company_get(U, NOON + 2 * DAY)
+    assert c is not None and c["paused"] == 1 and c["stock"] == 0 and c["variable_cost"] == 0
+    assert c["funds"] == co.INITIAL_CAPITAL - 2 * co.daily_upkeep(1)
+    assert eco.company.company_set_paused(U, False, NOON + 2 * DAY) == (True, False)
+    resumed = eco.company.company_get(U, NOON + 3 * DAY)
+    assert resumed is not None and resumed["paused"] == 0 and resumed["stock"] > 0
 
 
 # ----------------------------- 純資産・差し押さえ ----------------------------- #
@@ -277,7 +302,9 @@ def test_company_counts_toward_net_worth_at_funds_plus_build_cost(eco):
     before = eco.wallet.rank_of(U)[1]
     eco.company.company_found(U, "資産商事", "mine", NOON)
     eco.company.company_invest(U, 200_000, NOON)
-    assert eco.wallet.rank_of(U)[1] == before - co.FOUND_FEE  # 減るのは設立費だけ。建設費と会社資金は資産に数える
+    assert (
+        eco.wallet.rank_of(U)[1] == before - co.FOUND_FEE
+    )  # 減るのは掛け捨て登記費 2万だけ。資本金・建設費は資産に数える
 
 
 def test_forced_execution_takes_company_funds_before_the_rest_becomes_debt(eco):
@@ -287,7 +314,9 @@ def test_forced_execution_takes_company_funds_before_the_rest_becomes_debt(eco):
     with eco.db.tx():
         eco.debt.owe_for(G, U, cash + 100_000, "テスト")
     c = eco.company.company_get(U, NOON)
-    assert c is not None and c["funds"] == 200_000 and c["level"] == 1  # 会社資金から 10万。事業所は残る
+    assert (
+        c is not None and c["funds"] == co.INITIAL_CAPITAL + 200_000 and c["level"] == 1
+    )  # 会社資金から 10万。事業所は残る
 
 
 def test_total_asset_ranking_counts_the_company_without_crashing(eco):
@@ -297,8 +326,8 @@ def test_total_asset_ranking_counts_the_company_without_crashing(eco):
     found(eco)
     rows = eco.assets.net_assets(None, NOON)
     me = next(p for uid, _total, p in rows if uid == U)
-    assert "company" in FIXED_KEYS and me["company"] == co.invested(1)
-    assert asset_groups(me)["fixed"] >= co.invested(1)
+    assert "company" in FIXED_KEYS and me["company"] == co.invested(1) + co.INITIAL_CAPITAL
+    assert asset_groups(me)["fixed"] >= co.invested(1) + co.INITIAL_CAPITAL
 
 
 # ----------------------------- ほかの人の会社への出資（#71） ----------------------------- #
@@ -306,23 +335,21 @@ W = 3
 
 
 def test_every_kind_has_texts_and_a_net_yield_between_farm_and_mine():
-    """漁業（#258）を含め、どの業種の状態にも画面の文言があり、期待の純益は農場と採掘場の間に収まる。"""
+    """漁業（#258）を含め、どの業種の状態にも画面の文言があり、変動費込みの期待純益率は農場〜採掘場の範囲に収まる（#257）。"""
     from cogs.company.texts import CONDITION_TEXT, KIND_BLURB, KIND_MARK
     from domain import company as company_mod
 
     assert "fishery" in company_mod.KINDS and company_mod.KIND_NAMES["fishery"] == "漁業"
 
-    def net_rate(key):
-        kind = company_mod.KINDS[key]
-        total = sum(c.weight for c in kind.conditions)
-        gross = sum(c.weight * c.yield_mult * (c.price_lo + c.price_hi) / 2 for c in kind.conditions) / total
-        return kind.yield_rate * gross * (1 - company_mod.PINHANE_RATE) - company_mod.UPKEEP_RATE
-
     for key, kind in company_mod.KINDS.items():
         assert key in KIND_MARK and key in KIND_BLURB
         assert all(c.key in CONDITION_TEXT for c in kind.conditions)
-    assert net_rate("farm") < net_rate("fishery") < net_rate("mine")
-    assert abs(net_rate("fishery") - 0.017) < 0.001
+    farm_r = company_mod.expected_daily_net_rate("farm")
+    fish_r = company_mod.expected_daily_net_rate("fishery")
+    mine_r = company_mod.expected_daily_net_rate("mine")
+    assert farm_r < fish_r < mine_r
+    assert abs(farm_r - 0.0149) < 0.0015  # 変更前 約 1.49% / 日 と同水準
+    assert abs(mine_r - 0.0203) < 0.0015  # 変更前 約 2.03% / 日 と同水準
 
 
 def test_company_valuation_splits_funds_build_cost_and_stakes(eco):
@@ -332,8 +359,9 @@ def test_company_valuation_splits_funds_build_cost_and_stakes(eco):
     assert eco.company.company_valuation(U)["stakes_total"] == 0  # 出資がなければ、行は1つの数字のまま
     eco.company.stake_invest(V, U, 50_000, NOON)
     owner = eco.company.company_valuation(U)
-    assert owner["funds"] == 50_000 and owner["invested"] == co.invested(1) and owner["stakes_total"] == 50_000
-    assert owner["owner_value"] == 50_000 + co.invested(1) - 50_000  # 純資産に数える額と一致する
+    want_funds = co.INITIAL_CAPITAL + 50_000
+    assert owner["funds"] == want_funds and owner["invested"] == co.invested(1) and owner["stakes_total"] == 50_000
+    assert owner["owner_value"] == want_funds + co.invested(1) - 50_000  # 純資産に数える額と一致する
     investor = eco.company.company_valuation(V)
     assert investor["held"] == 50_000 and investor["held_value"] == 50_000 and investor["stakes_total"] == 0
     rows = eco.assets.net_assets(None, NOON)
@@ -358,7 +386,12 @@ def test_invest_in_another_company_moves_money_into_its_funds(eco):
     assert ok and r == {"amount": 50_000, "total": 50_000, "name": "テスト商事"}
     assert eco.wallet.balance(V) == before - 50_000
     c = eco.company.company_get(U, NOON)
-    assert c["funds"] == 50_000 and c["stakes_total"] == 50_000 and c["investors"] == 1 and c["withdrawable"] == 0
+    assert (
+        c["funds"] == co.INITIAL_CAPITAL + 50_000
+        and c["stakes_total"] == 50_000
+        and c["investors"] == 1
+        and c["withdrawable"] == co.INITIAL_CAPITAL
+    )
     ok, r = eco.company.stake_invest(V, U, 10_000, NOON)
     assert ok and r["total"] == 60_000  # 同じ会社への出資は、積み増し
     [h] = eco.company.stake_holdings(V, NOON)
@@ -384,6 +417,7 @@ def test_invest_rules_self_min_cap_katagi_and_no_company(eco):
 
 def test_owner_cannot_withdraw_investors_money_but_can_upgrade_with_it(eco):
     found(eco)
+    eco.company.company_withdraw(U, None, NOON)  # 資本金を先に引き出しておく
     rich(eco, V)
     assert eco.company.stake_invest(V, U, 200_000, NOON)[0]
     assert eco.company.company_withdraw(U, None, NOON)[1].code == "company_funds_locked"
@@ -420,12 +454,12 @@ def test_net_worth_splits_the_company_between_owner_and_investors(eco):
     values: dict[int, int] = {}
     with eco.db.tx():
         eco.company.collect_values(G, values)
-    assert values == {U: co.invested(1)}
+    assert values == {U: co.invested(1) + co.INITIAL_CAPITAL}
     assert eco.company.stake_invest(V, U, 40_000, NOON)[0]
     values = {}
     with eco.db.tx():
         eco.company.collect_values(G, values)
-    assert values == {U: co.invested(1), V: 40_000}  # 会社の価値は 出資4万+建設費、社長は建設費の分だけ
+    assert values == {U: co.invested(1) + co.INITIAL_CAPITAL, V: 40_000}
 
 
 def test_bankruptcy_of_the_company_wipes_the_stakes(eco):

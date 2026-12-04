@@ -155,7 +155,8 @@ def test_panel_rejects_other_users_and_reports_failures(setup):
 def test_run_once_announces_a_bankruptcy(setup):
     repos, chan, guild, cog, now = setup
     repos.company.company_found(U, "帝愛商事", "mine", now[0])
-    now[0] += 3 * DAY
+    repos.company.company_withdraw(U, None, now[0])
+    now[0] += co.BANKRUPT_DAYS * DAY
     asyncio.run(cog.run_once())
     assert "倒産" in chan.sent[0]["embed"].title and "帝愛商事" in chan.sent[0]["embed"].description
     assert repos.company.company_get(U, now[0]) is None
@@ -202,9 +203,10 @@ def test_company_ui_and_help_use_teiai_bussan_pool_wording(setup, monkeypatch):
     repos, _chan, _guild, cog, now = setup
     monkeypatch.setattr(co, "DAILY_GRANT", 0)
     repos.company.company_found(U, "帝愛商事", "mine", now[0])
+    now[0] += DAY / 2
+    repos.company.company_get(U, now[0])
     with repos.db.tx():
         repos.bank.house_pay_for(0, repos.bank.house_balance_for(0) - 100)
-    now[0] += DAY / 2
     panel = views.CompanyPanel(cog._company, U, 0)
     assert any(f.name == "📦 帝愛物産の買取予算" for f in panel.embed().fields)
 

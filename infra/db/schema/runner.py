@@ -33,8 +33,9 @@ from infra.db.schema.migrations_v16 import migrate_v15_to_v16
 from infra.db.schema.migrations_v17 import migrate_v16_to_v17
 from infra.db.schema.migrations_v18 import migrate_v17_to_v18
 from infra.db.schema.migrations_v19 import migrate_v18_to_v19
+from infra.db.schema.migrations_v20 import migrate_v19_to_v20
 
-CURRENT_SCHEMA_VERSION = 19
+CURRENT_SCHEMA_VERSION = 20
 
 
 @dataclass(frozen=True)
@@ -45,6 +46,7 @@ class MigrationStep:
     name: str
     fn: Callable[[sqlite3.Connection], None]
     prepare: Callable[[sqlite3.Connection], None] | None = None
+    ignore_invariant_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -163,6 +165,12 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         name="v18_to_v19_periodic_gains_tax",
         fn=migrate_v18_to_v19,
     ),
+    MigrationStep(
+        version=20,
+        name="v19_to_v20_company_capital_and_pause",
+        fn=migrate_v19_to_v20,
+        ignore_invariant_keys=("teiai_house_balance_sum", "companies_funds_sum"),
+    ),
 )
 
 
@@ -221,6 +229,10 @@ def _run_step(conn: sqlite3.Connection, db_path: str, step: MigrationStep) -> st
         before = capture_invariants(conn)
         step.fn(conn)
         after = capture_invariants(conn)
+        if step.ignore_invariant_keys:
+            ignored = set(step.ignore_invariant_keys)
+            before = {k: v for k, v in before.items() if k not in ignored}
+            after = {k: v for k, v in after.items() if k not in ignored}
         verify_invariants(before, after)
         fk_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
         if fk_errors:
