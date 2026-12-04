@@ -499,7 +499,9 @@ def test_offer_command_opens_frame_panel_and_adds_root_and_child_frames(tmp_path
     redrawn2 = it_add2.origin_edits[0]  # 親枠を選んだまま、子枠の増えたツリーで描き直す
     assert redrawn2["view"].selected_id == roots[0].id and f"#{child_id}" in must(redrawn2["embed"].description)
     assert roots_after[0].children[0].target == kyosai.user_target(B)
-    assert roots_after[0].children[0].unit_price == 50 and roots_after[0].children[0].min_delta is None  # 口数省略は親委譲
+    assert (
+        roots_after[0].children[0].unit_price == 50 and roots_after[0].children[0].min_delta is None
+    )  # 口数省略は親委譲
 
 
 def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_path):
@@ -555,7 +557,9 @@ def test_offer_panel_adds_band_and_buy_root_frames_through_the_side_picker(tmp_p
     asyncio.run(modal2.on_submit(as_interaction(it_sub2)))
     assert "オファー枠を追加しました" in must(it_sub2.response.edited[0]["embed"].title)
     buy_root = next(r for r in cog._kyosai.offer_frames(G, A) if r.side == kyosai.SIDE_BUY)
-    assert buy_root.min_delta == 0 and buy_root.max_delta == 30 and buy_root.unit_price == 80 and buy_root.auction is False
+    assert (
+        buy_root.min_delta == 0 and buy_root.max_delta == 30 and buy_root.unit_price == 80 and buy_root.auction is False
+    )
 
 
 def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
@@ -584,7 +588,9 @@ def test_offer_panel_edits_and_deletes_frame_with_subtree(tmp_path):
     assert closed["view"] is None and "オファー枠を更新しました" in must(closed["embed"].title)
     assert cog._kyosai.offer_frames(G, A)[0].unit_price == 120
     assert cog._kyosai.offer_frames(G, A)[0].target == kyosai.PUBLIC_TARGET
-    redrawn = it_edit.origin_edits[0]  # 直した枠を選んだまま、元の管理パネルを描き直す（全員公開は表記を省略し枠番号のみ）
+    redrawn = it_edit.origin_edits[
+        0
+    ]  # 直した枠を選んだまま、元の管理パネルを描き直す（全員公開は表記を省略し枠番号のみ）
     assert redrawn["view"].selected_id == parent.id and f"#{parent.id}" in must(redrawn["embed"].description)
 
     del_btn = next(b for b in buttons(panel) if b.label == "🗑️ 削除")

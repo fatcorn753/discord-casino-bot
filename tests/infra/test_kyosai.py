@@ -304,11 +304,15 @@ def test_offer_frame_dynamic_adjustment_when_holdings_shrink_from_other_trade(ec
     eco.wallet.credit(B, 10_000, "テスト")
     eco.wallet.credit(C, 10_000, "テスト")
 
-    ok_p, parent = eco.kyosai.kyosai_offer_frame_create(A, NOW, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    ok_p, parent = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET
+    )
     ok_c1, c1 = eco.kyosai.kyosai_offer_frame_create(
         A, NOW, parent_id=parent.id, min_delta=-5, unit_price=80, target=kyosai.user_target(B)
     )
-    ok_r, other = eco.kyosai.kyosai_offer_frame_create(A, NOW, min_delta=-7, unit_price=50, target=kyosai.user_target(C))
+    ok_r, other = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, min_delta=-7, unit_price=50, target=kyosai.user_target(C)
+    )
     assert ok_p and ok_c1 and ok_r
 
     # 別枠 other で C が 7 口買う -> A の保有は 3 口になる
@@ -444,7 +448,9 @@ def test_offer_frame_locked_during_grace_or_low_reserve_except_delete(eco):
     with eco.db.tx():
         set_test_debt(eco, C, 100_000, guild_id=G)
         set_test_grace(eco, C, NOW + DAY, guild_id=G)
-    ok_c, why_c = eco.kyosai.kyosai_offer_frame_create(A, NOW, min_delta=-1, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    ok_c, why_c = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, min_delta=-1, unit_price=100, target=kyosai.PUBLIC_TARGET
+    )
     ok_e, why_e = eco.kyosai.kyosai_offer_frame_edit(A, frame.id, NOW, unit_price=120)
     ok_b, why_b = eco.kyosai.kyosai_offer_buy(B, frame.id, 1, NOW)
     assert not ok_c and why_c.code == "kyosai_gate_locked"
@@ -910,7 +916,9 @@ def test_offer_auction_katagi_pair_limit_and_lifecycle_cancels_and_pullback(eco)
     assert eco.kyosai.kyosai_offer_bid(C, auc.id, 9_000, 5, NOW)[0]
 
     # 入札後に B が別取引で 70,000 使った場合、締切時は残り枠 30,000 (3口) のみ B へ約定し残り 2口 は C へ繰り越し
-    _, fixed = eco.kyosai.kyosai_offer_frame_create(A, NOW, min_delta=-1, unit_price=70_000, target=kyosai.user_target(B))
+    _, fixed = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, min_delta=-1, unit_price=70_000, target=kyosai.user_target(B)
+    )
     give(eco, A, 1)  # 計11口: fixed で 1口売っても残 10口
     assert eco.kyosai.kyosai_offer_buy(B, fixed.id, 1, NOW)[0]
     res = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
@@ -1009,9 +1017,7 @@ def test_buy_offer_root_and_child_inherit_side_fixed_price_only_and_unit_limit(e
     # ルート枠の口数は作成時の保有チェックなしで総口数まで自由（実効口数で動的に絞る）
     ok_l, why_l = eco.kyosai.kyosai_offer_frame_create(A, NOW, max_delta=TOTAL + 1, unit_price=1, side=kyosai.SIDE_BUY)
     assert not ok_l and why_l.code == "kyosai_bad_units"
-    ok_free, free = eco.kyosai.kyosai_offer_frame_create(
-        A, NOW, max_delta=TOTAL, unit_price=1, side=kyosai.SIDE_BUY
-    )
+    ok_free, free = eco.kyosai.kyosai_offer_frame_create(A, NOW, max_delta=TOTAL, unit_price=1, side=kyosai.SIDE_BUY)
     assert ok_free and free.max_delta == TOTAL
     ok_e, edited = eco.kyosai.kyosai_offer_frame_edit(A, root.id, NOW, unit_price=120)
     assert ok_e and edited.unit_price == 120 and edited.side == kyosai.SIDE_BUY
@@ -1423,7 +1429,9 @@ def test_band_auction_only_allowed_for_sell_side_band_and_rejects_mixed(eco):
     assert not ok_bc and why_bc.code == "kyosai_buy_no_auction"
     # 売り専用バンド配下の売り競りは許可
     _, sband = create(A, NOW, min_delta=-10, max_delta=0, side=kyosai.SIDE_BAND)
-    ok_ok, child_auc = create(A, NOW, parent_id=sband.id, min_delta=-4, unit_price=100, side=kyosai.SIDE_SELL, auction=True)
+    ok_ok, child_auc = create(
+        A, NOW, parent_id=sband.id, min_delta=-4, unit_price=100, side=kyosai.SIDE_SELL, auction=True
+    )
     assert ok_ok and child_auc.auction is True
 
 
@@ -1450,7 +1458,9 @@ def test_depth_quotes_pick_sell_and_buy_children_inside_band_rooted_tree(eco):
     _, sc = create(
         A, NOW, parent_id=band.id, min_delta=-12, unit_price=100, side=kyosai.SIDE_SELL, target=kyosai.PUBLIC_TARGET
     )
-    _, bc = create(A, NOW, parent_id=band.id, max_delta=6, unit_price=80, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET)
+    _, bc = create(
+        A, NOW, parent_id=band.id, max_delta=6, unit_price=80, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET
+    )
     quotes = {(q["frame_id"], q["side"], q["unit_price"], q["units"]) for q in eco.kyosai.kyosai_depth_quotes(NOW)}
     assert (sc.id, "sell", 100, 12) in quotes  # 実効 = min(保有40, band残30, sc残12) = 12
     assert (bc.id, "buy", 80, 6) in quotes  # 実効 = min(総口数-保有40, 残高1000//80=12, band残25, bc残6) = 6

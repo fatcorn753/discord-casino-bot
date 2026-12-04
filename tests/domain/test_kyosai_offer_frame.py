@@ -112,7 +112,14 @@ def test_chain_caps_without_band_bounds_delegate_to_total_units():
 def test_leaf_only_visibility_band_never_exposed_and_zero_child_fallback():
     # 公開売り親（5口売れて net_delta=-5）+ 12h限定の買い子枠（B宛て）
     child_b = _frame(
-        2, side="buy", min_delta=0, max_delta=5, unit_price=800, target=kyosai.user_target(B), expiration=NOW + 12 * HOUR, parent_id=1
+        2,
+        side="buy",
+        min_delta=0,
+        max_delta=5,
+        unit_price=800,
+        target=kyosai.user_target(B),
+        expiration=NOW + 12 * HOUR,
+        parent_id=1,
     )
     public_parent = _frame(1, min_delta=-10, max_delta=0, net_delta=-5, unit_price=1_000, children=(child_b,))
 
@@ -134,14 +141,18 @@ def test_leaf_only_visibility_band_never_exposed_and_zero_child_fallback():
 def test_collect_narrows_sell_and_buy_caps_simultaneously_through_band():
     # sell [-50, 0] が 10 口売れて net_delta=-10 の木に、band [-20,+20] とその下の buy 子枠
     buy_child = _frame(3, side="buy", min_delta=0, max_delta=10, net_delta=0, unit_price=90, parent_id=2)
-    band = _frame(2, side="band", min_delta=-20, max_delta=20, net_delta=-10, unit_price=None, parent_id=1, children=(buy_child,))
+    band = _frame(
+        2, side="band", min_delta=-20, max_delta=20, net_delta=-10, unit_price=None, parent_id=1, children=(buy_child,)
+    )
     root = _frame(1, min_delta=-50, max_delta=0, net_delta=-10, unit_price=100, children=(band,))
     offers = root.collect_available_offers(B, 100, NOW, total_units=TOTAL, owner_cash=10**9)
     # buy 子枠の実効 = min(TOTAL-100, 残高//90, root買い残 0-(-10)=10, band買い残 20-(-10)=30, 子 10-0=10) = 10
     assert [(o.frame.id, o.effective_units) for o in offers] == [(3, 10)]
     # 子の max_delta=0 なら買い戻し上限は子自身が 0 になる
     buy_zero = _frame(3, side="buy", min_delta=0, max_delta=0, net_delta=0, unit_price=90, parent_id=2)
-    band2 = _frame(2, side="band", min_delta=-20, max_delta=20, net_delta=-10, unit_price=None, parent_id=1, children=(buy_zero,))
+    band2 = _frame(
+        2, side="band", min_delta=-20, max_delta=20, net_delta=-10, unit_price=None, parent_id=1, children=(buy_zero,)
+    )
     root2 = _frame(1, min_delta=-50, max_delta=0, net_delta=-10, unit_price=100, children=(band2,))
     assert root2.collect_available_offers(B, 100, NOW, total_units=TOTAL, owner_cash=10**9) == []
 
@@ -204,29 +215,66 @@ def test_resolve_offer_frame_spec_root_defaults_and_band_validation():
     assert root_spec.target == kyosai.PUBLIC_TARGET
     assert root_spec.expiration == pytest.approx(NOW + kyosai.OFFER_HOURS * HOUR)
     ok0, spec0 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=0, seller_cash=0, now=NOW, parent_chain=None,
-        min_delta=None, max_delta=None, unit_price=1_000, target=None, expiration=None,
+        seller=A,
+        seller_units=0,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=None,
+        max_delta=None,
+        unit_price=1_000,
+        target=None,
+        expiration=None,
     )
     assert ok0 and not isinstance(spec0, Failure) and spec0.min_delta == -TOTAL
 
     # buy ルートの口数省略は総口数。作成時の保有チェックはしない
     ok_b, buy_spec = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=None,
-        min_delta=None, max_delta=None, unit_price=100, target=None, expiration=None, side=kyosai.SIDE_BUY,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=None,
+        max_delta=None,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
     )
     assert ok_b and not isinstance(buy_spec, Failure) and buy_spec.min_delta == 0 and buy_spec.max_delta == TOTAL
 
     # band: L, U 両方必須、範囲は -TOTAL..TOTAL で L<=U
     ok_bb, bb = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=None,
-        min_delta=-20, max_delta=20, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_BAND,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=-20,
+        max_delta=20,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BAND,
     )
     assert ok_bb and not isinstance(bb, Failure)
-    assert bb.side == "band" and bb.min_delta == -20 and bb.max_delta == 20 and bb.unit_price is None and bb.net_delta == 0
+    assert (
+        bb.side == "band" and bb.min_delta == -20 and bb.max_delta == 20 and bb.unit_price is None and bb.net_delta == 0
+    )
     for bad_min, bad_max in ((None, 10), (-20, None), (10, -10), (-TOTAL - 1, 0), (0, TOTAL + 1)):
         ok_x, why_x = kyosai.resolve_offer_frame_spec(
-            seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=None,
-            min_delta=bad_min, max_delta=bad_max, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_BAND,
+            seller=A,
+            seller_units=10,
+            seller_cash=0,
+            now=NOW,
+            parent_chain=None,
+            min_delta=bad_min,
+            max_delta=bad_max,
+            unit_price=None,
+            target=None,
+            expiration=None,
+            side=kyosai.SIDE_BAND,
         )
         assert not ok_x and isinstance(why_x, Failure)
         assert why_x.code in ("kyosai_frame_band_required", "kyosai_bad_band")
@@ -234,19 +282,39 @@ def test_resolve_offer_frame_spec_root_defaults_and_band_validation():
     # sell の口数は 1..TOTAL（作成時の保有チェックなし）。0 や TOTAL+1 は拒否
     for bad_min in (0, -TOTAL - 1):
         ok_s, why_s = kyosai.resolve_offer_frame_spec(
-            seller=A, seller_units=0, seller_cash=0, now=NOW, parent_chain=None,
-            min_delta=bad_min, max_delta=None, unit_price=100, target=None, expiration=None, side=kyosai.SIDE_SELL,
+            seller=A,
+            seller_units=0,
+            seller_cash=0,
+            now=NOW,
+            parent_chain=None,
+            min_delta=bad_min,
+            max_delta=None,
+            unit_price=100,
+            target=None,
+            expiration=None,
+            side=kyosai.SIDE_SELL,
         )
         assert not ok_s and isinstance(why_s, Failure) and why_s.code == "kyosai_bad_units"
 
 
 def test_resolve_offer_frame_spec_child_inheritance_price_rules_and_nesting():
-    parent = _frame(1, min_delta=-10, max_delta=0, unit_price=1_000, target=kyosai.user_target(B), expiration=NOW + 12 * HOUR)
+    parent = _frame(
+        1, min_delta=-10, max_delta=0, unit_price=1_000, target=kyosai.user_target(B), expiration=NOW + 12 * HOUR
+    )
 
     # 子枠で区間・単価・相手・期限すべて省略 -> すべて親から継承（売り子は親委譲 min_delta=None）
     ok, c1 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=6, seller_cash=0, now=NOW, parent_chain=[parent],
-        min_delta=None, max_delta=None, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_SELL,
+        seller=A,
+        seller_units=6,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[parent],
+        min_delta=None,
+        max_delta=None,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
     )
     assert ok and not isinstance(c1, Failure)
     assert c1.min_delta is None and c1.max_delta == 0 and c1.unit_price == 1_000
@@ -254,8 +322,16 @@ def test_resolve_offer_frame_spec_child_inheritance_price_rules_and_nesting():
 
     # 子枠で口数指定・単価省略 -> (親実効残口数 × 親単価) ÷ 指定口数 を自動算出（親実効 = min(保有6, 10)=6）
     ok, c2 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=6, seller_cash=0, now=NOW, parent_chain=[parent],
-        min_delta=-4, max_delta=None, unit_price=None, target=kyosai.PUBLIC_TARGET, expiration=NOW + 6 * HOUR,
+        seller=A,
+        seller_units=6,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[parent],
+        min_delta=-4,
+        max_delta=None,
+        unit_price=None,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 6 * HOUR,
         side=kyosai.SIDE_SELL,
     )
     assert ok and not isinstance(c2, Failure)
@@ -263,43 +339,96 @@ def test_resolve_offer_frame_spec_child_inheritance_price_rules_and_nesting():
 
     # 任意ネスト: 売り親の下に買い子・バンド子を作れる
     ok_buy, c3 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=6, seller_cash=0, now=NOW, parent_chain=[parent],
-        min_delta=None, max_delta=4, unit_price=200, target=None, expiration=None, side=kyosai.SIDE_BUY,
+        seller=A,
+        seller_units=6,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[parent],
+        min_delta=None,
+        max_delta=4,
+        unit_price=200,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
     )
     assert ok_buy and not isinstance(c3, Failure) and c3.side == "buy" and c3.min_delta == 0 and c3.max_delta == 4
     # 直接の親が逆向きなので単価省略は拒否
     ok_np, why_np = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=6, seller_cash=0, now=NOW, parent_chain=[parent],
-        min_delta=None, max_delta=4, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_BUY,
+        seller=A,
+        seller_units=6,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[parent],
+        min_delta=None,
+        max_delta=4,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
     )
     assert not ok_np and isinstance(why_np, Failure) and why_np.code == "kyosai_frame_price_required"
 
     # バンド親の下の売り子は、バンドを透過して最近接の同じ向きの祖先（売りルート）から単価を単純継承
     band = _frame(2, side="band", min_delta=-8, max_delta=8, unit_price=None, parent_id=1)
     ok_bi, c4 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=6, seller_cash=0, now=NOW, parent_chain=[parent, band],
-        min_delta=-3, max_delta=None, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_SELL,
+        seller=A,
+        seller_units=6,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[parent, band],
+        min_delta=-3,
+        max_delta=None,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
     )
     assert ok_bi and not isinstance(c4, Failure) and c4.unit_price == 1_000  # 自動倍増はしない
     # バンドの下の買い子で同じ向きの祖先がいなければ単価必須
     ok_bn, why_bn = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=6, seller_cash=0, now=NOW, parent_chain=[parent, band],
-        min_delta=None, max_delta=3, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_BUY,
+        seller=A,
+        seller_units=6,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[parent, band],
+        min_delta=None,
+        max_delta=3,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
     )
     assert not ok_bn and isinstance(why_bn, Failure) and why_bn.code == "kyosai_frame_price_required"
 
     # 親の有効期限超えは拒否
     ok, over_e = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=[parent],
-        min_delta=-2, max_delta=None, unit_price=1_000, target=None, expiration=parent.expiration + 1, side=kyosai.SIDE_SELL,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[parent],
+        min_delta=-2,
+        max_delta=None,
+        unit_price=1_000,
+        target=None,
+        expiration=parent.expiration + 1,
+        side=kyosai.SIDE_SELL,
     )
     assert not ok and isinstance(over_e, Failure) and over_e.code == "kyosai_frame_expiration_exceeds_parent"
 
     # 自分自身・帝愛宛ては拒否
     for bad_uid in (A, kyosai.HOUSE):
         ok, bad_t = kyosai.resolve_offer_frame_spec(
-            seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=None,
-            min_delta=-2, max_delta=None, unit_price=1_000, target=kyosai.user_target(bad_uid), expiration=None,
+            seller=A,
+            seller_units=10,
+            seller_cash=0,
+            now=NOW,
+            parent_chain=None,
+            min_delta=-2,
+            max_delta=None,
+            unit_price=1_000,
+            target=kyosai.user_target(bad_uid),
+            expiration=None,
         )
         assert not ok and isinstance(bad_t, Failure) and bad_t.code == "kyosai_bad_buyer"
 
@@ -311,38 +440,98 @@ def test_resolve_offer_frame_spec_auction_guards():
 
     # 買いの競りは拒否
     ok, why = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=None,
-        min_delta=None, max_delta=5, unit_price=100, target=None, expiration=None, side=kyosai.SIDE_BUY, auction=True,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=None,
+        max_delta=5,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
+        auction=True,
     )
     assert not ok and isinstance(why, Failure) and why.code == "kyosai_buy_no_auction"
     # 競り親の直下の買いは（auction=False でも）拒否
     auc_parent = _frame(4, min_delta=-10, max_delta=0, unit_price=100, auction=True)
     ok, why2 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=[auc_parent],
-        min_delta=None, max_delta=5, unit_price=100, target=None, expiration=None, side=kyosai.SIDE_BUY, auction=False,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[auc_parent],
+        min_delta=None,
+        max_delta=5,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
+        auction=False,
     )
     assert not ok and isinstance(why2, Failure) and why2.code == "kyosai_buy_no_auction"
     # 混合バンドを祖先に持つ売り競りは拒否
     ok, why3 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=[root, mixed_band],
-        min_delta=-3, max_delta=None, unit_price=100, target=None, expiration=None, side=kyosai.SIDE_SELL, auction=True,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[root, mixed_band],
+        min_delta=-3,
+        max_delta=None,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
+        auction=True,
     )
     assert not ok and isinstance(why3, Failure) and why3.code == "kyosai_mixed_band_no_auction"
     # 混合バンド自身の競りも拒否。売り専用バンド（max_delta<=0）の競りは可
     ok, why4 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=[root],
-        min_delta=-5, max_delta=10, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_BAND, auction=True,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[root],
+        min_delta=-5,
+        max_delta=10,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BAND,
+        auction=True,
     )
     assert not ok and isinstance(why4, Failure) and why4.code == "kyosai_mixed_band_no_auction"
     ok, ok5 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=[root],
-        min_delta=-5, max_delta=0, unit_price=None, target=None, expiration=None, side=kyosai.SIDE_BAND, auction=True,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[root],
+        min_delta=-5,
+        max_delta=0,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BAND,
+        auction=True,
     )
     assert ok and not isinstance(ok5, Failure) and ok5.auction is True
     # 売りルートの競りは可
     ok, ok6 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=None,
-        min_delta=-10, max_delta=None, unit_price=100, target=None, expiration=None, side=kyosai.SIDE_SELL, auction=True,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=-10,
+        max_delta=None,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
+        auction=True,
     )
     assert ok and not isinstance(ok6, Failure) and ok6.auction is True
     assert sell_only_band.side == "band"
@@ -352,29 +541,65 @@ def test_resolve_offer_frame_edit_keeps_net_delta_and_allows_narrowing():
     frame = _frame(1, min_delta=-50, max_delta=0, net_delta=-10, unit_price=100)
     # 編集は net_delta を維持し、設定上限の変更のみ。net_delta より狭い範囲への縮小も許す
     ok, spec = kyosai.resolve_offer_frame_edit(
-        frame=frame, parent_chain=None, seller=A, now=NOW,
-        min_delta=-5, max_delta=None, unit_price=120, target=kyosai.PUBLIC_TARGET, expiration=None,
+        frame=frame,
+        parent_chain=None,
+        seller=A,
+        now=NOW,
+        min_delta=-5,
+        max_delta=None,
+        unit_price=120,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=None,
     )
     assert ok and not isinstance(spec, Failure)
     assert spec.min_delta == -5 and spec.net_delta == -10 and spec.unit_price == 120
     # 帯域外は拒否
     ok, why = kyosai.resolve_offer_frame_edit(
-        frame=frame, parent_chain=None, seller=A, now=NOW, min_delta=0, max_delta=None,
-        unit_price=None, target=None, expiration=None,
+        frame=frame,
+        parent_chain=None,
+        seller=A,
+        now=NOW,
+        min_delta=0,
+        max_delta=None,
+        unit_price=None,
+        target=None,
+        expiration=None,
     )
     assert not ok and isinstance(why, Failure) and why.code == "kyosai_bad_units"
     # band 編集は L,U 両方
     band = _frame(2, side="band", min_delta=-10, max_delta=10, net_delta=3, unit_price=None)
     ok, bspec = kyosai.resolve_offer_frame_edit(
-        frame=band, parent_chain=None, seller=A, now=NOW,
-        min_delta=-20, max_delta=5, unit_price=None, target=None, expiration=None,
+        frame=band,
+        parent_chain=None,
+        seller=A,
+        now=NOW,
+        min_delta=-20,
+        max_delta=5,
+        unit_price=None,
+        target=None,
+        expiration=None,
     )
-    assert ok and not isinstance(bspec, Failure) and bspec.min_delta == -20 and bspec.max_delta == 5 and bspec.net_delta == 3 and bspec.unit_price is None
+    assert (
+        ok
+        and not isinstance(bspec, Failure)
+        and bspec.min_delta == -20
+        and bspec.max_delta == 5
+        and bspec.net_delta == 3
+        and bspec.unit_price is None
+    )
     # 買い枠を競りにはできない
     buy = _frame(3, side="buy", min_delta=0, max_delta=10, unit_price=100)
     ok, why_b = kyosai.resolve_offer_frame_edit(
-        frame=buy, parent_chain=None, seller=A, now=NOW,
-        min_delta=None, max_delta=None, unit_price=None, target=None, expiration=None, auction=True,
+        frame=buy,
+        parent_chain=None,
+        seller=A,
+        now=NOW,
+        min_delta=None,
+        max_delta=None,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        auction=True,
     )
     assert not ok and isinstance(why_b, Failure) and why_b.code == "kyosai_buy_no_auction"
 
@@ -395,31 +620,68 @@ def test_build_offer_forest_excludes_expired_parents_and_their_children():
 def test_auction_flag_inheritance_override_and_auto_start_price():
     # ルート省略時は auction=False
     ok, root = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=None,
-        min_delta=-10, max_delta=None, unit_price=100, target=None, expiration=None,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=-10,
+        max_delta=None,
+        unit_price=100,
+        target=None,
+        expiration=None,
     )
     assert ok and not isinstance(root, Failure) and root.auction is False
 
     # 親が auction=True なら子で省略しても auction=True を継承
     auc_parent = _frame(1, min_delta=-10, max_delta=0, unit_price=100, auction=True)
     ok_c1, c1 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=[auc_parent],
-        min_delta=None, max_delta=None, unit_price=None, target=kyosai.user_target(B), expiration=None, side=kyosai.SIDE_SELL,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[auc_parent],
+        min_delta=None,
+        max_delta=None,
+        unit_price=None,
+        target=kyosai.user_target(B),
+        expiration=None,
+        side=kyosai.SIDE_SELL,
     )
     assert ok_c1 and not isinstance(c1, Failure) and c1.auction is True and c1.unit_price == 100
 
     # 親=競り / 子=定価（即決バイアウト）の明示上書きと単価自動算出 (10*100)/4 = 250
     ok_c2, c2 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=10, seller_cash=0, now=NOW, parent_chain=[auc_parent],
-        min_delta=-4, max_delta=None, unit_price=None, target=kyosai.user_target(B), expiration=None, auction=False, side=kyosai.SIDE_SELL,
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[auc_parent],
+        min_delta=-4,
+        max_delta=None,
+        unit_price=None,
+        target=kyosai.user_target(B),
+        expiration=None,
+        auction=False,
+        side=kyosai.SIDE_SELL,
     )
     assert ok_c2 and not isinstance(c2, Failure) and c2.auction is False and c2.unit_price == 250
 
     # 親=定価 / 子=競り で単価省略時は (親残口数 × 親単価) ÷ 指定口数 を開始単価にする
     fixed_parent = _frame(2, min_delta=-8, max_delta=0, unit_price=150)
     ok_c3, c3 = kyosai.resolve_offer_frame_spec(
-        seller=A, seller_units=8, seller_cash=0, now=NOW, parent_chain=[fixed_parent],
-        min_delta=-3, max_delta=None, unit_price=None, target=kyosai.PUBLIC_TARGET, expiration=None, auction=True, side=kyosai.SIDE_SELL,
+        seller=A,
+        seller_units=8,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[fixed_parent],
+        min_delta=-3,
+        max_delta=None,
+        unit_price=None,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=None,
+        auction=True,
+        side=kyosai.SIDE_SELL,
     )
     assert ok_c3 and not isinstance(c3, Failure) and c3.auction is True and c3.unit_price == 400
 
@@ -427,10 +689,24 @@ def test_auction_flag_inheritance_override_and_auto_start_price():
 def test_auction_parent_child_topologies_integrated_buyout_and_fixed_parent():
     # 1) 公開競り + 子枠（バイアウト定価 + 限定競り子枠）の並立
     buyout_b = _frame(
-        2, min_delta=-4, max_delta=0, unit_price=500, target=kyosai.user_target(B), expiration=NOW + 12 * HOUR, parent_id=1, auction=False
+        2,
+        min_delta=-4,
+        max_delta=0,
+        unit_price=500,
+        target=kyosai.user_target(B),
+        expiration=NOW + 12 * HOUR,
+        parent_id=1,
+        auction=False,
     )
     vip_auc_c = _frame(
-        3, min_delta=-6, max_delta=0, unit_price=150, target=kyosai.user_target(C), expiration=NOW + 12 * HOUR, parent_id=1, auction=True
+        3,
+        min_delta=-6,
+        max_delta=0,
+        unit_price=150,
+        target=kyosai.user_target(C),
+        expiration=NOW + 12 * HOUR,
+        parent_id=1,
+        auction=True,
     )
     pub_auc_root = _frame(
         1,
@@ -459,9 +735,24 @@ def test_auction_parent_child_topologies_integrated_buyout_and_fixed_parent():
 
     # 2) 親=定価 / 子=競り は親が非表示になり、子競り失効後に親定価がフォールバック復活
     child_auc = _frame(
-        21, min_delta=-5, max_delta=0, unit_price=200, target=kyosai.PUBLIC_TARGET, expiration=NOW + 6 * HOUR, parent_id=20, auction=True
+        21,
+        min_delta=-5,
+        max_delta=0,
+        unit_price=200,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 6 * HOUR,
+        parent_id=20,
+        auction=True,
     )
-    fixed_root = _frame(20, min_delta=-10, max_delta=0, unit_price=300, target=kyosai.PUBLIC_TARGET, children=(child_auc,), auction=False)
+    fixed_root = _frame(
+        20,
+        min_delta=-10,
+        max_delta=0,
+        unit_price=300,
+        target=kyosai.PUBLIC_TARGET,
+        children=(child_auc,),
+        auction=False,
+    )
     during = fixed_root.collect_available_offers(B, 10, NOW, total_units=TOTAL)
     assert len(during) == 1 and during[0].frame.id == 21 and during[0].board is child_auc
     after = fixed_root.collect_available_offers(B, 10, NOW + 6 * HOUR + 1, total_units=TOTAL)

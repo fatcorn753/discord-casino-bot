@@ -447,9 +447,7 @@ class KyosaiPanel(ui.OwnerView):
     自分が買える/入札できるオファー枠があれば選んで「購入する」または「競りに入札」。ID を手で打つ必要はない。
     """
 
-    def __init__(
-        self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int, side: PanelTab = "buy"
-    ):
+    def __init__(self, svc: KyosaiService, guild_repo: IGuildRepo, uid: int, guild_id: int, side: PanelTab = "buy"):
         super().__init__(
             uid,
             timeout=300,

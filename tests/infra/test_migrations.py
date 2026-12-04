@@ -2226,7 +2226,13 @@ def build_v14_db(path: str) -> None:
     c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U1, NOW))
     c.execute("INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 100000, ?)", (G, U2, NOW))
     c.execute("INSERT INTO kyosai_state (guild_id, house_units) VALUES (?, 9980)", (G,))
-    c.execute("INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, 20)", (G, U1,))
+    c.execute(
+        "INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, 20)",
+        (
+            G,
+            U1,
+        ),
+    )
     rows = [
         (1, U1, None, 5, 100, "public", None, 0, "sell"),
         (2, U1, 1, 2, 300, "user", U2, 0, "sell"),
@@ -2275,11 +2281,16 @@ def test_v14_to_v15_converts_frames_to_signed_relative_bands_losslessly(tmp_path
             (5, U2, None, "band", 0, 7, 0, None, "public", None, 0),
         ]
         # スパン和の不変量: v15 の SUM(max-min) は v14 の SUM(units) と一致（5+2+3+4+7=21）
-        assert conn.execute(
-            "SELECT COALESCE(SUM(COALESCE(max_delta, 0) - COALESCE(min_delta, 0)), 0) FROM kyosai_offer_frames"
-        ).fetchone()[0] == 21
+        assert (
+            conn.execute(
+                "SELECT COALESCE(SUM(COALESCE(max_delta, 0) - COALESCE(min_delta, 0)), 0) FROM kyosai_offer_frames"
+            ).fetchone()[0]
+            == 21
+        )
         # 進行中だった private 親競りの入札は id を保ったまま残る
-        bids = conn.execute("SELECT board_frame_id, entry_frame_id, bidder, unit_price, units, status FROM kyosai_offer_bids").fetchall()
+        bids = conn.execute(
+            "SELECT board_frame_id, entry_frame_id, bidder, unit_price, units, status FROM kyosai_offer_bids"
+        ).fetchall()
         assert [tuple(b) for b in bids] == [(3, 3, U2, 120, 2, "active")]
 
         snap1 = schema.capture_invariants(conn)
