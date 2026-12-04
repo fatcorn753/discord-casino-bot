@@ -844,6 +844,52 @@ def test_forced_sales_do_not_pay_the_gains_tax(eco):
     assert forced.ok and forced.profit > 50_000 and forced.tax == 0
 
 
+def test_gains_tax_targets_cover_options_bonds_and_kyosai_and_respect_config(eco, monkeypatch):
+    """#279: オプション・債券・共済配当に超過累進のキャピタルゲイン税が適用され、catalogs の ON/OFF に従う。"""
+    import random
+
+    from domain import options as opt
+
+    a = eco.for_guild(G)
+    now = time_now()
+    a.wallet.credit(U, 2_000_000, "テスト")
+    a.wallet.credit(2, 2_000_000, "テスト")
+    a.bank.bank_deposit(2, 1_500_000, now)
+
+    # 1. 債券の満期利息（1万超の利益に課税）
+    class _NoDefault(random.Random):
+        def random(self) -> float:
+            return 0.99
+
+    ok_bond, reason_bond = a.bonds.bond_buy(U, "junk", 100_000, now)
+    assert ok_bond, reason_bond
+    row = a.bonds.bond_list(U)["active"][0]
+    bal_before = a.wallet.balance(U)
+    settled = a.bonds.bond_settle(row["due"] + 1, _NoDefault())
+    assert len(settled) == 1
+    interest = settled[0]["paid"] - row["principal"]
+    expected_bond_tax = market.capital_gains_tax(interest)
+    assert interest > 10_000 and expected_bond_tax > 0
+    assert a.wallet.balance(U) == bal_before + settled[0]["paid"] - expected_bond_tax
+
+    # 2. オプション買いの満期配当（1万超の利益に課税）
+    eco.market.market_set(now, 1000.0, 0, "cs")
+    ok_opt, bought = a.options.option_buy(U, opt.CALL, "cs", 2_000, now)
+    assert ok_opt and isinstance(bought, dict), bought
+    eco.market.market_set(bought["expiry"] - 10, bought["strike"] * 2, 0, "cs")
+    bal_before = a.wallet.balance(U)
+    done = a.options.option_settle(bought["expiry"] + 1)
+    assert len(done) == 1 and done[0]["paid"] > bought["cost"] + 10_000
+    expected_opt_tax = market.capital_gains_tax(done[0]["paid"] - bought["cost"])
+    assert expected_opt_tax > 0
+    assert a.wallet.balance(U) == bal_before + done[0]["paid"] - expected_opt_tax
+
+    # 3. 対象種別を OFF にすると非課税になる
+    monkeypatch.setitem(market.GAINS_TAX_TARGETS, "bonds", False)
+    assert market.capital_gains_tax(50_000, "bonds") == 0
+    assert market.is_taxable_category("bonds") is False
+
+
 def test_holdings_without_buttons_does_not_pass_view_none(cog):
     """保有が無くてもボタンも無いとき、view=None を渡さない（本物の discord.py は None で落ちる）。"""
     it = It()

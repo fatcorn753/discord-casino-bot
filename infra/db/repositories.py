@@ -282,8 +282,18 @@ def open_repositories(
         strict=strict,
     )
 
-    bonds = BondRepo(db, account, bank, debt_repay=debt.repay_all_of_for, collateral_guard=margin, strict=strict)
-    options = OptionRepo(db, account, market, market_events, earnings, bank, debt, strict=strict)
+    bonds = BondRepo(
+        db,
+        account,
+        bank,
+        debt_repay=debt.repay_all_of_for,
+        collateral_guard=margin,
+        strict=strict,
+        tax=bank.charge_gains_tax_for,
+    )
+    options = OptionRepo(
+        db, account, market, market_events, earnings, bank, debt, strict=strict, tax=bank.charge_gains_tax_for
+    )
     # P2P・共済のペア上限は支払う側の運転資本（B/S の liquid_net）から算定する。assets は後で組み立てるので遅延解決
     working_capital_reader = lazy_working_capital_reader(lambda: assets.working_capital_for)
     p2p = P2PRepo(
@@ -300,7 +310,14 @@ def open_repositories(
         working_capital_reader=working_capital_reader,
     )
     kyosai = KyosaiRepo(
-        db, account, bank, notices, strict=strict, status_reader=debt, working_capital_reader=working_capital_reader
+        db,
+        account,
+        bank,
+        notices,
+        strict=strict,
+        status_reader=debt,
+        working_capital_reader=working_capital_reader,
+        tax=bank.charge_gains_tax_for,
     )
 
     seizure_step = compose_asset_seizure_steps(

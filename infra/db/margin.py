@@ -476,7 +476,13 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}",
                 kind="margin_close",
             )
-        tax = self._tax(guild_id, user_id, pnl, taxable and payout_gross > 0, self.SIDE_NAME[side] + "決済")
+        tax = self._tax(
+            guild_id,
+            user_id,
+            pnl,
+            taxable and payout_gross > 0 and market_mod.is_taxable_category("margin"),
+            self.SIDE_NAME[side] + "決済",
+        )
         payout = max(0, payout_gross - tax)
         if whole:
             self._conn.execute(

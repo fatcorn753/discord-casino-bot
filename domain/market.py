@@ -99,11 +99,17 @@ PIN_MARK = dict(_CFG.pin_mark)
 
 # 利益への帝愛の税（キャピタルゲイン税）。現物の売却と信用建玉の決済で、利益が出たときだけ、その利益から天引きする。超過累進（段ごとに税率がかわる）
 GAINS_TAX_BRACKETS = tuple((b.limit, b.rate) for b in _CFG.gains_tax_brackets)  # (段の上限, 税率)
+GAINS_TAX_TARGETS: dict[str, bool] = dict(_CFG.gains_tax_targets)  # 課税対象種別ごとの ON/OFF（catalogs/market.yaml）
 
 
-def capital_gains_tax(profit: int) -> int:
-    """1回の決済の利益 profit にかかる税。小口（1万ペリカまで）は非課税。段ごとに、その段にかかる分だけ、段の税率をかける（超過累進）。"""
-    if profit <= 0:
+def is_taxable_category(category: str) -> bool:
+    """その所得・収益種別がキャピタルゲイン税の課税対象として有効かどうか。"""
+    return bool(GAINS_TAX_TARGETS.get(category, False))
+
+
+def capital_gains_tax(profit: int, category: str | None = None) -> int:
+    """1回の決済・配当の利益 profit にかかる税。小口（1万ペリカまで）は非課税。超過累進。"""
+    if profit <= 0 or (category is not None and not is_taxable_category(category)):
         return 0
     tax, low = 0.0, 0
     for limit, rate in GAINS_TAX_BRACKETS:

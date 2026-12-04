@@ -4,6 +4,7 @@
 """
 
 from domain import kyosai
+from domain import market as market_mod
 from domain.ports.contracts import KyosaiDaily
 from infra.db.sql_loader import sql
 
@@ -47,6 +48,7 @@ class KyosaiRepo(Base):
                 for user_id, share in payouts:  # 帝愛の持ち口の分は、銀行に残す
                     self._account.ensure(gid, user_id)
                     self._account.apply(gid, user_id, share, "共済:配当", income=share, kind="kyosai_dividend")
+                    self._tax(gid, user_id, share, market_mod.is_taxable_category("kyosai_dividend"), "共済配当")
                     paid += share
                 self._conn.execute(sql("kyosai/daily", "add_paid"), (paid, gid))
             result: KyosaiDaily = {"pool": pool, "paid": paid, "recovered": recovered}
