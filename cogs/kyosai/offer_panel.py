@@ -261,7 +261,10 @@ def fills_note(fills: Sequence[KyosaiOfferFill]) -> str:
         f"（総額 {ui.pelica(f['total'])}・売り手の手数料 {ui.pelica(f['fee'])}）"
         for f in fills
     ]
-    return "\n⚡ 交差した公開の枠と自動で約定しました（先に出ていた枠の単価）:\n" + "\n".join(lines)
+    return (
+        "\n⚡ 交差した公開の枠と自動で約定しました（作成・編集時の即時交差は先の枠の単価・事後交差は幾何平均）:\n"
+        + "\n".join(lines)
+    )
 
 
 def _saved_tag(frame: OfferFrame) -> str:

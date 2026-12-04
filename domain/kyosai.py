@@ -8,10 +8,13 @@
 - 売買: 口は、ほかの人へ値段をつけて譲れる。準備率が低いとき・破産猶予中の人がいるときは止める（流動性ゲート）
 - オファー枠: 売り・買い・バンド（符号付き相対区間 [L, U] の親コンテナ。#255 v15）の3種を任意にネストでき、
   口数変化は「買い = +、売り = -」の net_delta で累積する（#234・#255）
+- 交差の自動約定: 作成・編集時の即時交差はメイカー値（#236）、外部イベントで事後的に交差した場合は
+  テイカー不在のため幾何平均（等対数リターン）を約定価格にする（#251）
 - 動議: 口を一定以上持つ人が、帝愛信託の上乗せ金利を変える動議を出せる（いくつも並行できる。#94）。
   賛成・反対を口数で数え、賛成が反対より多く、かつ賛成が流通口数の一定割合以上なら可決。締めた順に後勝ちで決まる
 """
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -58,6 +61,7 @@ SIDE_BAND: OfferSide = "band"
 OFFER_SIDES = frozenset({SIDE_SELL, SIDE_BUY, SIDE_BAND})
 OFFER_MAX_DAYS = 30
 DEPTH_LEVELS = 5  # 気配板に出す本数（売り・買いそれぞれ。#252）
+POST_CROSS_MAX_FILLS = 64  # 1回の事後交差スキャンあたりの最大約定回数（無限往復防止の安全弁。#251）
 
 
 def user_target(user_id: int) -> OfferTarget:
@@ -303,6 +307,19 @@ def effective_buy_units(chain: Sequence[OfferFrame], holdings: int, cash: int, u
 def offers_cross(buy_unit_price: int, sell_unit_price: int) -> bool:
     """買い単価が売り単価以上なら交差（自動で約定させる対象）。"""
     return buy_unit_price >= sell_unit_price
+
+
+def geometric_cross_price(sell_price: int, buy_price: int) -> int:
+    """事後交差（テイカー不在）の約定単価: 幾何平均 round(sqrt(P_b * P_s))（等対数リターン。#251）。
+
+    外部イベントで既存の公開定価枠どうしが事後的に交差したときは、後からぶつけたテイカーがいないため、
+    売り手・買い手の対数リターンの絶対値が一致する幾何平均が最も公平（通貨単位反転不変・対数正規モデル整合）。
+    P_s = 0 なら 0。整数化の誤差も含めて lo <= P <= hi（交差時は P_s <= P <= P_b）を厳密に保証する。
+    """
+    if sell_price <= 0 or buy_price <= 0:
+        return 0
+    lo, hi = min(sell_price, buy_price), max(sell_price, buy_price)
+    return min(max(round(math.sqrt(sell_price * buy_price)), lo), hi)
 
 
 def fill_units(*, sell_cap: int, buy_cap: int, pair_room: int, unit_price: int) -> int:
