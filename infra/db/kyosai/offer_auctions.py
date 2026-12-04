@@ -70,49 +70,12 @@ def _collect_chain_entries(frame: OfferFrame, chain: list[OfferFrame], out: list
 
 
 class KyosaiRepo(Base):
-    def _seller_frame_lookup(
-        self, guild_id: int, seller: int, side: str = kyosai.SIDE_SELL
-    ) -> tuple[dict[int, int | None], dict[int, int]]:
-        """(親マップ, 各枠の side 側の残り上限)。None（親委譲）の枠は総口数を上限として扱う。
-
-        - side='sell'（売り競り盤）: min_delta がある枠の net_delta − min_delta（売り残）
-        - side='buy'（逆競り盤。#239）: max_delta がある枠の max_delta − net_delta（買い残）
-        """
-        rows = self._all(
-            "SELECT id, parent_id, min_delta, max_delta, net_delta FROM kyosai_offer_frames WHERE guild_id=? AND seller=?",
-            (guild_id, seller),
-        )
-        parent_map = {int(r["id"]): (int(r["parent_id"]) if r["parent_id"] is not None else None) for r in rows}
-        if side == kyosai.SIDE_BUY:
-            node_caps = {
-                int(r["id"]): (
-                    int(r["max_delta"]) - int(r["net_delta"]) if r["max_delta"] is not None else kyosai.TOTAL_UNITS
-                )
-                for r in rows
-            }
-        else:
-            node_caps = {
-                int(r["id"]): (
-                    int(r["net_delta"]) - int(r["min_delta"]) if r["min_delta"] is not None else kyosai.TOTAL_UNITS
-                )
-                for r in rows
-            }
-        return parent_map, node_caps
-
     def _active_bids_for_board(self, guild_id: int, board_id: int, side: str = "buy") -> list[KyosaiOfferBidRow]:
         """盤上の active 入札。売り競り盤は side='buy'（買い入札）、逆競り盤は side='sell'（売り入札。#239）。"""
         return self._all(
             "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND side=? AND status='active' "
             "ORDER BY unit_price DESC, id ASC",
             (guild_id, board_id, side),
-        )
-
-    def _active_sell_bids_for_board(self, guild_id: int, board_id: int) -> list[KyosaiOfferBidRow]:
-        """逆競り盤（buy 枠の競り）上の active 売り入札。気配板では安い順（unit_price ASC, id ASC）で並ぶ（#239）。"""
-        return self._all(
-            "SELECT * FROM kyosai_offer_bids WHERE guild_id=? AND board_frame_id=? AND side='sell' AND status='active' "
-            "ORDER BY unit_price ASC, id ASC",
-            (guild_id, board_id),
         )
 
     def _standby_bids_for_board(self, guild_id: int, board_id: int, side: str = "buy") -> list[KyosaiOfferBidRow]:
