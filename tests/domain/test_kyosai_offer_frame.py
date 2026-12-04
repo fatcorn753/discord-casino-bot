@@ -835,3 +835,397 @@ def test_auction_sell_band_is_never_exposed_as_direct_auction_offer():
     )
     offers = band_with_child.collect_available_offers(B, 10, NOW, total_units=TOTAL)
     assert [o.frame.id for o in offers] == [11]
+
+
+# ----------------------------- 絶対バンド band_abs（#238 v16） ----------------------------- #
+def _abs_frame(
+    fid: int,
+    h_min: int,
+    h_max: int,
+    *,
+    seller: int = A,
+    parent_id: int | None = None,
+    children: tuple[OfferFrame, ...] = (),
+    net_delta: int = 0,
+    target: kyosai.OfferTarget = kyosai.PUBLIC_TARGET,
+    expiration: float = NOW + 24 * HOUR,
+    auction: bool = False,
+) -> OfferFrame:
+    return OfferFrame(
+        id=fid,
+        seller=seller,
+        min_delta=h_min,
+        max_delta=h_max,
+        net_delta=net_delta,
+        unit_price=None,
+        target=target,
+        expiration=expiration,
+        parent_id=parent_id,
+        children=children,
+        auction=auction,
+        side=kyosai.SIDE_BAND_ABS,
+    )
+
+
+def test_band_abs_create_spec_validation_point_spec_and_price_none():
+    # [H_min, H_max] 両方必須で 0 <= H_min <= H_max <= TOTAL。点指定 [T, T] も許可。単価は None 固定
+    ok, spec = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=100,
+        max_delta=300,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BAND_ABS,
+    )
+    assert ok and not isinstance(spec, Failure)
+    assert (
+        spec.side == "band_abs"
+        and spec.min_delta == 100
+        and spec.max_delta == 300
+        and spec.unit_price is None
+        and spec.net_delta == 0
+        and spec.auction is False
+    )
+    # 点指定 [300, 300]（自動リバランス）と境界 [0, 0]・[0, TOTAL]・[TOTAL, TOTAL] も許可
+    for lo, hi in ((300, 300), (0, 0), (0, TOTAL), (TOTAL, TOTAL)):
+        ok_p, spec_p = kyosai.resolve_offer_frame_spec(
+            seller=A,
+            seller_units=10,
+            seller_cash=0,
+            now=NOW,
+            parent_chain=None,
+            min_delta=lo,
+            max_delta=hi,
+            unit_price=None,
+            target=None,
+            expiration=None,
+            side=kyosai.SIDE_BAND_ABS,
+        )
+        assert ok_p and not isinstance(spec_p, Failure) and spec_p.min_delta == lo and spec_p.max_delta == hi
+    # 片方欠け・負数・H_min > H_max・TOTAL 超えは拒否
+    for bad_min, bad_max in ((None, 10), (10, None), (-1, 10), (10, 5), (0, TOTAL + 1), (TOTAL + 1, TOTAL + 1)):
+        ok_x, why_x = kyosai.resolve_offer_frame_spec(
+            seller=A,
+            seller_units=10,
+            seller_cash=0,
+            now=NOW,
+            parent_chain=None,
+            min_delta=bad_min,
+            max_delta=bad_max,
+            unit_price=None,
+            target=None,
+            expiration=None,
+            side=kyosai.SIDE_BAND_ABS,
+        )
+        assert not ok_x and isinstance(why_x, Failure)
+        assert why_x.code in ("kyosai_frame_abs_band_required", "kyosai_bad_abs_band")
+    # 単価を渡しても None 固定になる
+    ok_u, spec_u = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=10,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=10,
+        max_delta=20,
+        unit_price=999,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BAND_ABS,
+    )
+    assert ok_u and not isinstance(spec_u, Failure) and spec_u.unit_price is None
+
+
+def test_band_abs_nests_freely_under_any_side_and_inherits_target_and_expiration():
+    abs_root = _abs_frame(1, 100, 300, target=kyosai.user_target(B), expiration=NOW + 6 * HOUR)
+    # 絶対バンド配下に band / sell / buy / 別 band_abs を自由にネストできる
+    nest_cases: tuple[tuple[OfferSide, int | None, int | None, int | None], ...] = (
+        (kyosai.SIDE_BAND, -5, 5, None),
+        (kyosai.SIDE_SELL, -10, None, 100),
+        (kyosai.SIDE_BUY, None, 10, 90),
+        (kyosai.SIDE_BAND_ABS, 150, 250, None),
+    )
+    for side, lo, hi, price in nest_cases:
+        ok, child = kyosai.resolve_offer_frame_spec(
+            seller=A,
+            seller_units=250,
+            seller_cash=10**9,
+            now=NOW,
+            parent_chain=[abs_root],
+            min_delta=lo,
+            max_delta=hi,
+            unit_price=price,
+            target=None,
+            expiration=None,
+            side=side,
+        )
+        assert ok and not isinstance(child, Failure), side
+        assert child.side == side and child.target == kyosai.user_target(B) and child.expiration == abs_root.expiration
+    # 相対バンド配下にも絶対バンドを作れる（親子ネストは対称）
+    rel_band = _frame(2, side="band", min_delta=-20, max_delta=20, unit_price=None)
+    ok, child_abs = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[rel_band],
+        min_delta=100,
+        max_delta=300,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BAND_ABS,
+    )
+    assert ok and not isinstance(child_abs, Failure) and child_abs.side == "band_abs"
+    # 子枠で向き省略時は親の向きを継ぐ（band_abs 親の子は band_abs）
+    ok, inh = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[abs_root],
+        min_delta=120,
+        max_delta=280,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=None,
+    )
+    assert ok and not isinstance(inh, Failure) and inh.side == "band_abs"
+
+
+def test_band_abs_effective_units_compose_and_auto_restore_outside_the_band():
+    abs_root = _abs_frame(1, 100, 300)
+    sell_child = _frame(2, side="sell", min_delta=-50, max_delta=0, unit_price=1_000, parent_id=1)
+    buy_child = _frame(3, side="buy", min_delta=0, max_delta=80, unit_price=900, parent_id=1)
+    chain_sell = [abs_root, sell_child]
+    chain_buy = [abs_root, buy_child]
+
+    # バンド内 H=250: 売り = min(H, H-H_min=150, 売り区間50) = 50、買い = min(TOTAL-H, 残高//単価, H_max-H=50, 買い区間80)
+    assert kyosai.chain_abs_sell_cap(chain_sell, holdings=250) == 150
+    assert kyosai.chain_abs_buy_cap(chain_buy, holdings=250) == 50
+    assert kyosai.effective_sell_units(chain_sell, holdings=250) == 50
+    assert kyosai.effective_buy_units(chain_buy, holdings=250, cash=10**9, unit_price=900) == 50
+    assert kyosai.effective_buy_units(chain_buy, holdings=250, cash=900 * 10, unit_price=900) == 10  # 残高で縮む
+
+    # H=400（上限超え）: 買い上限 0（買い停止）、売り = min(400, 300, 50) = 50（超過分を含め売りのみ）
+    assert kyosai.chain_abs_buy_cap(chain_buy, holdings=400) == 0
+    assert kyosai.effective_buy_units(chain_buy, holdings=400, cash=10**9, unit_price=900) == 0
+    assert kyosai.effective_sell_units(chain_sell, holdings=400) == 50
+    assert kyosai.chain_abs_sell_cap(chain_sell, holdings=400) == 300
+
+    # H=50（下限割れ）: 売り上限 0（売り停止）、買い = min(TOTAL-50, 残高, H_max-H=250, 80) = 80
+    assert kyosai.chain_abs_sell_cap(chain_sell, holdings=50) == 0
+    assert kyosai.effective_sell_units(chain_sell, holdings=50) == 0
+    assert kyosai.chain_abs_buy_cap(chain_buy, holdings=50) == 250
+    assert kyosai.effective_buy_units(chain_buy, holdings=50, cash=10**9, unit_price=900) == 80
+
+    # 点指定 [300, 300] で H=300 なら両側とも実効 0（次の変動まで待機）
+    point = _abs_frame(10, 300, 300)
+    sell_p = _frame(11, side="sell", min_delta=-100, max_delta=0, unit_price=1, parent_id=10)
+    buy_p = _frame(12, side="buy", min_delta=0, max_delta=100, unit_price=1, parent_id=10)
+    assert kyosai.effective_sell_units([point, sell_p], holdings=300) == 0
+    assert kyosai.effective_buy_units([point, buy_p], holdings=300, cash=10**9, unit_price=1) == 0
+    # H=400 なら売りのみ 100 口開く（リバランス方向）
+    assert kyosai.effective_sell_units([point, sell_p], holdings=400) == 100
+    assert kyosai.effective_buy_units([point, buy_p], holdings=400, cash=10**9, unit_price=1) == 0
+    # H=250 なら買いのみ 50 口開く
+    assert kyosai.effective_sell_units([point, sell_p], holdings=250) == 0
+    assert kyosai.effective_buy_units([point, buy_p], holdings=250, cash=10**9, unit_price=1) == 50
+
+    # 複数の絶対バンド祖先があるときは max(0, H-H_min) / max(0, H_max-H) の最小に絞られる
+    outer = _abs_frame(20, 0, 1000)
+    inner = _abs_frame(21, 100, 300, parent_id=20)
+    assert kyosai.chain_abs_sell_cap([outer, inner], holdings=250) == 150
+    assert kyosai.chain_abs_buy_cap([outer, inner], holdings=250) == 50
+    assert kyosai.chain_abs_sell_cap([outer, inner], holdings=50) == 0
+    # 絶対バンドがなければ総口数（制約なし）
+    assert kyosai.chain_abs_sell_cap([sell_child], holdings=250) == TOTAL
+    assert kyosai.chain_abs_buy_cap([buy_child], holdings=250) == TOTAL
+
+    # 相対バンドとの合成: band [-20..+20]（net_delta=-10）配下の絶対バンド [100..300] の売り子
+    rel = _frame(30, side="band", min_delta=-20, max_delta=20, net_delta=-10, unit_price=None)
+    abs_c = _abs_frame(31, 100, 300, parent_id=30)
+    sell_c = _frame(32, side="sell", min_delta=-40, max_delta=0, unit_price=1, parent_id=31)
+    chain = [rel, abs_c, sell_c]
+    # 売り = min(H, band区間 20-(-10)=10, abs H-H_min, 売り区間40) → H=250 で 10
+    assert kyosai.effective_sell_units(chain, holdings=250) == 10
+    # H=350（絶対上限超え）でも相対バンドの売り区間 10 が勝つ
+    assert kyosai.effective_sell_units(chain, holdings=350) == 10
+
+
+def test_band_abs_container_is_never_exposed_and_children_use_holdings_in_tree():
+    sell_child = _frame(2, side="sell", min_delta=-50, max_delta=0, unit_price=1_000, parent_id=1)
+    buy_child = _frame(3, side="buy", min_delta=0, max_delta=80, unit_price=900, parent_id=1)
+    root = _abs_frame(1, 100, 300, children=(sell_child, buy_child))
+
+    # band_abs は子枠 0 件でも半板へ露出しない（直接約定しない親コンテナ）
+    leaf_only = _abs_frame(9, 100, 300)
+    assert leaf_only.is_container() is True
+    assert leaf_only.collect_available_offers(B, 250, NOW, total_units=TOTAL) == []
+
+    # 子枠は H=250 で絞られて提示される（売り 50 / 買い 50）
+    offers = root.collect_available_offers(B, 250, NOW, total_units=TOTAL, owner_cash=10**9)
+    assert [(o.frame.id, o.effective_units) for o in offers] == [(2, 50), (3, 50)]
+    # H=400（上限超え）では買い子が消え、売り子だけ残る
+    offers_over = root.collect_available_offers(B, 400, NOW, total_units=TOTAL, owner_cash=10**9)
+    assert [(o.frame.id, o.effective_units) for o in offers_over] == [(2, 50)]
+    # H=50（下限割れ）では売り子が消え、買い子だけ残る（買いは H_max-H=250 だが買い区間80で 80）
+    offers_under = root.collect_available_offers(B, 50, NOW, total_units=TOTAL, owner_cash=10**9)
+    assert [(o.frame.id, o.effective_units) for o in offers_under] == [(3, 80)]
+
+    # flatten でも実効売り/買いが H 由来で縮む（ツリー表示用）
+    rows = root.flatten(250, NOW, total_units=TOTAL, owner_cash=10**9)
+    by_id = {f.id: (s, b) for f, _, s, b, _ in rows}
+    assert by_id[1] == (150, 50)  # band_abs 自身: 実効売り=H-H_min, 実効買い=H_max-H
+    assert by_id[2] == (50, 0)
+    assert by_id[3] == (0, 50)
+    rows_over = root.flatten(400, NOW, total_units=TOTAL, owner_cash=10**9)
+    by_id_over = {f.id: (s, b) for f, _, s, b, _ in rows_over}
+    assert by_id_over[1] == (300, 0) and by_id_over[2] == (50, 0) and by_id_over[3] == (0, 0)
+
+
+def test_band_abs_auction_is_temporarily_guarded():
+    abs_root = _abs_frame(1, 100, 300)
+    # 絶対バンド自身の競りは不可
+    ok, why = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=100,
+        max_delta=300,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BAND_ABS,
+        auction=True,
+    )
+    assert not ok and isinstance(why, Failure) and why.code == "kyosai_band_abs_no_auction"
+    # 絶対バンドを祖先に持つ売り枠の競りも不可（作成時）
+    ok2, why2 = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[abs_root],
+        min_delta=-10,
+        max_delta=None,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+    )
+    assert not ok2 and isinstance(why2, Failure) and why2.code == "kyosai_band_abs_no_auction"
+    # 絶対バンドを祖先に持つ枠の編集で競りにするのも不可
+    sell_child = _frame(2, side="sell", min_delta=-10, max_delta=0, unit_price=100, parent_id=1)
+    ok3, why3 = kyosai.resolve_offer_frame_edit(
+        frame=sell_child,
+        parent_chain=[abs_root],
+        seller=A,
+        now=NOW,
+        min_delta=None,
+        max_delta=None,
+        unit_price=None,
+        target=None,
+        expiration=None,
+        auction=True,
+    )
+    assert not ok3 and isinstance(why3, Failure) and why3.code == "kyosai_band_abs_no_auction"
+    # 絶対バンド配下の定価売り・買いは作れる（競りでなければ可）
+    ok4, fixed = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[abs_root],
+        min_delta=-10,
+        max_delta=None,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
+        auction=False,
+    )
+    assert ok4 and not isinstance(fixed, Failure) and fixed.auction is False
+    # 絶対バンドを持たないルートの売り競りは従来どおり可
+    ok5, plain = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=None,
+        min_delta=-10,
+        max_delta=None,
+        unit_price=100,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+    )
+    assert ok5 and not isinstance(plain, Failure) and plain.auction is True
+
+
+def test_band_abs_edit_caps_keep_net_delta_zero_and_validate_range():
+    frame = _abs_frame(1, 100, 300, net_delta=0)
+    # None は現在値維持。net_delta は band_abs では意味を持たず 0 のまま
+    ok, spec = kyosai.resolve_offer_frame_edit(
+        frame=frame,
+        parent_chain=None,
+        seller=A,
+        now=NOW,
+        min_delta=None,
+        max_delta=None,
+        unit_price=None,
+        target=None,
+        expiration=None,
+    )
+    assert ok and not isinstance(spec, Failure)
+    assert spec.min_delta == 100 and spec.max_delta == 300 and spec.net_delta == 0 and spec.unit_price is None
+    # 編集で範囲を変えられる（点指定への変更も可）
+    ok2, spec2 = kyosai.resolve_offer_frame_edit(
+        frame=frame,
+        parent_chain=None,
+        seller=A,
+        now=NOW,
+        min_delta=300,
+        max_delta=300,
+        unit_price=None,
+        target=None,
+        expiration=None,
+    )
+    assert ok2 and not isinstance(spec2, Failure) and spec2.min_delta == 300 and spec2.max_delta == 300
+    # 範囲外・負数・H_min > H_max は拒否
+    for bad_min, bad_max in ((-1, 100), (300, 100), (0, TOTAL + 1)):
+        ok_x, why_x = kyosai.resolve_offer_frame_edit(
+            frame=frame,
+            parent_chain=None,
+            seller=A,
+            now=NOW,
+            min_delta=bad_min,
+            max_delta=bad_max,
+            unit_price=None,
+            target=None,
+            expiration=None,
+        )
+        assert not ok_x and isinstance(why_x, Failure) and why_x.code == "kyosai_bad_abs_band"
+    # 編集で単価を渡しても None 固定
+    ok3, spec3 = kyosai.resolve_offer_frame_edit(
+        frame=frame,
+        parent_chain=None,
+        seller=A,
+        now=NOW,
+        min_delta=None,
+        max_delta=None,
+        unit_price=500,
+        target=None,
+        expiration=None,
+    )
+    assert ok3 and not isinstance(spec3, Failure) and spec3.unit_price is None
