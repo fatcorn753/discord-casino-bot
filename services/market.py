@@ -234,10 +234,14 @@ class MarketService:
         """銘柄ごとの情報漏洩度 π（#155）。"""
         return self._market_events.pin_map(now)
 
+    def trade_spread_rate(self, symbol: str) -> float:
+        """その銘柄のいまの動的売買スプレッド率（0.0〜。#155）。"""
+        now = self.clock.now_ts()
+        return rumor.trade_spread_rate(self._market_events.pin_map(now).get(symbol, 0.0))
+
     def trade_spread_pct(self, symbol: str) -> float:
         """その銘柄のいまの動的売買スプレッド（％表示用。0なら出さない）。"""
-        now = self.clock.now_ts()
-        return rumor.trade_spread_rate(self._market_events.pin_map(now).get(symbol, 0.0)) * 100
+        return self.trade_spread_rate(symbol) * 100
 
     def earnings_margin_jump(self, now: float) -> dict[str, float]:
         """クロスマージンに織り込まれている決算ジャンプ分散 {銘柄: jump}（告知後の対象銘柄・#155）。"""

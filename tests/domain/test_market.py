@@ -637,8 +637,16 @@ def test_margin_quote_never_takes_more_than_the_collateral():
         collateral = rng.randint(10, 100_000)
         leverage = rng.choice(market.SHORT_LEVERAGES)
         price = round(rng.uniform(market.MIN_PRICE, market.MAX_PRICE), 2)
-        units, notional, margin = orders.margin_quote(collateral, leverage, price)
-        assert margin <= collateral and notional <= collateral * leverage
+        spread = rng.choice((0.0, 0.005, 0.01, 0.02, 0.05))
+        units, notional, margin, fee = orders.margin_quote(collateral, leverage, price, spread)
+        assert margin + fee <= collateral and notional <= collateral * leverage
+        if spread == 0.0:
+            assert fee == 0
+        # 1口増やすと予算（collateral）を超えること（最大口数であること）
+        next_notional = (units + 1) * price / market.UNIT
+        next_margin = math.ceil(round(next_notional / leverage, 6))
+        next_fee = math.ceil(round(next_notional * spread, 6))
+        assert next_margin + next_fee > collateral
 
 
 def _refusal(cog, collateral, leverage, price):
@@ -669,6 +677,32 @@ def test_margin_order_confirms_by_the_total_and_shows_collateral_times_leverage(
     run(orders.margin_order(cog, as_interaction(It()), "long", "cs", 1_000, 1))  # 総額1,000: 確認なし
     assert [n for n, _ in asked] == [True, False]
     assert "証拠金 1,000ペリカ × レバレッジ **5倍**" in asked[0][1] and "建玉総額" in asked[0][1]
+
+
+def test_margin_order_full_balance_succeeds_under_dynamic_spread(cog, monkeypatch):
+    """#278: 動的スプレッド発生中に残高満額（100%）で信用取引を建てても、スプレッド込みで予算内に収まり約定する。"""
+    monkeypatch.setattr(cog.bot.repos.market_events, "pin_map", lambda now: {"cs": 0.5})
+    assert cog._market_svc.trade_spread_rate("cs") > 0
+
+    asked = []
+
+    async def agree(interaction, needed, title, text, label):
+        asked.append((needed, text))
+        return interaction.followup.send if needed else interaction.response.send_message
+
+    monkeypatch.setattr(orders, "default_confirmed_reply", agree)
+
+    for side, expected_title in (("long", "信用買いしました"), ("short", "空売りしました")):
+        uid = 901 if side == "long" else 902
+        bal = cog._economy_svc.balance_of(G, uid)
+        it = It(uid=uid)
+        run(orders.margin_order(cog, as_interaction(it), side, "cs", bal, 2))
+        assert expected_title in it.sent[-1]["embed"].title, it.sent[-1]["embed"].description
+        units, _entry, margin = cog.bot.repos.for_guild(G).margin.margin_position(uid, "cs", side)
+        assert units > 0 and 0 < margin < bal
+        assert cog._economy_svc.balance_of(G, uid) >= 0
+
+    assert any("売買スプレッド" in text for _, text in asked)
 
 
 # ----------------------------- 値動きの大きさと値幅制限 ----------------------------- #
