@@ -441,22 +441,17 @@ def resolve_offer_side(parent: OfferFrame | None, side: OfferSide | None) -> Out
 
 
 def _check_auction(parent_chain: Sequence[OfferFrame] | None, side: OfferSide, auction: bool) -> Outcome[bool]:
-    """競りフラグのガード（#239 Phase B: すべての band 自身の競りを解禁し、band 競り親の配下は両サイド自由に配置できる）。
+    """競りフラグのガード（#239 Phase B・#302: band / band_abs 自身の競りと配下の両サイド配置をすべて許可する）。
 
-    - band 自身の auction=True はすべてのバンド（混合 [-S, +B]・片側上限なし含む）で許可する
-    - 競り親の直下のルール: band 競り親の配下には売り競り子・逆競り子・即決買い/売却バイアウト子を自由に置ける
-      （両建て統合は band(auction=True) 親で行う）。売り競り親の直下に買いは不可、買い競り親の直下に売りは不可
+    - band / band_abs 自身の auction=True はすべてのバンド（混合 [-S, +B]・片側上限なし・絶対区間 [H_min, H_max] 含む）で許可する
+    - 競り親の直下のルール: band / band_abs 競り親の配下には売り競り子・逆競り子・即決買い/売却バイアウト子を自由に置ける
+      （両建て統合は band / band_abs(auction=True) 親で行う）。売り競り親の直下に買いは不可、買い競り親の直下に売りは不可
       （買い競り親の直下には買い定価子＝逆バイアウト子枠だけ許す）
-    - 絶対バンド自身の競り、および絶対バンドを祖先に持つ枠の競りは不可（#238 一時ガード）
     """
-    if side == SIDE_BAND_ABS and auction:
-        return False, fail("kyosai_band_abs_no_auction")
-    if auction and any(anc.side == SIDE_BAND_ABS for anc in (parent_chain or ())):
-        return False, fail("kyosai_band_abs_no_auction")
     parent = parent_chain[-1] if parent_chain else None
     if parent is None or not parent.auction:
         return True, bool(auction)
-    if parent.side == SIDE_BAND:
+    if parent.side in (SIDE_BAND, SIDE_BAND_ABS):
         return True, bool(auction)
     if side == SIDE_BUY:
         if parent.side == SIDE_SELL or auction:

@@ -697,7 +697,10 @@ def test_offer_panel_adds_absolute_band_root_frame_and_shows_holdings_in_tree(tm
     asyncio.run(invoke(abs_btn, as_interaction(it_abs)))
     picker = it_abs.response.edited[0]["view"]
     assert "絶対バンド" in must(it_abs.response.edited[0]["embed"].description)
-    assert not [b for b in buttons(picker) if b.label in ("🏷️ 定価", "🔨 競り")]  # 絶対バンドは方式ボタンを出さない
+    assert {b.label for b in buttons(picker) if b.label in ("🏷️ 定価", "🔨 競り")} == {
+        "🏷️ 定価",
+        "🔨 競り",
+    }  # #302: 競りも選択可
     it_pub = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
     modal = it_pub.response.modals[-1]

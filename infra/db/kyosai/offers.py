@@ -186,16 +186,11 @@ def _buy_entries(
                 continue
             if entry.board is None:
                 out.append((frame, entry.effective_units, None, entry.buyout_of))
-            elif entry.board.side in (kyosai.SIDE_BUY, kyosai.SIDE_BAND):
+            elif entry.board.side in (kyosai.SIDE_BUY, kyosai.SIDE_BAND, kyosai.SIDE_BAND_ABS):
                 out.append(
                     (frame, entry.effective_units, entry.board, None)
-                )  # 逆競り盤（#239）または band 競り盤（#239 Phase B）
+                )  # 逆競り盤（#239）または band / band_abs 競り盤（#239 Phase B・#302）
     return out
-
-
-def _has_auction_descendant(frame: OfferFrame) -> bool:
-    """frame の子孫（自身を除く）に auction=True の枠が 1 つでもあれば True。"""
-    return any(c.auction or _has_auction_descendant(c) for c in frame.children)
 
 
 def _subtree_ids(frame: OfferFrame) -> set[int]:
@@ -268,29 +263,31 @@ class KyosaiRepo(Base):
     ) -> tuple[dict[int, int | None], dict[int, int]]:
         """(親マップ, 各枠の side 側の残り上限)。None（親委譲）の枠は総口数を上限として扱う。
 
-        - side='sell'（売り競り盤）: min_delta がある枠の net_delta − min_delta（売り残）
-        - side='buy'（逆競り盤。#239）: max_delta がある枠の max_delta − net_delta（買い残）
+        - side='sell'（売り競り盤）: min_delta がある枠の net_delta − min_delta（band_abs は H − H_min。#302）
+        - side='buy'（逆競り盤。#239）: max_delta がある枠の max_delta − net_delta（band_abs は H_max − H。#302）
         """
         rows = self._all(
             "SELECT id, parent_id, min_delta, max_delta, net_delta, side FROM kyosai_offer_frames WHERE guild_id=? AND seller=?",
             (guild_id, seller),
         )
         parent_map = {int(r["id"]): (int(r["parent_id"]) if r["parent_id"] is not None else None) for r in rows}
+        has_band_abs = any(r["side"] == "band_abs" for r in rows)
+        seller_holdings = self.units_of_for(guild_id, seller) if has_band_abs else 0
         if side == kyosai.SIDE_BUY:
             node_caps = {
                 int(r["id"]): (
-                    kyosai.TOTAL_UNITS
-                    if r["side"] == "band_abs" or r["max_delta"] is None
-                    else int(r["max_delta"]) - int(r["net_delta"])
+                    int(r["max_delta"]) - seller_holdings
+                    if r["side"] == "band_abs" and r["max_delta"] is not None
+                    else (kyosai.TOTAL_UNITS if r["max_delta"] is None else int(r["max_delta"]) - int(r["net_delta"]))
                 )
                 for r in rows
             }
         else:
             node_caps = {
                 int(r["id"]): (
-                    kyosai.TOTAL_UNITS
-                    if r["side"] == "band_abs" or r["min_delta"] is None
-                    else int(r["net_delta"]) - int(r["min_delta"])
+                    seller_holdings - int(r["min_delta"])
+                    if r["side"] == "band_abs" and r["min_delta"] is not None
+                    else (kyosai.TOTAL_UNITS if r["min_delta"] is None else int(r["net_delta"]) - int(r["min_delta"]))
                 )
                 for r in rows
             }
@@ -501,9 +498,6 @@ class KyosaiRepo(Base):
             if not ok or isinstance(spec, Failure):
                 assert isinstance(spec, Failure)
                 return False, spec
-            if spec.side == kyosai.SIDE_BAND_ABS and _has_auction_descendant(frame):
-                # 絶対バンドを祖先に持つ競りは非単調になるため一時ガード（#238）。既存競り子孫を持つ枠の band_abs 化もここで弾く
-                return False, fail("kyosai_band_abs_no_auction")
             if self._adding_auction_to_bidded_board(gid, seller, chain, spec.auction):
                 return False, fail("kyosai_frame_has_bids")
             self._conn.execute(

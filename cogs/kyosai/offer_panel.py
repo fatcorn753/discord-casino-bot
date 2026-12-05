@@ -641,8 +641,6 @@ class OfferTargetPickerView(ui.OwnerView):
         self.add_item(pub_btn)
 
         self._mode_buttons: list[tuple[bool | None, discord.ui.Button[OfferTargetPickerView]]] = []
-        if self.side == kyosai.SIDE_BAND_ABS:
-            return  # 絶対バンドは競り不可（#238）のため方式（定価/競り）の切替は出さない
         if parent is not None:
             m_inh: discord.ui.Button[OfferTargetPickerView] = discord.ui.Button(label="📎 親の方式を継承", row=2)
             m_inh.callback = self._make_mode(None)
@@ -708,8 +706,9 @@ def target_picker_embed(svc: KyosaiService, guild_id: int, uid: int, parent: Off
             )
         elif side == kyosai.SIDE_BAND_ABS:
             desc = (
-                "特定ユーザー1名か「全員公開」を選びます。絶対バンドは保有口数 H の絶対区間 [H_min, H_max] を制約する"
-                "単価なしの親コンテナで、直接約定しません（競りも不可）。"
+                "特定ユーザー1名か「全員公開」を選び、方式（🏷️ 定価 / 🔨 競り）も選びます。"
+                "絶対バンドは保有口数 H の絶対区間 [H_min, H_max] を制約する単価なしの親コンテナで直接約定しません。"
+                "🔨 競りにすると両建ての絶対バンド競り盤になり、配下に売り競り子・逆競り子・バイアウト子を並べられます（#302）。"
             )
         elif side == kyosai.SIDE_BUY:
             desc = (
@@ -803,8 +802,6 @@ class OfferEditTargetView(ui.OwnerView):
         self.add_item(pub_btn)
 
         self._mode_buttons: list[tuple[bool, discord.ui.Button[OfferEditTargetView]]] = []
-        if frame.side == kyosai.SIDE_BAND_ABS:
-            return  # 絶対バンドは競り不可（#238）のため方式（定価/競り）の切替は出さない
         m_fixed: discord.ui.Button[OfferEditTargetView] = discord.ui.Button(label="🏷️ 定価にする", row=2)
         m_fixed.callback = self._make_mode(False)
         self.add_item(m_fixed)

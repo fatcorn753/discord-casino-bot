@@ -213,7 +213,10 @@ def auction_post(event: Mapping[str, Any]) -> tuple[str, str] | None:
 
 def offer_auction_post(event: KyosaiOfferAuctionResult) -> tuple[str, str] | None:
     """オファー枠競りの締切精算・自動取消の告知メッセージを組み立てる。"""
-    if event.get("side") == kyosai.SIDE_BAND:  # 両建て band 競り盤（#239 Phase B）
+    if event.get("side") in (
+        kyosai.SIDE_BAND,
+        kyosai.SIDE_BAND_ABS,
+    ):  # 両建て band / band_abs 競り盤（#239 Phase B・#302）
         if event["status"] == "settled":
             winners = "、".join(
                 f"<@{w['buyer']}> {w['units']:,}口（単価 {ui.pelica(w['unit_price'])}）" for w in event["winners"][:5]

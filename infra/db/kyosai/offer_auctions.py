@@ -337,9 +337,11 @@ class KyosaiRepo(Base):
             board_chain = kyosai.find_auction_board_chain(chain)
             assert board_chain is not None
             board = board_chain[-1]
-            if board.side == kyosai.SIDE_BAND:
-                # #239 Phase B: band 競り盤では保有 0 でも枠上限まで入札可（ペア相殺で H=0 でも成立しうる）
-                eff = kyosai.chain_sell_cap(chain)
+            if board.side in (kyosai.SIDE_BAND, kyosai.SIDE_BAND_ABS):
+                # #239 Phase B・#302: band / band_abs 競り盤では保有 0 でも枠上限（band_abs 祖先は H − H_min）まで入札可
+                eff = min(
+                    kyosai.chain_sell_cap(chain), kyosai.chain_abs_sell_cap(chain, self.units_of_for(gid, seller))
+                )
             else:
                 # #239: 売り競り精算時の保有判定も譲渡可能口数（保有 − ロック）で行う
                 eff = kyosai.effective_sell_units(chain, self.transferable_units_of_for(gid, seller))
@@ -619,10 +621,12 @@ class KyosaiRepo(Base):
                     results.append(
                         self._settle_single_reverse_board(gid, int(row["id"]), int(row["seller"]), target_kind, now)
                     )
-                elif side == kyosai.SIDE_BAND:
-                    # 両建て band 競り盤（#239 Phase B）: 買い入札と売り入札を同時ネッティング精算する
+                elif side in (kyosai.SIDE_BAND, kyosai.SIDE_BAND_ABS):
+                    # 両建て band / band_abs 競り盤（#239 Phase B・#302）: 買い入札と売り入札を同時ネッティング精算する
                     results.append(
-                        self._settle_single_band_board(gid, int(row["id"]), int(row["seller"]), target_kind, now)
+                        self._settle_single_band_board(
+                            gid, int(row["id"]), int(row["seller"]), target_kind, now, board_side=side
+                        )
                     )
                 else:
                     results.append(self._settle_single_board(gid, int(row["id"]), int(row["seller"]), target_kind, now))
@@ -1049,8 +1053,11 @@ class KyosaiRepo(Base):
             self._notify_reverse_bid(gid, board_id, a, standby=a.bid_id in standby_ids)
         for nid, used_u in consumed.items():
             if used_u > 0:
-                # 逆競り（買い枠）の精算: チェーン全祖先の net_delta を買った分だけ増やす（買い = +）
-                self._conn.execute("UPDATE kyosai_offer_frames SET net_delta = net_delta + ? WHERE id=?", (used_u, nid))
+                # 逆競り（買い枠）の精算: チェーン全祖先の net_delta を買った分だけ増やす（買い = +。band_abs は 0 のまま維持 #302）
+                self._conn.execute(
+                    "UPDATE kyosai_offer_frames SET net_delta = net_delta + ? WHERE id=? AND side != 'band_abs'",
+                    (used_u, nid),
+                )
         self._close_board_frames(gid, owner, board_id, "expired")
         if sold_units > 0:
             self._note.note_for(
@@ -1108,7 +1115,14 @@ class KyosaiRepo(Base):
     # ----------------------------- 両建て band 競り盤の同時ネッティング精算（#239 Phase B） ----------------------------- #
 
     def _settle_single_band_board(
-        self, gid: int, board_id: int, owner: int, target_kind: kyosai.OfferTargetKind, now: float
+        self,
+        gid: int,
+        board_id: int,
+        owner: int,
+        target_kind: kyosai.OfferTargetKind,
+        now: float,
+        *,
+        board_side: str = kyosai.SIDE_BAND,
     ) -> KyosaiOfferAuctionResult:
         """1つの両建て band 競り盤（band の auction=True）を同時ネッティング精算する（#239 Phase B）。
 
@@ -1137,10 +1151,10 @@ class KyosaiRepo(Base):
                 "fee": 0,
                 "refunded_bids": 0,
                 "winners": [],
-                "side": kyosai.SIDE_BAND,
+                "side": board_side,
             }
         if not self._is_katagi_for(gid, owner, now):
-            return self._cancel_due_board(gid, board_id, owner, target_kind, all_open, now, side=kyosai.SIDE_BAND)
+            return self._cancel_due_board(gid, board_id, owner, target_kind, all_open, now, side=board_side)
         bidders = {b["bidder"] for b in all_open}
         eligible = frozenset(uid for uid in bidders if self._is_katagi_for(gid, uid, now))
         # この盤自体の売り入札ロックは精算で解除されて成立に使われるので、譲渡可能口数に足し戻す
@@ -1187,7 +1201,7 @@ class KyosaiRepo(Base):
         )
         if result.won_sell_units <= 0 and result.won_buy_units <= 0:
             # 0 口も約定できないときだけ自動取消（ペア相殺の可能性はすでに評価済み）
-            return self._cancel_due_board(gid, board_id, owner, target_kind, all_open, now, side=kyosai.SIDE_BAND)
+            return self._cancel_due_board(gid, board_id, owner, target_kind, all_open, now, side=board_side)
         standby_ids = {b["id"] for b in (*standby_buy, *standby_sell)}
         return self._apply_band_netting(
             gid,
@@ -1198,6 +1212,7 @@ class KyosaiRepo(Base):
             now,
             standby_ids=standby_ids,
             available_units=max(0, sell_caps.get(board_id, 0)) + max(0, buy_caps.get(board_id, 0)),
+            board_side=board_side,
         )
 
     def _apply_band_netting(
@@ -1211,6 +1226,7 @@ class KyosaiRepo(Base):
         *,
         standby_ids: set[int],
         available_units: int,
+        board_side: str = kyosai.SIDE_BAND,
     ) -> KyosaiOfferAuctionResult:
         """band 競り盤のネッティング結果を適用する（#239 Phase B）。
 
@@ -1304,10 +1320,16 @@ class KyosaiRepo(Base):
                 self._notify_reverse_bid(gid, board_id, a, standby=a.bid_id in standby_ids)
         for nid, used_u in result.consumed_sell.items():
             if used_u > 0:
-                self._conn.execute("UPDATE kyosai_offer_frames SET net_delta = net_delta - ? WHERE id=?", (used_u, nid))
+                self._conn.execute(
+                    "UPDATE kyosai_offer_frames SET net_delta = net_delta - ? WHERE id=? AND side != 'band_abs'",
+                    (used_u, nid),
+                )
         for nid, used_u in result.consumed_buy.items():
             if used_u > 0:
-                self._conn.execute("UPDATE kyosai_offer_frames SET net_delta = net_delta + ? WHERE id=?", (used_u, nid))
+                self._conn.execute(
+                    "UPDATE kyosai_offer_frames SET net_delta = net_delta + ? WHERE id=? AND side != 'band_abs'",
+                    (used_u, nid),
+                )
         self._close_board_frames(gid, owner, board_id, "expired")
         if traded_units > 0:
             self._note.note_for(
@@ -1332,5 +1354,5 @@ class KyosaiRepo(Base):
             "fee": fee_sum,
             "refunded_bids": refunded_bids,
             "winners": winners,
-            "side": kyosai.SIDE_BAND,
+            "side": board_side,
         }
