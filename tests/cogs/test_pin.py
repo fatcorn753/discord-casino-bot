@@ -139,3 +139,50 @@ def test_step_prices_keeps_the_displayed_price_in_the_band_and_records_the_pin(e
     ) and "現物の売却" in market_embeds.pin_lines(eco.market.market_pin("cs"))
     eco.market.market_fair_set("cs", START["cs"], 0, now)
     assert market_embeds.pin_lines(eco.market.market_pin("cs")) == ""
+
+
+def test_option_pin_locks_block_pinned_side_and_allow_opposite_side(eco):
+    """#314: ストップ高・ストップ安張り付き中はオプションの新規売買・途中決済も張り付き側をロックし、逆張り/利確側のみ通す。"""
+    a = eco.for_guild(G)
+    a.wallet.credit(U, 1_000_000, "テスト")
+    a.wallet.credit(2, 1_000_000, "テスト")
+    a.bank.bank_deposit(2, 500_000, 1.0)
+    now = time.time()
+
+    # 事前に建玉を用意（コール買い・プット買い・コール売り・プット売り）
+    ok_bc, res_bc = a.options.option_buy(U, "call", "cs", 2_000, now)
+    ok_bp, res_bp = a.options.option_buy(U, "put", "cs", 2_000, now)
+    ok_wc, res_wc = a.options.option_write(U, "call", "cs", 5_000, now)
+    ok_wp, res_wp = a.options.option_write(U, "put", "cs", 5_000, now)
+    assert ok_bc and ok_bp and ok_wc and ok_wp
+
+    # ストップ高 (+1): buy_call / write_put / sell_put / cover_call / buy_pair_long をロック
+    pin(eco, "cs", 1)
+    assert a.options.option_buy(U, "call", "cs", 2_000, now)[1].code == "market_pin_limit_up"
+    assert a.options.option_write(U, "put", "cs", 5_000, now)[1].code == "market_pin_limit_up"
+    assert a.options.option_buy(U, "pair", "cs", 2_000, now, symbol2="teio")[1].code == "market_pin_limit_up"
+    assert a.options.option_sell(U, res_bp["id"], now)[1].code == "market_pin_limit_up"
+    assert a.options.option_sell(U, res_wc["id"], now)[1].code == "market_pin_limit_up"
+    # 逆張り・利確（buy_put / write_call / sell_call / cover_put）は通る
+    assert a.options.option_buy(U, "put", "cs", 2_000, now)[0]
+    assert a.options.option_write(U, "call", "cs", 5_000, now)[0]
+    assert a.options.option_sell(U, res_bc["id"], now)[0]
+    assert a.options.option_sell(U, res_wp["id"], now)[0]
+
+    # 張り付き解除して建玉を再作成 → ストップ安 (-1) を検証
+    pin(eco, "cs", 0)
+    ok_bc2, res_bc2 = a.options.option_buy(U, "call", "cs", 2_000, now)
+    ok_wp2, res_wp2 = a.options.option_write(U, "put", "cs", 5_000, now)
+    assert ok_bc2 and ok_wp2
+
+    pin(eco, "cs", -1)
+    assert a.options.option_buy(U, "put", "cs", 2_000, now)[1].code == "market_pin_limit_down"
+    assert a.options.option_write(U, "call", "cs", 5_000, now)[1].code == "market_pin_limit_down"
+    assert a.options.option_buy(U, "pair", "teio", 2_000, now, symbol2="cs")[1].code == "market_pin_limit_down"
+    assert a.options.option_sell(U, res_bc2["id"], now)[1].code == "market_pin_limit_down"
+    assert a.options.option_sell(U, res_wp2["id"], now)[1].code == "market_pin_limit_down"
+    # 逆張り・利確（buy_call / write_put / sell_put / cover_call）は通る
+    assert a.options.option_buy(U, "call", "cs", 2_000, now)[0]
+    assert a.options.option_write(U, "put", "cs", 5_000, now)[0]
+    assert a.options.option_sell(U, res_bp["id"], now)[0]
+    assert a.options.option_sell(U, res_wc["id"], now)[0]

@@ -12,9 +12,18 @@ PIN_ACTION_TEXT = {
     "sell_spot": "現物の売却",
     "close_long": "買い建て（ロング）の決済",
     "sell_call": "コールの売却",
+    "buy_put": "プットの新規買い",
+    "write_call": "コールの新規売り",
+    "cover_put": "プット売りの買い戻し",
+    "buy_pair_short": "ペア・ワラントの購入（相手銘柄側）",
     "buy_spot": "現物の買い",
     "open_long": "買い建て（ロング）の新規",
     "cover_short": "空売りの買い戻し",
+    "buy_call": "コールの新規買い",
+    "write_put": "プットの新規売り",
+    "sell_put": "プットの売却",
+    "cover_call": "コール売りの買い戻し",
+    "buy_pair_long": "ペア・ワラントの購入",
 }
 
 

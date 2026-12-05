@@ -53,8 +53,8 @@ market:
       value: -0.1
   daily_limit: 0.30
   pin_locks:
-    -1: ["sell_spot", "close_long", "sell_call"]
-    1: ["buy_spot", "open_long", "cover_short"]
+    -1: ["sell_spot", "close_long", "sell_call", "buy_put", "write_call", "cover_put", "buy_pair_short"]
+    1: ["buy_spot", "open_long", "cover_short", "buy_call", "write_put", "sell_put", "cover_call", "buy_pair_long"]
   pin_mark:
     1: "🚀 ストップ高"
     -1: "🚨 ストップ安"
