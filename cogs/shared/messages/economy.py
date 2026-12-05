@@ -100,9 +100,6 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_bad_abs_band": lambda p: (
         f"絶対バンドの範囲は 0..{p['total']:,} 口の中で、下限 H_min <= 上限 H_max にしてください（点指定も可）。"
     ),
-    "kyosai_band_abs_no_auction": lambda p: (
-        "絶対バンド（📍）自身と、絶対バンドを祖先に持つ枠は競りにできません（いまは一時的な制限です）。"
-    ),
     "kyosai_frame_bad_expiration": lambda p: "有効期限は現在時刻より先を指定してください。",
     "kyosai_frame_expiration_too_long": lambda p: f"有効期限は最長 {p['max_days']}日 までです。",
     "kyosai_frame_expiration_exceeds_parent": lambda p: (

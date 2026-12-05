@@ -1268,8 +1268,8 @@ def test_band_abs_container_is_never_exposed_and_children_use_holdings_in_tree()
 
 def test_band_abs_auction_is_temporarily_guarded():
     abs_root = _abs_frame(1, 100, 300)
-    # 絶対バンド自身の競りは不可
-    ok, why = kyosai.resolve_offer_frame_spec(
+    # #302: 絶対バンド自身の競り（両建て絶対バンド競り盤）も許可
+    ok, abs_auc = kyosai.resolve_offer_frame_spec(
         seller=A,
         seller_units=250,
         seller_cash=0,
@@ -1283,9 +1283,9 @@ def test_band_abs_auction_is_temporarily_guarded():
         side=kyosai.SIDE_BAND_ABS,
         auction=True,
     )
-    assert not ok and isinstance(why, Failure) and why.code == "kyosai_band_abs_no_auction"
-    # 絶対バンドを祖先に持つ売り枠の競りも不可（作成時）
-    ok2, why2 = kyosai.resolve_offer_frame_spec(
+    assert ok and not isinstance(abs_auc, Failure) and abs_auc.side == kyosai.SIDE_BAND_ABS and abs_auc.auction is True
+    # 絶対バンドを祖先に持つ売り枠の競りも許可（作成時）
+    ok2, sell_auc = kyosai.resolve_offer_frame_spec(
         seller=A,
         seller_units=250,
         seller_cash=0,
@@ -1299,10 +1299,10 @@ def test_band_abs_auction_is_temporarily_guarded():
         side=kyosai.SIDE_SELL,
         auction=True,
     )
-    assert not ok2 and isinstance(why2, Failure) and why2.code == "kyosai_band_abs_no_auction"
-    # 絶対バンドを祖先に持つ枠の編集で競りにするのも不可
+    assert ok2 and not isinstance(sell_auc, Failure) and sell_auc.auction is True
+    # 絶対バンドを祖先に持つ枠の編集で競りにするのも許可
     sell_child = _frame(2, side="sell", min_delta=-10, max_delta=0, unit_price=100, parent_id=1)
-    ok3, why3 = kyosai.resolve_offer_frame_edit(
+    ok3, sell_edited = kyosai.resolve_offer_frame_edit(
         frame=sell_child,
         parent_chain=[abs_root],
         seller=A,
@@ -1314,7 +1314,36 @@ def test_band_abs_auction_is_temporarily_guarded():
         expiration=None,
         auction=True,
     )
-    assert not ok3 and isinstance(why3, Failure) and why3.code == "kyosai_band_abs_no_auction"
+    assert ok3 and not isinstance(sell_edited, Failure) and sell_edited.auction is True
+    # 絶対バンド競り親の配下には売り競り子・逆競り子・定価バイアウト子を自由に置ける
+    abs_auc_frame = OfferFrame(
+        id=9,
+        seller=A,
+        parent_id=None,
+        min_delta=100,
+        max_delta=300,
+        net_delta=0,
+        unit_price=None,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 86_400,
+        auction=True,
+        side=kyosai.SIDE_BAND_ABS,
+    )
+    ok3b, buy_under_abs = kyosai.resolve_offer_frame_spec(
+        seller=A,
+        seller_units=250,
+        seller_cash=0,
+        now=NOW,
+        parent_chain=[abs_auc_frame],
+        min_delta=None,
+        max_delta=20,
+        unit_price=90,
+        target=None,
+        expiration=None,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+    )
+    assert ok3b and not isinstance(buy_under_abs, Failure) and buy_under_abs.auction is True
     # 絶対バンド配下の定価売り・買いは作れる（競りでなければ可）
     ok4, fixed = kyosai.resolve_offer_frame_spec(
         seller=A,

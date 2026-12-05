@@ -221,8 +221,8 @@ class OfferFrame:
         sell_holdings: int | None = None,
     ) -> list["AvailableOffer"]:
         cur_board = self if board is None else board
-        # 両建て band 競り盤（#239 Phase B）の子枠は、保有口数・残高では絞らない（ペア相殺なら H=0・残高0 でも成立しうる）
-        eff_physical = physical and cur_board.side != "band"
+        # 両建て band / band_abs 競り盤（#239 Phase B・#302）の子枠は、保有口数・残高では絞らない（ペア相殺なら H=0・残高0 でも成立しうる）
+        eff_physical = physical and cur_board.side not in ("band", "band_abs")
         if self.side == "buy":
             # 逆競り盤（buy 枠の競り。#239）: 盤の実効は買い側の区間と残高で決まる
             cap = self._buy_eff(owner_holdings, total_units, owner_cash, eff_physical, buy_cap)
