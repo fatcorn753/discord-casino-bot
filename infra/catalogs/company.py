@@ -62,6 +62,10 @@ class CompanyCatalog(CompanyCatalogContract):
     bond_lender_min_games: int = Field(ge=0)
     bond_max_open_offers: int = Field(gt=0)
     bond_offer_hours: int = Field(gt=0)
+    crowd_step: float = Field(ge=0, lt=1)
+    crowd_floor: float = Field(gt=0, le=1)
+    diversity_step: float = Field(ge=0, lt=1)
+    diversity_cap: float = Field(ge=0, lt=1)
     kinds: tuple[CompanyKind, ...] = Field(min_length=1)
 
 

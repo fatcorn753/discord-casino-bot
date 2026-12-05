@@ -504,7 +504,11 @@ class CompanyView(CompanyRow):
     upgrade_cost: int | None  # 次の増築費（最大なら None）
     condition: str  # きょうの調子
     yield_mult: float
-    price: float  # きょうの買取価格（倍率）
+    price: float  # きょうの買取価格（混雑補正後の実効倍率）
+    same_kind_active: int  # 稼働中の同業種の会社数（#282）
+    crowd_mult: float  # 業種混雑補正の倍率（#282）
+    active_kinds: int  # サーバー内で稼働中のユニーク業種数（#282）
+    diversity_mult: float  # 稼働業種の多様性シナジー倍率（#282）
     stock_value: int  # 倉庫の在庫の評価額
     budget: int  # 帝愛のきょうの買取予算
     stakes_total: int  # 出資の合計

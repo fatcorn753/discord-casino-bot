@@ -42,6 +42,10 @@ BOND_BONUS_CAP_RATIO = _CFG.bond_bonus_cap_ratio
 BOND_LENDER_MIN_GAMES = _CFG.bond_lender_min_games
 BOND_MAX_OPEN_OFFERS = _CFG.bond_max_open_offers
 BOND_OFFER_HOURS = _CFG.bond_offer_hours
+CROWD_STEP = _CFG.crowd_step
+CROWD_FLOOR = _CFG.crowd_floor
+DIVERSITY_STEP = _CFG.diversity_step
+DIVERSITY_CAP = _CFG.diversity_cap
 KINDS: dict[str, CompanyKindContract] = {k.key: k for k in _CFG.kinds}
 KIND_NAMES = {k.key: k.name for k in _CFG.kinds}
 
@@ -138,12 +142,34 @@ def day_state(kind: str, guild_id: int, day: str) -> DayState:
     return DayState(cond, round(rng.uniform(cond.price_lo, cond.price_hi), 2))
 
 
-def produce(kind: str, level: int, guild_id: int, stock: float, since: float, now: float, tz_hours: float) -> float:
+def crowd_mult(same_kind_active: int) -> float:
+    """業種混雑補正（#282）: 稼働中の同業種が増えるほど買取相場が緩やかに薄まる（1社なら 1.0）。"""
+    extra = max(0, same_kind_active - 1)
+    return max(CROWD_FLOOR, 1.0 - CROWD_STEP * extra)
+
+
+def diversity_mult(active_kinds: int) -> float:
+    """稼働業種の多様性シナジー（#282）: サーバー内で複数業種が稼働しているほど生産効率が少し上がる。"""
+    extra = max(0, active_kinds - 1)
+    return 1.0 + min(DIVERSITY_CAP, DIVERSITY_STEP * extra)
+
+
+def produce(
+    kind: str,
+    level: int,
+    guild_id: int,
+    stock: float,
+    since: float,
+    now: float,
+    tz_hours: float,
+    *,
+    diversity: float = 1.0,
+) -> float:
     """since から now までの生産を足した在庫。日をまたぐと、日ごとの生産量で積む。倉庫からあふれた分は捨てる。"""
     cap = storage_cap(kind, level)
     if now <= since:
         return min(stock, cap)
-    per_second = daily_output(kind, level) / DAY_SECONDS
+    per_second = daily_output(kind, level) * max(0.0, diversity) / DAY_SECONDS
     cursor, day = since, day_of(since, tz_hours)
     while cursor < now and stock < cap:
         end = min(now, day_start(next_day(day), tz_hours))

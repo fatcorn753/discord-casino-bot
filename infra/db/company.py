@@ -217,12 +217,31 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             )
         return max(0, available_funds - distributed)
 
+    def _guild_industry_stats(self, guild_id: int) -> tuple[dict[str, int], int]:
+        """サーバー内の稼働中（非停止）会社の ({業種: 社数}, ユニーク業種数) を返す（#282）。"""
+        rows = self._all(
+            "SELECT kind, COUNT(*) AS cnt FROM companies WHERE guild_id=? AND paused=0 GROUP BY kind",
+            (guild_id,),
+        )
+        counts = {str(r["kind"]): int(r["cnt"]) for r in rows}
+        return counts, len(counts)
+
     def _settle(self, c: dict[str, Any], now: float) -> bool:
         """いまの時刻まで、生産・社債満期償還・維持費・変動費を進めて保存する。倒産したら会社を消して False。"""
         gid = c["guild_id"]
         paused = bool(c.get("paused", 0))
         if not paused:
-            c["stock"] = company_mod.produce(c["kind"], c["level"], gid, c["stock"], c["stock_ts"], now, self._tz_hours)
+            _, active_kinds = self._guild_industry_stats(gid)
+            c["stock"] = company_mod.produce(
+                c["kind"],
+                c["level"],
+                gid,
+                c["stock"],
+                c["stock_ts"],
+                now,
+                self._tz_hours,
+                diversity=company_mod.diversity_mult(active_kinds),
+            )
         c["stock_ts"] = max(c["stock_ts"], now)
         self._expire_offers_for(gid, now, c["user_id"])
         has_overdue = self._settle_due_bonds(c, now)
@@ -282,6 +301,11 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         gid = c["guild_id"]
         day = company_mod.day_of(now, self._tz_hours)
         state = company_mod.day_state(c["kind"], gid, day)
+        kind_counts, active_kinds = self._guild_industry_stats(gid)
+        same_kind_active = kind_counts.get(c["kind"], 0)
+        c_mult = company_mod.crowd_mult(same_kind_active)
+        d_mult = company_mod.diversity_mult(active_kinds)
+        eff_price = round(state.price * c_mult, 4)
         stakes = self._stakes(gid, c["user_id"])
         stakes_total = sum(stakes.values())
         bonds_principal, bonds_owed, bond_holders, bond_overdue = self._bond_obligations(gid, c["user_id"])
@@ -300,8 +324,12 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 "upgrade_cost": company_mod.upgrade_cost(c["level"]),
                 "condition": state.condition.key,
                 "yield_mult": state.yield_mult,
-                "price": state.price,
-                "stock_value": int(c["stock"] * state.price),
+                "price": eff_price,
+                "same_kind_active": same_kind_active,
+                "crowd_mult": c_mult,
+                "active_kinds": active_kinds,
+                "diversity_mult": d_mult,
+                "stock_value": int(c["stock"] * eff_price),
                 "budget": self._budget_for(gid, day),
                 "stakes_total": stakes_total,
                 "stake_cap": company_mod.stake_cap(c["level"]),
@@ -439,7 +467,9 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             if c is None:
                 return False, fail("company_none")
             day = company_mod.day_of(now, self._tz_hours)
-            price = company_mod.day_state(c["kind"], gid, day).price
+            base_price = company_mod.day_state(c["kind"], gid, day).price
+            kind_counts, _ = self._guild_industry_stats(gid)
+            price = round(base_price * company_mod.crowd_mult(kind_counts.get(c["kind"], 0)), 4)
             paid, pinhane, left = company_mod.sale(c["stock"], price, self._budget_for(gid, day))
             if paid <= 0:
                 return False, fail("company_no_budget" if int(c["stock"] * price) > 0 else "company_nothing_to_ship")

@@ -30,12 +30,19 @@ def company_embed(c: CompanyView) -> discord.Embed:
         inline=False,
     )
     condition = CONDITION_TEXT.get(c["condition"], c["condition"])
+    crowd_note = f"（同業 {c['same_kind_active']}社・混雑 ×{c['crowd_mult']:.0%}）" if c["crowd_mult"] < 1.0 else ""
+    div_note = (
+        f"　🌐 多様性シナジー **+{c['diversity_mult'] - 1.0:.0%}**（稼働 {c['active_kinds']}業種）"
+        if c["diversity_mult"] > 1.0
+        else ""
+    )
     e.add_field(
         name="📦 倉庫",
         value=(
             f"`{meter(full)}` {full:.0%}"
             + ("　**満杯（これ以上は捨てられます）**" if full >= 0.999 else "")
-            + f"\n今日: {condition}　生産 ×{c['yield_mult']:.1f}　買取価格 **×{c['price']:.2f}**"
+            + f"\n今日: {condition}　生産 ×{c['yield_mult']:.1f}{div_note}"
+            f"\n買取価格 **×{c['price']:.2f}**{crowd_note}"
             f"\nいま出荷すると **{ui.pelica(c['stock_value'])}**"
             f"（ピンハネ {company_mod.PINHANE_RATE:.0%} を引く前）"
         ),
