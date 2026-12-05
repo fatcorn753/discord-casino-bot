@@ -46,8 +46,18 @@ PSEUDO_COUNTS = {k: list(v) for k, v in _CFG.pseudo_counts.items()}
 
 
 def _base_hit() -> float:
-    extra = sum(po * b for po, b in OMEN_TABLE.values()) + sum(pt * b for pt, b in TIER_TABLE.values())
-    return HIT_TARGET - extra
+    capped_mass = 0.0
+    uncapped_prob = 0.0
+    uncapped_extra = 0.0
+    for po, ob in OMEN_TABLE.values():
+        for pt, tb in TIER_TABLE.values():
+            w = po * pt
+            if ob + tb >= 1.0:
+                capped_mass += w
+            else:
+                uncapped_prob += w
+                uncapped_extra += w * (ob + tb)
+    return (HIT_TARGET - capped_mass - uncapped_extra) / uncapped_prob
 
 
 BASE_HIT = _base_hit()  # 演出に関係なく足される、当たる確率の土台
