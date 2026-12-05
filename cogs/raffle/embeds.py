@@ -51,10 +51,24 @@ def raffle_embed(raffle: RaffleView, now: float | None = None) -> discord.Embed:
     return ui.embed(f"{_icon(raffle)} 参加者募集中！", "\n".join(lines), ui.GOLD)
 
 
+CELL = 4  # 1マスの幅（枠の内側）。「FREE」と「[17]」がちょうど収まる
+
+
+def _border(fill: str) -> str:
+    return "+" + "+".join(fill * CELL for _ in range(bingo.SIZE)) + "+"
+
+
+def _row(cells: Sequence[str]) -> str:
+    return "|" + "|".join(cells) + "|"
+
+
 def card_text(card: list[int], drawn: set[int] | None = None) -> str:
-    """カードの表（等幅）。引いた球のマスは [ ] で囲む。"""
+    """カードの表（等幅）。ヘッダ・FREE を含む全マスを罫線で囲み、引いた球のマスは [17] のように括弧で目立たせる。
+
+    罫線も印も ASCII に限る。全角の記号や絵文字は、端末やフォントによって幅が変わり、表が崩れるため。
+    """
     drawn = drawn or set()
-    rows = ["".join(f" {c}  " for c in bingo.LETTERS)]
+    rows = [_border("-"), _row([f" {c:>2} " for c in bingo.LETTERS]), _border("=")]
     for r in range(bingo.SIZE):
         cells = []
         for c in range(bingo.SIZE):
@@ -62,10 +76,10 @@ def card_text(card: list[int], drawn: set[int] | None = None) -> str:
             if n == bingo.FREE:
                 cells.append("FREE")
             elif n in drawn:
-                cells.append(f"[{n:>2}]")
+                cells.append(f"[{n}]".rjust(CELL))
             else:
                 cells.append(f" {n:>2} ")
-        rows.append("".join(cells))
+        rows += [_row(cells), _border("-")]
     return "```\n" + "\n".join(rows) + "\n```"
 
 

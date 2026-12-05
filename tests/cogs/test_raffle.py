@@ -428,3 +428,32 @@ def test_card_button_shows_only_your_own_card(eco, monkeypatch):
     asyncio.run(cog.on_card(as_interaction(click(2))))
     assert shown[0][0] == "🎫 あなたのビンゴカード" and "FREE" in shown[0][1] and shown[0][2] is True
     assert shown[1][0] == "❌ カードがありません"
+
+
+# ------------------------------ ビンゴのカードの枠 ------------------------------ #
+CARD = [1, 16, 31, 46, 61, 2, 17, 32, 47, 62, 3, 18, 0, 48, 63, 4, 19, 34, 49, 64, 5, 20, 35, 50, 65]
+
+
+def test_card_text_frames_every_cell_including_the_header_and_free():
+    from cogs.raffle.embeds import card_text
+
+    text = card_text(CARD)
+    assert text.startswith("```\n") and text.endswith("\n```")
+    rows = text.strip("`").strip("\n").split("\n")
+    assert len(rows) == 13  # 罫線 7 本と、ヘッダ 1 行・数字 5 行
+    assert len({len(r) for r in rows}) == 1 and len(rows[0]) == 26  # 幅が揃う
+    assert all(r.isascii() for r in rows)  # 全角・絵文字を使わない
+    borders, cells = rows[0::2], rows[1::2]
+    assert all(set(b) <= {"+", "-", "="} and b.count("+") == 6 for b in borders)
+    assert all(r.startswith("|") and r.endswith("|") and r.count("|") == 6 for r in cells)
+    assert cells[0] == "|  B |  I |  N |  G |  O |" and rows[2].count("=") == 20  # ヘッダの下は二重線
+    assert cells[3] == "|  3 | 18 |FREE| 48 | 63 |"
+
+
+def test_card_text_marks_only_the_drawn_numbers():
+    from cogs.raffle.embeds import card_text
+
+    rows = card_text(CARD, {5, 17, 75}).strip("`").strip("\n").split("\n")
+    assert rows[5] == "|  2 |[17]| 32 | 47 | 62 |"
+    assert rows[11] == "| [5]| 20 | 35 | 50 | 65 |"  # 1桁も右に寄せて幅を保つ
+    assert len({len(r) for r in rows}) == 1 and "[75]" not in "".join(rows)  # カードに無い球は出ない
