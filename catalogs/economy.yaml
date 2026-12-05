@@ -64,7 +64,7 @@ raffle:
   shown_entrants: 20
   schedule_open_hour: 9    # 自動開催の募集開始（現地時刻）。毎日、くじとビンゴを交互に出す
   schedule_close_hour: 21  # 自動開催の締切（現地時刻）
-  bingo_frame_seconds: 3   # ビンゴの実況で、投稿を書き換える間隔（秒）
+  bingo_frame_seconds: 5   # ビンゴの実況で、球を1つ引く間隔（秒）。球のたびに実況とカードの投稿を書き換える
 
 weekly:
   min_plays: 5

@@ -1,7 +1,8 @@
 """抽選 — 毎日の自動開催と、Bot の持ち主の開催（`/運営 抽選 …`）。参加費を先に預かり、締切に全額を当選者へ渡す。参加はボタン。
 
 - 形式は「くじ」（参加者から1人）と「ビンゴ」（最初に1列揃えた人。同じ球なら山分け）。自動開催は日ごとに交互。
-- ビンゴは締切の時点で当選者を決めて精算し、そのあと1つの投稿を書き換えながら球を実況する（結果を先に漏らさない）。
+- ビンゴは締切の時点で当選者を決めて精算し、そのあと参加者全員に開始を知らせ、全員のカードを1人1通で出して、
+  球を1つずつ実況する（結果を先に漏らさない）。球のたびに、その数字を持つカードの投稿だけを書き換える。
 - 参加費は全員同じ額（掛金）。集めた参加費の全額（手数料なし）が当選者へ渡る。
 - 参加者が2人に満たないとき、中止したときは、全員に全額を返す。
 - 開催状況と参加者は DB に保存する。Bot が再起動しても、ボタンは動き、締切を過ぎていれば起動後に締める。
@@ -11,12 +12,20 @@
 import asyncio
 import logging
 import random
-from typing import TYPE_CHECKING, Any
+from collections.abc import Awaitable
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, TypeVar
 
 import discord
 from discord.ext import commands, tasks
 
-from cogs.raffle.embeds import bingo_frame_embed, card_embed
+from cogs.raffle.embeds import (
+    bingo_card_post_embed,
+    bingo_frame_embed,
+    bingo_start_embed,
+    card_embed,
+    mention_chunks,
+)
 from cogs.raffle.embeds import cancelled_embed as cancelled_embed  # （result_embed はテストも参照）
 from cogs.raffle.embeds import raffle_embed as raffle_embed
 from cogs.raffle.embeds import result_embed as result_embed
@@ -44,8 +53,20 @@ DEFAULT_MINUTES = _RAFFLE_CFG.default_minutes
 SCHEDULE_OPEN_HOUR = _RAFFLE_CFG.schedule_open_hour
 SCHEDULE_CLOSE_HOUR = _RAFFLE_CFG.schedule_close_hour
 FRAME_SECONDS = _RAFFLE_CFG.bingo_frame_seconds
-FAST_BALLS = 3  # 誰もリーチしていない間は、1コマに球を3つずつ引く（リーチが出たら1つずつ）
 RNG = random.SystemRandom()  # 参加費を省略したときの乱数。テストは rng を注入して決定性を担保する
+T = TypeVar("T")
+
+
+@dataclass
+class _CardPost:
+    """実況中に出した1人分のカードの投稿と、最後に出した見た目（変わったときだけ書き換える）。"""
+
+    message: Any
+    look: tuple[str | None, str | None]
+
+
+def _look(embed: discord.Embed) -> tuple[str | None, str | None]:
+    return embed.title, embed.description
 
 
 class RaffleCog(commands.Cog, IRaffleAdminBridge):
@@ -256,27 +277,101 @@ class RaffleCog(commands.Cog, IRaffleAdminBridge):
             logthrottle.warn(("raffle-schedule", guild.id), f"抽選を自動で出せません: guild={guild.id}: {text}")
 
     async def _play_bingo(self, guild: discord.Guild, raffle: RaffleResult) -> None:
-        """精算済みのビンゴを、1つの投稿を書き換えながら実況し、最後に結果を出す。"""
+        """精算済みのビンゴを実況し、最後に結果を出す。
+
+        開始の知らせ（全員へ通知）→ 全員のカードを1人1通 → 実況の投稿を1つ出し、球を1つずつ FRAME_SECONDS ごとに引く。
+        球のたびに実況を書き換え、見た目が変わるカードの投稿だけを書き換える。通知が飛ぶのは開始と結果の2回だけ。
+        投稿・編集に失敗してもログだけ残して続ける（支払いは締切の時点で済んでいる）。
+        """
         channel = guild.get_channel(raffle["channel_id"])
-        steps = raffle["steps"]
-        try:
-            await self._close_post(guild, raffle)
-            if channel is not None:
-                live = await ui.send_channel(
+        steps, cards = raffle["steps"], raffle["cards"]
+        await self._quietly(guild, self._close_post(guild, raffle))
+        if channel is not None:
+            await self._announce_bingo_start(guild, channel, raffle)
+            posts = await self._post_cards(guild, channel, raffle)
+            live = await self._quietly(
+                guild,
+                ui.send_channel(
                     channel,
-                    embed=bingo_frame_embed(steps, 0, len(raffle["entries"])),
+                    embed=bingo_frame_embed(steps, 0, cards),
                     allowed_mentions=discord.AllowedMentions.none(),
-                )
-                shown = 0
-                while live is not None and shown < len(steps):
-                    await self.sleep(FRAME_SECONDS)
-                    reaching = shown > 0 and bool(steps[shown - 1].reach)
-                    shown = min(len(steps), shown + (1 if reaching else FAST_BALLS))
-                    await live.edit(embed=bingo_frame_embed(steps, shown, len(raffle["entries"])))
-                await self.sleep(FRAME_SECONDS)
+                ),
+            )
+            if live is not None or posts:  # 何も出せなければ、待たずに結果へ進む
+                await self._draw_balls(guild, live, posts, raffle)
+        await self._finish_message(guild, raffle, result_embed(raffle), close_post=False)
+
+    async def _draw_balls(
+        self, guild: discord.Guild, live: Any, posts: dict[int, _CardPost], raffle: RaffleResult
+    ) -> None:
+        """球を1つずつ FRAME_SECONDS ごとに引き、実況とカードを書き換える（最後の球のあとにも1拍おく）。"""
+        steps, cards = raffle["steps"], raffle["cards"]
+        for shown in range(1, len(steps) + 1):
+            await self.sleep(FRAME_SECONDS)
+            if live is not None:
+                await self._quietly(guild, live.edit(embed=bingo_frame_embed(steps, shown, cards)))
+            await self._update_cards(guild, posts, raffle, shown)
+        await self.sleep(FRAME_SECONDS)
+
+    async def _quietly(self, guild: discord.Guild, aw: Awaitable[T]) -> T | None:
+        """実況の投稿・編集を1つ行う。失敗はログに残して None を返す（抽選は止めない）。"""
+        try:
+            return await aw
         except discord.HTTPException as exc:
             logthrottle.warn(("raffle-live", guild.id), f"ビンゴの実況を出せません: guild={guild.id}: {exc!r}")
-        await self._finish_message(guild, raffle, result_embed(raffle), close_post=False)
+            return None
+
+    async def _announce_bingo_start(
+        self, guild: discord.Guild, channel: discord.abc.GuildChannel, raffle: RaffleResult
+    ) -> None:
+        """参加者全員をメンションして開始を知らせる（通知する）。1通に入りきらなければ分けて出す。"""
+        for i, users in enumerate(mention_chunks(raffle["entries"])):
+            kwargs: dict[str, Any] = {
+                "content": ("🎱 ビンゴ開始！ " if i == 0 else "") + " ".join(f"<@{u}>" for u in users),
+                "allowed_mentions": discord.AllowedMentions(
+                    users=[discord.Object(id=u) for u in users], roles=False, everyone=False
+                ),
+            }
+            if i == 0:
+                kwargs["embed"] = bingo_start_embed(raffle, FRAME_SECONDS)
+            await self._quietly(guild, ui.send_channel(channel, **kwargs))
+
+    async def _post_cards(
+        self, guild: discord.Guild, channel: discord.abc.GuildChannel, raffle: RaffleResult
+    ) -> dict[int, _CardPost]:
+        """全員のカードを1人1通で出す（本文で持ち主をメンションするが、通知はしない）。出せた投稿を返す。"""
+        posts: dict[int, _CardPost] = {}
+        for uid in raffle["entries"]:
+            card = raffle["cards"].get(uid)
+            if not card:
+                continue
+            embed = bingo_card_post_embed(uid, card, set(), None)
+            message = await self._quietly(
+                guild,
+                ui.send_channel(
+                    channel, content=f"<@{uid}>", embed=embed, allowed_mentions=discord.AllowedMentions.none()
+                ),
+            )
+            if message is not None:
+                posts[uid] = _CardPost(message, _look(embed))
+        return posts
+
+    async def _update_cards(
+        self, guild: discord.Guild, posts: dict[int, _CardPost], raffle: RaffleResult, shown: int
+    ) -> None:
+        """steps[:shown] まで引いた時点で、見た目が変わったカードの投稿だけを書き換える。
+
+        変わるのは、いま出た数字を持つカードと、リーチ・ビンゴになったカードだけ。参加者が多いと編集が
+        Discord のレート制限にかかるが、discord.py が待って送り直すので、実況が遅れるだけで止まらない。
+        """
+        steps = raffle["steps"]
+        drawn = {s.ball for s in steps[:shown]}
+        for uid, post in posts.items():
+            embed = bingo_card_post_embed(uid, raffle["cards"][uid], drawn, steps[shown - 1])
+            look = _look(embed)
+            if look != post.look:
+                post.look = look  # 失敗しても次に変わったときに最新の様子で書き換わる
+                await self._quietly(guild, post.message.edit(embed=embed))
 
     async def _close_post(self, guild: discord.Guild, raffle: RaffleResult) -> None:
         """募集の投稿からボタンとピン留めを外す。"""

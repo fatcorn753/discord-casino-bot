@@ -4,13 +4,16 @@ import asyncio
 import random
 import time
 from types import SimpleNamespace
+from typing import cast
 
+import discord
 import pytest
 
 from cogs.raffle.cog import raffle_embed, result_embed
+from domain.ports.contracts import RaffleResult
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
-from tests.fakes import as_guild, as_interaction, must
+from tests.fakes import as_channel, as_guild, as_interaction, fake_response, must
 from tests.support import make_raffle_cog, make_test_bot, set_test_balance, set_test_debt
 
 NOW = 1_000_000.0
@@ -375,37 +378,187 @@ def test_run_once_opens_the_scheduled_raffle_unless_the_feature_is_off(eco, monk
     assert sent[0][:2] == ("🎱 ビンゴ 参加者募集中！", 2)  # 参加と「自分のカード」
 
 
-def test_bingo_is_played_live_on_one_post_then_the_result_mentions_the_winners(eco, monkeypatch):
+class LiveChannel:
+    """ビンゴの実況を受けるチャンネル。送った投稿ごとに Msg を返し、本文・embed・通知の設定を記録する。"""
+
+    def __init__(self, fail_edits=False):
+        self.posts = []  # (content, embed, allowed_mentions, Msg)
+        self.msg = Msg()
+        self.fail_edits = fail_edits
+
+    def get_partial_message(self, mid):
+        return self.msg
+
+    async def send(self, content=None, **kw):
+        m = Msg(6000 + len(self.posts))
+        if self.fail_edits:
+
+            async def broken(**_):
+                raise discord.HTTPException(fake_response(500), "boom")
+
+            m.edit = broken  # type: ignore[method-assign]
+        self.posts.append((content, kw.get("embed"), kw.get("allowed_mentions"), m))
+        return m
+
+
+def notifies(allowed):
+    """その投稿で、メンションした人に通知が飛ぶか（users に人が入っているか）。"""
+    return bool(allowed is not None and allowed.users)
+
+
+def play_bingo(eco, monkeypatch, uids=(1, 2), fail_edits=False):
     monkeypatch.setattr("domain.approval.is_allowed", lambda *a: True)
-    cog, ch = make_cog(eco)
-    live = Msg(5151)
+    cog, _ = make_cog(eco)
+    ch = LiveChannel(fail_edits)
+    monkeypatch.setattr(cog.bot, "guilds", [SimpleNamespace(id=1, get_channel=lambda cid: ch)])
+    waits = []
 
-    async def send(content=None, **kw):
-        ch.sent.append((content, kw["embed"].title))
-        return live
-
-    monkeypatch.setattr(ch, "send", send)
-
-    async def no_wait(_):
-        return None
+    async def no_wait(seconds):
+        waits.append(seconds)
 
     monkeypatch.setattr(cog, "sleep", no_wait)
     open_bingo(eco, closes=1)
     eco.raffle.raffle_set_message(eco.raffle.raffle_get()["id"], 4242)
-    for uid in (1, 2):
+    for uid in uids:
         eco.raffle.raffle_join(uid, 0.5, random.Random(uid))
+    cards = dict(eco.raffle.raffle_get()["cards"])
+    closed = []
+    real_close = cog._raffle.close_if_due
+
+    def close(gid):
+        done = real_close(gid)
+        closed.append(done)
+        return done
+
+    monkeypatch.setattr(cog._raffle, "close_if_due", close)
 
     async def run():
         await cog.run_once()
         await asyncio.gather(*cog._live)
 
     asyncio.run(run())
-    titles = [e["embed"].title for e in live.edits]
-    assert ch.sent[0] == (None, "🎱 ビンゴ 抽選中…")
-    assert titles[-1] == "🎱 ビンゴ！" and all(t == "🎱 ビンゴ 抽選中…" for t in titles[:-1])
-    content, title = ch.sent[-1]
-    assert title == "🎱 ビンゴ 結果発表！" and content.startswith("🎉 <@")
+    return ch, waits, cards, closed[0]
+
+
+def test_bingo_starts_with_a_ping_then_posts_one_card_each_and_plays_ball_by_ball(eco, monkeypatch):
+    ch, waits, cards, done = play_bingo(eco, monkeypatch, uids=(1, 2, 3))
+    steps = done["steps"]
+    start, card_posts, live, result = ch.posts[0], ch.posts[1:4], ch.posts[4], ch.posts[-1]
+    assert len(ch.posts) == 6
+    # 開始: 参加者全員をメンションして通知する
+    assert start[0] == "🎱 ビンゴ開始！ <@1> <@2> <@3>" and start[1].title == "🎱 ビンゴ 開始！"
+    assert [o.id for o in start[2].users] == [1, 2, 3]
+    # カード: 1人1通。本文で持ち主をメンションするが、通知はしない
+    assert [c for c, *_ in card_posts] == ["<@1>", "<@2>", "<@3>"]
+    assert all(e.title == "🎫 ビンゴカード" and "FREE" in e.description for _, e, _, _ in card_posts)
+    # 実況: 1つの投稿を、1球ずつ書き換える
+    assert live[1].title == "🎱 ビンゴ 抽選中…" and len(live[3].edits) == len(steps)
+    assert live[3].edits[-1]["embed"].title == "🎱 ビンゴ！"
+    # 結果: 当選者を通知つきでメンションする
+    assert result[1].title == "🎱 ビンゴ 結果発表！" and result[0].startswith("🎉 <@")
+    assert [o.id for o in result[2].users] == done["winners"]
+    # 通知が飛ぶのは開始と結果の2回だけ
+    assert [notifies(a) for _, _, a, _ in ch.posts] == [True, False, False, False, False, True]
+    # 球は1つずつ、5秒ごと（最初の1球の前と、最後の1球のあとにも1拍おく）
+    assert waits == [5] * (len(steps) + 1)
     assert ch.msg.edits[0]["view"] is None and ch.msg.unpins == 1
+
+
+def test_bingo_edits_only_the_cards_that_have_the_ball_and_marks_reach_and_bingo(eco, monkeypatch):
+    ch, _, cards, done = play_bingo(eco, monkeypatch, uids=(1, 2, 3))
+    steps = done["steps"]
+    for (_, _, _, msg), uid in zip(ch.posts[1:4], (1, 2, 3), strict=True):
+        hits = [s.ball for s in steps if s.ball in cards[uid]]
+        assert len(msg.edits) == len(hits)  # 数字を持たないカードは書き換えない
+        if hits:
+            last = msg.edits[-1]["embed"]
+            assert f"[{hits[-1]}]" in last.description
+            if uid in steps[-1].bingo:
+                assert "🎉" in last.title
+            elif any(uid in s.reach for s in steps):
+                assert "🔥" in last.title
+    assert any("🎉" in m.edits[-1]["embed"].title for *_, m in ch.posts[1:4] if m.edits)
+
+
+def test_bingo_keeps_going_when_edits_fail(eco, monkeypatch):
+    ch, waits, _, done = play_bingo(eco, monkeypatch, fail_edits=True)
+    assert ch.posts[-1][1].title == "🎱 ビンゴ 結果発表！" and len(waits) == len(done["steps"]) + 1
+    assert eco.wallet.balance(done["winners"][0]) > INITIAL_BALANCE - 1000  # 支払いは済んでいる
+
+
+def test_bingo_start_ping_is_split_to_fit_one_message(eco, monkeypatch):
+    cog, _ = make_cog(eco)
+    ch = LiveChannel()
+    raffle = cast("RaffleResult", {"entries": list(range(1, 121)), "prize": 120_000})
+    asyncio.run(cog._announce_bingo_start(as_guild(SimpleNamespace(id=1)), as_channel(ch), raffle))
+    assert [len(a.users) for _, _, a, _ in ch.posts] == [50, 50, 20]
+    for content, _, allowed, _ in ch.posts:
+        assert content.count("<@") == len(allowed.users) and len(content) < 2000
+        assert all(f"<@{o.id}>" in content for o in allowed.users)
+    assert ch.posts[0][1] is not None and ch.posts[1][1] is None and ch.posts[2][1] is None
+
+
+def test_commentary_changes_with_the_scene():
+    from cogs.raffle.embeds import bingo_scene, commentary
+    from domain.bingo import BingoStep
+
+    steps = [
+        BingoStep(1, (), ()),
+        BingoStep(16, (7,), ()),
+        BingoStep(31, (7, 8, 9), ()),
+        BingoStep(46, (7, 8, 9), ()),
+        BingoStep(61, (8, 9), (7,)),
+    ]
+    assert [bingo_scene(steps, i) for i in range(1, 6)] == ["normal", "reach", "multi_reach", "near", "bingo"]
+    assert "B-1" in commentary(steps, 1) and "<@" not in commentary(steps, 1)
+    assert "<@7>" in commentary(steps, 2) and "リーチ" in commentary(steps, 2)
+    third = commentary(steps, 3)
+    assert "<@8>" in third and "<@9>" in third and "<@7>" not in third  # 新しくリーチした人だけ
+    assert "3人" in commentary(steps, 4)
+    assert "<@7>" in commentary(steps, 5) and "ビンゴ" in commentary(steps, 5)
+    assert commentary(steps, 3) == commentary(steps, 3)  # 乱数を使わない
+    same_scene = [BingoStep(b, (), ()) for b in (1, 2, 3)]
+    assert len({commentary(same_scene, i).replace(f"B-{i}", "") for i in (1, 2, 3)}) == 3  # 同じ場面でも文が変わる
+
+
+def test_frame_shows_reach_and_near_players_without_leaking_the_future():
+    from cogs.raffle.embeds import bingo_frame_embed
+    from domain.bingo import play
+
+    card_a = list(CARD)
+    card_b = [6, 21, 36, 51, 66, 7, 22, 37, 52, 67, 8, 23, 0, 53, 68, 9, 24, 39, 54, 69, 10, 25, 40, 55, 70]
+    steps = play({1: card_a, 2: card_b}, [3, 18, 8, 48, 63])
+    frame = must(bingo_frame_embed(steps, 2, {1: card_a, 2: card_b}).description)
+    assert "あと2つ: <@1>" in frame and "I-18" in frame and "G-48" not in frame
+    assert bingo_frame_embed(steps, 2, {1: card_a, 2: card_b}).title == "🎱 ビンゴ 抽選中…"
+    frame = must(bingo_frame_embed(steps, 4, {1: card_a, 2: card_b}).description)
+    assert "🔥 リーチ: <@1>" in frame
+    assert bingo_frame_embed(steps, 5, {1: card_a, 2: card_b}).title == "🎱 ビンゴ！"
+
+
+def test_result_shows_every_winners_card():
+    from domain.bingo import play
+
+    steps = play({7: CARD, 8: list(CARD)}, [3, 18, 48, 63])
+    raffle = cast(
+        "RaffleResult",
+        {
+            "kind": "bingo",
+            "entries": [7, 8, 9],
+            "fee": 1000,
+            "prize": 3000,
+            "winners": [7, 8],
+            "payouts": {7: 1500, 8: 1500},
+            "cards": {7: CARD, 8: list(CARD), 9: list(CARD)},
+            "steps": steps,
+        },
+    )
+    text = must(result_embed(raffle).description)
+    assert "<@7> のカード" in text and "<@8> のカード" in text and "<@9> のカード" not in text
+    assert text.count("|[18]|") == 2
+    many = cast("RaffleResult", {**raffle, "winners": list(range(20)), "cards": dict.fromkeys(range(20), CARD)})
+    text = must(result_embed(many).description)
+    assert len(text) <= 4096 and "のカードは省略しました" in text
 
 
 def test_card_button_shows_only_your_own_card(eco, monkeypatch):
@@ -428,3 +581,32 @@ def test_card_button_shows_only_your_own_card(eco, monkeypatch):
     asyncio.run(cog.on_card(as_interaction(click(2))))
     assert shown[0][0] == "🎫 あなたのビンゴカード" and "FREE" in shown[0][1] and shown[0][2] is True
     assert shown[1][0] == "❌ カードがありません"
+
+
+# ------------------------------ ビンゴのカードの枠 ------------------------------ #
+CARD = [1, 16, 31, 46, 61, 2, 17, 32, 47, 62, 3, 18, 0, 48, 63, 4, 19, 34, 49, 64, 5, 20, 35, 50, 65]
+
+
+def test_card_text_frames_every_cell_including_the_header_and_free():
+    from cogs.raffle.embeds import card_text
+
+    text = card_text(CARD)
+    assert text.startswith("```\n") and text.endswith("\n```")
+    rows = text.strip("`").strip("\n").split("\n")
+    assert len(rows) == 13  # 罫線 7 本と、ヘッダ 1 行・数字 5 行
+    assert len({len(r) for r in rows}) == 1 and len(rows[0]) == 26  # 幅が揃う
+    assert all(r.isascii() for r in rows)  # 全角・絵文字を使わない
+    borders, cells = rows[0::2], rows[1::2]
+    assert all(set(b) <= {"+", "-", "="} and b.count("+") == 6 for b in borders)
+    assert all(r.startswith("|") and r.endswith("|") and r.count("|") == 6 for r in cells)
+    assert cells[0] == "|  B |  I |  N |  G |  O |" and rows[2].count("=") == 20  # ヘッダの下は二重線
+    assert cells[3] == "|  3 | 18 |FREE| 48 | 63 |"
+
+
+def test_card_text_marks_only_the_drawn_numbers():
+    from cogs.raffle.embeds import card_text
+
+    rows = card_text(CARD, {5, 17, 75}).strip("`").strip("\n").split("\n")
+    assert rows[5] == "|  2 |[17]| 32 | 47 | 62 |"
+    assert rows[11] == "| [5]| 20 | 35 | 50 | 65 |"  # 1桁も右に寄せて幅を保つ
+    assert len({len(r) for r in rows}) == 1 and "[75]" not in "".join(rows)  # カードに無い球は出ない
