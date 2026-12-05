@@ -46,4 +46,8 @@ class CompanyCatalogContract:
     bond_lender_min_games: int
     bond_max_open_offers: int
     bond_offer_hours: int
+    crowd_step: float
+    crowd_floor: float
+    diversity_step: float
+    diversity_cap: float
     kinds: tuple[CompanyKindContract, ...]

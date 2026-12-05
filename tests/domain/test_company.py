@@ -591,3 +591,47 @@ def test_company_bond_protects_from_president_seizure_and_seizes_on_lender_bankr
         seized_val = eco.company._seize_held_bonds_for(G, V)
     assert seized_val == int(20_000 * teiai.SEIZE_RATE)
     assert eco.company.company_bond_holdings(V, NOON) == []
+
+
+# ---------------------------------------------------------------------- #
+# 会社間のゆるい間接依存（#282: 業種混雑補正・多様性シナジー）
+# ---------------------------------------------------------------------- #
+def test_crowd_and_diversity_multipliers_pure_math():
+    assert co.crowd_mult(0) == 1.0 and co.crowd_mult(1) == 1.0
+    assert co.crowd_mult(2) == pytest.approx(0.95)
+    assert co.crowd_mult(3) == pytest.approx(0.90)
+    assert co.crowd_mult(10) == pytest.approx(co.CROWD_FLOOR)
+    assert co.diversity_mult(0) == 1.0 and co.diversity_mult(1) == 1.0
+    assert co.diversity_mult(2) == pytest.approx(1.03)
+    assert co.diversity_mult(3) == pytest.approx(1.06)
+    assert co.diversity_mult(20) == pytest.approx(1.0 + co.DIVERSITY_CAP)
+
+
+def test_crowd_and_diversity_affect_price_and_production_and_ignore_paused(eco):
+    """#282: 同業種2社で買取相場が95%に薄まり、別業種2社で生産+3%の多様性シナジーが乗る。停止中は数えない。"""
+    found(eco, U, "mine", NOON)
+    base_price = co.day_state("mine", G, co.day_of(NOON, TZ)).price
+    c_solo = eco.company.company_get(U, NOON)
+    assert c_solo["same_kind_active"] == 1 and c_solo["crowd_mult"] == 1.0
+    assert c_solo["active_kinds"] == 1 and c_solo["diversity_mult"] == 1.0
+    assert c_solo["price"] == pytest.approx(base_price)
+
+    # 2社目が同じ mine で設立 → 混雑 ×0.95、多様性はまだ 1業種（×1.0）
+    found(eco, V, "mine", NOON)
+    c_crowded = eco.company.company_get(U, NOON)
+    assert c_crowded["same_kind_active"] == 2 and c_crowded["crowd_mult"] == pytest.approx(0.95)
+    assert c_crowded["price"] == pytest.approx(round(base_price * 0.95, 4))
+    assert c_crowded["active_kinds"] == 1 and c_crowded["diversity_mult"] == 1.0
+
+    # V が生産停止すると混雑が解消される
+    assert eco.company.company_set_paused(V, True, NOON)[0]
+    assert eco.company.company_get(U, NOON)["crowd_mult"] == 1.0
+
+    # W が別業種（farm）で設立 → 稼働 2業種となり、多様性シナジー +3% で生産量が増える
+    found(eco, W, "farm", NOON)
+    c_div = eco.company.company_get(U, NOON)
+    assert c_div["active_kinds"] == 2 and c_div["diversity_mult"] == pytest.approx(1.03)
+    later = NOON + DAY / 2
+    c_after = eco.company.company_get(U, later)
+    expected_stock = co.produce("mine", 1, G, 0.0, NOON, later, TZ, diversity=1.03)
+    assert c_after["stock"] == pytest.approx(expected_stock)
