@@ -65,12 +65,17 @@ def test_trade_spread_is_nearly_zero_in_peacetime_and_wide_when_leaking():
 
 
 def test_borrow_rate_keeps_short_below_long_at_any_pin():
+    r_t = r_eff = market.BASE_RISK_FREE_PER_DAY
     for pin in (0.0, 0.01, 0.27, 0.5, 0.9):
-        short = market.borrow_rate_per_day("short", pin)
-        long_ = market.borrow_rate_per_day("long", pin)
+        add = rumor.borrow_pin_rate_per_day(pin)
+        short = market.short_borrow_fee_per_day("cs", r_t, r_eff) + add
+        long_ = market.long_borrow_rate_per_day(r_eff) + add
         assert 0 < short < long_  # 無裁定の並び（全項非負の上乗せ）は全域で保存
         assert short >= market.BORROW_RATE_PER_DAY["short"]  # 基底の貸株料は維持
-    assert market.borrow_rate_per_day("short", 0.4) > market.BORROW_RATE_PER_DAY["short"] + 0.03  # 逆日歩が立つ
+    assert (
+        market.short_borrow_fee_per_day("cs", r_t, r_eff) + rumor.borrow_pin_rate_per_day(0.4)
+        > market.BORROW_RATE_PER_DAY["short"] + 0.03
+    )  # 逆日歩が立つ
 
 
 def test_buy_and_sell_quote_charge_the_dynamic_spread():

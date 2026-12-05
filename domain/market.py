@@ -1,6 +1,6 @@
 """証券の市場（CSトークン・TEIO重工・NUMAバイオ・GOLD地金）。価格の動き・売買の計算・文字のチャート。Discord と DB に依存しない純粋なロジック。
 
-価格は全サーバー共通。4銘柄が1分ごとに、相関をもって動く（分散共分散行列とコレスキー分解）。値動きの向きは読めない（平均への引き戻しなどの偏りは入れない）。ただし、銘柄ごとに、ごく小さな期待成長率（drift。1日で GOLD 0.3%〜NUMA 1.0%、通常債の約1.3%/日より控えめ）がある。リスクを取って株を持つ理由になる。
+価格は全サーバー共通。4銘柄が1分ごとに、相関をもって動く（分散共分散行列とコレスキー分解）。値動きの向きは読めない（平均への引き戻しなどの偏りは入れない）。ただし、銘柄ごとに無リスク金利 r_t ＋ 超過リターン（1日で GOLD +0.1%〜NUMA +0.7%）がある。リスクを取って株を持つ理由になる。
 売買の手数料は今はかけていない（FEE_RATE で変えられる）。ただし情報漏洩度（#155 の噂・PIN）が高い銘柄では、
 売買のたびに動的スプレッド（buy_quote / sell_quote の spread）がかかる。ペリカも銘柄も、現実のお金とは関係ない。
 """
@@ -10,7 +10,6 @@ import random
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from domain import rumor
 from domain.errors import Failure, fail
 from domain.ports import get_catalogs
 
@@ -174,14 +173,6 @@ INTEREST_MIN_CHARGE = (
 )  # 引く金利が、この額に貯まるまでは、数えるだけで、担保から引かない（履歴を細かくしすぎない）
 
 
-def borrow_rate_per_day(side: str, pin: float = 0.0) -> float:
-    """信用金利（1日あたり）。基底の貸株料/借入金利に、情報漏洩度 π の逆選択分 π·λ·I を上乗せする（#155）。
-
-    上乗せは非負なので、short 側 < long 側 の並び（無裁定）は π の値に関わらず保たれる。
-    """
-    return BORROW_RATE_PER_DAY[side] + rumor.borrow_pin_rate_per_day(pin)
-
-
 def margin_interest_base(side: str, entry_value: float, margin: int) -> float:
     """金利をかける元の額。信用買いは借りている額、空売りは建てた総額（貸株料）。"""
     return max(0.0, entry_value - margin) if side == "long" else max(0.0, entry_value)
@@ -250,7 +241,7 @@ def next_prices(
     独立な標準正規乱数 z から、相関のある揺れ ε = L z を作り、P_i ← P_i · exp(-Σ_ii/2 + ε_i) と動かす（Σ = L Lᵀ）。
     対数の補正（-Σ_ii/2）で、揺れだけでは価格の期待値が変わらない。そこに、銘柄ごとの期待成長率（drift_per_minute）を足す。
     市場イベント（vol = {銘柄: 倍率}）で、その銘柄の揺れだけが m 倍になる（-m²Σ/2 の補正で、期待値は変わらない）。
-    有事は、全銘柄が同じ向きに動く（逆相関のヘッジが効かなくなる）。大きさは、CSトークンの ±3〜8% に、銘柄の値動きの大きさの比をかけたもの。急騰と急落は同じ確率で、打ち消し合う。
+    有事は、全銘柄が同じ向きに動く（逆相関のヘッジが効かなくなる）。大きさは、CSトークンの ±1.5〜3.5% に、銘柄の値動きの大きさの比をかけたもの。急騰と急落は同じ確率で、打ち消し合う。
     """
     z = [rng.gauss(0, 1) for _ in SYMBOLS]
     shock = [sum(CHOLESKY[i][k] * z[k] for k in range(i + 1)) for i in range(len(SYMBOLS))]

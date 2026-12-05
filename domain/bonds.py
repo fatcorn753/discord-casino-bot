@@ -6,7 +6,7 @@
 倒産の強さ（ハザード率・信用スプレッド）λ(t) は、平時は「満期までに倒産する確率が default_pct になる」基準値 λ0: 1-exp(-λ0×期間) = default_pct だが、
 帝愛銀行の超過準備 S が減って流動性が逼迫すると、つなぎ融資の貸し渋りとして λ(t) = λ0 + Δλ(S) が上がる（クレジット・クランチ。#190）。
 Δλ(S) は流動性シャドー価格 g(S)（domain/yield_curve.shadow_price）に比例し、S が尽きる（S <= 0）と crunch_spread_per_day の上限に達する。
-期待値は 通常債 104%、ジャンク債 (1-0.20)×1.20 = 96%（倒産の時期が満期でも途中でも変わらない。平時の λ0 のとき）。
+発行額面および途中買戻価格は、リスク中立ハザード λ^Q = κ_J(S, X_credit) λ^P に基づく HJB 無差別価格（domain/rates.py）で算出する（#286）。
 """
 
 import math
@@ -58,11 +58,6 @@ def interest(kind: Kind, principal: int, rate_pct: float | None = None) -> int:
 
 def maturity_payout(kind: Kind, principal: int, rate_pct: float | None = None) -> int:
     return principal + interest(kind, principal, rate_pct)
-
-
-SALE_DISCOUNT_PER_HOUR = (
-    _CFG.sale_discount_per_hour
-)  # 満期前に売るときの割引率（1時間あたり。連続複利）。市場で売る手間賃で、満期まで待つよりは必ず少し安い
 
 
 def hazard_per_hour(kind: Kind) -> float:
@@ -142,20 +137,3 @@ def credit_payoff_and_reserve_weights(
         def_q = 1.0 - surv_q
         return def_q, def_q
     return surv_q, yield_curve.maturity_weight(liq, tau) * surv_q
-
-
-def sale_value(
-    kind: Kind,
-    principal: int,
-    now: float,
-    due: float,
-    rate_pct: float | None = None,
-    discount_per_hour: float = SALE_DISCOUNT_PER_HOUR,
-) -> int:
-    """満期前に売ったときの手取り（DCF）。満期の受取額を、残り時間 τ だけ割り引く: payout × exp(-割引率 × τ)。切り捨て。
-
-    割引率は、いまの無リスク金利 + 売却スプレッド（#18。domain/rates.sale_discount_per_hour）。金利が上がると値段が下がる。
-    満期に近づくほど満期の受取額に近づく。同じ金利のままなら、満期まで待つほうが必ず多い。
-    """
-    remaining = max(0.0, (due - now) / 3600)
-    return int(maturity_payout(kind, principal, rate_pct) * math.exp(-discount_per_hour * remaining))
