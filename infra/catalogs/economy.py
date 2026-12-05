@@ -9,6 +9,7 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from domain.ports.catalog_types.economy import (
     BondKindContract,
     BondsCatalogContract,
+    CdxSectionContract,
     EconomyCatalogContract,
     KyosaiSectionContract,
     LivingCostSectionContract,
@@ -95,6 +96,21 @@ class KyosaiSection(KyosaiSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class CdxSection(CdxSectionContract):
+    epoch_days: int = Field(gt=0)
+    attach_ratio: float = Field(ge=0)
+    detach_ratio: float = Field(gt=0)
+    min_amount: int = Field(gt=0)
+    buy_fee_rate: float = Field(ge=0, lt=1)
+    sell_fee_rate: float = Field(ge=0, lt=1)
+    base_sigma_per_day: float = Field(gt=0)
+    copula_rho: float = Field(ge=0, lt=1)
+    grid_step: int = Field(gt=0)
+    min_payoff_prob: float = Field(gt=0, lt=1)
+    bypass_thermostat: bool
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class TeiaiCatalog(TeiaiCatalogContract):
     seed: int = Field(ge=0)
     labor_skim_rate: float = Field(ge=0, le=1)
@@ -166,6 +182,7 @@ class TeiaiCatalog(TeiaiCatalogContract):
     statuses: Mapping[str, TeiaiStatusConfig]
     thermostat: ThermostatSection
     kyosai: KyosaiSection
+    cdx: CdxSection
 
 
 # ------------------------------------------------------------------ #

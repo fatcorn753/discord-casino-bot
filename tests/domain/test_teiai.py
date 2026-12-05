@@ -881,7 +881,7 @@ def test_interest_auto_seizure_enters_grace_when_exhausted_and_skips_when_alread
     _interest_clock(monkeypatch, eco, now)
     eco.wallet.credit(A, 10_000, "テスト")
     eco.wallet.balance(U)
-    assert eco.bank.cds_buy(A, U, 1_000, now[0])[0]
+    assert eco.bank.cdx_buy(A, 1_000, now[0])[0]
     with eco.db.tx():
         set_test_balance(eco, U, 100)
         set_test_debt(eco, U, start, principal=start, interest_at=now[0])
@@ -891,14 +891,16 @@ def test_interest_auto_seizure_enters_grace_when_exhausted_and_skips_when_alread
         eco.wallet.balance(U) == 0 and eco.debt.debt(U) == start + teiai.compound_debt_interest(start, start, 2) - 100
     )
     assert eco.bank.grace_until(U) is not None
-    # すでに猶予中の場合、手元に現金があっても A-1 は不発で、CDS 発火と干渉しない
+    # すでに猶予中の場合、手元に現金があっても A-1 は不発で、強制破産・CDX 累積と干渉しない
     eco.wallet.credit(U, 5_000, "付与")
     now[0] += DAY
     eco.debt.accrue_all_debt_interest(now[0])
     assert eco.wallet.balance(U) == 5_000
     assert eco.bank.grace_until(U) is not None
-    done = eco.bank.grace_expire(now[0] + teiai.GRACE_HOURS * 3600 + 1)
-    assert [uid for uid, _ in done] == [U] and done[0][1]["cds_paid"] > 0
+    t_exp = now[0] + teiai.GRACE_HOURS * 3600 + 1
+    done = eco.bank.grace_expire(t_exp)
+    assert [uid for uid, _ in done] == [U] and done[0][1]["compressed"] > 0
+    assert eco.bank.cdx_status(A, t_exp)["epoch"]["realized_loss"] == done[0][1]["compressed"]
 
 
 def test_grace_penalty_accumulates_halves_duration_and_recovers_with_decay(eco, monkeypatch):

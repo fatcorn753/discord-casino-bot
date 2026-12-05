@@ -11,6 +11,8 @@ from domain.ports.contracts import (
     BankStatus,
     CdsHoldings,
     CdsQuote,
+    CdxBuyResult,
+    CdxStatus,
     EscapeResult,
     HouseAccount,
     TrustAccountStatus,
@@ -33,6 +35,7 @@ class TeiaiPanelSnapshot:
     debt: int
     grace_until: float | None
     cds: CdsHoldings
+    cdx: CdxStatus
     uid: int
     trust: TrustAccountStatus
 
@@ -115,6 +118,7 @@ class TeiaiService:
             debt=debt.debt(user_id),
             grace_until=bank.grace_until(user_id),
             cds=bank.cds_list(user_id),
+            cdx=bank.cdx_status(user_id, now),
             uid=user_id,
             trust=bank.trust_account_status(user_id, now),
         )
@@ -135,6 +139,18 @@ class TeiaiService:
 
     def cds_buy(self, guild_id: int, user_id: int, target_id: int, stake: int) -> Outcome[float]:
         return self._bank.for_guild(guild_id).cds_buy(user_id, target_id, stake, self._clock.now_ts())
+
+    def cdx_status(self, guild_id: int, user_id: int) -> CdxStatus:
+        return self._bank.for_guild(guild_id).cdx_status(user_id, self._clock.now_ts())
+
+    def cdx_buy(self, guild_id: int, user_id: int, amount: int) -> Outcome[CdxBuyResult]:
+        return self._bank.for_guild(guild_id).cdx_buy(user_id, amount, self._clock.now_ts())
+
+    def cdx_sell(self, guild_id: int, user_id: int) -> Outcome[int]:
+        return self._bank.for_guild(guild_id).cdx_sell(user_id, self._clock.now_ts())
+
+    def cdx_settle_due(self, guild_id: int, now: float) -> int:
+        return self._bank.for_guild(guild_id).cdx_settle_due(now)
 
     def debt_interest_tick(self, guild_id: int, now: float) -> int:
         """帝愛の利息（トイチ）を債務者全員へ定期反映する。"""

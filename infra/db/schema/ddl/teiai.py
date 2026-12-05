@@ -644,6 +644,34 @@ TAX_SETTLEMENTS_DDL = """
         PRIMARY KEY (guild_id, week)
     )"""
 
+CDX_EPOCHS_DDL = """
+    CREATE TABLE IF NOT EXISTS cdx_epochs (        -- サーバー全体 CDX トランチのエポック（#287）
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id      INTEGER NOT NULL DEFAULT 0,
+        started_at    REAL    NOT NULL,
+        ends_at       REAL    NOT NULL,
+        attach        INTEGER NOT NULL CHECK (attach >= 0),
+        detach        INTEGER NOT NULL CHECK (detach > attach),
+        realized_loss INTEGER NOT NULL DEFAULT 0 CHECK (realized_loss >= 0),
+        settled_rate  REAL    NOT NULL DEFAULT 0 CHECK (settled_rate >= 0 AND settled_rate <= 1),
+        status        TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'settled'))
+    )"""
+
+CDX_POSITIONS_DDL = """
+    CREATE TABLE IF NOT EXISTS cdx_positions (     -- サーバー全体 CDX トランチの保有ポジション（#287）
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id   INTEGER NOT NULL DEFAULT 0,
+        epoch_id   INTEGER NOT NULL,
+        buyer_id   INTEGER NOT NULL,
+        cost       INTEGER NOT NULL CHECK (cost > 0),
+        notional   INTEGER NOT NULL CHECK (notional > 0),
+        paid       INTEGER NOT NULL DEFAULT 0 CHECK (paid >= 0),
+        ts         REAL    NOT NULL,
+        status     TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'settled', 'sold')),
+        FOREIGN KEY (epoch_id) REFERENCES cdx_epochs (id) ON DELETE CASCADE,
+        FOREIGN KEY (guild_id, buyer_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
+    )"""
+
 STATEMENTS: tuple[str, ...] = (
     TEIAI_DEBTS_DDL,
     TEIAI_GRACE_DDL,
@@ -685,4 +713,6 @@ STATEMENTS: tuple[str, ...] = (
     TAX_REALIZED_PNL_DDL,
     TAX_LOSS_CARRY_DDL,
     TAX_SETTLEMENTS_DDL,
+    CDX_EPOCHS_DDL,
+    CDX_POSITIONS_DDL,
 )

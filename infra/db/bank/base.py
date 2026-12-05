@@ -11,6 +11,7 @@ from domain import bonds as bonds_mod
 from domain import rates, teiai, yield_curve
 from domain.ports.bridges import (
     BankruptExecutor,
+    DebtorRiskReader,
     ExcessLossSink,
     GraceEnterHook,
     INoticeSink,
@@ -20,6 +21,7 @@ from domain.ports.bridges import (
     NoOpStatusReader,
     TaxShortfallHook,
     noop_bankrupt_executor,
+    noop_debtor_risk_reader,
     noop_excess_loss_sink,
     noop_grace_enter_hook,
     noop_margin_ratio_reader,
@@ -47,6 +49,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         bankrupt_executor: BankruptExecutor | None = None,
         excess_sink: ExcessLossSink | None = None,
         tax_shortfall_hook: TaxShortfallHook | None = None,
+        debtor_risk_reader: DebtorRiskReader | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -59,6 +62,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         self._bankrupt_executor: BankruptExecutor = bankrupt_executor or noop_bankrupt_executor
         self._excess_sink: ExcessLossSink = excess_sink or noop_excess_loss_sink
         self._tax_shortfall_hook: TaxShortfallHook = tax_shortfall_hook or noop_tax_shortfall_hook
+        self._debtor_risk_reader: DebtorRiskReader = debtor_risk_reader or noop_debtor_risk_reader
 
     def _ensure_bank_children(self, guild_id: int) -> None:
         self._conn.execute(sql("bank/base", "ensure_thermostat"), (guild_id,))

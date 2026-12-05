@@ -25,6 +25,9 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
     "cds_default_payout": lambda p: (
         f"💀 CDS が的中しました。<@{p['target_id']}> の強制破産で、{p['pay']:,}ペリカ を受け取りました。"
     ),
+    "cdx_payout": lambda p: (
+        f"🛡️ CDX トランチ（エポック #{p['epoch_id']}・ペイオフ {p['rate']:.0%}）が精算され、**{p['pay']:,}ペリカ** を受け取りました。"
+    ),
     "debt_interest": lambda p: f"🕴️ 帝愛の利息が付きました（+{p['add']:,}ペリカ。日利{p['rate']:.0%}）。",
     "debt_auto_seized": lambda p: (
         f"⚖️ 帝愛の利息超過により流動資産から {p['seized']:,}ペリカ を強制回収しました（残りの借金 {p['debt']:,}ペリカ）。"

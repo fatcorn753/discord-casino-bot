@@ -65,6 +65,21 @@ class ThermostatSectionContract:
 
 
 @dataclass(frozen=True)
+class CdxSectionContract:
+    epoch_days: int
+    attach_ratio: float
+    detach_ratio: float
+    min_amount: int
+    buy_fee_rate: float
+    sell_fee_rate: float
+    base_sigma_per_day: float
+    copula_rho: float
+    grid_step: int
+    min_payoff_prob: float
+    bypass_thermostat: bool
+
+
+@dataclass(frozen=True)
 class TeiaiCatalogContract:
     seed: int
     labor_skim_rate: float
@@ -136,6 +151,7 @@ class TeiaiCatalogContract:
     statuses: Mapping[str, TeiaiStatusContract]
     thermostat: ThermostatSectionContract
     kyosai: KyosaiSectionContract
+    cdx: CdxSectionContract
 
 
 @dataclass(frozen=True)

@@ -266,103 +266,89 @@ def test_odds_follow_the_targets_risk_and_stay_in_range():
     assert teiai.cds_odds(teiai.KATAGI, 0, 1.2) < teiai.cds_odds(teiai.KATAGI, 0, 2.0)  # 維持率が低いほど危ない
 
 
-def test_cds_buy_rules(eco):
-    eco.wallet.credit(A, 5_000, "テスト")
+def test_personal_cds_is_deprecated_and_cdx_tranche_replaces_it(eco):
+    """#287: 個人別破産 CDS は廃止され、サーバー全体 CDX トランチの売買・途中売却・損失累積へ刷新されている。"""
+    from domain import cdx as cdx_mod
+
+    eco.wallet.credit(A, 50_000, "テスト")
     eco.wallet.balance(T)
-    assert not eco.bank.cds_buy(A, T, 50, time.time())[0]  # 最低額
-    assert not eco.bank.cds_buy(A, 12345, 500, time.time())[0]  # 遊んだことのない人
-    ok, odds = eco.bank.cds_buy(A, T, 500, time.time())
-    assert ok and odds == teiai.CDS_MAX_ODDS
-    go_into_debt(eco, T, OVER)
-    assert eco.bank.cds_buy(A, T, 500, time.time())[1].code == "cds_target_in_grace"  # 猶予に入ってからは掛けられない
+    ok_old, err_old = eco.bank.cds_buy(A, T, 500, NOW)
+    assert not ok_old and err_old.code == "cds_deprecated"
+
+    # CDX 最低購入額・残高チェック
+    assert eco.bank.cdx_buy(A, cdx_mod.MIN_AMOUNT - 1, NOW)[1].code == "cdx_min_amount"
+    ok, bought = eco.bank.cdx_buy(A, 5_000, NOW)
+    assert ok and bought["cost"] == 5_000 and bought["notional"] > 5_000
+    status = eco.bank.cdx_status(A, NOW)
+    assert len(status["my_positions"]) == 1 and status["my_sell_total"] < 5_000  # 往復はスプレッド分だけ損
+
+    # 途中売却できる
+    bal_before = eco.wallet.balance(A)
+    ok_sell, got = eco.bank.cdx_sell(A, NOW)
+    assert ok_sell and 0 < got < 5_000 and eco.wallet.balance(A) == bal_before + got
+    assert eco.bank.cdx_sell(A, NOW)[1].code == "cdx_no_position"
 
 
-def test_cds_on_someone_else_pays_only_on_forced_bankruptcy_and_capped_by_their_debt(eco):
-    eco.wallet.credit(A, 60_000, "テスト")  # 預金者（払い戻しの原資が、猶予ラインの借金の半分を超える額）
-    eco.bank.bank_deposit(A, 50_000, NOW)
-    eco.wallet.credit(B, 5_000, "テスト")  # CDS の買い手
+def test_cdx_accumulates_compressed_debt_and_pays_on_maturity_or_detach(eco):
+    """#287: 猶予前自己破産は累積されず、強制破産・猶予内破産の compressed のみ累積し、免責点超で配当が出る。"""
+    from domain import cdx as cdx_mod
+
+    eco.wallet.credit(A, 200_000, "テスト")
+    eco.bank.bank_deposit(A, 150_000, NOW)  # 支払い原資
+    eco.wallet.credit(B, 20_000, "テスト")
     eco.wallet.balance(T)
-    assert eco.bank.cds_buy(B, T, 2_000, NOW)[0]  # 掛け金2,000・15倍 → 配当の見込み 30,000
-    balance_before = eco.wallet.balance(B)
-    go_into_debt(eco, T, OVER)  # 猶予の線を超える借金 → 猶予
-    cash_before = eco.bank.bank_status(NOW)["cash"]
-    until = eco.bank.grace_until(T)
-    debt = eco.debt.debt(T)
+    ok, bought = eco.bank.cdx_buy(B, 5_000, NOW)
+    assert ok
+    notional = bought["notional"]
+    ep0 = eco.bank.cdx_status(B, NOW)["epoch"]
+
+    # 猶予前の自己破産では CDX の realized_loss は増えない（結託防止）
+    go_into_debt(eco, T, 6_000)
+    assert eco.bank.grace_until(T) is None
+    assert eco.debt.bankrupt(T)[0]
+    assert eco.bank.cdx_status(B, NOW)["epoch"]["realized_loss"] == 0
+
+    # 破産猶予入り後の強制破産で compressed が累積する
+    t2 = 99
+    eco.wallet.balance(t2)
+    go_into_debt(eco, t2, ep0["attach"] + 30_000)
+    until = eco.bank.grace_until(t2)
+    assert until is not None
     done = eco.bank.grace_expire(until + 1)
-    result = done[0][1]
-    assert result["cds_paid"] == int(teiai.CDS_PAYOUT_CAP_RATE * debt)  # 見込み 30,000 でも、借金の半分まで
-    assert eco.wallet.balance(B) == balance_before + result["cds_paid"]
-    assert (
-        eco.bank.bank_status(NOW)["cash"] < cash_before
-    )  # 配当は、銀行の手元現金から出る（準備率 100% なので、信託は削られない）
+    compressed = done[0][1]["compressed"]
+    assert compressed > ep0["attach"]
+    ep1 = eco.bank.cdx_status(B, until + 1)["epoch"]
+    assert ep1["realized_loss"] == compressed
+
+    # 満期到来で T(L) * notional が支払われる
+    b_before = eco.wallet.balance(B)
+    paid = eco.bank.cdx_settle_due(ep0["ends_at"] + 1)
+    want_rate = cdx_mod.tranche_payoff_rate(compressed, ep0["attach"], ep0["detach"])
+    assert paid == int(notional * want_rate) > 0
+    assert eco.wallet.balance(B) == b_before + paid
 
 
-def test_cds_pays_nothing_if_the_target_declares_bankruptcy_before_the_grace(eco):
-    eco.wallet.credit(B, 5_000, "テスト")
-    eco.wallet.balance(T)
-    eco.bank.cds_buy(B, T, 1_000, NOW)
-    go_into_debt(eco, T, 6_000)  # 借金はあるが、猶予（借金が GRACE_DEBT 以上）には入っていない
-    assert eco.bank.grace_until(T) is None and eco.debt.debt(T) > 0
-    before = eco.wallet.balance(B)
-    ok, result = eco.debt.bankrupt(T)  # 猶予に入る前の自己破産 → 配当なし（結託対策）
-    assert ok and result["cds_paid"] == 0 and eco.wallet.balance(B) == before
-    assert eco.bank.cds_list(B)["bought"] == []  # 無効になっている
-
-
-def test_cds_pays_even_if_the_target_declares_bankruptcy_himself_during_the_grace(eco):
-    eco.wallet.credit(A, 60_000, "テスト")  # 預金者（払い戻しの原資が、猶予ラインの借金の半分を超える額）
-    eco.bank.bank_deposit(A, 50_000, NOW)
-    eco.wallet.credit(B, 5_000, "テスト")
-    eco.wallet.balance(T)
-    assert eco.bank.cds_buy(B, T, 1_000, NOW)[0]
-    go_into_debt(eco, T, OVER)
-    assert eco.bank.grace_until(T) is not None
-    debt = eco.debt.debt(T)
-    before = eco.wallet.balance(B)
-    ok, result = eco.debt.bankrupt(T)  # 猶予に入ってから、時間切れの直前に自分で破産しても、配当は出る
-    assert ok and result["forced"] is False
-    assert result["cds_paid"] == min(int(1_000 * 15.0), int(teiai.CDS_PAYOUT_CAP_RATE * debt))
-    assert eco.wallet.balance(B) == before + result["cds_paid"]
-
-
-def test_cds_expires_if_nothing_happens(eco):
-    eco.wallet.credit(B, 5_000, "テスト")
-    eco.wallet.balance(T)
-    eco.bank.cds_buy(B, T, 1_000, NOW)
-    assert len(eco.bank.cds_list(B)["bought"]) == 1
-    eco.bank.grace_expire(NOW + (teiai.CDS_TERM_DAYS + 1) * 86400)
-    assert eco.bank.cds_list(B)["bought"] == []
-
-
-def test_self_cds_covers_only_what_assets_cannot_and_gives_no_cash(eco):
-    eco.wallet.credit(A, 20_000, "テスト")
-    eco.bank.bank_deposit(A, 10_000, NOW)
-    eco.wallet.credit(B, 5_000, "テスト")
-    assert eco.bank.cds_buy(B, B, 1_000, NOW)[0]  # 自分に掛ける（15倍・見込み 15,000）
+def test_cdx_bypasses_thermostat_and_hits_kyosai_when_cash_and_trust_exhausted(eco):
+    """#287: CDX 支払いはサーモスタット熱浴をバイパスし、現金・信託枯渇時は帝愛共済へ直結する。"""
+    eco.wallet.credit(A, 50_000, "テスト")
+    eco.wallet.credit(B, 50_000, "テスト")
+    # A が共済口を持つ
     with eco.db.tx():
-        cash = eco.wallet.balance(B)
-        eco.debt.owe_for(G, B, cash + 3_000, "テスト")  # 手元の現金 + 3,000 の負け
-    assert eco.debt.debt(B) == 0 and eco.debt.status(B) == teiai.KATAGI  # 借金にも地下落ちにもならない
-    assert eco.wallet.balance(B) == 0  # 先に、自分の資産（現金）が差し押さえられている（CDS は、その先の 3,000 だけ）
-    assert eco.bank.cds_list(B)["bought"] == []  # 使い切り
-
-
-def test_self_cds_does_not_protect_assets_first_loss_is_borne_by_the_player(eco):
-    eco.wallet.credit(B, 5_000, "テスト")
-    eco.bank.cds_buy(B, B, 1_000, NOW)
-    total_before = eco.wallet.balance(B) + eco.bank.deposit_of(B)
+        eco.db.conn.execute(
+            "INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, 5000) "
+            "ON CONFLICT(guild_id, user_id) DO UPDATE SET units=5000",
+            (G, A),
+        )
+        eco.db.conn.execute("UPDATE kyosai_state SET house_units = 5000 WHERE guild_id=?", (G,))
+    ok, _ = eco.bank.cdx_buy(B, 5_000, NOW)
+    assert ok
+    ep = eco.bank.cdx_status(B, NOW)["epoch"]
+    # 銀行現金を 0 にしてから detach 到達の巨大破産を起こす
+    eco.bank.bank_set_for(G, 0, 0)
     with eco.db.tx():
-        eco.debt.owe_for(G, B, 12_000, "テスト")
-    # 掛け金を払い、さらに自分の資産で払える分は失う。CDS は、残りだけ
-    assert eco.wallet.balance(B) + eco.bank.deposit_of(B) < total_before - 1_000
-
-
-def test_self_cds_total_payout_is_capped(eco):
-    eco.wallet.credit(B, 100_000, "テスト")
-    assert eco.bank.cds_buy(B, B, 3_000, NOW)[0]  # 15倍・見込み 45,000
-    ok, why = eco.bank.cds_buy(B, B, 1_000, NOW)  # 合計 60,000 > 50,000
-    assert not ok and why.code == "cds_self_cap" and why.params["cap"] == teiai.CDS_SELF_CAP
-    assert eco.bank.cds_buy(B, B, 300, NOW)[0]  # 合計 49,500 までなら買える
+        eco.bank.cds_settle_default_for(G, T, ep["detach"], NOW + 10)
+    # サーモスタットをバイパスして共済口主 A に超過損失が課される
+    assert eco.wallet.balance(A) < 50_000 + INITIAL_BALANCE or eco.debt.debt(A) > 0
 
 
 # ----------------------------- 種銭・信用ダブル・預金の差し押さえ ----------------------------- #
@@ -421,10 +407,9 @@ def test_panel_shows_meter_grace_list_and_my_cds(eco):
 
     eco.wallet.credit(A, 20_000, "テスト")
     eco.bank.bank_deposit(A, 10_000, NOW)
-    eco.wallet.credit(B, 5_000, "テスト")
+    eco.wallet.credit(B, 10_000, "テスト")
     eco.wallet.balance(T)
-    eco.bank.cds_buy(B, T, 1_000, NOW)
-    eco.bank.cds_buy(B, B, 500, NOW)
+    assert eco.bank.cdx_buy(B, 2_000, NOW)[0]
     text = panel_embed(make_test_bot(repos=eco).services.teiai, G, A).description
     assert (
         "帝愛銀行" in must(panel_embed(make_test_bot(repos=eco).services.teiai, G, A).title)
@@ -434,9 +419,9 @@ def test_panel_shows_meter_grace_list_and_my_cds(eco):
     go_into_debt(eco, T, OVER)
     e = panel_embed(make_test_bot(repos=eco).services.teiai, G, B)
     names = [f.name for f in e.fields]
-    assert any("破産猶予" in must(n) for n in names) and any("CDS" in must(n) for n in names)
-    mine = next(f for f in e.fields if f.name == "あなた").value
-    assert "自分" in must(mine) and f"<@{T}>" in must(mine)  # 持っている CDS（自分と他人）が並ぶ
+    assert any("破産猶予" in must(n) for n in names) and any("CDX" in must(n) for n in names)
+    cdx_field = next(f for f in e.fields if "CDX" in must(f.name)).value
+    assert "あなたの保有" in must(cdx_field) and "累積不良債権" in must(cdx_field)
 
 
 def test_panel_shows_frozen_state(eco):

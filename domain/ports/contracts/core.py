@@ -165,6 +165,66 @@ class CdsHoldings(TypedDict):
     on_me: int  # 自分に掛けられている件数
 
 
+class CdxDebtorSnapshot(TypedDict):
+    """CDX 評価用のアクティブ債務者リスクスナップショット（#287）。"""
+
+    user_id: int
+    liquid_net: float
+    debt: float
+    loss_given_default: float
+    sigma_per_day: float
+
+
+class CdxEpochRow(TypedDict):
+    """サーバー全体 CDX トランチのエポック（cdx_epochs 表の行）。"""
+
+    id: int
+    guild_id: int
+    started_at: float
+    ends_at: float
+    attach: int
+    detach: int
+    realized_loss: int
+    settled_rate: float
+    status: str  # active / settled
+
+
+class CdxPositionRow(TypedDict):
+    """サーバー全体 CDX トランチの保有ポジション（cdx_positions 表の行）。"""
+
+    id: int
+    guild_id: int
+    epoch_id: int
+    buyer_id: int
+    cost: int
+    notional: int
+    paid: int
+    ts: float
+    status: str  # active / settled / sold
+
+
+class CdxBuyResult(TypedDict):
+    """CDX トランチ購入の結果（cdx_buy の成功ペイロード）。"""
+
+    position_id: int
+    epoch_id: int
+    cost: int
+    notional: int
+    expected_payoff: float
+    ends_at: float
+
+
+class CdxStatus(TypedDict):
+    """サーバー全体 CDX トランチの現在状況（UI 表示用）。"""
+
+    epoch: CdxEpochRow
+    expected_payoff: float
+    realized_rate: float
+    total_notional: int
+    my_positions: list[CdxPositionRow]
+    my_sell_total: int
+
+
 class MarginStatus(TypedDict):
     """信用口座の維持率。建玉がなければ ratio は None。"""
 

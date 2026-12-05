@@ -6,6 +6,9 @@ Bridge パターン / Constructor DI / OCP 戦略ステップで組み立てる�
 
 from dataclasses import dataclass
 
+from domain import cdx as cdx_mod
+from domain import market as market_mod
+from domain import teiai as teiai_mod
 from domain.ports.bridges import (
     compose_asset_collectors,
     compose_asset_seizure_steps,
@@ -16,7 +19,9 @@ from domain.ports.bridges import (
     compose_valuation_sources,
 )
 from domain.ports.clock import IClock
+from domain.ports.contracts import CdxDebtorSnapshot
 from domain.ports.repos import IRepositoryBundle
+from domain.types import asset_groups
 from infra.clock import ConfigClock
 from infra.db import schema
 from infra.db.account import AccountCore
@@ -225,6 +230,33 @@ def open_repositories(
         db, wealthy_reader=lazy_wealthy_reader(lambda: wallet.wealthy_ids_for), strict=strict, profile=profile
     )
 
+    def _read_debtor_risks(guild_id: int, now: float) -> list[CdxDebtorSnapshot]:
+        prices = market.latest_prices()
+        parts_by_user = assets.for_guild(guild_id).asset_parts(now)
+        out: list[CdxDebtorSnapshot] = []
+        for uid, parts in parts_by_user.items():
+            d_amt = -parts.get("debt", 0)
+            if d_amt <= 0:
+                continue
+            exposures: dict[str, float] = {}
+            for sym, units, _cost in crypto.holdings_for(guild_id, uid):
+                if sym in prices:
+                    exposures[sym] = exposures.get(sym, 0.0) + units * prices[sym] / market_mod.UNIT
+            for side, sym, units, _entry, _m in margin.margin_positions_for(guild_id, uid):
+                if sym in prices:
+                    sign = 1.0 if side == "long" else -1.0
+                    exposures[sym] = exposures.get(sym, 0.0) + sign * units * prices[sym] / market_mod.UNIT
+            out.append(
+                {
+                    "user_id": uid,
+                    "liquid_net": float(asset_groups(parts)["liquid_net"]),
+                    "debt": float(d_amt),
+                    "loss_given_default": float(max(0, d_amt - teiai_mod.BANKRUPT_FLOOR)),
+                    "sigma_per_day": cdx_mod.portfolio_daily_sigma(exposures),
+                }
+            )
+        return out
+
     bank = BankRepo(
         db,
         account,
@@ -239,6 +271,7 @@ def open_repositories(
         tax_shortfall_hook=lazy_tax_shortfall_hook(
             lambda: lambda g, u, amt, reason: debt.owe_for(g, u, amt, reason, bank_claim=amt)
         ),
+        debtor_risk_reader=_read_debtor_risks,
         strict=strict,
     )
     debt = DebtRepo(
