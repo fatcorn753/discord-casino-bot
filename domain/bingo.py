@@ -53,6 +53,11 @@ def _open_counts(card: list[int], drawn: set[int]) -> list[int]:
     return [sum(1 for i in line if card[i] != FREE and card[i] not in drawn) for line in LINES]
 
 
+def remaining(card: list[int], drawn: set[int]) -> int:
+    """いちばん揃いそうな線の、残りのマスの数（0 ならビンゴ、1 ならリーチ）。"""
+    return min(_open_counts(card, drawn))
+
+
 def is_bingo(card: list[int], drawn: set[int]) -> bool:
     return 0 in _open_counts(card, drawn)
 

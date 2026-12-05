@@ -34,6 +34,14 @@ def test_play_stops_at_the_first_line_and_reach_comes_first():
     assert steps[2].reach == (1,) and steps[-1].bingo == (1,) and 1 not in steps[-1].reach
 
 
+def test_remaining_counts_the_closest_line():
+    card = [1, 16, 31, 46, 61, 2, 17, 32, 47, 62, 3, 18, 0, 48, 63, 4, 19, 34, 49, 64, 5, 20, 35, 50, 65]
+    assert bingo.remaining(card, set()) == 4  # 中央 FREE を含む線は、最初から 4 つ
+    assert bingo.remaining(card, {3, 18}) == 2
+    assert bingo.remaining(card, {3, 18, 48}) == 1 and bingo.is_reach(card, {3, 18, 48})
+    assert bingo.remaining(card, {3, 18, 48, 63}) == 0
+
+
 def test_same_ball_bingo_is_shared_and_the_prize_split_favours_earlier_joiners():
     card = [1, 16, 31, 46, 61, 2, 17, 32, 47, 62, 3, 18, 0, 48, 63, 4, 19, 34, 49, 64, 5, 20, 35, 50, 65]
     steps = bingo.play({7: card, 8: list(card)}, [3, 18, 48, 63])
