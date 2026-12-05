@@ -95,6 +95,16 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             debt = self._account.debt(gid, user_id)
             if debt > 0:
                 return False, fail("debt_blocks", debt=debt, verb="買えません")
+            if kind == opt.PAIR:
+                assert symbol2 is not None
+                if reason := self._market.pin_reason(symbol, "buy_pair_long"):
+                    return False, reason
+                if reason := self._market.pin_reason(symbol2, "buy_pair_short"):
+                    return False, reason
+            else:
+                pin_action = "buy_call" if kind == opt.CALL else "buy_put"
+                if reason := self._market.pin_reason(symbol, pin_action):
+                    return False, reason
             prices = self._market.latest_prices()
             spot = prices.get(symbol)
             spot2 = prices.get(symbol2) if kind == opt.PAIR and symbol2 is not None else None
@@ -178,6 +188,9 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             debt = self._account.debt(gid, user_id)
             if debt > 0:
                 return False, fail("debt_blocks", debt=debt, verb="売れません")
+            pin_action = "write_call" if kind == opt.CALL else "write_put"
+            if reason := self._market.pin_reason(symbol, pin_action):
+                return False, reason
             spot = self._market.latest_prices().get(symbol)
             if spot is None:
                 return False, fail("market_no_price")
@@ -393,14 +406,14 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 sql("options", "get_active_option_side"),
                 (option_id, gid, user_id),
             )
-            # 持っているコールは、ストップ安では売れない
-            if (
-                held
-                and held["side"] != "short"
-                and held["kind"] == "call"
-                and (reason := self._market.pin_reason(held["symbol"], "sell_call"))
-            ):
-                return False, reason
+            # 張り付き中の途中売却・買い戻しロック（#314: 買い手・売り手不在側を止める）
+            if held and held["kind"] in (opt.CALL, opt.PUT):
+                if held["side"] == "short":
+                    pin_action = "cover_call" if held["kind"] == opt.CALL else "cover_put"
+                else:
+                    pin_action = "sell_call" if held["kind"] == opt.CALL else "sell_put"
+                if reason := self._market.pin_reason(held["symbol"], pin_action):
+                    return False, reason
             return self.option_close_locked_for(gid, user_id, option_id, now, taxable=True)
 
     def option_settle(self, now: float) -> list[OptionSettleRow]:
