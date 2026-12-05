@@ -82,17 +82,25 @@ async def margin_close(
 def _rate_hint(cog: "MarketCog", guild_id: int, side: str, symbol: str) -> str:
     """発注・約定画面に出す信用金利・逆日歩の 1 行説明（専門用語なし）。"""
     rates = cog._market_svc.margin_rates_info(guild_id)
+    extra = rates.get("leak_add", {}).get(symbol, 0.0)
     if side == "long":
-        why = "・銀行逼迫中のため上昇" if rates["tight"] else ""
-        return f"信用買い金利: **1日 {rates['long_rate']:.2%}**（借入分に日割り{why}）"
+        long_rate = rates.get("long_rates", {}).get(symbol, rates["long_rate"])
+        notes = []
+        if rates["tight"]:
+            notes.append("銀行逼迫中のため上昇")
+        if extra > 0:
+            notes.append("噂・決算リークによる上乗せ中")
+        why = f"・{'・'.join(notes)}" if notes else ""
+        return f"信用買い金利: **1日 {long_rate:.2%}**（借入分に日割り{why}）"
     net_1x = rates["short_rebate_1x"][symbol]
     borrow = rates["short_borrow_fee"][symbol]
     if net_1x < 0:
-        why = (
-            "ストップ高や銀行逼迫の影響"
-            if rates["tight"] or borrow > market.BORROW_RATE_PER_DAY["short"] * 2
-            else "品貸料が上昇"
-        )
+        if extra > 0:
+            why = "噂・決算リークの影響"
+        elif rates["tight"] or borrow > market.BORROW_RATE_PER_DAY["short"] * 2:
+            why = "ストップ高や銀行逼迫の影響"
+        else:
+            why = "品貸料が上昇"
         return (
             f"⚠️ **逆日歩発生中**: 1日あたり約 **{-net_1x:.2%}** の負担"
             f"（品貸料 {borrow:.2%} − 現金担保利息 {rates['r_t']:.2%}／{why}）"

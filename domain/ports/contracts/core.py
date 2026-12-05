@@ -126,6 +126,8 @@ class MarginRateQuote(TypedDict):
     r_t: float
     r_eff: float
     long_rate: float
+    long_rates: NotRequired[dict[str, float]]  # 銘柄別の信用買い金利（r_long + #155 の情報漏洩度 π 上乗せ分。#315）
+    leak_add: NotRequired[dict[str, float]]  # 銘柄別の情報漏洩度 π による日利上乗せ分（#315）
     short_borrow_fee: dict[str, float]
     short_rebate_1x: dict[str, float]
     surplus: float
