@@ -64,17 +64,25 @@ async def option_buy(
     seconds = opt.OPTION_HOURS * 3600
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
-    def quote(price: float) -> tuple[Failure | None, float, int, int]:
+    def quote(gid: int, price: float) -> tuple[Failure | None, float, int, int]:
         now = cog._market_svc.clock.now_ts()
         events = cog._market_svc.option_events(now)
+        rf = cog._market_svc.risk_free_per_day(gid)
         if pair and symbol2 is not None:
-            per = opt.pair_ask_rate(sym.key, symbol2, seconds, now, events)
+            per = opt.pair_ask_rate(sym.key, symbol2, seconds, now, events, risk_free_per_day=rf)
             strike = price
         else:
             strike = opt.strike_for(kind, price, strike_pct)
             if strike <= 0:
                 return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0
-            per = opt.ask_per_unit(kind, sym.key, price, strike, seconds, now, events)
+            if not opt.is_reachable_strike(kind, strike):
+                return (
+                    fail("option_strike_unreachable", min_price=market.MIN_PRICE, max_price=market.MAX_PRICE),
+                    strike,
+                    0,
+                    0,
+                )
+            per = opt.ask_per_unit(kind, sym.key, price, strike, seconds, now, events, risk_free_per_day=rf)
         ok_units, quoted = opt.units_for_budget(amount, per)
         if not ok_units:
             assert isinstance(quoted, Failure)
@@ -88,7 +96,7 @@ async def option_buy(
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)
         price = cog._market_svc.latest_price(sym.key)
-        err, strike, units, cost = quote(price)
+        err, strike, units, cost = quote(gid, price)
         if err is not None:
             await ui.reply_error(interaction, format_failure(err), title=f"{name}を買えません")
             return
@@ -151,19 +159,29 @@ async def option_write(
     seconds = opt.OPTION_HOURS * 3600
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
-    def quote(price: float) -> tuple[Failure | None, float, int, int, int, str | None]:
+    def quote(gid: int, price: float) -> tuple[Failure | None, float, int, int, int, str | None]:
         now = cog._market_svc.clock.now_ts()
         events = cog._market_svc.option_events(now)
+        rf = cog._market_svc.risk_free_per_day(gid)
         strike = opt.strike_for(kind, price, strike_pct)
         if strike <= 0:
             return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0, 0, None
+        if not opt.is_reachable_strike(kind, strike):
+            return (
+                fail("option_strike_unreachable", min_price=market.MIN_PRICE, max_price=market.MAX_PRICE),
+                strike,
+                0,
+                0,
+                0,
+                None,
+            )
         per_margin = opt.margin_per_unit(kind, sym.key, price, strike, seconds, now, events)
         ok_units, quoted = opt.units_for_budget(amount, per_margin)
         if not ok_units:
             assert isinstance(quoted, Failure)
             return quoted, strike, 0, 0, 0, None
         assert isinstance(quoted, int)
-        bid = opt.bid_per_unit(kind, sym.key, price, strike, seconds, now, events)
+        bid = opt.bid_per_unit(kind, sym.key, price, strike, seconds, now, events, risk_free_per_day=rf)
         elevation = opt.margin_elevation_kind(kind, sym.key, price, strike, seconds, now, events)
         return (
             None,
@@ -177,7 +195,7 @@ async def option_write(
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)
         price = cog._market_svc.latest_price(sym.key)
-        err, strike, units, margin, premium, elevation = quote(price)
+        err, strike, units, margin, premium, elevation = quote(gid, price)
         if err is not None:
             await ui.reply_error(interaction, format_failure(err), title=f"{label}できません")
             return

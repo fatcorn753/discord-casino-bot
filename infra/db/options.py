@@ -101,17 +101,24 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if spot is None or (kind == opt.PAIR and spot2 is None):
                 return False, fail("market_no_price")
             seconds, events = opt.OPTION_HOURS * 3600, self._option_events(now)
+            rf = self._bank.risk_free_per_day_for(gid, now)
             if kind == opt.PAIR:
                 assert symbol2 is not None
                 strike = spot
-                per_unit = opt.pair_ask_rate(symbol, symbol2, seconds, now, events)
+                per_unit = opt.pair_ask_rate(symbol, symbol2, seconds, now, events, risk_free_per_day=rf)
             else:
                 strike = opt.strike_for(
                     kind, spot, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct
                 )
                 if strike <= 0:
                     return False, fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)
-                per_unit = opt.ask_per_unit(kind, symbol, spot, strike, seconds, now, events)
+                if not opt.is_reachable_strike(kind, strike):
+                    return False, fail(
+                        "option_strike_unreachable",
+                        min_price=market_mod.MIN_PRICE,
+                        max_price=market_mod.MAX_PRICE,
+                    )
+                per_unit = opt.ask_per_unit(kind, symbol, spot, strike, seconds, now, events, risk_free_per_day=rf)
             ok_units, quoted = opt.units_for_budget(amount, per_unit)
             if not ok_units:
                 assert isinstance(quoted, Failure)
@@ -177,7 +184,14 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             strike = opt.strike_for(kind, spot, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct)
             if strike <= 0:
                 return False, fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)
+            if not opt.is_reachable_strike(kind, strike):
+                return False, fail(
+                    "option_strike_unreachable",
+                    min_price=market_mod.MIN_PRICE,
+                    max_price=market_mod.MAX_PRICE,
+                )
             seconds, events = opt.OPTION_HOURS * 3600, self._option_events(now)
+            rf = self._bank.risk_free_per_day_for(gid, now)
             per_margin = opt.margin_per_unit(kind, symbol, spot, strike, seconds, now, events)
             ok_units, quoted = opt.units_for_budget(amount, per_margin)
             if not ok_units:
@@ -188,7 +202,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if units < 1:
                 return False, fail("option_write_too_small")
             margin = math.ceil(round(units * per_margin, 6))
-            bid = opt.bid_per_unit(kind, symbol, spot, strike, seconds, now, events)
+            bid = opt.bid_per_unit(kind, symbol, spot, strike, seconds, now, events, risk_free_per_day=rf)
             premium = max(0, int(bid * units))
             bal = self._account.raw_balance(gid, user_id)
             if bal < margin:
@@ -240,8 +254,16 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             return 0
         if row["expiry"] <= now:
             return opt.intrinsic(row["kind"], row["units"], spot, row["strike"])
+        rf = self._bank.risk_free_per_day_for(int(row["guild_id"]), now)
         ask = opt.ask_per_unit(
-            row["kind"], row["symbol"], spot, row["strike"], row["expiry"] - now, now, self._option_events(now)
+            row["kind"],
+            row["symbol"],
+            spot,
+            row["strike"],
+            row["expiry"] - now,
+            now,
+            self._option_events(now),
+            risk_free_per_day=rf,
         )
         return math.ceil(round(ask * row["units"], 6))
 
@@ -263,6 +285,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if row["expiry"] <= now:
                 value = opt.pair_intrinsic(row["units"], row["spot"], row_spot2, spot, spot2)
             else:
+                rf = self._bank.risk_free_per_day_for(int(row["guild_id"]), now)
                 rate = opt.pair_bid_rate(
                     row["symbol"],
                     symbol2,
@@ -271,13 +294,22 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                     row["expiry"] - now,
                     now,
                     self._option_events(now),
+                    risk_free_per_day=rf,
                 )
                 value = int(rate * row["units"])
         elif row["expiry"] <= now:
             value = opt.intrinsic(row["kind"], row["units"], spot, row["strike"])
         else:
+            rf = self._bank.risk_free_per_day_for(int(row["guild_id"]), now)
             bid = opt.bid_per_unit(
-                row["kind"], row["symbol"], spot, row["strike"], row["expiry"] - now, now, self._option_events(now)
+                row["kind"],
+                row["symbol"],
+                spot,
+                row["strike"],
+                row["expiry"] - now,
+                now,
+                self._option_events(now),
+                risk_free_per_day=rf,
             )
             value = int(bid * row["units"])
         return min(value, row["premium"] * opt.PAYOUT_CAP_MULT)

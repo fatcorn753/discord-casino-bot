@@ -115,6 +115,19 @@ def is_valid_strike_pct(pct: float) -> bool:
     return math.isfinite(pct) and -1.0 < pct < 1.0
 
 
+def is_reachable_strike(kind: str, strike: float) -> bool:
+    """価格上下限（MIN_PRICE..MAX_PRICE）の範囲内でイン・ザ・マネーになり得る権利行使価格か（#312）。"""
+    if kind == CALL:
+        return 0 < strike < market.MAX_PRICE
+    return strike > market.MIN_PRICE
+
+
+def forward_factor(symbol: str, seconds: float, risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY) -> float:
+    """満期 seconds 秒後までの期待成長率倍率 exp(μ_i · T)（#312）。"""
+    mu_per_day = market.drift_per_day(market.BY_KEY[symbol], risk_free_per_day)
+    return math.exp(mu_per_day * max(0.0, seconds) / 86400.0)
+
+
 def units_for_budget(amount: int, per_unit: float) -> Outcome[int]:
     """1口あたり単価の精度下限と口数の安全上限を検証し、budget で扱える口数を返す。"""
     if not math.isfinite(per_unit) or per_unit <= 0:
@@ -154,18 +167,36 @@ def strike_for(kind: str, spot: float, pct: float | None = None) -> float:
 
 
 def ask_per_unit(
-    kind: str, symbol: str, spot: float, strike: float, seconds: float, now: float = 0.0, events=()
+    kind: str,
+    symbol: str,
+    spot: float,
+    strike: float,
+    seconds: float,
+    now: float = 0.0,
+    events=(),
+    *,
+    risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
 ) -> float:
-    """買うときの、1口あたりの値段（ペリカ）。公正価格 +SPREAD（情報漏洩度が高い銘柄はさらに上乗せ・#155）。1口 = 1枚の 1/UNIT。"""
-    fair = fair_price(kind, spot, strike, total_variance(symbol, seconds, now, events))
+    """買うときの、1口あたりの値段（ペリカ）。フォワード価格での公正価格 +SPREAD（#155・#312）。1口 = 1枚の 1/UNIT。"""
+    forward = spot * forward_factor(symbol, seconds, risk_free_per_day)
+    fair = fair_price(kind, forward, strike, total_variance(symbol, seconds, now, events))
     return fair * (1 + effective_spread(pin_of(events, symbol))) / market.UNIT
 
 
 def bid_per_unit(
-    kind: str, symbol: str, spot: float, strike: float, seconds: float, now: float = 0.0, events=()
+    kind: str,
+    symbol: str,
+    spot: float,
+    strike: float,
+    seconds: float,
+    now: float = 0.0,
+    events=(),
+    *,
+    risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
 ) -> float:
-    """売るときの、1口あたりの値段（ペリカ）。公正価格 −SPREAD（#155 の上乗せあり）。"""
-    fair = fair_price(kind, spot, strike, total_variance(symbol, seconds, now, events))
+    """売るときの、1口あたりの値段（ペリカ）。フォワード価格での公正価格 −SPREAD（#155・#312）。"""
+    forward = spot * forward_factor(symbol, seconds, risk_free_per_day)
+    fair = fair_price(kind, forward, strike, total_variance(symbol, seconds, now, events))
     return fair * (1 - effective_spread(pin_of(events, symbol))) / market.UNIT
 
 
@@ -226,16 +257,38 @@ def pair_fair_rate(rel_a: float, rel_b: float, variance: float) -> float:
     return fair_price(CALL, rel_a, rel_b, variance)
 
 
-def pair_ask_rate(a: str, b: str, seconds: float, now: float = 0.0, events=()) -> float:
-    """買うときの、想定元本 1 ペリカあたりの値段（買った直後。A も B も 1）。公正価格 +SPREAD（#155 の上乗せあり）。"""
+def pair_ask_rate(
+    a: str,
+    b: str,
+    seconds: float,
+    now: float = 0.0,
+    events=(),
+    *,
+    risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
+) -> float:
+    """買うときの、想定元本 1 ペリカあたりの値段（買った直後。A も B も 1）。各銘柄のフォワード倍率を反映（#155・#312）。"""
     spread = effective_spread(max(pin_of(events, a), pin_of(events, b)))
-    return pair_fair_rate(1.0, 1.0, pair_variance(a, b, seconds, now, events)) * (1 + spread)
+    fa = forward_factor(a, seconds, risk_free_per_day)
+    fb = forward_factor(b, seconds, risk_free_per_day)
+    return pair_fair_rate(fa, fb, pair_variance(a, b, seconds, now, events)) * (1 + spread)
 
 
-def pair_bid_rate(a: str, b: str, rel_a: float, rel_b: float, seconds: float, now: float = 0.0, events=()) -> float:
-    """売るときの、想定元本 1 ペリカあたりの値段（いまの相対価格で）。公正価格 −SPREAD（#155 の上乗せあり）。"""
+def pair_bid_rate(
+    a: str,
+    b: str,
+    rel_a: float,
+    rel_b: float,
+    seconds: float,
+    now: float = 0.0,
+    events=(),
+    *,
+    risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
+) -> float:
+    """売るときの、想定元本 1 ペリカあたりの値段（いまの相対価格に各銘柄のフォワード倍率を反映・#155・#312）。"""
     spread = effective_spread(max(pin_of(events, a), pin_of(events, b)))
-    return pair_fair_rate(rel_a, rel_b, pair_variance(a, b, seconds, now, events)) * (1 - spread)
+    fa = rel_a * forward_factor(a, seconds, risk_free_per_day)
+    fb = rel_b * forward_factor(b, seconds, risk_free_per_day)
+    return pair_fair_rate(fa, fb, pair_variance(a, b, seconds, now, events)) * (1 - spread)
 
 
 def pair_intrinsic(notional: int, a0: float, b0: float, a_t: float, b_t: float) -> int:
