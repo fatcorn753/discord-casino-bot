@@ -81,6 +81,20 @@ cds_term_days: 14
 cds_self_cap: 50000
 cds_payout_cap_rate: 0.50
 
+# サーバー全体 CDX トランチ（#287。Merton 構造型 × ガウス・コピュラ × HJB）
+cdx:
+  epoch_days: 14
+  attach_ratio: 1.5         # 免責点 A = attach_ratio × E（1人の小口自爆を吸収）
+  detach_ratio: 6.0         # 上限 D = detach_ratio × E
+  min_amount: 1000          # 最低購入額
+  buy_fee_rate: 0.02        # 購入時の HJB スプレッド手数料（2%）
+  sell_fee_rate: 0.02       # 途中売却時の HJB スプレッド手数料（2%）
+  base_sigma_per_day: 2500.0  # ポートフォリオ非保有の債務者に与える基礎ボラティリティ（ペリカ/日）
+  copula_rho: 0.35          # 1ファクター・ガウス・コピュラの共通市場相関 ρ
+  grid_step: 2000           # 離散畳み込みの損失グリッド幅（ペリカ）
+  min_payoff_prob: 0.01     # 債務者が少ないときの最小期待ペイオフ率フロア（想定元本発散防止）
+  bypass_thermostat: true   # 発火支払いでサーモスタット熱浴をバイパスし現金→信託→共済へ直結させる
+
 wealthy_assets: 1000000
 
 # 最前線サーモスタット（#32）。銀行に出入りするペリカを、金庫の手前で受け止める器

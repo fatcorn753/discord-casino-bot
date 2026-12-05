@@ -16,9 +16,10 @@ from cogs.teiai.escape import run_escape
 from cogs.teiai.texts import LEVEL_MARK as LEVEL_MARK
 from cogs.teiai.texts import LEVEL_TEXT as LEVEL_TEXT
 from cogs.teiai.texts import THERMOSTAT_OBSERVING, THERMOSTAT_TITLE
+from domain import cdx as cdx_mod
 from domain import teiai
 from domain.errors import Failure
-from domain.ports.contracts import BankStatus, BankThermostat, CdsHoldings, HouseAccount, TrustAccountStatus
+from domain.ports.contracts import BankStatus, BankThermostat, CdsHoldings, CdxStatus, HouseAccount, TrustAccountStatus
 from services.teiai import TeiaiService
 
 
@@ -82,6 +83,7 @@ def render_teiai_panel_embed(
     cds: CdsHoldings,
     uid: int,
     trust: TrustAccountStatus | None = None,
+    cdx: CdxStatus | None = None,
 ) -> discord.Embed:
     """帝愛銀行と自分の状況の画面を組み立てる（純粋な Base）。"""
     color = {"safe": ui.OK, "warn": ui.GOLD, "danger": ui.ERROR, "frozen": ui.ERROR}[bank["level"]]
@@ -102,8 +104,26 @@ def render_teiai_panel_embed(
             ),
             inline=False,
         )
-    if claims:
-        e.add_field(name="💀 掛けられている CDS（配当見込みの合計）", value=ui.pelica(claims), inline=False)
+    if cdx is not None:
+        ep = cdx["epoch"]
+        filled = max(0, min(10, round(min(1.0, ep["realized_loss"] / max(1, ep["detach"])) * 10)))
+        bar = "█" * filled + "░" * (10 - filled)
+        cdx_lines = [
+            f"`{bar}` 累積不良債権 **{ui.pelica(ep['realized_loss'])}**（免責点 {ui.pelica(ep['attach'])} 〜 上限 {ui.pelica(ep['detach'])}）",
+            f"期待ペイオフ率 **{cdx['expected_payoff']:.1%}**（確定済 {cdx['realized_rate']:.0%}）・満期 <t:{int(ep['ends_at'])}:R>",
+            f"サーバー全体の想定元本合計: {ui.pelica(cdx['total_notional'])}",
+        ]
+        if cdx["my_positions"]:
+            my_notional = sum(p["notional"] for p in cdx["my_positions"])
+            my_cost = sum(p["cost"] for p in cdx["my_positions"])
+            cdx_lines.append(
+                f"あなたの保有: 想定元本 **{ui.pelica(my_notional)}**（買値 {ui.pelica(my_cost)}・いま売却 **{ui.pelica(cdx['my_sell_total'])}**）"
+            )
+        e.add_field(
+            name=f"🛡️ サーバー全体 CDX トランチ（エポック #{ep['id']}）", value="\n".join(cdx_lines), inline=False
+        )
+    elif claims:
+        e.add_field(name="🛡️ CDX トランチ（想定元本合計）", value=ui.pelica(claims), inline=False)
     shown_status = display_status if status == teiai.KATAGI else status
     me = [f"身分: {teiai.STATUS_LABEL[shown_status]}　帝愛信託: **{ui.pelica(deposit)}**"]
     if trust is not None and deposit > 0:
@@ -137,7 +157,7 @@ def render_teiai_panel_embed(
     e.add_field(name="あなた", value="\n".join(me), inline=False)
     e.set_footer(
         text="帝愛信託はカタギだけ。入れた分は1日ほどで定着し、銀行逼迫中の定着済み解約には留保がかかる場合があります。銀行が払いきれない損失を最初に負います（元本割れあり・借金にはならない）。"
-        f"元本保証は /証券 の債券。CDS は期限切れ強制破産時のみ配当（{teiai.CDS_TERM_DAYS}日で失効）"
+        f"元本保証は /証券 の債券。CDX はサーバー全体の破産不良債権トランチ（{cdx_mod.EPOCH_DAYS}日満期・途中売却可）"
     )
     return e
 
@@ -158,6 +178,7 @@ def panel_embed(teiai_svc: TeiaiService, guild_id: int, uid: int) -> discord.Emb
         cds=snap.cds,
         uid=snap.uid,
         trust=snap.trust,
+        cdx=snap.cdx,
     )
 
 
@@ -288,17 +309,44 @@ class TeiaiPanel(ui.OwnerView):
         else:
             await ui.reply_error(interaction, text, title="できませんでした")
 
-    @discord.ui.button(label="CDS を掛ける", style=discord.ButtonStyle.danger)
+    @discord.ui.button(label="🛡️ CDX を買う", style=discord.ButtonStyle.danger)
     async def cds(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.send_modal(
+            AmountModal(
+                title="CDX トランチを買う",
+                label=f"購入額（{cdx_mod.MIN_AMOUNT:,}ペリカ以上）",
+                required=True,
+                on_amount=self._cdx_buy,
+            )
+        )
+
+    @discord.ui.button(label="💸 CDX を売却", style=discord.ButtonStyle.secondary)
+    async def cdx_sell(self, interaction: discord.Interaction, button: discord.ui.Button):
+        ok, result = self.teiai.cdx_sell(ui.guild_id_of(interaction), interaction.user.id)
+        if not ok:
+            await ui.reply_error(interaction, format_failure(result), title="売却できませんでした")
+            return
+        assert not isinstance(result, Failure)
+        await ui.reply_ok(
+            interaction,
+            f"保有中の CDX トランチを時価 **{ui.pelica(result)}** で売却しました。",
+            title="CDX を売却しました",
+        )
+
+    async def _cdx_buy(self, interaction: discord.Interaction, amount: int | None) -> None:
+        ok, result = self.teiai.cdx_buy(ui.guild_id_of(interaction), interaction.user.id, amount or 0)
+        if not ok:
+            await ui.reply_error(interaction, format_failure(result), title="買えませんでした")
+            return
+        assert not isinstance(result, Failure)
         await interaction.response.send_message(
             embed=ui.embed(
-                "💀 CDS（破綻保証）",
-                "対象を選んでください。**自分**を選ぶと、資産を差し押さえても足りない借金を、帝愛が肩代わりする保険（配当の見込みの合計は 5万ペリカまで）。"
-                "**他人**を選ぶと、その人が破産猶予の時間切れで強制破産したときに配当が出ます（オッズは、相手の危険度で決まります）。",
-                ui.INFO,
-            ),
-            view=TargetView(self),
-            ephemeral=True,
+                f"🛡️ {interaction.user.display_name} がサーバー全体 CDX トランチを購入しました",
+                f"購入額 **{ui.pelica(result['cost'])}** → 想定元本 **{ui.pelica(result['notional'])}**"
+                f"（現在期待ペイオフ率 {result['expected_payoff']:.1%}・満期 <t:{int(result['ends_at'])}:R>）。\n"
+                "エポック中の強制破産・猶予内破産の帝愛不良債権が免責点を超えると配当が出ます（途中売却も可能）。",
+                ui.ERROR,
+            )
         )
 
     @discord.ui.button(label="種銭を借りる", style=discord.ButtonStyle.secondary)

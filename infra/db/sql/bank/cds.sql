@@ -67,3 +67,83 @@ WHERE id = ?;
 UPDATE cds
 SET status = 'void'
 WHERE guild_id = ? AND target_id = ? AND status = 'active';
+
+-- サーバー全体 CDX トランチ（#287: cdx_epochs / cdx_positions）
+-- name: get_active_cdx_epoch
+SELECT
+    id,
+    guild_id,
+    started_at,
+    ends_at,
+    attach_point,
+    detach_point,
+    realized_loss,
+    settled_rate,
+    status
+FROM cdx_epochs
+WHERE guild_id = ? AND status = 'active'
+ORDER BY id DESC
+LIMIT 1;
+
+-- name: insert_cdx_epoch
+INSERT INTO cdx_epochs (guild_id, started_at, ends_at, attach_point, detach_point)
+VALUES (?, ?, ?, ?, ?);
+
+-- name: add_cdx_realized_loss
+UPDATE cdx_epochs
+SET realized_loss = realized_loss + ?
+WHERE id = ?;
+
+-- name: mark_cdx_epoch_settled
+UPDATE cdx_epochs
+SET status = 'settled', settled_rate = ?
+WHERE id = ?;
+
+-- name: insert_cdx_position
+INSERT INTO cdx_positions (guild_id, epoch_id, buyer_id, cost, notional, ts)
+VALUES (?, ?, ?, ?, ?, ?);
+
+-- name: list_active_cdx_positions
+SELECT
+    id,
+    guild_id,
+    epoch_id,
+    buyer_id,
+    cost,
+    notional,
+    paid,
+    ts,
+    status
+FROM cdx_positions
+WHERE epoch_id = ? AND status = 'active'
+ORDER BY id;
+
+-- name: list_user_cdx_positions
+SELECT
+    id,
+    guild_id,
+    epoch_id,
+    buyer_id,
+    cost,
+    notional,
+    paid,
+    ts,
+    status
+FROM cdx_positions
+WHERE guild_id = ? AND epoch_id = ? AND buyer_id = ? AND status = 'active'
+ORDER BY id;
+
+-- name: sum_active_cdx_notional
+SELECT COALESCE(SUM(notional), 0)
+FROM cdx_positions
+WHERE guild_id = ? AND epoch_id = ? AND status = 'active';
+
+-- name: mark_cdx_position_settled
+UPDATE cdx_positions
+SET status = 'settled', paid = ?
+WHERE id = ?;
+
+-- name: mark_cdx_position_sold
+UPDATE cdx_positions
+SET status = 'sold', paid = ?
+WHERE id = ?;

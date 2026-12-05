@@ -17,6 +17,8 @@ from domain.ports.contracts import (
     BankStatus,
     CdsHoldings,
     CdsQuote,
+    CdxBuyResult,
+    CdxStatus,
     EscapeResult,
     HouseAccount,
     KyosaiAuctionEventRow,
@@ -167,6 +169,18 @@ class IBankRepo(IGuildScopedRepo, IBankCashFlow, IHouseAccount, IBankCdsBridge):
         raise NotImplementedError
 
     def cds_total_claims(self) -> int:
+        raise NotImplementedError
+
+    def cdx_status(self, user_id: int, now: float) -> CdxStatus:
+        raise NotImplementedError
+
+    def cdx_buy(self, buyer_id: int, amount: int, now: float) -> Outcome[CdxBuyResult]:
+        raise NotImplementedError
+
+    def cdx_sell(self, buyer_id: int, now: float) -> Outcome[int]:
+        raise NotImplementedError
+
+    def cdx_settle_due(self, now: float) -> int:
         raise NotImplementedError
 
 

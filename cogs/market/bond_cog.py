@@ -72,10 +72,11 @@ class BondCog(commands.Cog):
             self._teiai.debt_interest_tick(guild.id, now)  # 帝愛の利息（トイチ）の定期更新
             for user_id, result in self._teiai.grace_expire(
                 guild.id, now
-            ):  # 破産猶予の時間切れ（強制破産と、CDS の配当）
+            ):  # 破産猶予の時間切れ（強制破産と、CDX 損失累積）
                 _log.warning(
-                    f"強制破産: guild={guild.id} user={user_id} 差し押さえ={result['seized']:,} CDS配当={result['cds_paid']:,}"
+                    f"強制破産: guild={guild.id} user={user_id} 差し押さえ={result['seized']:,} CDX配当={result['cds_paid']:,}"
                 )
+            self._teiai.cdx_settle_due(guild.id, now)  # サーバー全体 CDX トランチの満期・上限到達精算（#287）
 
         run_sync_for_allowed_guilds(
             self.bot,

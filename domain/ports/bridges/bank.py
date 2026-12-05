@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from domain.errors import Outcome, fail
-from domain.ports.contracts import BankruptResult
+from domain.ports.contracts import BankruptResult, CdxDebtorSnapshot
 
 # 単一コールバック契約（Callable 型エイリアス）: 静的型だけで LSP を 100% 保証できる純粋契約
 MarketPriceReader = Callable[[], dict[str, float]]
@@ -24,6 +24,7 @@ ExcessLossSink = Callable[[int, int, float], int]
 BankruptExecutor = Callable[[int, int, bool, bool], Outcome[BankruptResult]]
 GainsTaxCollector = Callable[[int, int, int, bool, str], int]
 TaxShortfallHook = Callable[[int, int, int, str], int]
+DebtorRiskReader = Callable[[int, float], list[CdxDebtorSnapshot]]
 
 
 def noop_market_price_reader() -> dict[str, float]:
@@ -49,6 +50,11 @@ def noop_gains_tax_collector(guild_id: int, user_id: int, profit: int, taxable: 
 def noop_tax_shortfall_hook(guild_id: int, user_id: int, amount: int, reason: str) -> int:
     """税不足取り立てフック未接続時に 0 を返す LSP 準拠の既定動作。"""
     return 0
+
+
+def noop_debtor_risk_reader(guild_id: int, now: float) -> list[CdxDebtorSnapshot]:
+    """債務者リスクソース未接続時に空一覧を返す LSP 準拠の既定動作。"""
+    return []
 
 
 def compose_grace_enter_hooks(hooks: tuple[GraceEnterHook, ...]) -> GraceEnterHook:

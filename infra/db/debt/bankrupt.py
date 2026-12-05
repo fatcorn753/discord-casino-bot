@@ -45,7 +45,6 @@ class DebtRepo(Base):
             loans = self._loans.active_loans_for(guild_id, user_id)
             if self._account.debt(guild_id, user_id) <= 0 and not loans:
                 return False, fail("bankrupt_no_debt")
-            debt_before = self._account.debt(guild_id, user_id)
             now = self._now()
             self._bankrupt_prep_hook(guild_id, user_id, now)
             in_grace = self._bank.grace_until_for(guild_id, user_id) is not None
@@ -93,7 +92,7 @@ class DebtRepo(Base):
             seed = 0  # 破産・逃亡直後の自動種銭付与は行わない（B-2）
             self._bank.grace_clear_for(guild_id, user_id)
             payable = forced or in_grace
-            cds_paid = self._bank.cds_settle_default_for(guild_id, user_id, debt_before, now) if payable else 0
+            cds_paid = self._bank.cds_settle_default_for(guild_id, user_id, compressed, now) if payable else 0
             if not payable:
                 self._bank.cds_void_for(guild_id, user_id)
             result: BankruptResult = {

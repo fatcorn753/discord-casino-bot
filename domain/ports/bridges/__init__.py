@@ -13,6 +13,7 @@
 
 from domain.ports.bridges.bank import (
     BankruptExecutor,
+    DebtorRiskReader,
     ExcessLossSink,
     GainsTaxCollector,
     GraceEnterHook,
@@ -27,6 +28,7 @@ from domain.ports.bridges.bank import (
     TaxShortfallHook,
     compose_grace_enter_hooks,
     noop_bankrupt_executor,
+    noop_debtor_risk_reader,
     noop_excess_loss_sink,
     noop_gains_tax_collector,
     noop_grace_enter_hook,
@@ -91,6 +93,7 @@ __all__ = [
     "AssetSeizureStep",
     "BankruptExecutor",
     "BankruptPrepHook",
+    "DebtorRiskReader",
     "DebtRecoverySink",
     "DebtRepayHook",
     "ExcessLossSink",
@@ -138,6 +141,7 @@ __all__ = [
     "noop_bankrupt_prep_hook",
     "noop_debt_recovery_sink",
     "noop_debt_repay_hook",
+    "noop_debtor_risk_reader",
     "noop_excess_loss_sink",
     "noop_gains_tax_collector",
     "noop_grace_enter_hook",

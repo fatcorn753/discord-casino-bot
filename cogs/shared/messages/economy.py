@@ -214,6 +214,9 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
         f"自分への CDS は、配当の見込みの合計が {p['cap']:,}ペリカ までです"
         f"（いま {p['have']:,}ペリカ分。あと掛けられるのは {p['room']:,}ペリカ）。"
     ),
+    "cds_deprecated": "個人別の破産 CDS は廃止され、サーバー全体 CDX トランチへ移行しました。`/ペリカ 帝愛` の「🛡️ CDX を買う」をご利用ください。",
+    "cdx_min_amount": lambda p: f"CDX トランチの購入は {p['min_amount']:,}ペリカ 以上からです。",
+    "cdx_no_position": "現在エポックで保有中の CDX トランチはありません。",
     "seed_bankrupt_blocked": "破産者は、完済するまで、帝愛から借りられません。",
     "seed_blacklisted": "破産・海外逃亡のブラックリスト期間中（完済から7日）は、種銭を借りられません。",
     "seed_debt_limit": lambda p: f"借金が {p['limit']:,}ペリカ 以上あるので、新しく借りられません。",
