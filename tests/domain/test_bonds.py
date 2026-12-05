@@ -132,19 +132,26 @@ def test_all_kinds_can_be_sold_at_the_current_market_price(eco):
     )  # 二重・他人の債券
 
 
-def test_dcf_price_rises_toward_the_maturity_payout_and_never_exceeds_it():
-    k, due = bonds.NORMAL, NOW + 72 * 3600
-    payout = bonds.maturity_payout(k, 1000)
-    prices = [bonds.sale_value(k, 1000, NOW + h * 3600, due) for h in range(0, 73, 6)]
+def test_buyback_price_rises_toward_the_maturity_payout_and_never_exceeds_it():
+    from domain import rates
+
+    k = bonds.NORMAL
+    rf = rates.BASE_RISK_FREE_PER_DAY
+    surplus = 100_000.0
+    payout, _ = rates.bond_issue_quote(k, rf, surplus, 1000)
+    prices = [rates.bond_buyback_payout(payout, rf, surplus, (72 - h) / 24.0) for h in range(0, 73, 6)]
     assert prices == sorted(prices) and prices[-1] == payout  # 満期の瞬間は、満期の受取額そのもの
     assert all(p <= payout for p in prices) and prices[0] < 1000 < prices[-1]  # 直後は元本割れ、待てば元本より増える
 
 
 def test_selling_late_beats_selling_early(eco):
+    from domain import rates
+
     eco.bonds.bond_buy(1, "normal", 2_000, NOW)
-    bond_id = eco.bonds.bond_list(1)["active"][0]["id"]
-    early = bonds.sale_value(bonds.NORMAL, 2_000, NOW + 3600, NOW + 72 * 3600)
-    ok, late = eco.bonds.bond_cancel(1, bond_id, NOW + 60 * 3600)
+    bond = eco.bonds.bond_list(1)["active"][0]
+    rf = rates.BASE_RISK_FREE_PER_DAY
+    early = rates.bond_buyback_payout(bond["face_value"], rf, 100_000.0, 71 / 24.0)
+    ok, late = eco.bonds.bond_cancel(1, bond["id"], NOW + 60 * 3600)
     assert ok and late > early
 
 
