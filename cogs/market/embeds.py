@@ -306,6 +306,18 @@ def _margin_rates_line(rates: MarginRateQuote | None) -> str:
     """信用取引の現行金利・空売り（1日あたり）を直感的な1〜2行で返す。"""
     if rates is None:
         return ""
+    leak_add = rates.get("leak_add", {})
+    long_rates = rates.get("long_rates", {})
+    elevated_long = [
+        f"{sym.emoji}{long_rates.get(sym.key, rates['long_rate']):.2%}"
+        for sym in market.SYMBOLS
+        if leak_add.get(sym.key, 0.0) > 0
+    ]
+    long_text = (
+        f"{rates['long_rate']:.2%}（上乗せ中: {' / '.join(elevated_long)}）"
+        if elevated_long
+        else f"{rates['long_rate']:.2%}"
+    )
     short_parts = []
     for sym in market.SYMBOLS:
         net = rates["short_rebate_1x"].get(sym.key, 0.0)
@@ -313,8 +325,13 @@ def _margin_rates_line(rates: MarginRateQuote | None) -> str:
             short_parts.append(f"{sym.emoji}**逆日歩 {-net:.2%}**")
         else:
             short_parts.append(f"{sym.emoji}+{net:.2%}")
-    reason = "（銀行の手元余裕が減っているため金利・品貸料が上昇中）" if rates["tight"] else "（現金担保分に受取利息）"
-    return f"\n\n**信用の日利**　買い金利 {rates['long_rate']:.2%}　空売り（現金担保1倍時）{' / '.join(short_parts)} {reason}"
+    reasons = []
+    if rates["tight"]:
+        reasons.append("銀行の手元余裕が減っているため金利・品貸料が上昇中")
+    if elevated_long:
+        reasons.append("噂・決算リークにより対象銘柄の金利・逆日歩が上乗せ中")
+    reason = f"（{'・'.join(reasons)}）" if reasons else "（現金担保分に受取利息）"
+    return f"\n\n**信用の日利**　買い金利 {long_text}　空売り（現金担保1倍時）{' / '.join(short_parts)} {reason}"
 
 
 def summary_embed(

@@ -421,3 +421,34 @@ def test_stage3_embeds_have_zero_math_jargon_and_show_intuitive_numbers(eco):
             assert jargon not in text
     assert "定着待ち" in "\n".join(f"{f.value}" for f in teiai_em.fields)
     assert "信用の日利" in (summary_em.description or "")
+
+
+def test_margin_rates_info_reflects_rumor_pin_surcharge_and_ui_shows_it(eco):
+    """#315: 噂・決算リークによる情報漏洩度 π の上乗せが margin_rates_info と市況表示に反映される。"""
+    from cogs.market.embeds import _margin_rates_line
+    from domain import rumor
+
+    a = eco.for_guild(G)
+    base = a.margin.margin_rates_info(T0)
+    assert base["leak_add"]["cs"] == 0.0
+    assert base["long_rates"]["cs"] == pytest.approx(base["long_rate"])
+
+    # cs にリーク（market_rumors）を発生させる
+    with eco.db.tx():
+        eco.db.conn.execute(
+            "INSERT INTO market_rumors (symbol, leak_ts, jump_at, direction, size, real, hint, resolved) "
+            "VALUES ('cs', ?, ?, 1, 0.20, 1, 1, 0)",
+            (T0 - 60, T0 + 3600),
+        )
+    after = a.margin.margin_rates_info(T0)
+    pi = eco.market_events.pin_map(T0)["cs"]
+    expected_add = rumor.borrow_pin_rate_per_day(pi)
+    assert expected_add > 0
+    assert after["leak_add"]["cs"] == pytest.approx(expected_add)
+    assert after["leak_add"]["teio"] == 0.0
+    assert after["long_rates"]["cs"] == pytest.approx(base["long_rate"] + expected_add)
+    assert after["short_borrow_fee"]["cs"] == pytest.approx(base["short_borrow_fee"]["cs"] + expected_add)
+    assert after["short_rebate_1x"]["cs"] == pytest.approx(base["short_rebate_1x"]["cs"] - expected_add)
+
+    line = _margin_rates_line(after)
+    assert "上乗せ中" in line and "逆日歩" in line and "噂・決算リーク" in line

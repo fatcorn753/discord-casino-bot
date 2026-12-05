@@ -281,24 +281,32 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             }
 
     def margin_rates_info(self, now: float) -> MarginRateQuote:
-        """現在の信用金利・空売り実質リベート/逆日歩の一覧（表示用。#129）。"""
+        """現在の信用金利・空売り実質リベート/逆日歩の一覧（表示用。#129・#155・#315）。"""
         with self._db.tx():
             gid = self._g()
             r_t = self._bank.risk_free_per_day_for(gid, now)
             surplus = self._bank.excess_reserve_for(gid, now)
             r_eff = rates.effective_short_rate(r_t, surplus)
             long_rate = market_mod.long_borrow_rate_per_day(r_eff)
+            pins_leak = self._market_events.pin_map(now) if self._market_events is not None else {}
+            leak_add: dict[str, float] = {}
+            long_rates: dict[str, float] = {}
             borrow_fees: dict[str, float] = {}
             rebates_1x: dict[str, float] = {}
             for sym in market_mod.SYMBOLS:
                 pin = self._market.market_pin(sym.key)
-                fee = market_mod.short_borrow_fee_per_day(sym.key, r_t, r_eff, pin=pin)
+                extra = rumor_mod.borrow_pin_rate_per_day(pins_leak.get(sym.key, 0.0))
+                leak_add[sym.key] = extra
+                long_rates[sym.key] = long_rate + extra
+                fee = market_mod.short_borrow_fee_per_day(sym.key, r_t, r_eff, pin=pin) + extra
                 borrow_fees[sym.key] = fee
                 rebates_1x[sym.key] = r_t - fee
             return {
                 "r_t": r_t,
                 "r_eff": r_eff,
                 "long_rate": long_rate,
+                "long_rates": long_rates,
+                "leak_add": leak_add,
                 "short_borrow_fee": borrow_fees,
                 "short_rebate_1x": rebates_1x,
                 "surplus": surplus,
