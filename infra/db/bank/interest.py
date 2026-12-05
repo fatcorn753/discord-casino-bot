@@ -22,6 +22,11 @@ class BankRepo(Base):
         v = self._scalar(sql("bank/interest", "select_rf"), (guild_id,))
         return v if v is not None and v > 0 else rates.BASE_RISK_FREE_PER_DAY
 
+    def global_risk_free_per_day(self) -> float:
+        """全サーバー共通市場向けの短期無リスク金利 r_t（稼働中サーバーの平均。未開始なら長期平均。#310）。"""
+        v = self._scalar(sql("bank/interest", "select_global_rf"))
+        return float(v) if v is not None and v > 0 else rates.BASE_RISK_FREE_PER_DAY
+
     def bank_rf_tick(self, now: float, rng: random.Random | None = None) -> float:
         """外生 CIR 短期金利 r_t を非心カイ二乗厳密遷移で進める（プレイヤー操作から隔離。#131）。"""
         rng = rng if rng is not None else cast("random.Random", random)

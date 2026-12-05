@@ -113,7 +113,9 @@ def test_release_moves_the_fair_price_and_a_surprise_pins_the_displayed_price(ec
             "INSERT INTO earnings (symbol, announce_at, release_at, direction, size) VALUES ('teio', ?, ?, 1, 0.5)",
             (now - 3 * 86400, now - 1),
         )
-    monkeypatch.setattr(market, "next_prices", lambda prices, rng, vol=None: (dict(prices), 0))  # 地合いの揺れは無し
+    monkeypatch.setattr(
+        market, "next_prices", lambda prices, rng, vol=None, **_kw: (dict(prices), 0)
+    )  # 地合いの揺れは無し
     shown, _ = cog.step_prices()
     start = market.BY_KEY["teio"].start
     # 理論価格は factor(1, 0.5)（#155: cosh 補正つきで E[Z]=1 の倍率）
@@ -136,7 +138,7 @@ def test_ordinary_earnings_stay_inside_the_band_and_do_not_pin(eco, monkeypatch)
             "INSERT INTO earnings (symbol, announce_at, release_at, direction, size) VALUES ('numa', ?, ?, -1, 0.15)",
             (now - 3 * 86400, now - 1),
         )
-    monkeypatch.setattr(market, "next_prices", lambda prices, rng, vol=None: (dict(prices), 0))
+    monkeypatch.setattr(market, "next_prices", lambda prices, rng, vol=None, **_kw: (dict(prices), 0))
     shown, _ = cog.step_prices()
     start = market.BY_KEY["numa"].start
     assert shown["numa"] == pytest.approx(round(start * ea.factor(-1, 0.15), 2), abs=0.02)

@@ -31,6 +31,7 @@ from domain.ports.contracts import (
     SpotHolding,
 )
 from domain.ports.repos import (
+    IBankRepo,
     IBondRepo,
     ICryptoRepo,
     IEarningsRepo,
@@ -57,6 +58,7 @@ class MarketService:
         bonds_repo: IBondRepo,
         options_repo: IOptionRepo,
         clock: IClock,
+        bank: IBankRepo | None = None,
     ) -> None:
         self._market = market_data
         self._market_events = market_events_repo
@@ -66,6 +68,7 @@ class MarketService:
         self._bonds = bonds_repo
         self._options = options_repo
         self.clock = clock
+        self._bank = bank
 
     def latest_price(self, symbol: str = market.DEFAULT) -> float:
         latest = self._market.market_latest(symbol)
@@ -102,7 +105,8 @@ class MarketService:
         if rumor_new is not None:
             _log.info(f"噂が漏れ始めた: {rumor_new['symbol']}（発動時刻は非公開・#155）")
         self._earnings.earnings_ensure(now, self.clock.offset_hours())
-        new_fair, event = market.next_prices(fair, rng, self._market_events.vol_multipliers(now))
+        rf = self._bank.global_risk_free_per_day() if self._bank is not None else market.BASE_RISK_FREE_PER_DAY
+        new_fair, event = market.next_prices(fair, rng, self._market_events.vol_multipliers(now), risk_free_per_day=rf)
         for r in self._market_events.rumor_jumps_due(now):  # 噂の発動（#155）。本物ならジャンプ、空騒ぎなら動かない
             if r["real"]:
                 hit = new_fair[r["symbol"]] * rumor.jump_factor(r["direction"], r["size"])

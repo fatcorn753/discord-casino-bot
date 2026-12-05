@@ -212,7 +212,7 @@ def test_rumor_jump_moves_the_fair_price_martingale_preserving(eco, monkeypatch)
         )
     bot = make_test_bot(repos=eco)
     cog = make_market_cog(bot)
-    monkeypatch.setattr(market, "next_prices", lambda prices, rng_, vol=None: (dict(prices), 0))
+    monkeypatch.setattr(market, "next_prices", lambda prices, rng_, vol=None, **_kw: (dict(prices), 0))
     before = eco.market.market_fair_get(r["symbol"]) or market.BY_KEY[r["symbol"]].start
     cog.step_prices()
     after = eco.market.market_fair_get(r["symbol"])

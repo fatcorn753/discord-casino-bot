@@ -127,7 +127,7 @@ def test_step_prices_keeps_the_displayed_price_in_the_band_and_records_the_pin(e
         eco.market.market_set(now - 86400 + 1, price, 0, key)
         eco.market.market_set(now - 10, price, 0, key)
     crash = {k: p * 0.4 for k, p in START.items()}  # 裏の理論価格は、4割まで暴落
-    monkeypatch.setattr(market, "next_prices", lambda prices, rng, vol=None: (dict(crash), 0))
+    monkeypatch.setattr(market, "next_prices", lambda prices, rng, vol=None, **_kw: (dict(crash), 0))
     shown, _ = cog.step_prices()
     for key, price in START.items():
         assert shown[key] == pytest.approx(round(price * 0.7, 2), abs=0.02)  # 画面は -30% で止まる

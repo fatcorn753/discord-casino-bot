@@ -19,25 +19,25 @@ market:
       emoji: "🪙"
       start: 1000.0
       sigma: 0.0012
-      drift: 0.008
+      drift: 0.005
     - key: teio
       name: "TEIO重工"
       emoji: "🏭"
       start: 1200.0
       sigma: 0.0007
-      drift: 0.007
+      drift: 0.004
     - key: numa
       name: "NUMAバイオ"
       emoji: "🧪"
       start: 400.0
       sigma: 0.0022
-      drift: 0.010
+      drift: 0.007
     - key: gold
       name: "GOLD地金"
       emoji: "🥇"
       start: 3000.0
       sigma: 0.0004
-      drift: 0.003
+      drift: 0.001
   correlations:
     - pair: [cs, teio]
       value: 0.60

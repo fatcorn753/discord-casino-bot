@@ -15,6 +15,7 @@ from domain.errors import Failure, fail
 from domain.ports import get_catalogs
 
 _CFG = get_catalogs().market().market
+BASE_RISK_FREE_PER_DAY = get_catalogs().teiai().cir_mu_per_day  # 平時の長期平均短期金利（0.3%/日）
 
 MIN_PRICE = _CFG.min_price
 MAX_PRICE = _CFG.max_price
@@ -35,7 +36,7 @@ class Symbol:
     emoji: str
     start: float  # 開始価格
     sigma: float  # 1分あたりの値動きの大きさ
-    drift: float = 0.0  # 1日あたりの期待成長率（対数。リスクプレミアム）。0 なら、期待値が変わらない（マルチンゲール）
+    drift: float = 0.0  # 1日あたりの超過リターン（リスクプレミアム Δμ_i、対数）。総期待成長率は r_t + Δμ_i（#310）
 
 
 SYMBOLS = tuple(Symbol(s.key, s.name, s.emoji, s.start, s.sigma, s.drift) for s in _CFG.symbols)
@@ -50,9 +51,14 @@ START_PRICE = CS.start
 SIGMA = CS.sigma
 
 
-def drift_per_minute(sym: "Symbol", _price: float = 0.0) -> float:
-    """1分あたりの期待成長率（対数）。価格水準によらず銘柄固有の基底ドリフトを保つ（#303）。"""
-    return sym.drift / 1440.0
+def drift_per_day(sym: "Symbol", risk_free_per_day: float = BASE_RISK_FREE_PER_DAY) -> float:
+    """1日あたりの総期待成長率 μ_i(t) = r_t + Δμ_i（連続複利・#310）。"""
+    return risk_free_per_day + sym.drift
+
+
+def drift_per_minute(sym: "Symbol", _price: float = 0.0, risk_free_per_day: float = BASE_RISK_FREE_PER_DAY) -> float:
+    """1分あたりの総期待成長率（対数）。無リスク金利 r_t ＋ 銘柄固有の超過リターン Δμ_i（#303・#310）。"""
+    return drift_per_day(sym, risk_free_per_day) / 1440.0
 
 
 DAILY_LIMIT = _CFG.daily_limit  # 値幅制限。24時間前の価格から、上下にこの割合まで（ストップ高・ストップ安）
@@ -234,7 +240,10 @@ CHOLESKY = cholesky(COVARIANCE)
 
 
 def next_prices(
-    prices: dict[str, float], rng: random.Random, vol: dict[str, float] | None = None
+    prices: dict[str, float],
+    rng: random.Random,
+    vol: dict[str, float] | None = None,
+    risk_free_per_day: float = BASE_RISK_FREE_PER_DAY,
 ) -> tuple[dict[str, float], int]:
     """1分後の全銘柄の価格と、有事の出来事（+1 急騰 / -1 急落 / 0 なし）。
 
@@ -257,7 +266,12 @@ def next_prices(
         m = (vol or {}).get(
             sym.key, 1.0
         )  # 市場イベントで、この銘柄の値動きが m 倍（補正も m² 倍にして、期待値は変えない）
-        factor = math.exp(drift_per_minute(sym, prices[sym.key]) - m * m * COVARIANCE[i][i] / 2 + m * shock[i]) * panic
+        factor = (
+            math.exp(
+                drift_per_minute(sym, prices[sym.key], risk_free_per_day) - m * m * COVARIANCE[i][i] / 2 + m * shock[i]
+            )
+            * panic
+        )
         new = round(prices[sym.key] * factor, 2)  # 低い価格でも動きが止まらないよう、小数2桁まで持つ
         out[sym.key] = min(MAX_PRICE, max(MIN_PRICE, new))
     return out, event
