@@ -153,18 +153,14 @@ def bs_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:
     def section(keys: tuple[str, ...], negate: bool = False) -> list[str]:
         return section_lines(repos, user_id, parts, keys, negate)
 
-    lines = ["**💧 流動資産**"] + (section(LIQUID_KEYS) or ["（なし）"])
-    lines.append(f"　流動資産合計: **{ui.pelica(g['liquid'])}**")
-    lines.append("\n**🏛️ 固定資産**")
+    lines = [f"**💧 流動資産: {ui.pelica(g['liquid'])}**"] + (section(LIQUID_KEYS) or ["（なし）"])
+    lines.append(f"\n**🏛️ 固定資産: {ui.pelica(g['fixed'])}**")
     lines += section(FIXED_KEYS) or ["（なし）"]
-    lines.append(f"　固定資産合計: **{ui.pelica(g['fixed'])}**")
     lines.append(f"\n**総資産（流動＋固定）: {ui.pelica(g['gross'])}**")
-    lines.append("\n**📉 流動負債**")
+    lines.append(f"\n**📉 流動負債: {ui.pelica(g['current_liabilities'])}**")
     lines += section(CURRENT_LIABILITY_KEYS, negate=True) or ["（なし）"]
-    lines.append(f"　流動負債合計: **{ui.pelica(g['current_liabilities'])}**")
-    lines.append("\n**🧱 固定負債**")
+    lines.append(f"\n**🧱 固定負債: {ui.pelica(g['fixed_liabilities'])}**")
     lines += section(FIXED_LIABILITY_KEYS, negate=True) or ["（なし）"]
-    lines.append(f"　固定負債合計: **{ui.pelica(g['fixed_liabilities'])}**")
     lines.append(f"\n**負債合計（流動＋固定）: {ui.pelica(g['liabilities'])}**")
     lines.append(f"\n**🧾 純資産（総資産 − 負債）: {ui.pelica(g['net'])}**")
     lines.append(f"**⚖️ 運転資本（流動資産 − 流動負債）: {ui.pelica(g['liquid_net'])}**")
