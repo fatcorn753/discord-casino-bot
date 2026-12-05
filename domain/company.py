@@ -46,6 +46,8 @@ CROWD_STEP = _CFG.crowd_step
 CROWD_FLOOR = _CFG.crowd_floor
 DIVERSITY_STEP = _CFG.diversity_step
 DIVERSITY_CAP = _CFG.diversity_cap
+IR_FEE = _CFG.ir_fee  # お知らせ（IR）1回の広報費
+IR_BODY_MAX = _CFG.ir_body_max  # お知らせの本文の長さ
 KINDS: dict[str, CompanyKindContract] = {k.key: k for k in _CFG.kinds}
 KIND_NAMES = {k.key: k.name for k in _CFG.kinds}
 
@@ -75,6 +77,16 @@ def check_name(name: str) -> Outcome[str]:
     if any(c in BANNED_NAME_CHARS for c in name) or "http" in name.lower():
         return False, fail("company_name_invalid_chars")
     return True, name
+
+
+def check_ir_body(body: str) -> Outcome[str]:
+    """お知らせ（IR）の本文が使えるか。(使えるか, 前後の空白を除いた本文か Failure)。"""
+    body = body.strip()
+    if not body:
+        return False, fail("company_ir_body_empty")
+    if len(body) > IR_BODY_MAX:
+        return False, fail("company_ir_body_too_long", max=IR_BODY_MAX)
+    return True, body
 
 
 def invested(level: int) -> int:

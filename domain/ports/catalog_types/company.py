@@ -50,4 +50,6 @@ class CompanyCatalogContract:
     crowd_floor: float
     diversity_step: float
     diversity_cap: float
+    ir_fee: int
+    ir_body_max: int
     kinds: tuple[CompanyKindContract, ...]

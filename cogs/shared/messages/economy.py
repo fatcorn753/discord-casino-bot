@@ -63,6 +63,14 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
         f"会社債を引き受けられるのは、ゲームを {p['min_games']}回以上遊んだ人だけです。"
     ),
     "company_bond_offer_room": lambda p: f"この募集枠で引き受けられるのは、あと {p['room']:,}ペリカ までです。",
+    "company_ir_body_empty": "お知らせの本文を入れてください。",
+    "company_ir_body_too_long": lambda p: f"お知らせの本文は {p['max']} 文字までです。",
+    "company_ir_once_a_day": "お知らせは、1社につき1日1回までです。日付が変わると、また出せます。",
+    "company_ir_post_failed": "告知チャンネルへの投稿に失敗しました（広報費は引いていません）。少し待ってから、もう一度出してください。",
+    "company_ir_no_channel": (
+        "このサーバーの告知チャンネルが未設定のため、お知らせを出せません（広報費は引いていません）。"
+        "管理者に、ランキング掲示のチャンネルかシステムチャンネルの設定を頼んでください。"
+    ),
     "stake_self": "自分の会社には、`/会社 状況` の「出資」で会社資金を入れてください（持分は付きません）。",
     "stake_min": lambda p: f"出資は、1回 {p['min']:,}ペリカ からです。",
     "stake_no_company": "その人は、会社を持っていません。",

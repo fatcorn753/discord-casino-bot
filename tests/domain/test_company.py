@@ -635,3 +635,76 @@ def test_crowd_and_diversity_affect_price_and_production_and_ignore_paused(eco):
     c_after = eco.company.company_get(U, later)
     expected_stock = co.produce("mine", 1, G, 0.0, NOON, later, TZ, diversity=1.03)
     assert c_after["stock"] == pytest.approx(expected_stock)
+
+
+# ----------------------------- 会社からの発信（お知らせ IR・決算速報） ----------------------------- #
+def test_check_ir_body_rejects_blank_and_too_long():
+    assert co.check_ir_body("  新製品を出します \n") == (True, "新製品を出します")
+    assert co.check_ir_body("あ" * co.IR_BODY_MAX) == (True, "あ" * co.IR_BODY_MAX)
+    for bad, code in [("", "company_ir_body_empty"), (" \n\t", "company_ir_body_empty")]:
+        ok, f = co.check_ir_body(bad)
+        assert not ok and isinstance(f, Failure) and f.code == code
+    ok, f = co.check_ir_body("あ" * (co.IR_BODY_MAX + 1))
+    assert not ok and isinstance(f, Failure) and f.code == "company_ir_body_too_long"
+
+
+def test_ir_commit_charges_the_fee_to_the_pool_once_a_day(eco):
+    funds = found(eco)["funds"]
+    pool = house(eco)
+    ok, draft = eco.company.company_ir_prepare(U, " 新製品 ", NOON)
+    assert ok and draft == {"user_id": U, "name": "テスト商事", "kind": "mine", "level": 1, "body": "新製品"}
+    assert eco.company.company_get(U, NOON)["funds"] == funds  # 下書きでは会社資金は動かない
+    ok, left = eco.company.company_ir_commit(U, NOON)
+    assert ok and left == funds - co.IR_FEE
+    assert house(eco) == pool + co.IR_FEE
+    assert eco.company.company_get(U, NOON)["ir_done_today"] is True
+    for attempt in (
+        eco.company.company_ir_prepare(U, "もう一度", NOON + 60),
+        eco.company.company_ir_commit(U, NOON + 60),
+    ):
+        ok, f = attempt
+        assert not ok and isinstance(f, Failure) and f.code == "company_ir_once_a_day"
+    assert eco.company.company_get(U, NOON + 60)["funds"] == left
+    ok, _ = eco.company.company_ir_prepare(U, "翌日", NOON + DAY)  # 日付が変わると、また出せる
+    assert ok
+
+
+def test_ir_is_refused_when_funds_are_short_or_the_body_is_bad(eco):
+    found(eco)
+    eco.company.company_withdraw(U, None, NOON)
+    funds = eco.company.company_get(U, NOON)["funds"]
+    assert funds < co.IR_FEE
+    for attempt in (eco.company.company_ir_prepare(U, "お知らせ", NOON), eco.company.company_ir_commit(U, NOON)):
+        ok, f = attempt
+        assert not ok and isinstance(f, Failure) and f.code == "company_funds_short"
+    ok, f = eco.company.company_ir_prepare(U, "あ" * (co.IR_BODY_MAX + 1), NOON)
+    assert not ok and isinstance(f, Failure) and f.code == "company_ir_body_too_long"
+    ok, f = eco.company.company_ir_prepare(V, "会社なし", NOON)
+    assert not ok and isinstance(f, Failure) and f.code == "company_none"
+    assert eco.company.company_get(U, NOON)["funds"] == funds
+
+
+def test_flash_take_reports_each_close_once_and_only_when_on(eco):
+    found(eco)
+    eco.company.company_ship(U, NOON + DAY / 4)
+    assert eco.company.company_flash_take(NOON + DAY) == []  # 初期値はオフ
+    assert eco.company.company_get(U, NOON + DAY)["flash_on"] == 0
+    # オンにした時点で締め済みの日（11-17）は出さず、次の締めから出す
+    assert eco.company.company_set_flash(U, True, NOON + DAY) == (True, True)
+    assert eco.company.company_flash_take(NOON + DAY) == []
+    eco.company.company_ship(U, NOON + DAY + DAY / 4)
+    sold = eco.company.company_get(U, NOON + DAY + DAY / 4)
+    eco.company.company_settle_all(NOON + 2 * DAY)
+    flashes = eco.company.company_flash_take(NOON + 2 * DAY)
+    assert len(flashes) == 1
+    f = flashes[0]
+    assert f["day"] == "2026-11-18" and f["name"] == "テスト商事" and f["sales"] > 0
+    assert f["profit"] == f["sales"] - (co.daily_upkeep(1) + co.daily_variable_cost("mine", 1, G, "2026-11-18"))
+    assert set(f) == {"user_id", "name", "kind", "level", "day", "sales", "profit", "dividend_rate"}  # 資金・在庫は無い
+    assert sold["funds"] not in f.values()
+    assert eco.company.company_flash_take(NOON + 2 * DAY + 60) == []  # 同じ決算は二度出さない
+    assert eco.company.company_set_flash(U, False, NOON + 2 * DAY) == (True, False)
+    eco.company.company_settle_all(NOON + 3 * DAY)
+    assert eco.company.company_flash_take(NOON + 3 * DAY) == []
+    ok, f2 = eco.company.company_set_flash(V, True, NOON)
+    assert not ok and isinstance(f2, Failure) and f2.code == "company_none"
