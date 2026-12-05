@@ -650,8 +650,8 @@ CDX_EPOCHS_DDL = """
         guild_id      INTEGER NOT NULL DEFAULT 0,
         started_at    REAL    NOT NULL,
         ends_at       REAL    NOT NULL,
-        attach        INTEGER NOT NULL CHECK (attach >= 0),
-        detach        INTEGER NOT NULL CHECK (detach > attach),
+        attach_point  INTEGER NOT NULL CHECK (attach_point >= 0),
+        detach_point  INTEGER NOT NULL CHECK (detach_point > attach_point),
         realized_loss INTEGER NOT NULL DEFAULT 0 CHECK (realized_loss >= 0),
         settled_rate  REAL    NOT NULL DEFAULT 0 CHECK (settled_rate >= 0 AND settled_rate <= 1),
         status        TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'settled'))

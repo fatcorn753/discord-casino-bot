@@ -69,10 +69,26 @@ class BankRepo(Base):
     # ------------------------------------------------------------------ #
     # サーバー全体 CDX トランチ（#287）
     # ------------------------------------------------------------------ #
+    def _row_to_cdx_epoch(self, row: dict[str, object]) -> CdxEpochRow:
+        return cast(
+            "CdxEpochRow",
+            {
+                "id": row["id"],
+                "guild_id": row["guild_id"],
+                "started_at": row["started_at"],
+                "ends_at": row["ends_at"],
+                "attach": row["attach_point"],
+                "detach": row["detach_point"],
+                "realized_loss": row["realized_loss"],
+                "settled_rate": row["settled_rate"],
+                "status": row["status"],
+            },
+        )
+
     def _ensure_cdx_epoch_for(self, guild_id: int, now: float) -> CdxEpochRow:
         row = self._one(sql("bank/cds", "get_active_cdx_epoch"), (guild_id,))
         if row is not None:
-            return cast("CdxEpochRow", row)
+            return self._row_to_cdx_epoch(row)
         thermo = self._thermo_state_for(guild_id, now)
         attach, detach = cdx_mod.tranche_bounds(thermo.capacity)
         ends_at = now + cdx_mod.EPOCH_DAYS * _DAY
@@ -165,7 +181,7 @@ class BankRepo(Base):
             row = self._one(sql("bank/cds", "get_active_cdx_epoch"), (gid,))
             if row is None:
                 return 0
-            epoch = cast("CdxEpochRow", row)
+            epoch = self._row_to_cdx_epoch(row)
             if now >= epoch["ends_at"] or epoch["realized_loss"] >= epoch["detach"]:
                 return self._settle_cdx_epoch_for(gid, epoch, now)
             return 0
@@ -251,7 +267,7 @@ class BankRepo(Base):
             row = self._one(sql("bank/cds", "get_active_cdx_epoch"), (gid,))
             if row is None:
                 return False, fail("cdx_no_position")
-            epoch = cast("CdxEpochRow", row)
+            epoch = self._row_to_cdx_epoch(row)
             positions = self._all(sql("bank/cds", "list_user_cdx_positions"), (gid, epoch["id"], buyer_id))
             if not positions:
                 return False, fail("cdx_no_position")

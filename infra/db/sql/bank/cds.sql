@@ -75,8 +75,8 @@ SELECT
     guild_id,
     started_at,
     ends_at,
-    attach,
-    detach,
+    attach_point,
+    detach_point,
     realized_loss,
     settled_rate,
     status
@@ -86,7 +86,7 @@ ORDER BY id DESC
 LIMIT 1;
 
 -- name: insert_cdx_epoch
-INSERT INTO cdx_epochs (guild_id, started_at, ends_at, attach, detach)
+INSERT INTO cdx_epochs (guild_id, started_at, ends_at, attach_point, detach_point)
 VALUES (?, ?, ?, ?, ?);
 
 -- name: add_cdx_realized_loss
