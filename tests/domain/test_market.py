@@ -753,13 +753,11 @@ def test_drift_is_small_positive_and_below_the_normal_bond_yield():
     )  # 安いときは、弱めない
 
 
-def test_drift_fades_out_as_the_price_rises_toward_the_band_and_stops_there():
+def test_drift_stays_constant_regardless_of_price_level():
     cs = market.CS
-    full = market.drift_per_minute(cs, cs.start)
-    mid = market.drift_per_minute(cs, cs.start * 2)
-    top = market.drift_per_minute(cs, cs.start * market.DRIFT_BAND)
-    assert full > mid > 0 and top == 0.0  # 開始価格の DRIFT_BAND 倍で、成長しなくなる
-    assert market.drift_per_minute(cs, cs.start * market.DRIFT_BAND * 3) == 0.0
+    expected = cs.drift / 1440.0
+    for mult in (0.5, 1.0, 2.0, 8.0, 24.0):
+        assert market.drift_per_minute(cs, cs.start * mult) == pytest.approx(expected)
 
 
 def test_a_step_without_any_shock_moves_the_price_by_exactly_the_drift(monkeypatch):

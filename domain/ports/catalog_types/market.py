@@ -47,7 +47,6 @@ class MarketSectionContract:
     side_name: Mapping[str, str]
     symbols: tuple[SymbolContract, ...]
     correlations: tuple[CorrelationContract, ...]
-    drift_band: float
     daily_limit: float
     pin_locks: Mapping[int, tuple[str, ...]]
     pin_mark: Mapping[int, str]

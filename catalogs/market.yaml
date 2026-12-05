@@ -51,7 +51,6 @@ market:
       value: -0.5
     - pair: [numa, gold]
       value: -0.1
-  drift_band: 8.0
   daily_limit: 0.30
   pin_locks:
     -1: ["sell_spot", "close_long", "sell_call"]

@@ -50,15 +50,9 @@ START_PRICE = CS.start
 SIGMA = CS.sigma
 
 
-DRIFT_BAND = _CFG.drift_band
-
-
-def drift_per_minute(sym: "Symbol", price: float) -> float:
-    """いまの価格での、1分あたりの期待成長率（対数）。開始価格より高いほど弱まり、DRIFT_BAND 倍で 0（それ以上は、成長しない）。"""
-    if sym.drift <= 0 or price <= sym.start:
-        return sym.drift / 1440.0
-    fade = max(0.0, 1.0 - math.log(price / sym.start) / math.log(DRIFT_BAND))
-    return sym.drift * fade / 1440.0
+def drift_per_minute(sym: "Symbol", _price: float = 0.0) -> float:
+    """1分あたりの期待成長率（対数）。価格水準によらず銘柄固有の基底ドリフトを保つ（#303）。"""
+    return sym.drift / 1440.0
 
 
 DAILY_LIMIT = _CFG.daily_limit  # 値幅制限。24時間前の価格から、上下にこの割合まで（ストップ高・ストップ安）
