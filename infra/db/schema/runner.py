@@ -37,8 +37,9 @@ from infra.db.schema.migrations_v20 import migrate_v19_to_v20
 from infra.db.schema.migrations_v21 import migrate_v20_to_v21
 from infra.db.schema.migrations_v22 import migrate_v21_to_v22
 from infra.db.schema.migrations_v23 import migrate_v22_to_v23
+from infra.db.schema.migrations_v24 import migrate_v23_to_v24
 
-CURRENT_SCHEMA_VERSION = 23
+CURRENT_SCHEMA_VERSION = 24
 
 
 @dataclass(frozen=True)
@@ -188,6 +189,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=23,
         name="v22_to_v23_kyosai_band_abs_auction",
         fn=migrate_v22_to_v23,
+    ),
+    MigrationStep(
+        version=24,
+        name="v23_to_v24_company_ir_and_flash",
+        fn=migrate_v23_to_v24,
     ),
 )
 

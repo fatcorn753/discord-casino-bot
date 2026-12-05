@@ -7,6 +7,8 @@ from domain.ports.contracts import (
     CompanyBondBuyResult,
     CompanyBondOfferView,
     CompanyBondView,
+    CompanyFlash,
+    CompanyIrDraft,
     CompanyShipResult,
     CompanyView,
     StakeHolding,
@@ -86,3 +88,18 @@ class CompanyService:
     def settle_all(self, guild_id: int) -> list[CompanyBankrupt]:
         """維持費の精算。倒産した会社の一覧を返す。"""
         return self._repo(guild_id).company_settle_all(self._clock.now_ts())
+
+    # ------------------------------ 会社側からの発信（お知らせ IR・決算速報） ------------------------------ #
+    def ir_prepare(self, guild_id: int, user_id: int, body: str) -> Outcome[CompanyIrDraft]:
+        """お知らせを出せるか確かめる（会社資金は動かさない）。投稿できたら ir_commit で広報費を引く。"""
+        return self._repo(guild_id).company_ir_prepare(user_id, body, self._clock.now_ts())
+
+    def ir_commit(self, guild_id: int, user_id: int) -> Outcome[int]:
+        return self._repo(guild_id).company_ir_commit(user_id, self._clock.now_ts())
+
+    def set_flash(self, guild_id: int, user_id: int, on: bool) -> Outcome[bool]:
+        return self._repo(guild_id).company_set_flash(user_id, on, self._clock.now_ts())
+
+    def take_flashes(self, guild_id: int) -> list[CompanyFlash]:
+        """速報オンの会社の、まだ投稿していない決算（取り出した時点で投稿済みになる）。"""
+        return self._repo(guild_id).company_flash_take(self._clock.now_ts())

@@ -10,6 +10,8 @@ from domain.ports.contracts import (
     CompanyBondBuyResult,
     CompanyBondOfferView,
     CompanyBondView,
+    CompanyFlash,
+    CompanyIrDraft,
     CompanyShipResult,
     CompanyValuation,
     CompanyView,
@@ -452,6 +454,21 @@ class ICompanyRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def company_settle_all(self, now: float) -> list[CompanyBankrupt]:
+        raise NotImplementedError
+
+    def company_ir_prepare(self, user_id: int, body: str, now: float) -> Outcome[CompanyIrDraft]:
+        """お知らせ（IR）を出せるか確かめ、下書きを返す（会社資金は動かさない）。"""
+        raise NotImplementedError
+
+    def company_ir_commit(self, user_id: int, now: float) -> Outcome[int]:
+        """お知らせの広報費を会社資金から引き、今日出した印を付ける。(成功か, Failure か残りの会社資金)。"""
+        raise NotImplementedError
+
+    def company_set_flash(self, user_id: int, on: bool, now: float) -> Outcome[bool]:
+        raise NotImplementedError
+
+    def company_flash_take(self, now: float) -> list[CompanyFlash]:
+        """速報オンの会社の、まだ投稿していない決算を返し、投稿済みの印を付ける（二重投稿しない）。"""
         raise NotImplementedError
 
     def company_collect_living_costs(self, day: str, amounts: dict[int, int]) -> dict[int, int]:

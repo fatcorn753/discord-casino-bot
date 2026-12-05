@@ -35,6 +35,14 @@ COMPANIES_DDL = """
         dividend_rate REAL NOT NULL DEFAULT 0 CHECK (dividend_rate >= 0),      -- 出荷の買取代金のうち、出資者へ配る割合（#71）
         paused        INTEGER NOT NULL DEFAULT 0 CHECK (paused IN (0, 1)),     -- 1 なら生産を一時停止（変動費ゼロ・維持費のみ。#257）
         capital_grant_notified INTEGER NOT NULL DEFAULT 1 CHECK (capital_grant_notified IN (0, 1)), -- 0 なら v20 資本金付与の未通知
+        day_sales     INTEGER NOT NULL DEFAULT 0 CHECK (day_sales >= 0),       -- upkeep_day の日の売上（出荷で会社に入った額。v24）
+        day_costs     INTEGER NOT NULL DEFAULT 0 CHECK (day_costs >= 0),       -- upkeep_day の日の費用（維持費・変動費・広報費。v24）
+        close_day     TEXT NOT NULL DEFAULT '',                                -- 直近に締めた日（'' はまだ締めていない。v24）
+        close_sales   INTEGER NOT NULL DEFAULT 0 CHECK (close_sales >= 0),     -- 直近に締めた日の売上（v24）
+        close_profit  INTEGER NOT NULL DEFAULT 0,                              -- 直近に締めた日の純益（売上 − 費用。赤字なら負。v24）
+        ir_day        TEXT NOT NULL DEFAULT '',                                -- お知らせ（IR）を最後に出した日（1日1回。v24）
+        flash_on      INTEGER NOT NULL DEFAULT 0 CHECK (flash_on IN (0, 1)),   -- 1 なら決算速報を告知チャンネルへ出す（v24）
+        flash_posted_day TEXT NOT NULL DEFAULT '',                             -- 決算速報を投稿済みの締め日（二重投稿防止。v24）
         PRIMARY KEY (guild_id, user_id),
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""

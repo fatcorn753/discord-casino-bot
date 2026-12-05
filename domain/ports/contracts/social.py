@@ -190,6 +190,14 @@ class CompanyRow(TypedDict):
     created: float
     dividend_rate: float
     paused: int
+    day_sales: int  # upkeep_day の日の売上
+    day_costs: int  # upkeep_day の日の費用（維持費・変動費・広報費）
+    close_day: str  # 直近に締めた日（'' はまだ締めていない）
+    close_sales: int  # 直近に締めた日の売上
+    close_profit: int  # 直近に締めた日の純益（売上 − 費用）
+    ir_day: str  # お知らせ（IR）を最後に出した日
+    flash_on: int  # 1 なら決算速報を告知チャンネルへ出す
+    flash_posted_day: str  # 決算速報を投稿済みの締め日
 
 
 class StakeRow(TypedDict):
@@ -521,6 +529,7 @@ class CompanyView(CompanyRow):
     bond_overdue: int  # 延滞中の社債件数
     open_bond_offer: "CompanyBondOfferView | None"  # 募集中の会社債枠（無ければ None）
     withdrawable: int  # 社長が引き出せる額
+    ir_done_today: bool  # 今日もうお知らせ（IR）を出したか
 
 
 class CompanyShipResult(TypedDict):
@@ -569,6 +578,29 @@ class CompanyBankrupt(TypedDict):
 
     user_id: int
     name: str
+
+
+class CompanyIrDraft(TypedDict):
+    """お知らせ（IR）の下書き（company_ir_prepare の成功ペイロード）。会社資金は載せない。"""
+
+    user_id: int
+    name: str
+    kind: str
+    level: int
+    body: str  # 前後の空白を除いた本文
+
+
+class CompanyFlash(TypedDict):
+    """決算速報1件（company_flash_take の返り値の要素）。会社資金の額と在庫は載せない（非公開）。"""
+
+    user_id: int
+    name: str
+    kind: str
+    level: int
+    day: str  # 締めた日
+    sales: int  # その日の売上
+    profit: int  # その日の純益（売上 − 維持費・変動費・広報費）
+    dividend_rate: float
 
 
 class CompanyBondOfferRow(TypedDict):

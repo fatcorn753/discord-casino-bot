@@ -25,6 +25,8 @@ from domain.ports.contracts import (
     CompanyBondBuyResult,
     CompanyBondOfferView,
     CompanyBondView,
+    CompanyFlash,
+    CompanyIrDraft,
     CompanyShipResult,
     CompanyValuation,
     CompanyView,
@@ -34,6 +36,16 @@ from domain.ports.contracts import (
 from domain.ports.repos import ICompanyRepo
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
+
+
+def _close_day(c: dict[str, Any]) -> None:
+    """upkeep_day の日を締める: その日の売上・純益を「直近の決算」へ移し、日々の集計を 0 に戻す。"""
+    sales = int(c.get("day_sales", 0))
+    c["close_day"] = c["upkeep_day"]
+    c["close_sales"] = sales
+    c["close_profit"] = sales - int(c.get("day_costs", 0))
+    c["day_sales"] = 0
+    c["day_costs"] = 0
 
 
 class CompanyRepo(ScopedRepo, ICompanyRepo):
@@ -68,7 +80,8 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
     def _save(self, c: dict[str, Any]) -> None:
         self._conn.execute(
             "UPDATE companies SET kind=?, level=?, funds=?, stock=?, stock_ts=?, upkeep_day=?, unpaid_days=?, "
-            "sold_total=?, paused=?, capital_grant_notified=? WHERE guild_id=? AND user_id=?",
+            "sold_total=?, paused=?, capital_grant_notified=?, day_sales=?, day_costs=?, close_day=?, close_sales=?, "
+            "close_profit=?, ir_day=? WHERE guild_id=? AND user_id=?",
             (
                 c["kind"],
                 c["level"],
@@ -80,6 +93,12 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 c["sold_total"],
                 int(c.get("paused", 0)),
                 int(c.get("capital_grant_notified", 1)),
+                c.get("day_sales", 0),
+                c.get("day_costs", 0),
+                c.get("close_day", ""),
+                c.get("close_sales", 0),
+                c.get("close_profit", 0),
+                c.get("ir_day", ""),
                 c["guild_id"],
                 c["user_id"],
             ),
@@ -248,11 +267,13 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         today = company_mod.day_of(now, self._tz_hours)
         fee = company_mod.daily_upkeep(c["level"])
         while c["upkeep_day"] < today:
+            _close_day(c)
             c["upkeep_day"] = company_mod.next_day(c["upkeep_day"])
             var_cost = 0 if paused else company_mod.daily_variable_cost(c["kind"], c["level"], gid, c["upkeep_day"])
             day_cost = fee + var_cost
             if c["funds"] >= day_cost:
                 c["funds"] -= day_cost
+                c["day_costs"] = c.get("day_costs", 0) + day_cost
                 self._house.house_receive_for(gid, day_cost)
                 c["unpaid_days"] = c["unpaid_days"] + 1 if has_overdue else 0
             else:
@@ -341,6 +362,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 "bond_overdue": bond_overdue,
                 "open_bond_offer": open_offer,
                 "withdrawable": max(0, c["funds"] - stakes_total - bonds_owed),
+                "ir_done_today": c.get("ir_day", "") == day,
             },
         )
         return view
@@ -478,6 +500,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             c["funds"] += paid
             c["stock"] = left
             c["sold_total"] += paid
+            c["day_sales"] = c.get("day_sales", 0) + paid
             # 配当（既存 #71 出資）: 買取代金のうち配当率の分を、出資額の比で出資者の残高へ
             shares = company_mod.dividend_split(paid, c.get("dividend_rate") or 0.0, self._stakes(gid, user_id))
             for investor_id, money in shares.items():
@@ -823,6 +846,105 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 if not self._settle(c, now):
                     bankrupt.append({"user_id": c["user_id"], "name": c["name"]})
         return bankrupt
+
+    # ------------------------------------------------------------------ #
+    # 会社側からの発信（お知らせ IR・決算速報）
+    # ------------------------------------------------------------------ #
+    def _ir_check(self, c: dict[str, Any], now: float) -> Failure | None:
+        if c.get("ir_day", "") == company_mod.day_of(now, self._tz_hours):
+            return fail("company_ir_once_a_day")
+        if c["funds"] < company_mod.IR_FEE:
+            return fail("company_funds_short", need=company_mod.IR_FEE, funds=c["funds"])
+        return None
+
+    def company_ir_prepare(self, user_id: int, body: str, now: float) -> Outcome[CompanyIrDraft]:
+        """お知らせ（IR）を出せるか確かめ、下書きを返す（会社資金は動かさない）。"""
+        ok, checked = company_mod.check_ir_body(body)
+        if not ok:
+            assert isinstance(checked, Failure)
+            return False, checked
+        assert isinstance(checked, str)
+        with self._db.tx():
+            gid = self._g()
+            c = self._current(gid, user_id, now)
+            if c is None:
+                return False, fail("company_none")
+            failure = self._ir_check(c, now)
+            if failure is not None:
+                return False, failure
+            return True, {
+                "user_id": user_id,
+                "name": c["name"],
+                "kind": c["kind"],
+                "level": c["level"],
+                "body": checked,
+            }
+
+    def company_ir_commit(self, user_id: int, now: float) -> Outcome[int]:
+        """広報費を会社資金から帝愛物産の買取プールへ払い（維持費と同じ扱い）、今日出した印を付ける。"""
+        with self._db.tx():
+            gid = self._g()
+            c = self._current(gid, user_id, now)
+            if c is None:
+                return False, fail("company_none")
+            failure = self._ir_check(c, now)
+            if failure is not None:
+                return False, failure
+            fee = company_mod.IR_FEE
+            c["funds"] -= fee
+            c["day_costs"] = c.get("day_costs", 0) + fee
+            c["ir_day"] = company_mod.day_of(now, self._tz_hours)
+            if fee > 0:
+                self._house.house_receive_for(gid, fee)
+            self._save(c)
+            return True, c["funds"]
+
+    def company_set_flash(self, user_id: int, on: bool, now: float) -> Outcome[bool]:
+        """決算速報のオン・オフ。オンにした時点で締め済みの決算は投稿済み扱いにし、次の締めから出す。"""
+        with self._db.tx():
+            gid = self._g()
+            c = self._current(gid, user_id, now)
+            if c is None:
+                return False, fail("company_none")
+            self._conn.execute(
+                "UPDATE companies SET flash_on=?, flash_posted_day=CASE WHEN ? THEN close_day ELSE flash_posted_day END "
+                "WHERE guild_id=? AND user_id=?",
+                (int(on), int(on), gid, user_id),
+            )
+            return True, on
+
+    def company_flash_take(self, now: float) -> list[CompanyFlash]:
+        """速報オンの会社の、まだ投稿していない決算を返し、同じトランザクションで投稿済みの印を付ける。
+
+        印を先に付けるので、投稿に失敗した決算は出し直さない（二重投稿を防ぐほうを優先する）。
+        """
+        out: list[CompanyFlash] = []
+        with self._db.tx():
+            gid = self._g()
+            rows = self._all(
+                "SELECT user_id, name, kind, level, close_day, close_sales, close_profit, dividend_rate "
+                "FROM companies WHERE guild_id=? AND flash_on=1 AND close_day != '' AND close_day > flash_posted_day "
+                "ORDER BY user_id",
+                (gid,),
+            )
+            for r in rows:
+                self._conn.execute(
+                    "UPDATE companies SET flash_posted_day=? WHERE guild_id=? AND user_id=?",
+                    (r["close_day"], gid, r["user_id"]),
+                )
+                out.append(
+                    {
+                        "user_id": r["user_id"],
+                        "name": r["name"],
+                        "kind": r["kind"],
+                        "level": r["level"],
+                        "day": r["close_day"],
+                        "sales": r["close_sales"],
+                        "profit": r["close_profit"],
+                        "dividend_rate": r["dividend_rate"] or 0.0,
+                    }
+                )
+        return out
 
     def company_collect_living_costs(self, day: str, amounts: dict[int, int]) -> dict[int, int]:
         """生活費を回収し、実際に引けた額だけ帝愛物産のプールへ入れる。"""

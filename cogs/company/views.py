@@ -2,6 +2,7 @@
 
 import discord
 
+from cogs.company.broadcast import CompanyBroadcaster
 from cogs.company.embeds import company_embed, guide_embed, kind_label
 from cogs.shared import ui
 from cogs.shared.amount import AmountModal
@@ -48,14 +49,39 @@ class KindView(ui.OwnerView):
         )
 
 
-class CompanyPanel(ui.OwnerView):
-    """`/会社 状況` の画面。出荷・出資・引き出し・増築・種類の変更を、ボタンで行う。"""
+class IrModal(discord.ui.Modal):
+    """お知らせ（IR）の本文を入れる Modal。送ると、パネルと同じ発信の部品で告知チャンネルへ出す。"""
 
-    def __init__(self, company: CompanyService, user_id: int, guild_id: int) -> None:
+    def __init__(self, panel: "CompanyPanel") -> None:
+        super().__init__(title="お知らせを出す")
+        self.panel = panel
+        self.body: discord.ui.TextInput[IrModal] = discord.ui.TextInput(
+            label=f"本文（{company_mod.IR_BODY_MAX}文字まで・広報費 {company_mod.IR_FEE:,}ペリカ）",
+            style=discord.TextStyle.paragraph,
+            required=True,
+            max_length=company_mod.IR_BODY_MAX,
+        )
+        self.add_item(self.body)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self.panel.publish_ir(interaction, self.body.value)
+
+
+class CompanyPanel(ui.OwnerView):
+    """`/会社 状況` の画面。出荷・出資・引き出し・増築・種類の変更と、会社からの発信（お知らせ・決算速報）を、ボタンで行う。"""
+
+    def __init__(
+        self,
+        company: CompanyService,
+        user_id: int,
+        guild_id: int,
+        broadcaster: CompanyBroadcaster | None = None,
+    ) -> None:
         super().__init__(
             user_id, timeout=600, owner_message="これは他の人の会社です。`/会社 状況` で自分の会社を開けます。"
         )
         self.company = company
+        self.broadcaster = broadcaster  # 無ければ、お知らせは出せない（増築の速報も出さない）
         self.user_id, self.guild_id = user_id, guild_id
         self._build()
 
@@ -71,6 +97,7 @@ class CompanyPanel(ui.OwnerView):
         paused = bool(c.get("paused", 0))
         pause_label = "▶️ 生産再開" if paused else "⏸️ 生産停止"
         pause_style = discord.ButtonStyle.success if paused else discord.ButtonStyle.secondary
+        flash_label = "📰 決算速報をオフにする" if c.get("flash_on") else "📰 決算速報をオンにする"
         buttons = [
             ("📦 出荷する", discord.ButtonStyle.success, self._on_ship, c["stock_value"] <= 0, 0),
             ("💴 出資する", discord.ButtonStyle.primary, self._on_invest, False, 0),
@@ -79,6 +106,14 @@ class CompanyPanel(ui.OwnerView):
             ("🏗️ 増築する", discord.ButtonStyle.primary, self._on_upgrade, c["upgrade_cost"] is None, 1),
             ("🔁 種類を変える", discord.ButtonStyle.danger, self._on_kind, len(company_mod.KINDS) < 2, 1),
             ("🔄 更新", discord.ButtonStyle.secondary, self._on_refresh, False, 1),
+            (
+                "📣 お知らせを出す",
+                discord.ButtonStyle.primary,
+                self._on_ir,
+                self.broadcaster is None or bool(c.get("ir_done_today")),
+                2,
+            ),
+            (flash_label, discord.ButtonStyle.secondary, self._on_toggle_flash, False, 2),
         ]
         for label, style, cb, disabled, row in buttons:
             b = discord.ui.Button(label=label, style=style, disabled=disabled, row=row)
@@ -147,10 +182,44 @@ class CompanyPanel(ui.OwnerView):
         await self.redraw(interaction, "引き出しました")
 
     async def _on_upgrade(self, interaction: discord.Interaction) -> None:
-        ok, result = self.company.upgrade(ui.guild_id_of(interaction), interaction.user.id)
+        gid = ui.guild_id_of(interaction)
+        ok, result = self.company.upgrade(gid, interaction.user.id)
         if not ok:
             return await self._fail(interaction, result)
         await self.redraw(interaction, f"増築しました: 事業所は Lv{result} になりました")
+        if self.broadcaster is not None:
+            await self.broadcaster.flash_upgrade(interaction.guild, gid, interaction.user.id)
+
+    async def _on_toggle_flash(self, interaction: discord.Interaction) -> None:
+        gid = ui.guild_id_of(interaction)
+        c = self.company.get(gid, interaction.user.id)
+        if c is None:
+            return await self._fail(interaction, fail("company_none"))
+        want = not bool(c.get("flash_on", 0))
+        ok, res = self.company.set_flash(gid, interaction.user.id, want)
+        if not ok:
+            return await self._fail(interaction, res)
+        await self.redraw(
+            interaction,
+            "決算速報をオンにしました（次の決算から告知チャンネルに出ます）。"
+            if want
+            else "決算速報をオフにしました。",
+        )
+
+    async def _on_ir(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_modal(IrModal(self))
+
+    async def publish_ir(self, interaction: discord.Interaction, body: str) -> None:
+        if self.broadcaster is None:
+            return await self._fail(interaction, fail("company_ir_no_channel"))
+        ok, result = await self.broadcaster.publish_ir(
+            interaction.guild, ui.guild_id_of(interaction), interaction.user.id, body
+        )
+        if not ok:
+            return await self._fail(interaction, result)
+        await self.redraw(
+            interaction, f"お知らせを告知チャンネルに出しました（広報費 {ui.pelica(company_mod.IR_FEE)}）"
+        )
 
     async def _on_kind(self, interaction: discord.Interaction) -> None:
         c = self.company.get(ui.guild_id_of(interaction), interaction.user.id)

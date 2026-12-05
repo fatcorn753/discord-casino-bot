@@ -66,6 +66,8 @@ class CompanyCatalog(CompanyCatalogContract):
     crowd_floor: float = Field(gt=0, le=1)
     diversity_step: float = Field(ge=0, lt=1)
     diversity_cap: float = Field(ge=0, lt=1)
+    ir_fee: int = Field(ge=0)
+    ir_body_max: int = Field(gt=0)
     kinds: tuple[CompanyKind, ...] = Field(min_length=1)
 
 
