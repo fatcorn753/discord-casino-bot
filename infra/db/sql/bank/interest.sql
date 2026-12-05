@@ -5,6 +5,11 @@ SELECT rf
 FROM teiai_trust
 WHERE guild_id = ?;
 
+-- name: select_global_rf
+SELECT AVG(rf)
+FROM teiai_trust
+WHERE rf > 0;
+
 -- name: select_rf_ts
 SELECT
     rf,

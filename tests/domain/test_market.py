@@ -742,22 +742,25 @@ def test_step_prices_never_drops_below_the_limit_from_24_hours_ago(eco):
         assert eco.market.market_latest(sym.key)[1] >= sym.start * 0.70 - 0.01
 
 
-# ----------------------------- 期待成長率（drift） ----------------------------- #
+# ----------------------------- 期待成長率（r_t + 超過リターン。#310） ----------------------------- #
 def test_drift_is_small_positive_and_below_the_normal_bond_yield():
     bond_per_day = 0.04 / 3  # 通常債: 72時間で +4%
     for sym in market.SYMBOLS:
-        assert 0 < sym.drift < bond_per_day
-    assert market.drift_per_minute(market.CS, market.CS.start) == pytest.approx(market.CS.drift / 1440)
-    assert market.drift_per_minute(market.CS, market.CS.start / 2) == pytest.approx(
-        market.CS.drift / 1440
-    )  # 安いときは、弱めない
+        assert 0 < sym.drift < market.drift_per_day(sym) < bond_per_day
+    expected = (market.BASE_RISK_FREE_PER_DAY + market.CS.drift) / 1440
+    assert market.drift_per_minute(market.CS, market.CS.start) == pytest.approx(expected)
+    assert market.drift_per_minute(market.CS, market.CS.start / 2) == pytest.approx(expected)
 
 
 def test_drift_stays_constant_regardless_of_price_level():
     cs = market.CS
-    expected = cs.drift / 1440.0
+    expected = market.drift_per_day(cs) / 1440.0
     for mult in (0.5, 1.0, 2.0, 8.0, 24.0):
         assert market.drift_per_minute(cs, cs.start * mult) == pytest.approx(expected)
+    # 無リスク金利 r_t が上がれば総ドリフトも同じ幅だけ上がる（#310）
+    high_rf = 0.015
+    assert market.drift_per_day(cs, high_rf) == pytest.approx(high_rf + cs.drift)
+    assert market.drift_per_minute(cs, cs.start, high_rf) == pytest.approx((high_rf + cs.drift) / 1440.0)
 
 
 def test_a_step_without_any_shock_moves_the_price_by_exactly_the_drift(monkeypatch):
@@ -769,11 +772,12 @@ def test_a_step_without_any_shock_moves_the_price_by_exactly_the_drift(monkeypat
             return 1.0  # 有事なし
 
     prices = {s.key: s.start for s in market.SYMBOLS}
-    with_drift, _ = market.next_prices(prices, Calm())
-    monkeypatch.setattr(market, "drift_per_minute", lambda sym, price: 0.0)
-    without, _ = market.next_prices(prices, Calm())
+    rf = 0.010
+    with_drift, _ = market.next_prices(prices, Calm(), risk_free_per_day=rf)
+    monkeypatch.setattr(market, "drift_per_minute", lambda sym, price, risk_free_per_day=0.0: 0.0)
+    without, _ = market.next_prices(prices, Calm(), risk_free_per_day=rf)
     for sym in market.SYMBOLS:
-        assert with_drift[sym.key] / without[sym.key] == pytest.approx(math.exp(sym.drift / 1440), rel=1e-4)
+        assert with_drift[sym.key] / without[sym.key] == pytest.approx(math.exp((rf + sym.drift) / 1440), rel=1e-4)
 
 
 # ----------------------------- 利益への税（キャピタルゲイン税） ----------------------------- #
