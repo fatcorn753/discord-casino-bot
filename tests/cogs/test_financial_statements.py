@@ -182,21 +182,17 @@ def test_bs_tab_shows_balance_sheet_sections(bot):
     desc = must(e.description)
     ordered = (
         "流動資産",
-        "流動資産合計",
         "固定資産",
-        "固定資産合計",
         "総資産",
         "流動負債",
-        "流動負債合計",
         "固定負債",
-        "固定負債合計",
         "**負債合計",
         "純資産",
         "運転資本",
     )
     positions = [desc.index(word) for word in ordered]
     assert positions == sorted(positions), f"unexpected B/S section order: {desc}"
-    assert "流動資産合計: **6,000ペリカ**" in desc
+    assert "**💧 流動資産: 6,000ペリカ**" in desc
     assert "純資産（総資産 − 負債）: 6,000ペリカ" in desc  # 現金のみ
     assert "運転資本（流動資産 − 流動負債）: 6,000ペリカ" in desc
 
@@ -213,13 +209,13 @@ def test_bs_tab_splits_loans_into_short_and_long(bot):
     e = make_view(bot).embed()
     desc = must(e.description)
     assert "短期貸付金" in desc and "長期貸付金" in desc
-    assert "流動資産合計: **7,000ペリカ**" in desc
-    assert "固定資産合計: **5,000ペリカ**" in desc
+    assert "**💧 流動資産: 7,000ペリカ**" in desc
+    assert "**🏛️ 固定資産: 5,000ペリカ**" in desc
     # 借り手側も短期（流動負債）／長期（固定負債）に分かれ、運転資本は流動負債のみ差し引く
     borrower_desc = must(make_view(bot, uid=OTHER).embed().description)
     assert "短期借入金" in borrower_desc and "長期借入金" in borrower_desc
-    assert "流動負債合計: **1,000ペリカ**" in borrower_desc
-    assert "固定負債合計: **5,000ペリカ**" in borrower_desc
+    assert "**📉 流動負債: 1,000ペリカ**" in borrower_desc
+    assert "**🧱 固定負債: 5,000ペリカ**" in borrower_desc
     assert "運転資本（流動資産 − 流動負債）: 2,000ペリカ" in borrower_desc  # 初期残高 3,000 - 短期借入 1,000
 
 

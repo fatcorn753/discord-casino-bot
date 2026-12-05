@@ -101,7 +101,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
 
     @group.command(
         name="オファー",
-        description="共済の口の売却オファー枠をツリーで管理する（定価/競り・追加・編集・削除・継承・枠別期限）",
+        description="共済の口の売買オファー枠を管理する（作成・編集・削除はパネルから）",
     )
     async def offer_frames(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
