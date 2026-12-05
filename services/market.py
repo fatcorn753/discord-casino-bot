@@ -81,6 +81,12 @@ class MarketService:
     def latest_prices(self) -> dict[str, float]:
         return {s.key: self.latest_price(s.key) for s in market.SYMBOLS}
 
+    def risk_free_per_day(self, guild_id: int) -> float:
+        """指定サーバーの現在の短期無リスク金利 r_t（1日あたり連続複利。#312）。"""
+        if self._bank is None:
+            return market.BASE_RISK_FREE_PER_DAY
+        return self._bank.risk_free_per_day_for(guild_id, self.clock.now_ts())
+
     def day_reference(self, now: float) -> dict[str, float]:
         """値幅制限の基準になる約24時間前の価格 {銘柄: 価格}。"""
         out: dict[str, float] = {}

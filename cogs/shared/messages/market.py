@@ -74,6 +74,9 @@ MARKET_FAILURES: dict[str, FailureFormatter] = {
     "option_target_pct_range": lambda p: (
         f"目標割合は、-100%より大きく +100%未満（-{p['max_pct']:g}〜+{p['max_pct']:g}%）にしてください。"
     ),
+    "option_strike_unreachable": lambda p: (
+        f"権利行使価格が市場の上下限（{p['min_price']:,}〜{p['max_price']:,}）を超えるため到達できません。目標割合を調整してください。"
+    ),
     "option_price_underflow": "目標割合が現在値から遠すぎて価格が計算限界を下回るため購入できません。割合を現在値に近づけてください。",
     "option_min_premium": lambda p: f"掛け金は {p['min_premium']:,}ペリカ 以上からです。",
     "option_min_margin": lambda p: f"証拠金は {p['min_premium']:,}ペリカ 以上からです。",

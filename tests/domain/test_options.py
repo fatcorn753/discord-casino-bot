@@ -454,3 +454,41 @@ def test_option_confirm_quote_includes_upcoming_earnings_jump(tmp_path):
     paid_token = write_embed.splitlines()[0].split("**")[1]
     assert f"プレミアム {paid_token}" in prompts[-1]
     assert "決算前の急変動に備え、必要証拠金が上がっています" in prompts[-1]
+
+
+# ----------------------------- #312: フォワード価格反映と到達不能ストライクガード ----------------------------- #
+def test_forward_drift_shifts_call_up_put_down_and_preserves_put_call_parity():
+    spot, strike, sec = 1000.0, 1000.0, 6 * HOURS
+    var = opt.total_variance("cs", sec)
+    rf = 0.010
+    fwd = spot * opt.forward_factor("cs", sec, rf)
+    assert fwd > spot
+    c_mid = opt.ask_per_unit(opt.CALL, "cs", spot, strike, sec, risk_free_per_day=rf) * market.UNIT / (1 + opt.SPREAD)
+    p_mid = opt.ask_per_unit(opt.PUT, "cs", spot, strike, sec, risk_free_per_day=rf) * market.UNIT / (1 + opt.SPREAD)
+    # フォワード価格 F に対するプット・コール・パリティ C - P = F - K が厳密に成り立つ
+    assert c_mid - p_mid == pytest.approx(fwd - strike)
+    # ドリフト 0 の BS よりコールは高く、プットは安い
+    assert c_mid > opt.fair_price(opt.CALL, spot, strike, var)
+    assert p_mid < opt.fair_price(opt.PUT, spot, strike, var)
+
+
+def test_pair_warrant_reflects_drift_differential():
+    sec = 6 * HOURS
+    # numa (drift 0.7%/日) > gold (drift 0.1%/日) なので numa vs gold は gold vs numa より高い
+    assert opt.pair_ask_rate("numa", "gold", sec) > opt.pair_ask_rate("gold", "numa", sec)
+
+
+def test_unreachable_strike_beyond_price_bounds_is_rejected(eco):
+    eco.wallet.credit(U, 100_000, "テスト")
+    # 上限付近でコール strike >= MAX_PRICE は到達不能として拒否
+    set_price(eco, "cs", market.MAX_PRICE - 100.0)
+    ok_c, why_c = eco.options.option_buy(U, opt.CALL, "cs", 1_000, time.time(), strike_pct=0.05)
+    assert not ok_c and why_c.code == "option_strike_unreachable"
+    ok_cw, why_cw = eco.options.option_write(U, opt.CALL, "cs", 1_000, time.time(), strike_pct=0.05)
+    assert not ok_cw and why_cw.code == "option_strike_unreachable"
+    # 下限付近でプット strike <= MIN_PRICE も到達不能として拒否
+    set_price(eco, "numa", market.MIN_PRICE + 0.5)
+    ok_p, why_p = eco.options.option_buy(U, opt.PUT, "numa", 1_000, time.time(), strike_pct=0.10)
+    assert not ok_p and why_p.code == "option_strike_unreachable"
+    ok_pw, why_pw = eco.options.option_write(U, opt.PUT, "numa", 1_000, time.time(), strike_pct=0.10)
+    assert not ok_pw and why_pw.code == "option_strike_unreachable"
