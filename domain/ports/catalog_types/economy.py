@@ -13,6 +13,7 @@ class BondKindContract:
     rate: float
     default_pct: int
     sellable: bool
+    side: str = "bond"
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,9 @@ class BondsCatalogContract:
     sale_discount_per_hour: float
     sale_fee_rate: float
     crunch_spread_per_day: float  # クレジット・クランチ時の信用スプレッド上限（1日あたり。#190）
+    loan_lgd: float
+    credit_kappa_base: float
+    protection_fee_rate: float
     kinds: tuple[BondKindContract, ...]
 
 

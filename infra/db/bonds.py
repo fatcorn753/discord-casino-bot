@@ -14,7 +14,7 @@ from typing import Any, cast
 
 from domain import bonds as bonds_mod
 from domain import market as market_mod
-from domain import rates, yield_curve
+from domain import rates
 from domain.errors import Outcome, fail
 from domain.ports.bridges import (
     DebtRepayHook,
@@ -80,7 +80,8 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 return False, fail("insufficient_balance", balance=bal)
             rf = self._bank.risk_free_per_day_for(gid, now)
             surplus = self._bank.excess_reserve_for(gid, now)
-            face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount)
+            credit_exp = self._bank.credit_exposure_for(gid, now) if kind.is_credit_risky else 0.0
+            face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount, credit_exposure=credit_exp)
             self._account.apply(gid, user_id, -amount, f"債券購入:{kind.name}", kind="bond_buy")
             self._bank.bank_income_for(gid, amount, now, thermo=False)
             self._conn.execute(
@@ -125,10 +126,31 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 kind = bonds_mod.KINDS[row["kind"]]
                 until = min(now, row["due"])
                 since = row["checked"] if row["checked"] is not None else row["ts"]
-                roll = bool(kind.default_pct) and until > since  # ジャンク債の倒産抽選の対象か
-                if roll and rng.random() < bonds_mod.default_probability_at(
+                roll = bool(kind.default_pct) and until > since
+                triggered = roll and rng.random() < bonds_mod.default_probability_at(
                     kind, (until - since) / 3600, surplus, rates.LIQ_PARAMS
-                ):
+                )
+                if kind.is_protection:
+                    if triggered:
+                        payout = _bond_maturity_payout(row, kind)
+                        offset += row["principal"]
+                        matured.append((row, kind, max(0, payout - row["principal"])))
+                        continue
+                    if roll:
+                        self._conn.execute(sql("bonds", "upsert_default_check"), (row["id"], until))
+                    if row["due"] <= now:
+                        self._conn.execute(sql("bonds", "mark_defaulted"), (row["id"],))
+                        self._tax(
+                            gid,
+                            row["user_id"],
+                            -row["principal"],
+                            market_mod.is_taxable_category("bonds"),
+                            f"{kind.name}失効",
+                        )
+                        offset += row["principal"]
+                        out.append({**row, "status": "defaulted", "paid": 0})
+                    continue
+                if triggered:
                     self._conn.execute(sql("bonds", "mark_defaulted"), (row["id"],))
                     self._tax(
                         gid,
@@ -179,29 +201,39 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
             return self._sale_value_for(self._g(), row, now)
 
     def bond_quote(self, kind_key: str, amount: int, now: float) -> BondQuote:
-        """いま買うときの利率・満期の受取額・すぐ売ったときの手取り（無差別価格。#131）。"""
+        """いま買うときの利率・満期の受取額・すぐ売ったときの手取り（無差別価格。#131・#286）。"""
         kind = bonds_mod.KINDS[kind_key]
         with self._db.tx():
             gid = self._g()
             rf = self._bank.risk_free_per_day_for(gid, now)
             surplus = self._bank.excess_reserve_for(gid, now)
-        face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount)
+            credit_exp = self._bank.credit_exposure_for(gid, now) if kind.is_credit_risky else 0.0
+        face_value, rate = rates.bond_issue_quote(kind, rf, surplus, amount, credit_exposure=credit_exp)
         tau_days = kind.hours / 24.0
         if kind.sellable:
-            surplus_after = surplus + amount - yield_curve.maturity_weight(rates.LIQ_PARAMS, tau_days) * face_value
-            sale = rates.bond_sale_payout(kind, float(face_value), rf, surplus_after, tau_days)
+            _, res_w = bonds_mod.credit_payoff_and_reserve_weights(
+                kind, tau_days, surplus, rates.LIQ_PARAMS, credit_exposure=credit_exp
+            )
+            surplus_after = surplus + amount - res_w * face_value
+            exp_after = credit_exp + (
+                face_value if kind.is_protection else (-face_value if kind.is_credit_risky else 0.0)
+            )
+            sale = rates.bond_sale_payout(
+                kind, float(face_value), rf, surplus_after, tau_days, credit_exposure=exp_after
+            )
         else:
             sale = 0
         return BondQuote(rate=rate, payout=face_value, sale=sale)
 
     def _sale_value_for(self, guild_id: int, row: Any, now: float) -> int:
-        """満期前の売却手取り。無リスク社債は厳密無差別買戻価格（#131）、ジャンク債はさらに生存確率 exp(-λ(t)τ) を掛けた時価（#190）。"""
+        """満期前の売却手取り（#131・#190・#286: HJB 無差別買戻価格へ統合）。"""
         kind = bonds_mod.KINDS[row["kind"]]
         face = _bond_maturity_payout(row, kind)
         rf = self._bank.risk_free_per_day_for(guild_id, now)
         surplus = self._bank.excess_reserve_for(guild_id, now)
+        credit_exp = self._bank.credit_exposure_for(guild_id, now) if kind.is_credit_risky else 0.0
         remaining_days = max(0.0, (float(row["due"]) - now) / 86400.0)
-        return rates.bond_sale_payout(kind, float(face), rf, surplus, remaining_days)
+        return rates.bond_sale_payout(kind, float(face), rf, surplus, remaining_days, credit_exposure=credit_exp)
 
     def bond_cancel(self, user_id: int, bond_id: int, now: float | None = None) -> Outcome[int]:
         """満期前に、いまの時価（無差別買戻価格。ジャンク債はさらに生存確率つき。#190）で売る。(成功か, 理由か受け取った額) を返す。"""

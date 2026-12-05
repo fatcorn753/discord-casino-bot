@@ -74,22 +74,67 @@ def solve_face_for_payment(r: float, surplus: float, payment: float, tau_days: f
     return 0.5 * (lo + hi)
 
 
-def bond_issue_quote(kind: bonds.Kind, r: float, surplus: float, payment: int) -> tuple[int, float]:
-    """購入額 `payment` の社債を発行したときの (満期受取額, 満期までの利率 ％) を無差別価格で求める。"""
+def solve_credit_face_for_payment(
+    kind: bonds.Kind,
+    r: float,
+    surplus: float,
+    payment: float,
+    tau_days: float,
+    *,
+    credit_exposure: float = 0.0,
+    fee_rate: float = 0.0,
+) -> float:
+    """信用リスク債（CLN / プロテクション買い）について、支払額 `payment` で V を保存する額面 F を二分法で逆算する（#286）。"""
+    if payment <= 0.0:
+        return 0.0
+    payoff_q, res_w = bonds.credit_payoff_and_reserve_weights(
+        kind, tau_days, surplus, LIQ_PARAMS, credit_exposure=credit_exposure
+    )
+    if payoff_q <= 1e-12:
+        return 0.0
+    p0 = yield_curve.cir_bond_price(CIR_PARAMS, r, tau_days)
+    lo = 0.0
+    hi = max(1.0, payment / max(1e-9, p0 * payoff_q))
+    while (
+        yield_curve.indifference_credit_issue_price(
+            CIR_PARAMS, LIQ_PARAMS, r, surplus, hi, tau_days, payoff_q, res_w, fee_rate=fee_rate
+        )
+        < payment
+    ):
+        hi *= 2.0
+    for _ in range(_SOLVE_FACE_ITERS):
+        mid = 0.5 * (lo + hi)
+        if (
+            yield_curve.indifference_credit_issue_price(
+                CIR_PARAMS, LIQ_PARAMS, r, surplus, mid, tau_days, payoff_q, res_w, fee_rate=fee_rate
+            )
+            < payment
+        ):
+            lo = mid
+        else:
+            hi = mid
+    return 0.5 * (lo + hi)
+
+
+def bond_issue_quote(
+    kind: bonds.Kind,
+    r: float,
+    surplus: float,
+    payment: int,
+    *,
+    credit_exposure: float = 0.0,
+) -> tuple[int, float]:
+    """購入額 `payment` の社債・保護買いを発行したときの (額面/想定元本, 利率/倍率 ％) を HJB 無差別価格で求める（#286）。"""
     if payment <= 0:
         return (0, 0.0)
     tau = kind.hours / 24.0
-    rf_face = solve_face_for_payment(r, surplus, float(payment), tau)
-    if kind.default_pct > 0:
-        # 信用リスク債（ジャンク債）は信用スプレッド λ(t) を織り込む（#190）: いまの超過準備 S での生存確率
-        # exp(-λ(t)τ) が平時（1 - default_pct）から下がった分だけ、無差別額面を上乗せする。平時は従来どおりの倍率
-        base_p0 = yield_curve.cir_bond_price(CIR_PARAMS, CIR_PARAMS.mu, tau)
-        survival = bonds.survival_probability(kind, tau, surplus, LIQ_PARAMS)
-        survival_base = 1.0 - kind.default_pct / 100.0
-        junk_mult = (1.0 + kind.rate / 100.0) * base_p0 * (survival_base / max(survival, 1e-12))
-        face_exact = max(float(payment), rf_face * junk_mult)
+    if kind.is_credit_risky:
+        fee = bonds.PROTECTION_FEE_RATE if kind.is_protection else 0.0
+        face_exact = solve_credit_face_for_payment(
+            kind, r, surplus, float(payment), tau, credit_exposure=credit_exposure, fee_rate=fee
+        )
     else:
-        face_exact = max(float(payment), rf_face)
+        face_exact = solve_face_for_payment(r, surplus, float(payment), tau)
     payout = max(payment, round(face_exact))
     rate_pct = round((payout / payment - 1.0) * 100.0, 2)
     return (payout, rate_pct)
@@ -128,19 +173,27 @@ def bond_sale_payout(
     remaining_days: float,
     *,
     fee_rate: float = bonds.SALE_FEE_RATE,
+    credit_exposure: float = 0.0,
 ) -> int:
-    """満期前の売却手取り（#190）。無リスク社債は HJB 無差別買戻価格そのもの。
-
-    倒産しうる債券（ジャンク債）は、無差別買戻価格（無リスク割引＋流動性ポテンシャル＋売却手数料）に
-    さらに生存確率 exp(-λ(t)τ) を掛ける: P = M・exp(-(r_f + λ(t))τ)・(1-δ) を HJB 基盤のうえに無裁定に統合した価格。
-    経過して生き残った分だけ τ が縮んで時価は上がり、銀行が逼迫して λ(t) が跳ねると時価は即座に下がる。
-    """
+    """満期前の売却手取り（#286）。無リスク社債・ジャンク債（CLN）・プロテクション買いをすべて HJB 無差別買戻価格へ統合。"""
     if face_value <= 0.0:
         return 0
     if remaining_days <= 0.0:
-        return int(face_value)
-    base = bond_buyback_payout(face_value, r, surplus, remaining_days, fee_rate=fee_rate)
-    if kind.default_pct <= 0:
-        return base
-    survival = bonds.survival_probability(kind, remaining_days, surplus, LIQ_PARAMS)
-    return max(0, min(int(face_value), int(base * survival)))
+        return 0 if kind.is_protection else int(face_value)
+    if not kind.is_credit_risky:
+        return bond_buyback_payout(face_value, r, surplus, remaining_days, fee_rate=fee_rate)
+    payoff_q, res_w = bonds.credit_payoff_and_reserve_weights(
+        kind, remaining_days, surplus, LIQ_PARAMS, credit_exposure=credit_exposure
+    )
+    price = yield_curve.indifference_credit_buyback_price(
+        CIR_PARAMS,
+        LIQ_PARAMS,
+        r,
+        surplus,
+        face_value,
+        remaining_days,
+        payoff_q,
+        res_w,
+        fee_rate=fee_rate,
+    )
+    return max(0, min(int(face_value), int(price)))

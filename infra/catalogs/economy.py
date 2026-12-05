@@ -40,6 +40,7 @@ class BondKindConfig(BondKindContract):
     rate: float = Field(ge=0)
     default_pct: int = Field(ge=0, lt=100)
     sellable: bool
+    side: str = Field(default="bond", pattern="^(bond|protection)$")
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
@@ -48,6 +49,9 @@ class BondsCatalog(BondsCatalogContract):
     sale_discount_per_hour: float = Field(ge=0)
     sale_fee_rate: float = Field(ge=0, lt=1)
     crunch_spread_per_day: float = Field(ge=0)
+    loan_lgd: float = Field(gt=0, le=1)
+    credit_kappa_base: float = Field(ge=1.0)
+    protection_fee_rate: float = Field(ge=0, lt=1)
     kinds: tuple[BondKindConfig, ...] = Field(min_length=1)
 
 

@@ -207,6 +207,7 @@ def test_securities_group_has_four_commands_and_order_is_consolidated_by_kind():
         "normal",
         "normal_7d",
         "junk",
+        "junk_prot",
     ]
     assert [c.value for c in MarketCog.board._params["symbol"].choices] == prices_keys()
     assert [c.value for c in MarketCog.order_stock._params["side"].choices] == ["long", "short"]
