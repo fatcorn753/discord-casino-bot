@@ -230,15 +230,16 @@ def required_reserve(
     params: LiquidityParams,
     *,
     unseasoned_deposits: float = 0.0,
+    credit_reserve: float = 0.0,
 ) -> float:
-    """必要準備額 $R = \\text{locks} + D_{\\mathrm{new}} + \\theta_0 D_{\\mathrm{core}} + \\sum_i \\theta(\\tau_i) F_i$。"""
+    """必要準備額 $R = \\text{locks} + D_{\\mathrm{new}} + \\theta_0 D_{\\mathrm{core}} + \\sum_i \\theta(\\tau_i) F_i + R_{\\mathrm{credit}}$。"""
     if not math.isfinite(unseasoned_deposits) or unseasoned_deposits < 0.0:
         raise ValueError("unseasoned_deposits は非負の有限実数である必要があります")
     if unseasoned_deposits > 0.0 and unseasoned_deposits > deposits:
         raise ValueError("unseasoned_deposits は信託総額 deposits 以下である必要があります")
     core_deposits = deposits - unseasoned_deposits
     bond_burden = math.fsum(maturity_weight(params, tau) * face for face, tau in bonds)
-    return locks + unseasoned_deposits + params.reserve_ratio * core_deposits + bond_burden
+    return locks + unseasoned_deposits + params.reserve_ratio * core_deposits + bond_burden + max(0.0, credit_reserve)
 
 
 def excess_reserve(
@@ -249,9 +250,17 @@ def excess_reserve(
     params: LiquidityParams,
     *,
     unseasoned_deposits: float = 0.0,
+    credit_reserve: float = 0.0,
 ) -> float:
-    """銀行の超過準備 $S = (C - D_{\\mathrm{new}} - \\text{locks}) - \\theta_0 D_{\\mathrm{core}} - \\sum_i \\theta(\\tau_i) F_i$。"""
-    return cash - required_reserve(locks, deposits, bonds, params, unseasoned_deposits=unseasoned_deposits)
+    """銀行の超過準備 $S = C - R$。"""
+    return cash - required_reserve(
+        locks,
+        deposits,
+        bonds,
+        params,
+        unseasoned_deposits=unseasoned_deposits,
+        credit_reserve=credit_reserve,
+    )
 
 
 def shortfall_potential(surplus: float, params: LiquidityParams) -> float:
@@ -278,11 +287,44 @@ def indifference_value(
     bonds: Sequence[tuple[float, float]],
     *,
     unseasoned_deposits: float = 0.0,
+    credit_reserve: float = 0.0,
+    credit_pv: float = 0.0,
 ) -> float:
-    """銀行の HJB 無差別価値関数 $V = C - D - \\sum_i P_0(r, \\tau_i) F_i - \\Psi(S; E)$。"""
-    surplus = excess_reserve(cash, locks, deposits, bonds, liq, unseasoned_deposits=unseasoned_deposits)
+    """銀行の HJB 無差別価値関数 $V = C - D - \\sum_i P_0(r, \\tau_i) F_i - PV_{\\mathrm{credit}} - \\Psi(S; E)$。"""
+    surplus = excess_reserve(
+        cash,
+        locks,
+        deposits,
+        bonds,
+        liq,
+        unseasoned_deposits=unseasoned_deposits,
+        credit_reserve=credit_reserve,
+    )
     bond_pv = math.fsum(cir_bond_price(cir, r, tau) * face for face, tau in bonds)
-    return cash - deposits - bond_pv - shortfall_potential(surplus, liq)
+    return cash - deposits - bond_pv - credit_pv - shortfall_potential(surplus, liq)
+
+
+def _solve_indifference_claim_price(
+    liq: LiquidityParams,
+    surplus: float,
+    pv: float,
+    reserve_burden: float,
+    *,
+    sign: float,
+) -> float:
+    """任意の負債（PV=pv, 必要準備負担=reserve_burden）で $V$ を保存する厳密無差別価格をニュートン法で解く。"""
+    psi_before = shortfall_potential(surplus, liq)
+    p = pv
+    for _ in range(_NEWTON_MAX_ITER):
+        s_after = surplus + sign * (p - reserve_burden)
+        val = sign * (p - pv) - (shortfall_potential(s_after, liq) - psi_before)
+        deriv = sign * (1.0 + shadow_price(s_after, liq))
+        step = val / deriv
+        p -= step
+        tol = max(_NEWTON_TOL, 1e-14 * max(1.0, abs(p)))
+        if abs(step) <= tol and abs(val) <= tol:
+            break
+    return p
 
 
 def _solve_indifference_price(
@@ -302,18 +344,78 @@ def _solve_indifference_price(
         return 0.0
     pv = cir_bond_price(cir, r, tau) * face
     theta_face = maturity_weight(liq, tau) * face
-    psi_before = shortfall_potential(surplus, liq)
-    p = pv
-    for _ in range(_NEWTON_MAX_ITER):
-        s_after = surplus + sign * (p - theta_face)
-        val = sign * (p - pv) - (shortfall_potential(s_after, liq) - psi_before)
-        deriv = sign * (1.0 + shadow_price(s_after, liq))
-        step = val / deriv
-        p -= step
-        tol = max(_NEWTON_TOL, 1e-14 * max(1.0, abs(p)))
-        if abs(step) <= tol and abs(val) <= tol:
-            break
-    return p
+    return _solve_indifference_claim_price(liq, surplus, pv, theta_face, sign=sign)
+
+
+def credit_risk_multiplier(
+    surplus: float,
+    credit_exposure: float,
+    lgd: float,
+    kappa_base: float,
+    liq: LiquidityParams,
+) -> float:
+    """HJB 流動性シャドー価格 $g(S)$ から内生導出する測度変換倍率 $\\kappa_J(S, X_{\\mathrm{credit}}) \\ge 1$（#286）。"""
+    delta = max(0.0, lgd) * credit_exposure
+    g_now = shadow_price(surplus, liq)
+    g_after = shadow_price(surplus - delta, liq)
+    return max(1.0, kappa_base * (1.0 + g_after) / (1.0 + g_now))
+
+
+def duffie_singleton_loan_yield(
+    cir: CirParams,
+    r: float,
+    tau: float,
+    lambda_q: float,
+    lgd: float,
+) -> float:
+    """Duffie–Singleton 縮約型モデルのリスク調整貸出金利 $y_{\\mathrm{loan}} = r_{\\mathrm{rf}} + \\lambda^{\\mathbb{Q}}\\cdot\\mathrm{LGD}$。"""
+    return cir_yield(cir, r, tau) + max(0.0, lambda_q) * max(0.0, min(1.0, lgd))
+
+
+def indifference_credit_issue_price(
+    cir: CirParams,
+    liq: LiquidityParams,
+    r: float,
+    surplus: float,
+    face: float,
+    tau: float,
+    payoff_prob_q: float,
+    reserve_weight: float,
+    *,
+    fee_rate: float = 0.0,
+) -> float:
+    """信用リスク債（CLN / プロテクション買い）の新規発行 HJB 無差別価格（#286）。"""
+    if face < 0.0 or fee_rate < 0.0:
+        raise ValueError("face と fee_rate は非負である必要があります")
+    if face == 0.0 or payoff_prob_q <= 0.0:
+        return 0.0
+    pv = cir_bond_price(cir, r, tau) * payoff_prob_q * face
+    burden = reserve_weight * face
+    p = _solve_indifference_claim_price(liq, surplus, pv, burden, sign=1.0)
+    return p * (1.0 + fee_rate)
+
+
+def indifference_credit_buyback_price(
+    cir: CirParams,
+    liq: LiquidityParams,
+    r: float,
+    surplus: float,
+    face: float,
+    tau: float,
+    payoff_prob_q: float,
+    reserve_weight: float,
+    *,
+    fee_rate: float = 0.0,
+) -> float:
+    """信用リスク債（CLN / プロテクション買い）の途中買戻 HJB 無差別価格（#286）。"""
+    if face < 0.0 or fee_rate < 0.0:
+        raise ValueError("face と fee_rate は非負である必要があります")
+    if face == 0.0 or payoff_prob_q <= 0.0:
+        return 0.0
+    pv = cir_bond_price(cir, r, tau) * payoff_prob_q * face
+    burden = reserve_weight * face
+    p = _solve_indifference_claim_price(liq, surplus, pv, burden, sign=-1.0)
+    return p * (1.0 - fee_rate)
 
 
 def indifference_issue_price(

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from cogs.market.bond_cog import describe_done
-from domain import bonds, rates
+from domain import bonds, rates, yield_curve
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction, must
@@ -95,8 +95,10 @@ def test_junk_bond_pays_high_interest_or_defaults(eco):
     assert eco.bonds.bond_settle(NOW + DAY, Always(0.19))[0]["status"] == "defaulted"
     assert eco.wallet.balance(1) == INITIAL_BALANCE - 1000 and eco.wallet.balance(2) == INITIAL_BALANCE - 1000
     eco.bonds.bond_buy(3, "junk", 1000, NOW)
+    want_face = eco.bonds.bond_list(3)["active"][0]["face_value"]
     done = eco.bonds.bond_settle(NOW + DAY, Always(0.21))
-    assert [(d["user_id"], d["status"], d["paid"]) for d in done if d["user_id"] == 3] == [(3, "paid", 1200)]
+    assert [(d["user_id"], d["status"], d["paid"]) for d in done if d["user_id"] == 3] == [(3, "paid", want_face)]
+    assert want_face > 1250  # #286: 正の信用リスクプレミアムを含む満期額面
 
 
 def test_normal_bond_never_defaults(eco):
@@ -169,7 +171,7 @@ def test_survivors_are_paid_at_maturity_with_no_extra_lottery(eco):
     row = eco.bonds.bond_list(1)["active"][0]
     assert row["checked"] == NOW + 3600  # 抽選済みの時刻が進む
     done = eco.bonds.bond_settle(NOW + DAY + 500, Always(0.99))  # 満期のあとに呼ばれても、満期までの分しか引かない
-    assert [(d["status"], d["paid"]) for d in done] == [("paid", 1200)]
+    assert [(d["status"], d["paid"]) for d in done] == [("paid", row["face_value"])]
 
 
 def test_per_minute_rolls_and_one_big_roll_default_equally_often():
@@ -449,3 +451,55 @@ def test_a_surviving_junk_bond_is_worth_more_as_time_passes(eco):
     assert later > early  # 半日生き残った分だけ時価が上がる（#190）
     ok, got = eco.bonds.bond_cancel(1, row["id"], NOW + 12 * 3600)
     assert ok and got == later
+
+
+def test_junk_protection_pays_on_default_expires_worthless_and_sells_midterm(eco):
+    """#286: ジャンク保護（CDS 買い）は倒産イベント発火で想定元本を受け取り、無事故満了で失効し、逼迫時は時価が上がる。"""
+    eco.wallet.credit(1, 50_000, "テスト")
+    eco.wallet.credit(2, 50_000, "テスト")
+    eco.wallet.credit(3, 50_000, "テスト")
+
+    # 1: 倒産イベント発火で想定元本を受け取る
+    ok, _ = eco.bonds.bond_buy(1, "junk_prot", 5_000, NOW)
+    assert ok
+    row1 = eco.bonds.bond_list(1)["active"][0]
+    notional1 = row1["face_value"]
+    assert notional1 > 5_000
+    done1 = eco.bonds.bond_settle(NOW + 3600, Always(0.0))
+    assert [(d["user_id"], d["status"], d["paid"]) for d in done1] == [(1, "paid", notional1)]
+
+    # 2: 無事故で満期を迎えると失効（paid=0）
+    assert eco.bonds.bond_buy(2, "junk_prot", 5_000, NOW)[0]
+    done2 = eco.bonds.bond_settle(NOW + DAY, Always(0.99))
+    assert [(d["user_id"], d["status"], d["paid"]) for d in done2] == [(2, "defaulted", 0)]
+
+    # 3: 銀行逼迫で λ(t) が上がるとプロテクションの途中売却時価が上昇する
+    eco.bank.bank_set_for(0, 1_000_000, 0)
+    assert eco.bonds.bond_buy(3, "junk_prot", 5_000, NOW)[0]
+    row3 = eco.bonds.bond_list(3)["active"][0]
+    calm_price = eco.bonds.bond_price(row3, NOW)
+    eco.bank.bank_set_for(0, 0, 0)
+    tight_price = eco.bonds.bond_price(row3, NOW)
+    assert tight_price > calm_price
+
+
+def test_loan_tranche_credit_loss_reduces_loaned_and_uses_duffie_singleton_yield(eco):
+    """#286: 地下融資トランシェは Duffie-Singleton リスク調整金利で貸し出され、信用イベントで LGD 分だけ減損する。"""
+    eco.bank.bank_set_for(0, 500_000, 0)
+    with eco.db.tx():
+        eco.bank.bank_sync_for(0, NOW)
+        eco.bank.bank_sync_for(0, NOW + DAY)
+    tranches = eco.db.conn.execute(
+        "SELECT principal, rate_per_day FROM teiai_loan_tranches WHERE status='active'"
+    ).fetchall()
+    assert len(tranches) >= 1
+    rf_yield = yield_curve.cir_yield(rates.CIR_PARAMS, rates.BASE_RISK_FREE_PER_DAY, 3.0)
+    assert float(tranches[0]["rate_per_day"]) > rf_yield  # 無リスク金利 + λ^Q * LGD
+
+    before_principal = float(tranches[0]["principal"])
+    loss = eco.bank.bank_loan_credit_tick(NOW + DAY + 60, 1.0, Always(0.0))
+    assert loss == pytest.approx(before_principal * bonds.LOAN_LGD)
+    after_principal = float(
+        eco.db.conn.execute("SELECT principal FROM teiai_loan_tranches WHERE status='active'").fetchone()[0]
+    )
+    assert after_principal == pytest.approx(before_principal * (1.0 - bonds.LOAN_LGD))

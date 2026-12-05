@@ -66,6 +66,7 @@ class BondCog(commands.Cog):
 
         def handle_guild(guild) -> None:
             self._teiai.rf_tick(guild.id, now, RNG)  # 無リスク金利（準備率に連動。#18）
+            self._teiai.loan_credit_tick(guild.id, now, 1.0 / 1440.0, RNG)  # 地下融資トランシェの信用イベント（#286）
             self._market_svc.settle_maturities(guild.id, now, RNG)  # 満期の債券と、満期のオプションの決済
             self._teiai.trust_accrue(guild.id, now)  # 帝愛信託の利息（1時間ごと）
             self._teiai.debt_interest_tick(guild.id, now)  # 帝愛の利息（トイチ）の定期更新

@@ -170,21 +170,25 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 net = round(r["margin"] + pnl - float(r["unpaid_fee"]))
                 totals[r["user_id"]] = totals.get(r["user_id"], 0) + max(0, net)
 
-    def _bond_collateral_value_for(self, row: Mapping[str, Any], rf: float, surplus: float, now: float) -> float:
-        """その債券 1 件の担保評価額（掛目つき）。倒産しうるが売れる債券（ジャンク債）は理論時価（#190 の売却手取り）×掛目、それ以外は元本×掛目。"""
+    def _bond_collateral_value_for(
+        self, row: Mapping[str, Any], rf: float, surplus: float, now: float, *, credit_exposure: float = 0.0
+    ) -> float:
+        """その債券 1 件の担保評価額（掛目つき）。保護買いは 0、ジャンク債は HJB 理論時価×掛目、それ以外は元本×掛目。"""
         hair = market_mod.COLLATERAL_HAIRCUT.get(row["kind"], 0.0)
         kind = bonds_mod.KINDS[row["kind"]]
+        if kind.is_protection or hair <= 0.0:
+            return 0.0
         if not kind.sellable or kind.default_pct <= 0:
             return float(row["principal"]) * hair
         face = row["face_value"]
         if face is None:
             face = bonds_mod.maturity_payout(kind, int(row["principal"]), row["rate"])
         remaining_days = max(0.0, (float(row["due"]) - now) / 86400.0)
-        sale = rates.bond_sale_payout(kind, float(face), rf, surplus, remaining_days)
+        sale = rates.bond_sale_payout(kind, float(face), rf, surplus, remaining_days, credit_exposure=credit_exposure)
         return sale * hair
 
     def _bond_collateral_for(self, guild_id: int, user_id: int, now: float) -> float:
-        """保有中の債券すべての担保評価額の合計（#190: ジャンク債も時価ベースで評価する）。"""
+        """保有中の債券すべての担保評価額の合計（#190・#286: ジャンク債も時価ベースで評価する）。"""
         rows = self._all(
             sql("margin", "list_active_bonds_for_collateral"),
             (guild_id, user_id),
@@ -193,7 +197,8 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             return 0.0
         rf = self._bank.risk_free_per_day_for(guild_id, now)
         surplus = self._bank.excess_reserve_for(guild_id, now)
-        return math.fsum(self._bond_collateral_value_for(r, rf, surplus, now) for r in rows)
+        credit_exp = self._bank.credit_exposure_for(guild_id, now)
+        return math.fsum(self._bond_collateral_value_for(r, rf, surplus, now, credit_exposure=credit_exp) for r in rows)
 
     def _collateral_value_for(self, guild_id: int, user_id: int, prices: Mapping[str, float]) -> float:
         """代用有価証券の評価（現物は売った手取り×掛目、債券は時価または元本×掛目。#190）。信用取引の担保には数えない。"""

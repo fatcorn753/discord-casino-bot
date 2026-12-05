@@ -154,6 +154,9 @@ class IBankRepo(IGuildScopedRepo, IBankCashFlow, IHouseAccount, IBankCdsBridge):
     def bank_rf_tick(self, now: float, rng: random.Random | None = None) -> float:
         raise NotImplementedError
 
+    def bank_loan_credit_tick(self, now: float, dt_days: float, rng: random.Random | None = None) -> float:
+        raise NotImplementedError
+
     def cds_quote(self, target_id: int, now: float) -> CdsQuote:
         raise NotImplementedError
 

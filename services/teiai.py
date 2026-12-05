@@ -148,6 +148,10 @@ class TeiaiService:
         """無リスク金利を、準備率に応じて進める（毎分。#18）。"""
         return self._bank.for_guild(guild_id).bank_rf_tick(now, rng)
 
+    def loan_credit_tick(self, guild_id: int, now: float, dt_days: float, rng: random.Random | None = None) -> float:
+        """地下融資トランシェの信用イベント（焦げ付き減損）を処理する（#286）。"""
+        return self._bank.for_guild(guild_id).bank_loan_credit_tick(now, dt_days, rng)
+
     def trust_accrue(self, guild_id: int, now: float) -> int:
         """帝愛信託の利息を払う（1時間ごと。払った額を返す）。"""
         return self._bank.for_guild(guild_id).bank_trust_accrue(now)

@@ -47,6 +47,16 @@ UPDATE teiai_loan_tranches
 SET last_coupon_at = ?
 WHERE id = ?;
 
+-- name: set_tranche_principal
+UPDATE teiai_loan_tranches
+SET principal = ?
+WHERE id = ?;
+
+-- name: sum_active_tranches
+SELECT COALESCE(SUM(principal), 0.0)
+FROM teiai_loan_tranches
+WHERE guild_id = ? AND status = 'active';
+
 -- name: sum_deposits
 SELECT
     COALESCE(SUM(amount), 0) AS total,

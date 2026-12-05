@@ -91,17 +91,18 @@ def test_junk_rate_keeps_credit_spread_and_scales_with_maturity():
     r_hi = rates.BASE_RISK_FREE_PER_DAY * 3.0
     payout_base, rate_base = rates.bond_issue_quote(bonds.JUNK, rates.BASE_RISK_FREE_PER_DAY, 100_000.0, 10_000)
     payout_hi, rate_hi = rates.bond_issue_quote(bonds.JUNK, r_hi, 100_000.0, 10_000)
-    assert rate_base == pytest.approx(bonds.JUNK.rate, abs=0.5)
+    # #286: κ_J > 1 により平時でも正の超過リターン（期待値 > 元本: 生存 0.80 × payout_base > 10,000）
+    assert 0.80 * payout_base > 10_000 and rate_base > 25.0
     assert payout_hi > payout_base and rate_hi > rate_base
 
 
 def test_junk_issue_quote_reflects_the_realtime_credit_spread_lambda_t():
-    """#190: 超過準備 S が尽きて λ(t) が上がると、同じ購入額でも満期受取額（提示利率）が上がる。平時は従来どおり。"""
+    """#190・#286: 超過準備 S が尽きて λ(t) が上がると、同じ購入額でも満期受取額（提示利率）が上がる。"""
     r_t = rates.BASE_RISK_FREE_PER_DAY
     calm = rates.bond_issue_quote(bonds.JUNK, r_t, 100_000.0, 10_000)
     tight = rates.bond_issue_quote(bonds.JUNK, r_t, 0.0, 10_000)
     distress = rates.bond_issue_quote(bonds.JUNK, r_t, -50_000.0, 10_000)
-    assert calm[1] == pytest.approx(bonds.JUNK.rate, abs=0.5)  # 平時は約 +20% のまま
+    assert 0.80 * calm[0] > 10_000  # 正の信用リスクプレミアム
     assert tight[0] > calm[0] and tight[1] > calm[1]  # 逼迫で信用スプレッド分だけ額面が上乗せされる
     # S <= 0 では λ(t) が上限でほぼ頭打ち（無差別価格の Ψ 曲率の分だけごくわずかに差が出る）
     assert distress[0] == pytest.approx(tight[0], rel=0.01) and distress[1] == pytest.approx(tight[1], rel=0.01)
@@ -180,3 +181,47 @@ def test_a_bond_bought_at_a_high_rate_sells_for_more_after_rates_fall(eco):
     assert at_low > at_high and at_low > 10_000  # 金利が下がると、満期前でも値上がり益が出る
     ok, got = eco.bonds.bond_cancel(1, row["id"], later)
     assert ok and got == at_low
+
+
+def test_duffie_singleton_loan_yield_and_endogenous_kappa_j():
+    """#286: Duffie-Singleton 貸出金利は r_rf + λ^Q * LGD で、κ_J(S, X_credit) は X_credit 増大で上昇する。"""
+    r_t = rates.BASE_RISK_FREE_PER_DAY
+    liq = rates.LIQ_PARAMS
+    k_zero = yield_curve.credit_risk_multiplier(5_000.0, 0.0, bonds.LOAN_LGD, bonds.CREDIT_KAPPA_BASE, liq)
+    k_pos = yield_curve.credit_risk_multiplier(5_000.0, 500_000.0, bonds.LOAN_LGD, bonds.CREDIT_KAPPA_BASE, liq)
+    k_neg = yield_curve.credit_risk_multiplier(5_000.0, -500_000.0, bonds.LOAN_LGD, bonds.CREDIT_KAPPA_BASE, liq)
+    assert k_pos > k_zero > k_neg >= 1.0
+    lam_q = bonds.risk_neutral_hazard_per_day(bonds.JUNK, 5_000.0, liq, credit_exposure=500_000.0)
+    y_rf = yield_curve.cir_yield(rates.CIR_PARAMS, r_t, 3.0)
+    y_loan = yield_curve.duffie_singleton_loan_yield(rates.CIR_PARAMS, r_t, 3.0, lam_q, bonds.LOAN_LGD)
+    assert y_loan == pytest.approx(y_rf + lam_q * bonds.LOAN_LGD)
+    assert y_loan > y_rf
+
+
+def test_cln_and_protection_hjb_indifference_parity_and_no_roundtrip_arbitrage():
+    """#286: ジャンク債（CLN）とプロテクション買いの Q-PV 和は無リスク社債 PV に一致し、両者とも往復は損になる。"""
+    r_t = rates.BASE_RISK_FREE_PER_DAY
+    surplus = 100_000.0
+    tau = 1.0
+    face = 10_000.0
+    p_cln, w_cln = bonds.credit_payoff_and_reserve_weights(bonds.JUNK, tau, surplus, rates.LIQ_PARAMS)
+    p_prot, w_prot = bonds.credit_payoff_and_reserve_weights(bonds.JUNK_PROT, tau, surplus, rates.LIQ_PARAMS)
+    assert p_cln + p_prot == pytest.approx(1.0)
+    p0 = yield_curve.cir_bond_price(rates.CIR_PARAMS, r_t, tau)
+    assert p0 * p_cln * face + p0 * p_prot * face == pytest.approx(p0 * face)
+
+    # V 保存（手数料なしの発行→即買戻しで損益ゼロ、手数料ありで厳密に負）
+    issue_cln = yield_curve.indifference_credit_issue_price(
+        rates.CIR_PARAMS, rates.LIQ_PARAMS, r_t, surplus, face, tau, p_cln, w_cln
+    )
+    s_after = surplus + issue_cln - w_cln * face
+    buyback_cln = yield_curve.indifference_credit_buyback_price(
+        rates.CIR_PARAMS, rates.LIQ_PARAMS, r_t, s_after, face, tau, p_cln, w_cln
+    )
+    assert buyback_cln == pytest.approx(issue_cln, abs=1e-6)
+
+    # プロテクション買いの往復は常に支払額未満（銀行保護）
+    for s in (1e12, 100_000.0, 0.0, -50_000.0):
+        notional, _ = rates.bond_issue_quote(bonds.JUNK_PROT, r_t, s, 10_000)
+        sale = rates.bond_sale_payout(bonds.JUNK_PROT, float(notional), r_t, s, 1.0)
+        assert 0 < sale < 10_000

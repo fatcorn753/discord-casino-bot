@@ -5,6 +5,10 @@ sale_fee_rate: 0.01
 # クレジット・クランチの信用スプレッド上限（1日あたり・連続複利。#190）。
 # 銀行の超過準備 S が尽きる（S <= 0）と、ジャンク債のハザード率 λ(t) にこの値が上乗せされる
 crunch_spread_per_day: 0.25
+# 地下融資焦げ付き時のポートフォリオ損失率 LGD と、信用リスク測度変換ベース倍率 κ_J・プロテクション買い手数料（#286）
+loan_lgd: 0.04
+credit_kappa_base: 1.15
+protection_fee_rate: 0.02
 
 kinds:
   - key: normal_1d
@@ -14,6 +18,7 @@ kinds:
     rate: 0.5
     default_pct: 0
     sellable: true
+    side: "bond"
   - key: normal
     name: "通常債"
     emoji: "🏦"
@@ -21,6 +26,7 @@ kinds:
     rate: 2.0
     default_pct: 0
     sellable: true
+    side: "bond"
   - key: normal_7d
     name: "長期債"
     emoji: "🏛️"
@@ -28,6 +34,7 @@ kinds:
     rate: 5.5
     default_pct: 0
     sellable: true
+    side: "bond"
   - key: junk
     name: "ジャンク債"
     emoji: "🗑️"
@@ -35,3 +42,12 @@ kinds:
     rate: 20
     default_pct: 20
     sellable: true
+    side: "bond"
+  - key: junk_prot
+    name: "ジャンク保護（CDS買い）"
+    emoji: "🛡️"
+    hours: 24
+    rate: 0
+    default_pct: 20
+    sellable: true
+    side: "protection"

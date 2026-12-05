@@ -19,6 +19,9 @@ _CFG = get_catalogs().bonds()
 MIN_AMOUNT = _CFG.min_amount
 SALE_FEE_RATE = _CFG.sale_fee_rate
 CRUNCH_SPREAD_PER_DAY = _CFG.crunch_spread_per_day  # 超過準備が尽きたときの信用スプレッド上限（1日あたり。#190）
+LOAN_LGD = _CFG.loan_lgd  # 地下融資焦げ付き時の損失率 LGD（#286）
+CREDIT_KAPPA_BASE = _CFG.credit_kappa_base  # 実測度→リスク中立測度変換の基準倍率 κ_J（#286）
+PROTECTION_FEE_RATE = _CFG.protection_fee_rate  # プロテクション買い発行時のスプレッド手数料（#286）
 
 
 @dataclass(frozen=True)
@@ -29,12 +32,22 @@ class Kind:
     hours: int  # 満期までの時間
     rate: float  # 利息（元本に対する％）
     default_pct: int  # 倒産する確率（％）
-    sellable: bool  # 満期の前に、DCF の値段で売れるか
+    sellable: bool  # 満期の前に、市場価格で売れるか
+    side: str = "bond"  # "bond"（社債・CLN）または "protection"（外部クレジット保護買い。#286）
+
+    @property
+    def is_protection(self) -> bool:
+        return self.side == "protection"
+
+    @property
+    def is_credit_risky(self) -> bool:
+        return self.default_pct > 0
 
 
-KINDS = {k.key: Kind(k.key, k.name, k.emoji, k.hours, k.rate, k.default_pct, k.sellable) for k in _CFG.kinds}
+KINDS = {k.key: Kind(k.key, k.name, k.emoji, k.hours, k.rate, k.default_pct, k.sellable, k.side) for k in _CFG.kinds}
 NORMAL = KINDS["normal"]
 JUNK = KINDS["junk"]
+JUNK_PROT = KINDS["junk_prot"]
 
 
 def interest(kind: Kind, principal: int, rate_pct: float | None = None) -> int:
@@ -88,8 +101,47 @@ def default_probability_at(kind: Kind, hours: float, surplus: float, liq: yield_
 
 
 def survival_probability(kind: Kind, days: float, surplus: float, liq: yield_curve.LiquidityParams) -> float:
-    """いまの銀行状態で、days 日後まで生き残る確率 exp(-λ(t)×days)。#190。"""
+    """いまの銀行状態で、days 日後まで生き残る実測度確率 exp(-λ^P(t)×days)。#190。"""
     return math.exp(-credit_spread_per_day(kind, surplus, liq) * max(0.0, days))
+
+
+def risk_neutral_hazard_per_day(
+    kind: Kind,
+    surplus: float,
+    liq: yield_curve.LiquidityParams,
+    *,
+    credit_exposure: float = 0.0,
+) -> float:
+    """リスク中立測度 Q 下のクレジット強度 λ^Q(t) = κ_J(S, X_credit) * λ^P(t)（1日あたり。#286）。"""
+    lam_p = credit_spread_per_day(kind, surplus, liq)
+    if lam_p <= 0.0:
+        return 0.0
+    kappa_j = yield_curve.credit_risk_multiplier(surplus, credit_exposure, LOAN_LGD, CREDIT_KAPPA_BASE, liq)
+    return lam_p * kappa_j
+
+
+def credit_payoff_and_reserve_weights(
+    kind: Kind,
+    days: float,
+    surplus: float,
+    liq: yield_curve.LiquidityParams,
+    *,
+    credit_exposure: float = 0.0,
+) -> tuple[float, float]:
+    """(Q 測度でのペイオフ確率 π, 必要準備重み w) を返す（#286）。
+
+    - ジャンク債（CLN）: 生存確率 q = exp(-λ^Q τ)、必要準備重み θ(τ) * q。
+    - プロテクション買い: 倒産確率 1 - q、途中発火しうるため必要準備重み 1.0 * (1 - q)。
+    """
+    tau = max(0.0, days)
+    if not kind.is_credit_risky:
+        return 1.0, yield_curve.maturity_weight(liq, tau)
+    lam_q = risk_neutral_hazard_per_day(kind, surplus, liq, credit_exposure=credit_exposure)
+    surv_q = math.exp(-lam_q * tau)
+    if kind.is_protection:
+        def_q = 1.0 - surv_q
+        return def_q, def_q
+    return surv_q, yield_curve.maturity_weight(liq, tau) * surv_q
 
 
 def sale_value(

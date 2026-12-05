@@ -8,6 +8,7 @@
   IBankCdsBridge）は名目的基底クラスのまま維持する。
 """
 
+import random
 from collections.abc import Callable
 from typing import Any
 
@@ -101,7 +102,17 @@ class IBankCashFlow:
         raise NotImplementedError
 
     def excess_reserve_for(self, guild_id: int, now: float) -> float:
-        """超過準備 S = (C - D_new - locks) - theta_0 D_core - sum theta(tau_i) F_i。"""
+        """超過準備 S = (C - D_new - locks) - theta_0 D_core - sum theta(tau_i) F_i - R_credit。"""
+        raise NotImplementedError
+
+    def credit_exposure_for(self, guild_id: int, now: float) -> float:
+        """銀行の純信用エクスポージャー X_credit = L_loan - J + P（#286）。"""
+        raise NotImplementedError
+
+    def apply_loan_credit_loss_for(
+        self, guild_id: int, dt_days: float, now: float, rng: random.Random | None = None
+    ) -> float:
+        """稼働中の地下融資トランシェへ λ^P(S) 連動の焦げ付き（LGD 減損）を適用し、損失合計を返す（#286）。"""
         raise NotImplementedError
 
     def bank_income_for(

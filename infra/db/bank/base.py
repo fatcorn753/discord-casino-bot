@@ -4,8 +4,10 @@
 """
 
 import math
+import random
 from typing import cast
 
+from domain import bonds as bonds_mod
 from domain import rates, teiai, yield_curve
 from domain.ports.bridges import (
     BankruptExecutor,
@@ -118,41 +120,90 @@ class BankRepo(ScopedRepo, IBankRepo):
             active_principal += principal
         return cash, active_principal
 
-    def _required_reserve_for_sync(self, guild_id: int, now: float) -> float:
-        """sync 時に余剰貸出バッファ判定へ使う必要準備額（#142）。"""
+    def _credit_exposure_raw_for(self, guild_id: int) -> float:
+        """銀行の純信用エクスポージャー X_credit = L_loan - J + P（#286）。"""
+        loan_total = float(self._scalar(sql("bank/base", "sum_active_tranches"), (guild_id,)) or 0.0)
+        junk_face = 0.0
+        prot_face = 0.0
+        for r in self._all(sql("bank/base", "list_active_bonds_full"), (guild_id,)):
+            kind = bonds_mod.KINDS.get(r["kind"])
+            if kind is None or not kind.is_credit_risky:
+                continue
+            face = self._bond_face_of(r)
+            if kind.is_protection:
+                prot_face += face
+            else:
+                junk_face += face
+        return loan_total - junk_face + prot_face
+
+    def credit_exposure_for(self, guild_id: int, now: float) -> float:
+        """銀行の純信用エクスポージャー X_credit = L_loan - J + P（#286）。"""
+        self.bank_sync_for(guild_id, now)
+        return self._credit_exposure_raw_for(guild_id)
+
+    def _bond_face_of(self, r: dict[str, object]) -> float:
+        if r["face_value"] is not None:
+            return float(cast(float, r["face_value"]))
+        rate = float(cast(float, r["rate"])) if r["rate"] is not None else 0.0
+        return float(cast(float, r["principal"])) * (1.0 + rate / 100.0)
+
+    def _required_reserve_for_sync(self, guild_id: int, now: float, *, cash_hint: float | None = None) -> float:
+        """sync 時に余剰貸出バッファ判定へ使う必要準備額（#142・#286: ジャンク債・保護買いのデフォルト確率を反映）。"""
         dep = self._one(sql("bank/base", "sum_deposits"), (guild_id,))
         total_dep = float(dep["total"]) if dep is not None else 0.0
         unseasoned = min(total_dep, float(dep["unseasoned"]) if dep is not None else 0.0)
         locks = self.bank_locks_for(guild_id, now)
-        bond_obs = self._bond_obligations_for_sync(guild_id, now)
-        return yield_curve.required_reserve(
+        rf_obs, credit_rows = self._split_bond_obligations_for_sync(guild_id, now)
+        base_req = yield_curve.required_reserve(
             locks,
             total_dep,
-            bond_obs,
+            rf_obs,
             rates.LIQ_PARAMS,
             unseasoned_deposits=unseasoned,
         )
+        if not credit_rows:
+            return base_req
+        if cash_hint is None:
+            bank_row = self._one(sql("bank/base", "get_bank_row"), (guild_id,))
+            cash_hint = float(bank_row["cash"]) if bank_row is not None else 0.0
+        base_surplus = cash_hint - base_req
+        credit_exp = self._credit_exposure_raw_for(guild_id)
+        credit_reserve = 0.0
+        for kind, face, tau in credit_rows:
+            _, res_w = bonds_mod.credit_payoff_and_reserve_weights(
+                kind, tau, base_surplus, rates.LIQ_PARAMS, credit_exposure=credit_exp
+            )
+            credit_reserve += res_w * face
+        return base_req + credit_reserve
 
     def _excess_reserve_from_cash_for(self, guild_id: int, cash: float, now: float) -> float:
         """預金残高・引当金ロック・社債償還債務から超過準備 $S$ を計算する。"""
-        return cash - self._required_reserve_for_sync(guild_id, now)
+        return cash - self._required_reserve_for_sync(guild_id, now, cash_hint=cash)
+
+    def _split_bond_obligations_for_sync(
+        self, guild_id: int, now: float
+    ) -> tuple[list[tuple[float, float]], list[tuple[bonds_mod.Kind, float, float]]]:
+        rows = self._all(sql("bank/base", "list_active_bonds_full"), (guild_id,))
+        rf_obs: list[tuple[float, float]] = []
+        credit_rows: list[tuple[bonds_mod.Kind, float, float]] = []
+        for r in rows:
+            face = self._bond_face_of(r)
+            tau = max(0.0, (float(r["due"]) - now) / _DAY)
+            kind = bonds_mod.KINDS.get(r["kind"])
+            if kind is not None and kind.is_credit_risky:
+                credit_rows.append((kind, face, tau))
+            else:
+                rf_obs.append((face, tau))
+        return rf_obs, credit_rows
 
     def _bond_obligations_for_sync(self, guild_id: int, now: float) -> list[tuple[float, float]]:
         rows = self._all(sql("bank/base", "list_active_bonds_full"), (guild_id,))
-        obs: list[tuple[float, float]] = []
-        for r in rows:
-            if r["face_value"] is not None:
-                face = float(r["face_value"])
-            else:
-                rate = float(r["rate"]) if r["rate"] is not None else 0.0
-                face = float(r["principal"]) * (1.0 + rate / 100.0)
-            obs.append((face, max(0.0, (float(r["due"]) - now) / _DAY)))
-        return obs
+        return [(self._bond_face_of(r), max(0.0, (float(r["due"]) - now) / _DAY)) for r in rows]
 
     def _deploy_surplus_tranche(
         self, guild_id: int, cash: float, active_principal: float, req_reserve: float, dt_days: float, now: float
     ) -> tuple[float, float]:
-        """超過準備バッファを超える余剰のみを利付債トランシェとして貸し出す（#142・#127）。"""
+        """超過準備バッファを超える余剰のみを Duffie–Singleton リスク調整金利の利付債トランシェとして貸し出す（#142・#286）。"""
         deploy_rate = rates.TRUST_PARAMS.deploy_rate_per_day
         if dt_days <= 0.0 or deploy_rate <= 0.0:
             return cash, active_principal
@@ -165,12 +216,53 @@ class BankRepo(ScopedRepo, IBankRepo):
             return cash, active_principal
         r_t = self._risk_free_raw_for(guild_id)
         term_days = teiai.LOAN_TRANCHE_DAYS
-        coupon_rate = yield_curve.cir_yield(rates.CIR_PARAMS, r_t, term_days)
+        credit_exp = self._credit_exposure_raw_for(guild_id)
+        lam_q = bonds_mod.risk_neutral_hazard_per_day(
+            bonds_mod.JUNK, surplus, rates.LIQ_PARAMS, credit_exposure=credit_exp
+        )
+        coupon_rate = yield_curve.duffie_singleton_loan_yield(
+            rates.CIR_PARAMS, r_t, term_days, lam_q, bonds_mod.LOAN_LGD
+        )
         self._conn.execute(
             sql("bank/base", "insert_tranche"),
             (guild_id, deploy_amt, coupon_rate, now, now + term_days * _DAY, now),
         )
         return cash - deploy_amt, active_principal + deploy_amt
+
+    def apply_loan_credit_loss_for(
+        self, guild_id: int, dt_days: float, now: float, rng: random.Random | None = None
+    ) -> float:
+        """稼働中の地下融資トランシェへ λ^P(S) 連動の焦げ付き（LGD 減損）を適用し、損失合計を返す（#286）。"""
+        if dt_days <= 0.0:
+            return 0.0
+        rng_use = rng if rng is not None else cast("random.Random", random)
+        state = self.bank_sync_for(guild_id, now)
+        surplus = self._excess_reserve_from_cash_for(guild_id, state["cash"], now)
+        p_def = bonds_mod.default_probability_at(bonds_mod.JUNK, dt_days * 24.0, surplus, rates.LIQ_PARAMS)
+        if p_def <= 0.0:
+            return 0.0
+        rows = self._all(sql("bank/base", "list_active_tranches"), (guild_id,))
+        total_loss = 0.0
+        for r in rows:
+            if rng_use.random() >= p_def:
+                continue
+            principal = float(r["principal"])
+            loss = principal * bonds_mod.LOAN_LGD
+            remaining = principal - loss
+            total_loss += loss
+            if remaining < 1.0:
+                self._conn.execute(sql("bank/base", "mark_tranche_matured"), (now, r["id"]))
+            else:
+                self._conn.execute(sql("bank/base", "set_tranche_principal"), (remaining, r["id"]))
+        if total_loss > 0.0:
+            new_loaned = max(0.0, state["loaned"] - total_loss)
+            self.bank_set_for(guild_id, state["cash"], new_loaned)
+        return total_loss
+
+    def bank_loan_credit_tick(self, now: float, dt_days: float, rng: random.Random | None = None) -> float:
+        """稼働中の地下融資トランシェへ λ^P(S) 連動の焦げ付き（LGD 減損）を適用する（#286）。"""
+        with self._db.tx():
+            return self.apply_loan_credit_loss_for(self._g(), dt_days, now, rng)
 
     def bank_sync_for(self, guild_id: int, now: float) -> dict[str, float]:
         """銀行の現金・信託熟成・利付債トランシェ回収・余剰貸出を現在時刻まで同期する。"""
