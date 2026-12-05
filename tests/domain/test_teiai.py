@@ -562,7 +562,10 @@ def test_junk_bond_principal_goes_to_the_debt_when_it_matures_while_indebted(eco
     with eco.db.tx():
         eco.bank.bank_sync_for(0, 1.0)
         eco.bank.bank_set_for(0, 1_000_000, 0)  # 利息の原資
-    assert eco.bonds.bond_buy(U, "junk", 1_000, 1.0)[0]  # 元本1,000・利息+20%
+    assert eco.bonds.bond_buy(U, "junk", 1_000, 1.0)[0]
+    face = eco.bonds.bond_list(U)["active"][0]["face_value"]
+    interest = face - 1_000
+    repay_from_interest = int(interest * teiai.REPAY_RATE)
     with eco.db.tx():
         set_test_debt(eco, U, 5_000)
         set_test_balance(eco, U, 0)
@@ -572,8 +575,11 @@ def test_junk_bond_principal_goes_to_the_debt_when_it_matures_while_indebted(eco
             return 1.0  # 倒産しない
 
     eco.bonds.bond_settle(1e12, Never())
-    # 償還 1,200 = 元本1,000 + 利息200。利息の3割（60）を天引き、元本は全額（1,000）を返済に充てる
-    assert eco.debt.debt(U) == 5_000 - 60 - 1_000 and eco.wallet.balance(U) == 1_200 - 60 - 1_000
+    # 利息の3割を天引き、元本は全額（1,000）を返済に充てる
+    assert (
+        eco.debt.debt(U) == 5_000 - repay_from_interest - 1_000
+        and eco.wallet.balance(U) == face - repay_from_interest - 1_000
+    )
 
 
 def test_bond_maturity_without_debt_pays_out_whole(eco):
@@ -582,6 +588,7 @@ def test_bond_maturity_without_debt_pays_out_whole(eco):
         eco.bank.bank_sync_for(0, 1.0)
         eco.bank.bank_set_for(0, 1_000_000, 0)  # 利息の原資
     assert eco.bonds.bond_buy(U, "junk", 1_000, 1.0)[0]
+    face = eco.bonds.bond_list(U)["active"][0]["face_value"]
     before = eco.wallet.balance(U)
 
     class Never:
@@ -589,7 +596,7 @@ def test_bond_maturity_without_debt_pays_out_whole(eco):
             return 1.0
 
     eco.bonds.bond_settle(1e12, Never())
-    assert eco.wallet.balance(U) == before + 1_200 and eco.debt.debt(U) == 0
+    assert eco.wallet.balance(U) == before + face and eco.debt.debt(U) == 0
 
 
 def test_bond_principal_pays_the_overdue_loan_when_there_is_no_senior_debt(eco, monkeypatch):
