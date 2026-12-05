@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from cogs.company.broadcast import CompanyBroadcaster
 from cogs.company.embeds import bond_list_embed, holdings_embed, kind_label
 from cogs.company.views import CompanyPanel
 from cogs.shared import ui
@@ -37,6 +38,7 @@ class CompanyCog(commands.Cog):
         self._company = company
         self._guild_repo = guild_repo
         self._busy: set[int] = set()
+        self._broadcaster = CompanyBroadcaster(company, guild_repo)
 
     async def cog_load(self) -> None:
         self.tick.start()
@@ -69,7 +71,7 @@ class CompanyCog(commands.Cog):
 
     @group.command(name="状況", description="自分の会社を見る・出荷・出資・増築をする")
     async def status(self, interaction: discord.Interaction) -> None:
-        panel = CompanyPanel(self._company, interaction.user.id, ui.guild_id_of(interaction))
+        panel = CompanyPanel(self._company, interaction.user.id, ui.guild_id_of(interaction), self._broadcaster)
         await interaction.response.send_message(embed=panel.embed(), view=panel, ephemeral=True)
 
     # ------------------------------ ほかの人の会社への出資（#71） ------------------------------ #
@@ -107,6 +109,7 @@ class CompanyCog(commands.Cog):
             f"これからの出荷では、買取代金の **{result:.0%}** を出資者に配ります。",
             title="配当率を決めました",
         )
+        await self._broadcaster.flash_dividend(interaction.guild, gid, interaction.user.id)
 
     @group.command(name="持分", description="自分の出資先と、受け取った配当を見る")
     async def holdings(self, interaction: discord.Interaction) -> None:
@@ -194,7 +197,7 @@ class CompanyCog(commands.Cog):
             embed=bond_list_embed(offers, holdings), ephemeral=True, allowed_mentions=NONE
         )
 
-    # ------------------------------ 定時の精算（維持費・倒産） ------------------------------ #
+    # ------------------------------ 定時の精算（維持費・倒産・決算速報） ------------------------------ #
     @tasks.loop(minutes=10)
     async def tick(self) -> None:
         try:
@@ -224,6 +227,7 @@ class CompanyCog(commands.Cog):
                     )
                 except discord.HTTPException as exc:
                     _log.warning("倒産の告知に失敗: guild=%s: %r", guild.id, exc)
+            await self._broadcaster.post_closings(guild)
 
         await run_for_allowed_guilds(
             self.bot,

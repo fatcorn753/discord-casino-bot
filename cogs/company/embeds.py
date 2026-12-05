@@ -5,7 +5,14 @@ import discord
 from cogs.company.texts import CONDITION_TEXT, KIND_BLURB, KIND_MARK, PANEL_HINT
 from cogs.shared import ui
 from domain import company as company_mod
-from domain.ports.contracts import CompanyBondOfferView, CompanyBondView, CompanyView, StakeHolding
+from domain.ports.contracts import (
+    CompanyBondOfferView,
+    CompanyBondView,
+    CompanyFlash,
+    CompanyIrDraft,
+    CompanyView,
+    StakeHolding,
+)
 
 
 def kind_label(kind: str) -> str:
@@ -93,6 +100,20 @@ def company_embed(c: CompanyView) -> discord.Embed:
         )
     if bond_lines:
         e.add_field(name="📜 会社債", value="\n".join(bond_lines), inline=False)
+    flash_on = bool(c.get("flash_on", 0))
+    ir_note = (
+        "今日はもう出しました"
+        if c.get("ir_done_today")
+        else f"今日は出せます（広報費 {ui.pelica(company_mod.IR_FEE)}）"
+    )
+    e.add_field(
+        name="📣 会社からの発信",
+        value=(
+            f"決算速報: **{'オン' if flash_on else 'オフ'}**（オンなら、毎日の決算と増築・配当率の変更を告知チャンネルへ）\n"
+            f"お知らせ: {ir_note}"
+        ),
+        inline=False,
+    )
     e.set_footer(text=PANEL_HINT)
     return e
 
@@ -165,3 +186,46 @@ def guide_embed() -> discord.Embed:
         f"売上からは帝愛のピンハネ {company_mod.PINHANE_RATE:.0%} が引かれます。",
     ]
     return ui.embed("🏢 会社", "\n".join(lines), ui.INFO)
+
+
+# ------------------------------ 会社側からの発信（お知らせ IR・決算速報） ------------------------------ #
+# 告知チャンネルに出す embed には、会社資金の額と在庫を載せない（非公開）。社長は表示だけで通知しない（送る側で allowed_mentions=NONE）。
+def _company_line(name: str, kind: str, level: int) -> str:
+    return f"**{name}**　{kind_label(kind)} **Lv{level}**"
+
+
+def ir_embed(draft: CompanyIrDraft) -> discord.Embed:
+    """社長のお知らせ（パネルの「お知らせを出す」）。"""
+    e = ui.embed(f"📣 {draft['name']} からのお知らせ", draft["body"], ui.INFO)
+    e.add_field(name="🏢 会社", value=_company_line(draft["name"], draft["kind"], draft["level"]), inline=False)
+    e.add_field(name="👤 社長", value=f"<@{draft['user_id']}>", inline=False)
+    return e
+
+
+def closing_flash_embed(f: CompanyFlash) -> discord.Embed:
+    """日次の決算速報。売上・純益・配当率だけを出す。"""
+    color = ui.OK if f["profit"] >= 0 else ui.ERROR
+    sign = "+" if f["profit"] >= 0 else "−"
+    e = ui.embed(f"📰 決算速報（{f['day']}）", _company_line(f["name"], f["kind"], f["level"]), color)
+    e.add_field(name="売上", value=ui.pelica(f["sales"]), inline=True)
+    e.add_field(name="純益", value=f"{sign}{ui.pelica(abs(f['profit']))}", inline=True)
+    e.add_field(name="配当率", value=f"{f['dividend_rate']:.0%}", inline=True)
+    return e
+
+
+def upgrade_flash_embed(c: CompanyView) -> discord.Embed:
+    """増築の速報。"""
+    return ui.embed(
+        "📰 増築速報",
+        f"{_company_line(c['name'], c['kind'], c['level'])}\n事業所を Lv{c['level']} に増築しました。",
+        ui.GOLD,
+    )
+
+
+def dividend_flash_embed(c: CompanyView) -> discord.Embed:
+    """配当率変更の速報。"""
+    return ui.embed(
+        "📰 配当率変更の速報",
+        f"{_company_line(c['name'], c['kind'], c['level'])}\n配当率を **{c['dividend_rate'] or 0:.0%}** に変更しました。",
+        ui.GOLD,
+    )

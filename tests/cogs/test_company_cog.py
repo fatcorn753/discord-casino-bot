@@ -4,6 +4,7 @@ import asyncio
 import datetime
 from types import SimpleNamespace
 
+import discord
 import pytest
 
 from cogs.company import cog as company_cog
@@ -251,3 +252,131 @@ def test_company_ui_and_help_use_teiai_bussan_pool_wording(setup, monkeypatch):
     assert "帝愛物産の買取予算（買取プールと、今日の買取枠）" in format_failure(fail("company_no_budget"))
     company_help = "\n".join(line for _, lines in help_texts.PAGES["company"].sections for line in lines)
     assert "帝愛物産の買取プール" in company_help and "胴元の口座" not in company_help
+
+
+# ------------------------------ 会社からの発信（お知らせ IR・決算速報） ------------------------------ #
+def _panel_with_ir_body(cog, body):
+    panel = views.CompanyPanel(cog._company, U, 0, cog._broadcaster)
+    it = _It(U)
+    asyncio.run(button(panel, "お知らせ").callback(as_interaction(it)))
+    modal = it.modals[0]
+    modal.body._value = body
+    return panel, modal
+
+
+def _texts(embed):
+    return " ".join([embed.title or "", embed.description or ""] + [f"{f.name} {f.value}" for f in embed.fields])
+
+
+def kind_text(kind):
+    return co.KIND_NAMES[kind]
+
+
+def test_panel_ir_posts_to_the_announce_channel_and_charges_the_fee_once_a_day(setup):
+    repos, chan, guild, cog, now = setup
+    repos.company.company_found(U, "帝愛商事", "mine", now[0])
+    funds = repos.company.company_get(U, now[0])["funds"]
+    panel, modal = _panel_with_ir_body(cog, "  新製品を出します  ")
+    it = _It(U)
+    it.guild = guild
+    asyncio.run(modal.on_submit(as_interaction(it)))
+    assert "告知チャンネルに出しました" in it.edited[0]["embed"].description
+    posted = chan.sent[-1]
+    text = _texts(posted["embed"])
+    assert "帝愛商事" in text and "新製品を出します" in text and "Lv1" in text and kind_text("mine") in text
+    assert posted["allowed_mentions"].everyone is False and posted["allowed_mentions"].users is False
+    assert repos.company.company_get(U, now[0])["funds"] == funds - co.IR_FEE
+    ir_button = button(panel, "お知らせ")
+    assert isinstance(ir_button, discord.ui.Button) and ir_button.disabled  # 今日はもう出した
+    # 1日1回: 2回目は投稿もせず、資金も引かない
+    _, modal2 = _panel_with_ir_body(cog, "二回目")
+    it2 = _It(U)
+    it2.guild = guild
+    asyncio.run(modal2.on_submit(as_interaction(it2)))
+    assert "1日1回" in it2.sent[0]["embed"].description and len(chan.sent) == 1
+    assert repos.company.company_get(U, now[0])["funds"] == funds - co.IR_FEE
+
+
+def test_panel_ir_refuses_without_channel_short_funds_or_long_body_and_keeps_funds(setup):
+    repos, chan, guild, cog, now = setup
+    repos.company.company_found(U, "帝愛商事", "mine", now[0])
+    funds = repos.company.company_get(U, now[0])["funds"]
+    no_channel = SimpleNamespace(id=0, me=object(), system_channel=None, get_channel=lambda cid: None, name="g")
+    _, modal = _panel_with_ir_body(cog, "お知らせ")
+    it = _It(U)
+    it.guild = no_channel
+    asyncio.run(modal.on_submit(as_interaction(it)))
+    assert "告知チャンネルが未設定" in it.sent[0]["embed"].description
+    ok, too_long = asyncio.run(cog._broadcaster.publish_ir(guild, 0, U, "あ" * (co.IR_BODY_MAX + 1)))
+    assert not ok and too_long.code == "company_ir_body_too_long"
+    assert chan.sent == [] and repos.company.company_get(U, now[0])["funds"] == funds
+    repos.company.company_withdraw(U, None, now[0])
+    ok, short = asyncio.run(cog._broadcaster.publish_ir(guild, 0, U, "お知らせ"))
+    assert not ok and short.code == "company_funds_short" and chan.sent == []
+
+
+def test_panel_flash_toggle_and_daily_closing_flash_without_private_numbers(setup):
+    repos, chan, guild, cog, now = setup
+    repos.company.company_found(U, "帝愛商事", "mine", now[0])
+    panel = views.CompanyPanel(cog._company, U, 0, cog._broadcaster)
+    fields = {f.name: f.value for f in panel.embed().fields}
+    assert "決算速報: **オフ**" in must(fields["📣 会社からの発信"])
+    stranger = _It(2)
+    assert asyncio.run(panel.interaction_check(as_interaction(stranger))) is False  # 本人以外は押せない
+    assert repos.company.company_get(U, now[0])["flash_on"] == 0
+
+    it = _It(U)
+    asyncio.run(button(panel, "決算速報をオンにする").callback(as_interaction(it)))
+    assert "オンにしました" in it.edited[0]["embed"].description
+    assert repos.company.company_get(U, now[0])["flash_on"] == 1
+    assert button(panel, "決算速報をオフにする")
+    fields = {f.name: f.value for f in it.edited[0]["embed"].fields}
+    assert "決算速報: **オン**" in must(fields["📣 会社からの発信"])
+
+    now[0] += DAY / 4
+    repos.company.company_ship(U, now[0])
+    now[0] += DAY
+    asyncio.run(cog.run_once())
+    flashes = [s for s in chan.sent if "決算速報" in (s["embed"].title or "")]
+    assert len(flashes) == 1
+    embed = flashes[0]["embed"]
+    names = {f.name for f in embed.fields}
+    assert names == {"売上", "純益", "配当率"} and "帝愛商事" in must(embed.description)
+    c = repos.company.company_get(U, now[0])
+    text = _texts(embed)
+    assert "会社資金" not in text and "在庫" not in text and f"{c['funds']:,}" not in text
+    assert flashes[0]["allowed_mentions"].users is False
+    asyncio.run(cog.run_once())
+    assert len([s for s in chan.sent if "決算速報" in (s["embed"].title or "")]) == 1  # 二重投稿しない
+
+    # 増築の速報もオンのときだけ
+    with repos.db.tx():
+        repos.db.conn.execute("UPDATE companies SET funds = funds + 1000000 WHERE guild_id=0 AND user_id=?", (U,))
+    it = _It(U)
+    it.guild = guild
+    asyncio.run(button(panel, "増築").callback(as_interaction(it)))
+    assert "増築速報" in chan.sent[-1]["embed"].title
+    sent = len(chan.sent)
+    it = _It(U)
+    asyncio.run(button(panel, "決算速報をオフにする").callback(as_interaction(it)))
+    assert repos.company.company_get(U, now[0])["flash_on"] == 0
+    it = _It(U)
+    it.guild = guild
+    asyncio.run(button(panel, "増築").callback(as_interaction(it)))
+    now[0] += DAY
+    asyncio.run(cog.run_once())
+    assert len(chan.sent) == sent  # オフなら、増築も決算も出さない
+
+
+def test_dividend_flash_only_when_on(setup):
+    repos, chan, guild, cog, now = setup
+    repos.company.company_found(U, "帝愛商事", "mine", now[0])
+    it = _It(U)
+    it.guild = guild
+    asyncio.run(cog.dividend.callback(cog, it, 20))
+    assert chan.sent == []
+    cog._company.set_flash(0, U, True)
+    it = _It(U)
+    it.guild = guild
+    asyncio.run(cog.dividend.callback(cog, it, 30))
+    assert "配当率変更" in chan.sent[-1]["embed"].title and "30%" in chan.sent[-1]["embed"].description
