@@ -115,7 +115,7 @@ pachinko:
   continue_prob: 0.50
   omen_table:
     "":
-      prob: 0.75
+      prob: 0.7684
       bonus: 0.00
     blue:
       prob: 0.15
@@ -124,8 +124,8 @@ pachinko:
       prob: 0.08
       bonus: 0.01
     gold:
-      prob: 0.02
-      bonus: 0.08
+      prob: 0.0016
+      bonus: 1.00
   tier_table:
     "":
       prob: 0.85

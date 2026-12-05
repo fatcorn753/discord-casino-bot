@@ -62,6 +62,9 @@ def test_hit_probability_adds_the_cues_and_caps_at_certain():
         > pachinko.hit_rate_by_omen()["blue"]
         > pachinko.hit_rate_by_omen()[""]
     )
+    assert pachinko.hit_rate_by_omen()["gold"] == 1.0
+    for tier in pachinko.TIER_TABLE:
+        assert pachinko.hit_probability("gold", tier) == 1.0
 
 
 # ----------------------------- 1セット ----------------------------- #
