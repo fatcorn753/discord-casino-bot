@@ -3,18 +3,19 @@
 import asyncio
 import time
 from types import SimpleNamespace
-from typing import Any
 
+import discord
 import pytest
 
-from cogs.economy import cog as economy_cog
 from cogs.economy import embeds as economy_embeds
 from cogs.shared import ranking
+from cogs.shop import actions as shop_actions
+from cogs.shop.views import ShopView
 from domain import nick, p2p, shop, teiai
 from domain.errors import Failure
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction, must
-from tests.support import make_economy_cog, make_ranking_repos, make_test_bot, set_test_balance, set_test_debt
+from tests.support import make_ranking_repos, make_shop_cog, make_test_bot, set_test_balance, set_test_debt
 
 U, A = 1, 2
 PRICE = shop.NAMED_TITLE_RENAME_PRICE
@@ -136,11 +137,11 @@ def test_services_rename_and_admin(tmp_path):
     bot = make_test_bot(str(tmp_path / "s.db"))
     eco, svc = bot.repos, bot.services
     assert svc.admin.grant_named_title(0, U)
-    assert svc.economy.title_rename_cost(0, U) == 0
-    ok, result = svc.economy.rename_title(0, U, "ｲﾝﾌﾚ大臣")
+    assert svc.shop.title_rename_cost(0, U) == 0
+    ok, result = svc.shop.rename_title(0, U, "ｲﾝﾌﾚ大臣")
     assert ok and result.name == "🎈インフレ大臣" and result.cost == 0 and result.next_cost == PRICE
-    assert svc.economy.title_rename_cost(0, U) == PRICE
-    ok, reason = svc.economy.rename_title(0, U, "大臣")
+    assert svc.shop.title_rename_cost(0, U) == PRICE
+    ok, reason = svc.shop.rename_title(0, U, "大臣")
     assert not ok and reason.code == "title_name_needs_word"
     eco.shop.equip(U, shop.TITLE, shop.NAMED_TITLE)
     assert svc.shop.equipped_title(0, U) == "🎈インフレ大臣"
@@ -227,7 +228,7 @@ def test_ranking_marks_holders(eco, measure):
     assert ITEM.mark in line_u and ITEM.mark not in line_a
 
 
-# ----------------------------- `/ペリカ 称号名` ----------------------------- #
+# ------------------- 持ち物の画面の「記念称号の名前を変える」 ------------------- #
 class _Resp:
     def __init__(self, it):
         self._it = it
@@ -257,14 +258,29 @@ class _It:
         self.sent.append(kw)
 
 
-def rename(cog, interaction, name):
-    command: Any = cog.rename_title  # app_commands.Command の callback（self を明示して呼ぶ）
-    return command.callback(cog, interaction, name)
+def rename(cog, interaction, name, confirm_fn=None):
+    return shop_actions.rename_title(cog, interaction, name, confirm_fn=confirm_fn)
 
 
-def test_rename_command_free_then_confirmed_paid(tmp_path, monkeypatch):
+def _button_labels(view):
+    return [c.label for c in view.children if isinstance(c, discord.ui.Button)]
+
+
+def test_rename_button_only_for_holders(tmp_path):
+    bot = make_test_bot(str(tmp_path / "v.db"))
+    cog = make_shop_cog(bot)
+
+    async def build():
+        return ShopView(cog, U, 0, screen="inv")
+
+    assert not any("記念称号" in (x or "") for x in _button_labels(asyncio.run(build())))
+    bot.repos.shop.grant_named_title(U)
+    assert any("記念称号" in (x or "") for x in _button_labels(asyncio.run(build())))
+
+
+def test_rename_free_then_confirmed_paid(tmp_path):
     bot = make_test_bot(str(tmp_path / "c.db"))
-    cog = make_economy_cog(bot)
+    cog = make_shop_cog(bot)
     bot.repos.shop.grant_named_title(U)
     it = _It(U)
     asyncio.run(rename(cog, as_interaction(it), "ｲﾝﾌﾚ大臣"))
@@ -276,22 +292,20 @@ def test_rename_command_free_then_confirmed_paid(tmp_path, monkeypatch):
         asked.append(description)
         return False
 
-    monkeypatch.setattr(economy_cog, "confirm_action", decline)
     it = _It(U)
-    asyncio.run(rename(cog, as_interaction(it), "インフレの神"))
+    asyncio.run(rename(cog, as_interaction(it), "インフレの神", decline))
     assert asked and f"{PRICE:,}" in asked[0] and bot.repos.shop.title_name(U) == "インフレ大臣"
 
     it = _It(U)
-    asyncio.run(rename(cog, as_interaction(it), "ただの神"))  # 規則違反は、払う確認の前に断る
+    asyncio.run(rename(cog, as_interaction(it), "ただの神", decline))  # 規則違反は、払う確認の前に断る
     assert len(asked) == 1 and "インフレ" in it.sent[-1]["embed"].description
 
     async def agree(interaction, title, description, label):
         interaction.done = True  # 本物の confirm_action は、確認の投稿で応答を済ませる
         return True
 
-    monkeypatch.setattr(economy_cog, "confirm_action", agree)
     bot.repos.wallet.credit(U, PRICE, "テスト")
     before = bot.repos.wallet.balance(U)
     it = _It(U)
-    asyncio.run(rename(cog, as_interaction(it), "インフレの神"))
+    asyncio.run(rename(cog, as_interaction(it), "インフレの神", agree))
     assert bot.repos.shop.title_name(U) == "インフレの神" and bot.repos.wallet.balance(U) == before - PRICE

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from domain import shop, teiai
 from domain.earnings import MemoInfo
-from domain.errors import Outcome
+from domain.errors import Failure, Outcome
 from domain.ports.clock import IClock
 from domain.ports.contracts import (
     AuctionHorseRow,
@@ -38,6 +38,15 @@ class BuyItemPrecheck:
     stock: ShopStockInfo | None = None
     balance: int = 0
     total: int = 0
+
+
+@dataclass(frozen=True)
+class TitleRename:
+    """回収の記念称号の名前を変えた結果。"""
+
+    name: str  # 表示名（全員共通の印つき）
+    cost: int  # 払った額（1 回目は 0）
+    next_cost: int  # 次に変えるときの料金
 
 
 class ShopService:
@@ -161,6 +170,27 @@ class ShopService:
             return []
         item = shop.BY_ID[shop.NAMED_TITLE]
         return [shop.title_text(item, repo.title_name(user_id)), shop.title_text(item)]
+
+    # ------------------------------ 回収の記念称号の名前 ------------------------------ #
+    def title_name(self, guild_id: int, user_id: int) -> str:
+        """記念称号のいまの名前（印なし。変えていなければ初期名）。"""
+        return self._shop.for_guild(guild_id).title_name(user_id) or shop.BY_ID[shop.NAMED_TITLE].name
+
+    def title_rename_cost(self, guild_id: int, user_id: int) -> int:
+        """次に名前を変えるときの料金（1 回目は 0）。"""
+        renames = self._shop.for_guild(guild_id).title_renames(user_id)
+        return 0 if renames == 0 else shop.NAMED_TITLE_RENAME_PRICE
+
+    def rename_title(self, guild_id: int, user_id: int, raw_name: str) -> Outcome[TitleRename]:
+        """回収の記念称号の名前を変える。1 回目は無料、2 回目からカタログの料金を払う。"""
+        _ok, checked = shop.check_title_name(raw_name)
+        if isinstance(checked, Failure):
+            return False, checked
+        _done, result = self._shop.for_guild(guild_id).rename_title(user_id, checked, shop.NAMED_TITLE_RENAME_PRICE)
+        if isinstance(result, Failure):
+            return False, result
+        item = shop.BY_ID[shop.NAMED_TITLE]
+        return True, TitleRename(shop.title_text(item, checked), result, shop.NAMED_TITLE_RENAME_PRICE)
 
     def nick_tag(self, guild_id: int, user_id: int) -> str | None:
         status = self._debt.for_guild(guild_id).status(user_id)

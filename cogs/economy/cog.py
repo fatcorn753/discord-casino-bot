@@ -19,7 +19,7 @@ from cogs.shared.confirm import confirm_action, confirmed_reply, user_session
 from cogs.shared.messages import format_failure, format_memo, format_notices
 from cogs.shared.tasks import run_for_allowed_guilds
 from cogs.teiai.panel import TeiaiPanel, panel_embed
-from domain import approval, shop, skins, weekly
+from domain import approval, skins, weekly
 from domain.errors import Failure
 from domain.ports import get_catalogs
 from domain.ports.clock import IClock
@@ -227,46 +227,6 @@ class EconomyCog(commands.Cog):
         board = self._economy_svc.mission_board(ui.guild_id_of(interaction), interaction.user.id)
         await interaction.response.send_message(
             embed=embeds.missions_embed(board, reset_label(self._clock.offset_hours())), ephemeral=True
-        )
-
-    @group.command(
-        name="称号名",
-        description="回収の記念称号の名前を変える（「インフレ」を含める。1回目は無料、2回目から有料）",
-    )
-    @app_commands.rename(name="名前")
-    @app_commands.describe(name=f"新しい名前（「{shop.NAMED_TITLE_WORD}」を含めて {shop.NAMED_TITLE_MAX} 文字まで）")
-    async def rename_title(self, interaction: discord.Interaction, name: str):
-        gid, uid = ui.guild_id_of(interaction), interaction.user.id
-        valid, checked = shop.check_title_name(name)  # 払う確認の前に、名前の規則を確かめる
-        if not valid:
-            return await ui.reply_error(interaction, format_failure(checked), title="名前を変えられません")
-        cost = self._economy_svc.title_rename_cost(gid, uid)
-        if cost > 0:
-            ok = await confirm_action(
-                interaction,
-                "称号の名前を変えますか？",
-                f"2 回目からは **{ui.pelica(cost)}** かかります。\n新しい名前: **{checked}**",
-                "払って変える",
-            )
-            if ok is not True:
-                return
-        else:
-            await interaction.response.defer(ephemeral=True)
-        ok, result = self._economy_svc.rename_title(gid, uid, name)
-        if not ok:
-            return await ui.reply_error(interaction, format_failure(result), title="名前を変えられません")
-        assert not isinstance(result, Failure)
-        problem = ""
-        if isinstance(interaction.user, discord.Member) and interaction.guild is not None:
-            problem, _others = await self._shop_bridge.sync_title_nick(uid, interaction.guild, interaction.user)
-        paid = f"（{ui.pelica(result.cost)} を払いました）" if result.cost else "（1 回目なので無料）"
-        await interaction.followup.send(
-            embed=ui.ok_embed(
-                "称号の名前を変えました",
-                f"**{result.name}**{paid}\n次からは {ui.pelica(result.next_cost)} かかります。"
-                + (f"\n⚠️ ニックネームには反映できませんでした: {problem}" if problem else ""),
-            ),
-            ephemeral=True,
         )
 
     @group.command(
