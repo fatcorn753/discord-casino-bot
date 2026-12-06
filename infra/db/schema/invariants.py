@@ -324,17 +324,6 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
         ),
     ),
     ("quiz_questions_count", (("quiz_questions", (), "COUNT(*)"),)),
-    (
-        "arena_bets_amount_sum",
-        (
-            (
-                "arena_npc_bets",
-                ("amount",),
-                "COALESCE(SUM(amount), 0) + COALESCE((SELECT SUM(amount) FROM arena_bets), 0)",
-            ),
-            ("arena_bets", ("amount",), "COALESCE(SUM(amount), 0)"),
-        ),
-    ),
     ("ledger_count", (("ledger", (), "COUNT(*)"),)),
     ("ledger_delta_sum", (("ledger", ("delta",), "COALESCE(SUM(delta), 0)"),)),
     ("market_events_count", (("market_events", (), "COUNT(*)"),)),

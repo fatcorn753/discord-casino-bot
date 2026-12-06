@@ -25,7 +25,6 @@ from domain.types import asset_groups
 from infra.clock import ConfigClock
 from infra.db import schema
 from infra.db.account import AccountCore
-from infra.db.arena import ArenaRepo
 from infra.db.assets import (
     AssetRepo,
     cash_and_debt_collector,
@@ -136,7 +135,6 @@ class RepositoryBundle(IRepositoryBundle):
     horses: HorseRepo
     races: RaceRepo
     labor: LaborRepo
-    arena: ArenaRepo
     company: CompanyRepo
     earnings: EarningsRepo
     crypto: CryptoRepo
@@ -181,7 +179,6 @@ class RepositoryBundle(IRepositoryBundle):
             horses=self.horses.for_guild(guild_id),
             races=self.races.for_guild(guild_id),
             labor=self.labor.for_guild(guild_id),
-            arena=self.arena.for_guild(guild_id),
             company=self.company.for_guild(guild_id),
             earnings=self.earnings.for_guild(guild_id),
             crypto=self.crypto.for_guild(guild_id),
@@ -298,7 +295,6 @@ def open_repositories(
     horses = HorseRepo(db, account, debt, bank, strict=strict, inventory=inventory)
     races = RaceRepo(db, account, horses, relics, bank, strict=strict)
     labor = LaborRepo(db, account, relics, bank, strict=strict, inventory=inventory)
-    arena = ArenaRepo(db, account, bank, strict=strict)
     company = CompanyRepo(db, account, debt, bank, notices, clock.offset_hours(), strict=strict)
     earnings = EarningsRepo(db, account, bank, strict=strict)
 
@@ -463,7 +459,6 @@ def open_repositories(
         horses=horses,
         races=races,
         labor=labor,
-        arena=arena,
         company=company,
         earnings=earnings,
         crypto=crypto,

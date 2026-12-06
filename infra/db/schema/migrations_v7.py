@@ -19,10 +19,12 @@ from infra.db.schema.ddl import (
     V7_INTEGRITY_INDEX_STATEMENTS,
 )
 from infra.db.schema.ddl.core import LEDGER_INDEX_DDL
-from infra.db.schema.ddl.market import EARNINGS_MEMOS_V7_DDL, EARNINGS_SHOP_V7_DDL, OPTIONS_DDL
-from infra.db.schema.ddl.social import (
+from infra.db.schema.ddl.legacy_arena import (
     ARENA_FIGHTERS_DDL,
     ARENA_FIGHTERS_INDEX_DDL,
+)
+from infra.db.schema.ddl.market import EARNINGS_MEMOS_V7_DDL, EARNINGS_SHOP_V7_DDL, OPTIONS_DDL
+from infra.db.schema.ddl.social import (
     POLL_VOTES_DDL,
     QUIZ_ANSWERS_DDL,
     RAFFLE_ENTRIES_DDL,

@@ -11,13 +11,15 @@ from infra.db.schema.ddl import (
 )
 from infra.db.schema.ddl.discord_ui import MANUAL_EVENT_DDL, STREAM_VOICE_CHANNELS_DDL
 from infra.db.schema.ddl.horse import HORSE_RACES_DDL, HORSE_RACES_INDEX_DDL
-from infra.db.schema.ddl.market import OPTION_PAIRS_DDL, OPTION_SHORT_MARGINS_DDL, OPTIONS_V6_DDL
-from infra.db.schema.ddl.social import (
+from infra.db.schema.ddl.legacy_arena import (
     ARENA_BETS_DDL,
     ARENA_BETS_INDEX_DDL,
     ARENA_BETS_USER_INDEX_DDL,
     ARENA_NPC_BETS_DDL,
     ARENA_NPC_BETS_INDEX_DDL,
+)
+from infra.db.schema.ddl.market import OPTION_PAIRS_DDL, OPTION_SHORT_MARGINS_DDL, OPTIONS_V6_DDL
+from infra.db.schema.ddl.social import (
     LOAN_TERMS_DDL,
     LOANS_DDL,
     LOANS_INDEX_DDL,

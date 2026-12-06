@@ -1,7 +1,6 @@
 """YAML カタログパッケージ（責務別スキーマと ICatalogs 実装）。"""
 
 from domain.ports.catalogs import ICatalogs, configure_catalogs
-from infra.catalogs.arena import ArenaCatalog, arena
 from infra.catalogs.company import CompanyCatalog, company
 from infra.catalogs.economy import BondsCatalog, EconomyCatalog, TeiaiCatalog, bonds, economy, teiai
 from infra.catalogs.games import (
@@ -60,9 +59,6 @@ class YamlCatalogs(ICatalogs):
     def games(self) -> GamesCatalog:
         return games()
 
-    def arena(self) -> ArenaCatalog:
-        return arena()
-
     def company(self) -> CompanyCatalog:
         return company()
 
@@ -76,7 +72,6 @@ def bind_catalogs() -> ICatalogs:
 
 __all__ = [
     "CATALOG_DIR",
-    "ArenaCatalog",
     "BondsCatalog",
     "CompanyCatalog",
     "EconomyCatalog",
@@ -92,7 +87,6 @@ __all__ = [
     "StrictModel",
     "TeiaiCatalog",
     "YamlCatalogs",
-    "arena",
     "bind_catalogs",
     "bonds",
     "company",

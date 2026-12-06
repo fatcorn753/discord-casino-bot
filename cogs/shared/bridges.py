@@ -94,19 +94,6 @@ class IHorseAdminBridge:
         raise NotImplementedError
 
 
-class IArenaAdminBridge:
-    """運営向け地下闘技場の開催操作（Admin → ArenaCog）のブリッジ契約。"""
-
-    async def host_now(
-        self,
-        guild: discord.Guild,
-        channel: discord.abc.Messageable | None,
-        advance: bool,
-        fmt: str | None = None,
-    ) -> str:
-        raise NotImplementedError
-
-
 class IHorseButtonBridge:
     """競馬レースカードボタン（RaceButton → HorseCog）のブリッジ契約（ISP 分離）。"""
 

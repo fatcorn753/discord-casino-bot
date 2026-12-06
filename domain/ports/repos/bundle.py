@@ -5,7 +5,6 @@ from dataclasses import dataclass
 from domain.ports.repos.base import IGuildScopedRepo
 from domain.ports.repos.economy import IAssetRepo, IGuildRepo, INoticeRepo, IRecordRepo, IWalletRepo
 from domain.ports.repos.games import (
-    IArenaRepo,
     IEventRepo,
     IHorseRepo,
     IPachinkoRepo,
@@ -63,7 +62,6 @@ class IRepositoryBundle(IGuildScopedRepo):
     horses: IHorseRepo
     races: IRaceRepo
     labor: ILaborRepo
-    arena: IArenaRepo
     company: ICompanyRepo
     earnings: IEarningsRepo
     crypto: ICryptoRepo

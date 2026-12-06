@@ -495,7 +495,6 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "競馬",
         "会社",
         "地下",
-        "闘技場",
         "投票",
         "共済",
         "配信",
@@ -526,7 +525,6 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "付与",
         "残高設定",
         "競馬開催",
-        "闘技場開催",
         "お知らせ",
         "発言削除",
         "抽選",
@@ -793,7 +791,7 @@ def test_help_is_short_and_has_a_page_per_category():
             lines = must(f.value).split("\n")
             assert len(lines) <= 6 and all(len(line) <= 80 for line in lines), (key, f.name)
     assert "7️⃣" in text and "還元率" not in text and "期待値" not in text and "借金" in text and "空売り" in text
-    assert "共有ジャックポット" in text and "チンチロ卓" in text and "発掘品" in text and "闘技場" in text
+    assert "共有ジャックポット" in text and "チンチロ卓" in text and "発掘品" in text
     admin = page_embed("admin")
     assert "サーバー許可" not in text and "ランキング掲示" in "".join(must(f.value) for f in admin.fields)
     pelica = page_embed("pelica")

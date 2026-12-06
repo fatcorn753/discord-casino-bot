@@ -40,13 +40,6 @@ from .core import (
     WeeklyRankEntry,
 )
 from .games import (
-    ArenaBetRow,
-    ArenaFighterRow,
-    ArenaFinalResult,
-    ArenaGroupResult,
-    ArenaSemiResult,
-    ArenaTournamentDetailRow,
-    ArenaTournamentRow,
     AuctionHorseRow,
     HorseRow,
     ManualEventRow,
@@ -171,13 +164,6 @@ from .teiai import (
 
 __all__ = [
     "ActiveBond",
-    "ArenaBetRow",
-    "ArenaFinalResult",
-    "ArenaFighterRow",
-    "ArenaGroupResult",
-    "ArenaSemiResult",
-    "ArenaTournamentDetailRow",
-    "ArenaTournamentRow",
     "AuctionHorseRow",
     "AuctionListing",
     "AuctionSnapshot",
