@@ -74,6 +74,7 @@ def test_history_and_stats_are_per_server(eco):
 def test_shop_items_and_equipment_are_per_server(eco):
     a, b = eco.for_guild(A), eco.for_guild(B)
     it = shop.BY_ID["title_rookie"]
+    a.wallet.credit(U1, 10_000, "テスト")  # 初期残高だけでは称号（2,000）が買えないため、Aにだけ足す
     assert a.shop.purchase(U1, it.id, shop.label(it), it.price, True).ok
     a.shop.equip(U1, "title", it.id)
     assert a.shop.inventory(U1) == {it.id: 1} and a.shop.get_profile(U1)["title"] == it.id
@@ -260,6 +261,7 @@ def test_commands_and_games_use_the_servers_own_account(tmp_path):
         )
         from cogs.shop import actions as shop_actions
 
+        eco.for_guild(A).wallet.credit(U1, 10_000, "テスト")  # 初期残高だけでは称号（2,000）が買えない
         it = It(A)
         run(shop_actions.buy_item(shop_cog, as_interaction(it), "title_rookie", 1))  # Aで称号を買う
         assert eco.for_guild(A).shop.inventory(U1) == {"title_rookie": 1} and eco.for_guild(B).shop.inventory(U1) == {}

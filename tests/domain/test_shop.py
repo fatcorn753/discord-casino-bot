@@ -45,20 +45,26 @@ def test_catalog_is_consistent():
 
 # ----------------------------- 購入 ----------------------------- #
 def test_purchase_charges_and_adds_to_inventory(eco):
+    eco.wallet.credit(1, 10_000, "テスト")  # 初期残高だけでは称号（2,000）が買えないため足す
     res = buy(eco, "title_rookie")
-    assert res.ok and eco.wallet.balance(1) == INITIAL_BALANCE - 2_000
+    assert res.ok and eco.wallet.balance(1) == INITIAL_BALANCE + 10_000 - 2_000
     assert eco.shop.inventory(1) == {"title_rookie": 1}
 
 
 def test_cannot_buy_unique_item_twice_or_without_money(eco):
+    eco.wallet.credit(1, 10_000, "テスト")
     assert buy(eco, "title_rookie").ok
     again = buy(eco, "title_rookie")
-    assert not again.ok and again.reason.code == "already_owned" and eco.wallet.balance(1) == INITIAL_BALANCE - 2_000
+    assert (
+        not again.ok
+        and again.reason.code == "already_owned"
+        and eco.wallet.balance(1) == INITIAL_BALANCE + 10_000 - 2_000
+    )
     poor = buy(eco, "col_sunglasses")  # 100,000 は足りない
     assert (
         not poor.ok
         and poor.reason.code == "insufficient_balance_need"
-        and eco.wallet.balance(1) == INITIAL_BALANCE - 2_000
+        and eco.wallet.balance(1) == INITIAL_BALANCE + 10_000 - 2_000
     )
     assert "title_emperor" not in eco.shop.inventory(1)  # 失敗したら持ち物も増えない
 
@@ -71,12 +77,14 @@ def test_consumables_stack_and_charge_per_unit(eco):
 
 
 def test_purchase_is_recorded_in_ledger(eco):
+    eco.wallet.credit(1, 10_000, "テスト")
     buy(eco, "title_rookie")
     assert eco.wallet.history(1)[0]["delta"] == -2_000 and "購入" in eco.wallet.history(1)[0]["reason"]
 
 
 # ----------------------------- 装備 ----------------------------- #
 def test_equip_requires_ownership_and_can_be_removed(eco):
+    eco.wallet.credit(1, 10_000, "テスト")
     assert not eco.shop.equip(1, "title", "title_rookie")  # 持っていない
     buy(eco, "title_rookie")
     assert eco.shop.equip(1, "title", "title_rookie")
@@ -94,6 +102,7 @@ def test_get_profile_does_not_create_accounts(eco):
 
 # ------------------------- 消耗品の効果 ------------------------- #
 def test_daily_double_ticket_doubles_next_daily_once(eco):
+    eco.wallet.credit(1, 10_000, "テスト")
     buy(eco, shop.DAILY_DOUBLE)
     assert eco.shop.arm(1, shop.DAILY_DOUBLE)
     assert not eco.shop.arm(1, shop.DAILY_DOUBLE)  # 持っていないので2回目は使えない
@@ -256,6 +265,7 @@ def cog(eco):
 
 
 def test_cannot_buy_or_use_consumables_during_a_game(cog, eco):
+    eco.wallet.credit(1, 10_000, "テスト")
     buy(eco, shop.INSURANCE)
     cog.bot.sessions.try_start(1)
     it = FakeInteraction()
@@ -269,6 +279,7 @@ def test_cannot_buy_or_use_consumables_during_a_game(cog, eco):
 
 
 def test_buy_and_use_flow(cog, eco):
+    eco.wallet.credit(1, 10_000, "テスト")
     it = FakeInteraction()
     run(shop_actions.buy_item(cog, as_interaction(it), "title_rookie", 1))
     assert it.sent[-1]["ephemeral"] and "購入しました" in it.sent[-1]["embed"].title

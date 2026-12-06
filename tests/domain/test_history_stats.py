@@ -9,7 +9,7 @@ import pytest
 from cogs.economy.cog import EconomyCog
 from cogs.market import orders
 from cogs.shared.messages import format_history
-from domain.types import DAILY_BASE, DAILY_STREAK_BONUS
+from domain.types import DAILY_BASE, DAILY_STREAK_BONUS, INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction, invoke, must
 from tests.support import make_economy_cog, make_market_cog, make_ranking_repos, make_test_bot
@@ -178,8 +178,8 @@ def test_ranking_counts_crypto_value_so_buying_does_not_drop_the_rank(tmp_path):
     eco = open_repositories(str(tmp_path / "t.db"), strict=True)
     a = eco.for_guild(G)
     eco.market.market_set(1.0, 1000.0, 0)
-    a.wallet.credit(1, 7_000, "テスト")  # 現金 10,000
-    a.wallet.credit(2, 5_000, "テスト")  # 現金 8,000
+    a.wallet.credit(1, 10_000 - INITIAL_BALANCE, "テスト")  # 現金 10,000
+    a.wallet.credit(2, 8_000 - INITIAL_BALANCE, "テスト")  # 現金 8,000
     assert [u for _, u, _ in a.wallet.top(10)] == [1, 2]
     a.crypto.crypto_buy(1, 9_000, 1000.0)  # 1番の人が、ほぼ全額をトークンに替える
     assert [(r, u) for r, u, _ in a.wallet.top(10)] == [(1, 1), (2, 2)]  # 順位は変わらない
@@ -199,6 +199,7 @@ def test_ranking_embed_shows_total_and_bs_groups(tmp_path):
     eco = open_repositories(str(tmp_path / "t.db"), strict=True)
     a = eco.for_guild(G)
     eco.market.market_set(1.0, 1000.0, 0)
+    a.wallet.credit(1, 3_000 - INITIAL_BALANCE, "テスト")  # 現金 3,000
     a.crypto.crypto_buy(1, 2_000, 1000.0)
     text = ranking.build_embed(make_ranking_repos(a), None, "t").description
     assert "3,000ペリカ**" in must(text)  # 株式の時価を含めた純資産が主数値に出る
@@ -209,12 +210,12 @@ def test_ranking_embed_shows_total_and_bs_groups(tmp_path):
     assert "2,500ペリカ**（流動 3,000・負債 500）" in must(text)  # 借金があると主数値が下がり、区分の小計が括弧に出る
 
 
-def test_daily_is_1000_every_6_hours_and_next_time_is_stated(tmp_path, monkeypatch):
+def test_daily_every_6_hours_and_next_time_is_stated(tmp_path, monkeypatch):
     import datetime as dt
 
     from cogs.economy import cog as economy_cog
 
-    assert DAILY_BASE == 1000 and economy_cog.DAILY_SLOT_HOURS == 6
+    assert DAILY_BASE == 100 and economy_cog.DAILY_SLOT_HOURS == 6
     bot = make_test_bot(str(tmp_path / "t.db"), strict=True)
     clock = {"now": dt.datetime(2026, 10, 30, 7, 30, tzinfo=dt.timezone(dt.timedelta(hours=9)))}
     monkeypatch.setattr(bot.services.clock, "now", lambda: clock["now"])
@@ -229,12 +230,15 @@ def test_daily_is_1000_every_6_hours_and_next_time_is_stated(tmp_path, monkeypat
     )
     run(invoke(EconomyCog.daily, cog, it))  # 7:30（6時〜の時間帯）
     first = sent[-1]["embed"].description
-    assert "+1,000ペリカ" in first and "12:00（日本時間）" in first
+    assert f"+{DAILY_BASE:,}ペリカ" in first and "12:00（日本時間）" in first
     run(invoke(EconomyCog.daily, cog, it))  # 同じ時間帯は受け取れない
     assert "まだ受け取れません" in sent[-1]["embed"].title and "12:00（日本時間）" in sent[-1]["embed"].description
     clock["now"] = clock["now"].replace(hour=12, minute=0)
     run(invoke(EconomyCog.daily, cog, it))  # 12:00になれば、また受け取れる
-    assert "+1,000ペリカ" in sent[-1]["embed"].description and "18:00（日本時間）" in sent[-1]["embed"].description
+    assert (
+        f"+{DAILY_BASE:,}ペリカ" in sent[-1]["embed"].description
+        and "18:00（日本時間）" in sent[-1]["embed"].description
+    )
     clock["now"] = clock["now"].replace(hour=18, minute=59)
     run(invoke(EconomyCog.daily, cog, it))
     assert "0:00（日本時間）" in sent[-1]["embed"].description  # 18時の次は、翌日の0:00

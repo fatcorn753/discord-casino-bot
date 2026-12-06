@@ -48,6 +48,13 @@ def pot_text(state: LaborState) -> str:
     return text
 
 
+def over_cap_note() -> str:
+    """1日の上限を超えたあとの稼ぎの説明。OVER_CAP_PAY が 0 なら「明日まで稼げない」と伝える。"""
+    if lab.OVER_CAP_PAY <= 0:
+        return "今日はもう稼げません。明日また働けます"
+    return f"{lab.OVER_CAP_PAY}ペリカずつ"
+
+
 def panel_embed(state: LaborState, note: str = "") -> discord.Embed:
     """作業の画面。上に、直前の結果。つぎに、お金と疲労。"""
     fat = state["fatigue"]
@@ -63,7 +70,7 @@ def panel_embed(state: LaborState, note: str = "") -> discord.Embed:
     e.add_field(
         name="⛏ 1回の稼ぎ",
         value=f"**{ui.pelica(lab.OVER_CAP_PAY if capped else lab.click_pay(state['pick'], fat))}**"
-        + (f"\n（上限に達しました。{lab.OVER_CAP_PAY}ペリカずつ）" if capped else ""),
+        + (f"\n（上限に達しました。{over_cap_note()}）" if capped else ""),
         inline=True,
     )
     e.add_field(

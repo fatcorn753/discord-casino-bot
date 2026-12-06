@@ -318,6 +318,7 @@ def test_buttons_accept_decline_cancel_with_the_right_people(eco, monkeypatch):
         and log[-1][2] is None
         and eco.loans.loan_get(lid)["status"] == "active"
     )
+    eco.wallet.credit(A, 1_000, "テスト")  # 1つ目の貸付で貸し手の残高が尽きたため、次の申し出ぶんを足す
     lid2 = offer(eco)
     asyncio.run(
         handle_button(svc, eco.guild, config, as_interaction(click(B, log)), "cancel", lid2)

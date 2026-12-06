@@ -361,6 +361,7 @@ def test_borrow_seed_any_time_up_to_the_frame(eco):
 
 
 def test_add_to_escrow_with_credit_borrows_the_shortfall_from_teiai(eco):
+    eco.wallet.credit(A, 2_000, "テスト")  # 初期残高だけでは 2,000 を預けられないため足す
     eid = eco.escrow.place_bet(A, 2_000, "ブラックジャック")
     eco.wallet.debit_up_to(A, eco.wallet.balance(A) - 500, "テスト")  # 手元 500 しかない
     assert not eco.escrow.add_to_escrow(eid, 2_000)  # 信用なしでは追加できない
@@ -369,6 +370,7 @@ def test_add_to_escrow_with_credit_borrows_the_shortfall_from_teiai(eco):
 
 
 def test_credit_is_limited_to_the_seed_frame(eco):
+    eco.wallet.credit(A, 2_000, "テスト")  # 初期残高だけでは 3,000 を預けられないため足す
     eid = eco.escrow.place_bet(A, 3_000, "ブラックジャック")
     eco.wallet.debit_up_to(A, eco.wallet.balance(A), "テスト")
     assert eco.escrow.add_to_escrow(eid, 3_000, credit=True)  # 足りない 3,000 は枠いっぱいで借りられる

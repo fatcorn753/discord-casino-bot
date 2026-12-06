@@ -348,10 +348,11 @@ def test_author_cannot_answer_and_does_not_see_it_in_next(eco):
 
 
 def test_author_without_balance_pays_winners_by_going_into_debt(eco):
+    eco.wallet.credit(AUTHOR, 2_000, "テスト")  # 初期残高だけでは 2 人ぶん（2,000）を払い切れないため足す
     ok, qid = post(eco, reward=1000)
     for uid in (1, 2):
         assert eco.quiz.quiz_answer(uid, qid, "東京", NOW)[0]
-    assert eco.debt.debt(AUTHOR) == 0 and eco.wallet.balance(AUTHOR) == INITIAL_BALANCE - 2000 + sum(
+    assert eco.debt.debt(AUTHOR) == 0 and eco.wallet.balance(AUTHOR) == INITIAL_BALANCE + 2_000 - 2000 + sum(
         quizpay.author_payout(2, 2, 1000)
     )
     with eco.db.tx():

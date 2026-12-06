@@ -64,10 +64,12 @@ def test_refund_all_escrows_returns_unfinished_bets(eco):
 
 
 def test_add_to_escrow_for_double_down(eco):
+    eco.wallet.credit(1, 2_000, "テスト")  # 追加分を手元で払えるよう、旧初期残高（3,000）相当に揃える
+    start = INITIAL_BALANCE + 2_000
     eid = eco.escrow.place_bet(1, 1000, "ブラックジャック")
     assert eco.escrow.add_to_escrow(eid, 1000)
-    assert eco.escrow.escrow_amount(eid) == 2000 and eco.wallet.balance(1) == INITIAL_BALANCE - 2000
-    assert not eco.escrow.add_to_escrow(eid, INITIAL_BALANCE)  # 足りないときは追加できない
+    assert eco.escrow.escrow_amount(eid) == 2000 and eco.wallet.balance(1) == start - 2000
+    assert not eco.escrow.add_to_escrow(eid, start)  # 足りないときは追加できない
     assert eco.escrow.escrow_amount(eid) == 2000
 
 
@@ -103,13 +105,13 @@ def test_ranking_global_and_per_guild(eco):
 
 def test_transfer_rules(eco):
     day = 0.0
+    eco.wallet.credit(1, 2_000, "テスト")  # 手数料込みで 1,100 送れるよう、旧初期残高（3,000）相当に揃える
+    start = INITIAL_BALANCE + 2_000
     assert not eco.wallet.transfer(1, 1, 100, 0.1, 20_000, day).ok  # 自分には送れない
     r = eco.wallet.transfer(1, 2, 1000, 0.1, 20_000, day)
     assert r.ok and r.received == 1000 and r.fee == 100
-    assert (
-        eco.wallet.balance(1) == INITIAL_BALANCE - 1100 and eco.wallet.balance(2) == INITIAL_BALANCE + 1000
-    )  # 手数料は消える
-    assert not eco.wallet.transfer(1, 2, INITIAL_BALANCE, 0.1, 20_000, day).ok  # 手数料込みで足りない
+    assert eco.wallet.balance(1) == start - 1100 and eco.wallet.balance(2) == INITIAL_BALANCE + 1000  # 手数料は消える
+    assert not eco.wallet.transfer(1, 2, start, 0.1, 20_000, day).ok  # 手数料込みで足りない
     assert not eco.wallet.transfer(1, 2, 0, 0.1, 20_000, day).ok
 
 
@@ -152,12 +154,15 @@ def test_debt_is_withheld_from_income_only_and_blocks_spending(eco):
     assert eco.shop.purchase(1, "x", "x", 100, False).ok is False and eco.crypto.crypto_buy(1, 100, 10.0).ok is False
     assert eco.wallet.transfer(1, 2, 10, 0.0, 10_000, 0).ok is False  # 借金中は、お金を逃がせない
     result = eco.wallet.claim_daily(1, datetime.date(2026, 11, 1))  # デイリー: 先にピンハネ、残りから天引き
-    assert result.skimmed == 200 and result.repaid == 240 and result.seed == 0  # 1000 の 20% と、残り 800 の 30%
-    assert (eco.wallet.balance(1), eco.debt.debt(1)) == (teiai.SEED + 800 - 240, 5000 + teiai.SEED - 240)
+    skim = DAILY_BASE * 20 // 100
+    left = DAILY_BASE - skim
+    repay = left * 30 // 100
+    assert (result.skimmed, result.repaid, result.seed) == (skim, repay, 0)  # デイリーの 20% と、残りの 30%
+    assert (eco.wallet.balance(1), eco.debt.debt(1)) == (teiai.SEED + left - repay, 5000 + teiai.SEED - repay)
     eco.wallet.credit(1, 6000, "テスト")  # 管理者の付与などは、収入ではないので、天引きしない
-    assert eco.debt.debt(1) == 5000 + teiai.SEED - 240
+    assert eco.debt.debt(1) == 5000 + teiai.SEED - repay
     ok, paid = eco.debt.repay_debt(1)  # 自分から返す（返せる限り全額）
-    assert ok and eco.debt.debt(1) == 0 and eco.wallet.balance(1) == teiai.SEED + 800 - 240 + 6000 - paid
+    assert ok and eco.debt.debt(1) == 0 and eco.wallet.balance(1) == teiai.SEED + left - repay + 6000 - paid
     assert eco.wallet.top(5)[0][1] in (1, 2)
 
 

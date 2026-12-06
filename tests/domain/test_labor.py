@@ -82,7 +82,7 @@ def test_works_from_zero_balance_and_pot_flushes_into_balance(eco):
 
 def test_earnings_stay_in_the_pot_until_collected_all_at_once(eco):
     total = 0
-    for i in range(60):  # 押しても、自動では手元に入らない
+    for i in range(lab.MAX_CLICKS_PER_DAY):  # 押しても、自動では手元に入らない（上限回数まで。超えると稼ぎは 0）
         r = eco.labor.labor_click(U, T0 + i * 1.5, DAY)
         assert r["ok"] and "collected" not in r and "accident" not in r and r["pay"] > 0
         total += r["pay"]
@@ -114,7 +114,9 @@ def test_no_balance_limit_and_today_total_resets(eco):
     eco.wallet.set_balance(U, 1_000_000, "テスト")  # 金持ちも、働ける
     for i in range(300):  # 残高に上限はない（MAX_CLICKS_PER_DAY・疲労で、稼ぎの速さが頭打ちになるだけ）
         assert eco.labor.labor_click(U, T0 + i * 1.5, DAY)["ok"]
-    assert eco.labor.labor_state(U, T0 + 500, DAY)["day_earned"] > 600
+    assert (
+        eco.labor.labor_state(U, T0 + 500, DAY)["day_earned"] > lab.MAX_CLICKS_PER_DAY * 4
+    )  # 上限回数ぶんは稼げている
     assert eco.labor.labor_state(U, T0 + 500, "2026-11-11")["day_earned"] == 0  # 日が変われば、「今日の稼ぎ」は戻る
 
 

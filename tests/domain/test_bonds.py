@@ -16,6 +16,8 @@ from tests.support import make_bond_cog, make_market_cog, make_ranking_repos, ma
 
 NOW = 1_000_000.0
 DAY = 86400
+TOP_UP = 2_000  # 初期残高だけでは債券（元本 2,000〜3,000）が買えないため、ユーザー 1 に足す額
+START = INITIAL_BALANCE + TOP_UP  # ユーザー 1 の開始残高
 
 
 class Always(random.Random):
@@ -36,6 +38,7 @@ def eco(tmp_path):
     e.bank.bank_set_for(
         0, 1_000_000, 0
     )  # 利息の原資。手元現金を十分に積んでおく（原資が足りない場合は別のテストで確かめる）
+    e.wallet.credit(1, TOP_UP, "テスト")
     return e
 
 
@@ -43,11 +46,11 @@ def test_normal_bond_pays_principal_plus_interest_at_maturity(eco):
     quote = eco.bonds.bond_quote("normal", 2000, NOW)
     assert quote["payout"] > 2000
     assert eco.bonds.bond_buy(1, "normal", 2000, NOW) == (True, "")
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 2000
+    assert eco.wallet.balance(1) == START - 2000
     assert eco.bonds.bond_settle(NOW + 3 * DAY - 1) == []  # まだ満期ではない
     done = eco.bonds.bond_settle(NOW + 3 * DAY)
     assert [(d["status"], d["paid"]) for d in done] == [("paid", quote["payout"])]
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 2000 + quote["payout"]
+    assert eco.wallet.balance(1) == START - 2000 + quote["payout"]
     assert eco.bonds.bond_settle(NOW + 9 * DAY) == []  # 二重に払わない
 
 
@@ -93,7 +96,7 @@ def test_junk_bond_pays_high_interest_or_defaults(eco):
     eco.bonds.bond_buy(2, "junk", 1000, NOW)
     # 平時の倒産率は約20%: random() < λ(t) 由来の確率 なら倒産（#190。S が有限だとごくわずかに 20% を超える）
     assert eco.bonds.bond_settle(NOW + DAY, Always(0.19))[0]["status"] == "defaulted"
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 1000 and eco.wallet.balance(2) == INITIAL_BALANCE - 1000
+    assert eco.wallet.balance(1) == START - 1000 and eco.wallet.balance(2) == INITIAL_BALANCE - 1000
     eco.bonds.bond_buy(3, "junk", 1000, NOW)
     want_face = eco.bonds.bond_list(3)["active"][0]["face_value"]
     done = eco.bonds.bond_settle(NOW + DAY, Always(0.21))
@@ -125,7 +128,7 @@ def test_all_kinds_can_be_sold_at_the_current_market_price(eco):
     assert ok_junk and got_junk == jquote["sale"] and got_junk < 1000  # 生存確率の分だけ元本割れ
     ok, got = eco.bonds.bond_cancel(1, by_kind["normal"], NOW)  # 買った直後: 無差別価格から手数料を差し引く
     assert ok and got == quote["sale"] and 1900 < got < 2000
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 3000 + got + got_junk
+    assert eco.wallet.balance(1) == START - 3000 + got + got_junk
     assert (
         not eco.bonds.bond_cancel(1, by_kind["normal"], NOW)[0]
         and not eco.bonds.bond_cancel(2, by_kind["junk"], NOW)[0]
@@ -168,7 +171,7 @@ def test_junk_can_default_before_maturity_and_is_not_paid_later(eco):
     eco.bonds.bond_buy(1, "junk", 1000, NOW)
     done = eco.bonds.bond_settle(NOW + 3600, Always(0.0))  # 1時間後（満期の23時間前）に倒産
     assert [(d["status"], d["paid"]) for d in done] == [("defaulted", 0)]
-    assert eco.bonds.bond_list(1)["active"] == [] and eco.wallet.balance(1) == INITIAL_BALANCE - 1000
+    assert eco.bonds.bond_list(1)["active"] == [] and eco.wallet.balance(1) == START - 1000
     assert eco.bonds.bond_settle(NOW + DAY, Always(0.0)) == []  # 満期が来ても、もう何も起こらない
 
 
@@ -193,7 +196,7 @@ def test_per_minute_rolls_and_one_big_roll_default_equally_often():
 
 def test_buy_guards(eco):
     assert not eco.bonds.bond_buy(1, "normal", 999, NOW)[0]  # 最低額
-    assert not eco.bonds.bond_buy(1, "normal", INITIAL_BALANCE + 1, NOW)[0]  # 残高不足
+    assert not eco.bonds.bond_buy(1, "normal", START + 1, NOW)[0]  # 残高不足
     eco.wallet.stats(2)
     with eco.db.tx():
         set_test_debt(eco, 2, 500)
@@ -219,6 +222,7 @@ def test_principal_counts_toward_ranking_and_not_stats(eco):
 def test_bonds_survive_a_restart_and_list_shows_recent_results(tmp_path):
     path = str(tmp_path / "t.db")
     first = open_repositories(path)
+    first.wallet.credit(1, TOP_UP, "テスト")
     first.bonds.bond_buy(1, "junk", 1000, NOW)
     first.bonds.bond_buy(1, "normal", 1000, NOW)
     second = open_repositories(path)
@@ -236,7 +240,7 @@ def test_cog_run_once_settles_every_guild(eco, monkeypatch):
     quote = eco.bonds.bond_quote("normal", 1000, 1.0)
     eco.bonds.bond_buy(1, "normal", 1000, 1.0)  # とっくに満期
     make_bond_cog(bot).run_once()
-    assert eco.bonds.bond_list(1)["active"] == [] and eco.wallet.balance(1) == INITIAL_BALANCE + quote["payout"] - 1000
+    assert eco.bonds.bond_list(1)["active"] == [] and eco.wallet.balance(1) == START + quote["payout"] - 1000
 
 
 def test_buy_command_settles_first_and_replies(eco):
@@ -267,14 +271,12 @@ def test_ranking_total_and_display_include_the_bond_principal(eco):
     eco.bonds.bond_buy(1, "junk", 1000, NOW)
     assert eco.bonds.bond_values() == {1: 3000}
     assert [(r, u, t) for r, u, t in eco.wallet.top(5)] == [
-        (1, 1, INITIAL_BALANCE),
+        (1, 1, START),
         (2, 2, INITIAL_BALANCE),
     ]  # 債券を買っても総資産は変わらない
     e = ranking.build_embed(make_ranking_repos(eco), None, "ランキング")
     text = must(e.description)
-    assert (
-        f"**{INITIAL_BALANCE:,}ペリカ**" in text
-    )  # 現金は減っても、預けた債券の元本が流動資産に入り、純資産は変わらない
+    assert f"**{START:,}ペリカ**" in text  # 現金は減っても、預けた債券の元本が流動資産に入り、純資産は変わらない
     assert "（流動" not in text  # 主数値と同額の小計は重複なので括弧に出さない
     eco.bonds.bond_settle(NOW + 3 * DAY, Always(0.99))  # 満期で残高に戻っても、純資産は同じ
     assert f"**{INITIAL_BALANCE:,}ペリカ**" in must(
@@ -290,7 +292,7 @@ def test_interest_is_paid_in_full_even_when_the_house_cash_runs_short(eco):
     done = eco.bonds.bond_settle(NOW + 3 * DAY)
     paid = done[0]["paid"]
     assert done[0]["status"] == "paid" and paid > 2000 + 30  # 手元の 30 で打ち切らない
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 2000 + paid
+    assert eco.wallet.balance(1) == START - 2000 + paid
     s = eco.bank.bank_status(NOW + 3 * DAY)
     # 共済の口の持ち主がいなければ、熱浴の肩代わりを除いた分が未払いとして残る
     assert s["cash"] == 0 and s["excess_unpaid"] + s["thermostat"]["bailed"] == pytest.approx(paid - 2000 - 30, abs=1)
@@ -334,7 +336,7 @@ def test_a_sale_pays_the_refund_from_the_bank_and_the_discount_stays_with_the_ba
     ok, got = eco.bonds.bond_cancel(1, bond_id, NOW)
     assert ok and got < 2000
     assert _cash(eco) == pytest.approx(1_000_000 + 2000 - got)  # 銀行の儲けは、元本と手取りの差だけ
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 2000 + got
+    assert eco.wallet.balance(1) == START - 2000 + got
 
 
 def test_a_late_sale_above_the_principal_is_paid_by_the_bank(eco):
@@ -364,7 +366,7 @@ def test_the_bankruptcy_write_off_pays_the_seize_rate_from_the_bank(eco):
         eco.bonds.bond_write_off_for(0, 1, bond_id, 500, NOW)
     s = eco.bank.bank_status(NOW)
     assert _cash(eco) == pytest.approx(1_000_500 - s["thermostat"]["burned"])
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 1000 + 500
+    assert eco.wallet.balance(1) == START - 1000 + 500
     row = eco.db.conn.execute("SELECT status, paid FROM bonds WHERE id=?", (bond_id,)).fetchone()
     assert tuple(row) == ("cancelled", 500)
 
@@ -445,7 +447,7 @@ def test_a_junk_bond_can_be_sold_midterm_and_the_bank_pays_the_market_price(eco)
     assert 0 < price < 1000  # 倒産リスク（生存確率）＋手数料の分だけ元本割れ
     ok, got = eco.bonds.bond_cancel(1, row["id"], NOW)
     assert ok and got == price
-    assert eco.wallet.balance(1) == INITIAL_BALANCE - 1000 + got
+    assert eco.wallet.balance(1) == START - 1000 + got
     assert _cash(eco) == pytest.approx(1_000_000 + 1000 - got)  # 元本と手取りの差だけが銀行の儲け
     assert eco.bonds.bond_list(1)["active"] == []
 

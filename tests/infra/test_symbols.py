@@ -115,6 +115,7 @@ def test_prices_history_and_holdings_are_kept_per_symbol(eco):
     assert eco.market.market_latest("cs")[1] == 1100 and eco.market.market_latest("teio")[1] == 1300
     assert eco.market.market_latest("gold") is None and eco.market.latest_prices() == {"cs": 1100, "teio": 1300}
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")  # 初期残高だけでは 2,500 買えないため足す
     a.crypto.crypto_buy(U, 1_000, 1100, "cs")
     a.crypto.crypto_buy(U, 1_500, 1300, "teio")
     assert [s for s, _, _ in a.crypto.holdings(U)] == ["cs", "teio"]
@@ -227,6 +228,7 @@ def test_buy_other_symbol_via_command_and_holdings_list_it(eco):
     from tests.domain.test_market import It  # 同じ疑似インタラクションを使う
 
     cog = make_cog(eco)
+    eco.for_guild(G).wallet.credit(U, 2_000, "テスト")  # 初期残高だけでは 2,000 買えないため足す
     it = It()
     asyncio.run(orders.buy_spot(cog, as_interaction(it), "gold", 2_000))
     assert "GOLD地金" in it.sent[-1]["embed"].title
@@ -236,7 +238,7 @@ def test_buy_other_symbol_via_command_and_holdings_list_it(eco):
     it = It()
     asyncio.run(invoke(MarketCog.holdings, cog, it))
     assert "GOLD地金" in it.sent[-1]["embed"].description
-    assert eco.for_guild(G).wallet.balance(U) < INITIAL_BALANCE
+    assert eco.for_guild(G).wallet.balance(U) < INITIAL_BALANCE + 2_000
 
 
 def test_step_prices_records_every_symbol_at_the_same_time(eco):
@@ -467,6 +469,7 @@ def pick(view, code):
 def test_holdings_panel_lists_every_position_in_a_select_and_settles_by_share(eco):
     cog = make_cog(eco)
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")  # 初期残高だけでは 3,000（地金 2,000 + 債券 1,000）使えないため足す
     a.crypto.crypto_buy(U, 2_000, cog._market_svc.latest_price("gold"), "gold")
     a.bonds.bond_buy(U, "normal", 1_000, time.time())
     origin, view = open_panel(cog)
@@ -495,6 +498,7 @@ def test_holdings_panel_custom_percent_and_refresh(eco):
 
     cog = make_cog(eco)
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")  # 初期残高だけでは 2,000 買えないため足す
     a.crypto.crypto_buy(U, 2_000, cog._market_svc.latest_price("cs"), "cs")
     have = a.crypto.crypto_holding(U, "cs")[0]
     _origin, view = open_panel(cog)
@@ -598,6 +602,7 @@ def test_settle_by_percent_sells_that_share_of_a_spot_position(eco):
 
     cog = make_cog(eco)
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")  # 初期残高だけでは 2,000 買えないため足す
     assert a.crypto.crypto_buy(U, 2_000, cog._market_svc.latest_price("cs"), "cs").ok
     have = a.crypto.crypto_holding(U, "cs")[0]
     assert have > 0
