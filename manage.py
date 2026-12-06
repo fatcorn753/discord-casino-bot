@@ -6,8 +6,11 @@
   .venv/bin/python manage.py migrate [--db PATH] [--check] [--legacy-guild-id ID]  スキーマ移行・検証
   .venv/bin/python manage.py announce 本文.txt [--title 見出し] [--guild ID] [--send]
       お知らせを許可済みの全サーバー（--guild なら1つ）の告知チャンネルへ出す。--send なしは送り先の確認だけ
+  .venv/bin/python manage.py recall [--db PATH] [--apply] [--tag TAG] [--users] [--json PATH]
+      資産の回収（一回きり。docs/denomination-plan.md）。--apply なしは DB の写しで流して結果を見るだけ。
+      --apply は Bot を止めてから。バックアップ（<DB>.bak-pre-recall-<TAG>）を取り、1 トランザクションで流す
 
-Bot の起動中に実行しても安全（SQLite の同じ DB に、トランザクションで書き込む）。
+Bot の起動中に実行しても安全（SQLite の同じ DB に、トランザクションで書き込む）。ただし recall --apply は Bot を止めてから。
 """
 
 import argparse
@@ -16,6 +19,7 @@ import os
 import sqlite3
 import sys
 import tempfile
+import time
 
 from infra.catalogs import bind_catalogs
 
@@ -23,10 +27,12 @@ bind_catalogs()
 
 from domain import approval  # noqa: E402
 from domain.ports.repos import IGuildRepo, IWalletRepo  # noqa: E402
-from infra.db.repositories import open_repositories  # noqa: E402
+from infra.db.repositories import RepositoryBundle, open_repositories  # noqa: E402
 from infra.db.schema import CURRENT_SCHEMA_VERSION, MigrationReport, initialize_db  # noqa: E402
+from infra.db.schema.recall import RecallError, RecallReport, RecallRunner  # noqa: E402
 from infra.paths import CONFIG_PATH as _CONFIG_PATH  # noqa: E402
 from infra.paths import DB_PATH as _DB_PATH  # noqa: E402
+from services.admin import AdminService  # noqa: E402
 
 CONFIG_PATH = str(_CONFIG_PATH)
 DB_PATH = str(_DB_PATH)
@@ -119,6 +125,119 @@ def cmd_migrate(args: argparse.Namespace, target_db: str) -> int:
         return 1
 
 
+def _copy_db(src_path: str, dst_path: str) -> None:
+    """読み取り専用で開いて、SQLite の Backup API で写す（書き込み中の DB でも一貫した写しになる）。"""
+    src = sqlite3.connect(f"file:{os.path.abspath(src_path)}?mode=ro", uri=True)
+    dst = sqlite3.connect(dst_path)
+    try:
+        src.backup(dst)
+    finally:
+        dst.close()
+        src.close()
+
+
+def _recall_runner(repos: RepositoryBundle) -> RecallRunner:
+    admin = AdminService(repos.wallet, repos.rtp, repos.pachinko, repos.shop)
+    return RecallRunner(repos, admin.grant_named_title)
+
+
+def _ratio_text(v: float | None) -> str:
+    return "—" if v is None else f"{v:.2f}"
+
+
+def _print_recall(report: RecallReport, show_users: bool) -> None:
+    for gid, snap in report.guilds.items():
+        b, a = snap["before"], snap["after"]
+        print(f"■ サーバー {gid}（{b['users']} 人）")
+        for key, label in (
+            ("cash_total", "現金の合計"),
+            ("cash_median", "現金の中央値"),
+            ("liquid_total", "流動資産の合計"),
+            ("liquid_median", "流動資産の中央値"),
+            ("deposits", "預金"),
+            ("company_funds", "会社の資金"),
+            ("bank_cash", "帝愛銀行の手元"),
+        ):
+            print(f"  {label}: {round(b[key]):,} → {round(a[key]):,}")
+        print(
+            f"  準備率: {_ratio_text(b['reserve_ratio'])} → {_ratio_text(a['reserve_ratio'])}"
+            f"（コア {_ratio_text(b['core_reserve_ratio'])} → {_ratio_text(a['core_reserve_ratio'])}）"
+        )
+        print(f"  圧縮率: 最小 {a['ratio_min']:.3f} / 中央値 {a['ratio_median']:.3f} / 最大 {a['ratio_max']:.3f}")
+        print(f"  回収額の分布（人数）: {a['recalled_buckets']}  記念称号: {a['titled']} 人")
+        moved = {t: f"{b['rows'][t]}→{a['rows'][t]}" for t in b["rows"] if b["rows"][t] != a["rows"][t]}
+        print(f"  行数の変化: {moved or 'なし'}")
+    s = report.summary()
+    print(
+        f"合計: {s['users']} 人、回収額 {s['recalled_total']:,}、記念称号 {s['titled']} 人、"
+        f"売れなかった証券 {s['unsold']} 件"
+    )
+    if show_users:
+        for u in sorted(report.users, key=lambda u: (u.guild_id, -u.recalled)):
+            print(
+                f"  {u.guild_id} {u.user_id}: ×{u.ratio:.4f} 純資産 {u.net_before:,} → {u.net_after:,}"
+                f"（回収 {u.recalled:,}）{' 🎈' if u.titled else ''}"
+            )
+
+
+def _run_recall(repos: RepositoryBundle, tag: str, backup: str, *, apply: bool) -> RecallReport:
+    runner = _recall_runner(repos)
+    if runner.already_applied():
+        raise RecallError("この DB では、資産の回収をもう流しています（recall_runs に記録があります）。")
+    for found, message in (
+        (runner.unsupported(), "換算の規則をまだ入れていないものがあります"),
+        (runner.blockers(), "決着していない進行中のお金があります"),
+    ):
+        if not found:
+            continue
+        text = f"{message}: " + "、".join(found)
+        if apply:
+            raise RecallError(text + "。--apply を中止しました。")
+        print(f"警告: {text}（--apply は止まります）", file=sys.stderr)
+    now = repos.db.now_ts()
+    with repos.db.tx():
+        report = runner.run(now)
+        runner.record(report, tag, now, backup)
+    _assert_integrity(repos.db.conn)
+    return report
+
+
+def cmd_recall(args: argparse.Namespace, target_db: str) -> int:
+    """資産の回収。--apply なしは一時コピーで流して結果を見せるだけ（元の DB は変えない）。"""
+    tag = args.tag or time.strftime("%Y%m%d-%H%M%S")
+    try:
+        if not args.apply:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                copy_path = os.path.join(tmpdir, "recall-preview.db")
+                _copy_db(target_db, copy_path)
+                repos = open_repositories(copy_path, strict=True)
+                try:
+                    report = _run_recall(repos, tag, "", apply=False)
+                finally:
+                    repos.close()
+            print("プレビュー（DB の写しで流した結果。元の DB は変えていません）")
+        else:
+            backup = f"{target_db}.bak-pre-recall-{tag}"
+            if os.path.exists(backup):
+                print(f"エラー: バックアップ {backup} がすでにあります。--tag を変えてください。", file=sys.stderr)
+                return 2
+            _copy_db(target_db, backup)
+            repos = open_repositories(target_db, strict=True)
+            try:
+                report = _run_recall(repos, tag, backup, apply=True)
+            finally:
+                repos.close()
+            print(f"適用しました（タグ {tag}、バックアップ {backup}）")
+        _print_recall(report, args.users)
+        if args.json:
+            with open(args.json, "w", encoding="utf-8") as f:
+                json.dump(report.summary(), f, ensure_ascii=False, indent=2)
+        return 0
+    except (RecallError, RuntimeError, sqlite3.Error) as exc:
+        print(f"エラー: 資産の回収に失敗しました（変更は取り消しました）: {exc}", file=sys.stderr)
+        return 1
+
+
 ANNOUNCE_BODY_MAX = 4000  # 埋め込みの本文の上限 4096 字に収める
 
 
@@ -202,13 +321,19 @@ def main(argv=None) -> int:
     a.add_argument("--title", default="", help="見出し（空なら「📢 お知らせ」）")
     a.add_argument("--guild", type=int, default=None, help="1つのサーバーだけに送る（サーバーID）")
     a.add_argument("--send", action="store_true", help="実際に送る（なしなら送り先の確認だけ）")
+    r = sub.add_parser("recall", help="資産の回収（一回きり）。--apply なしはプレビュー")
+    r.add_argument("--db", default=None, help="対象の SQLite DB ファイルパス")
+    r.add_argument("--apply", action="store_true", help="本当に流す（Bot を止めてから）。なしは DB の写しで流すだけ")
+    r.add_argument("--tag", default="", help="実行の名前（バックアップのファイル名にも使う。既定は日時）")
+    r.add_argument("--users", action="store_true", help="人ごとの圧縮率と回収額も出す（ユーザーID）")
+    r.add_argument("--json", default="", help="要約を JSON で書き出す先")
     args = p.parse_args(argv)
-    if args.command == "migrate":
+    if args.command in ("migrate", "recall"):
         target_db = args.db or DB_PATH
         if not os.path.exists(target_db):
             print(f"エラー: {target_db} が見つかりません。", file=sys.stderr)
             return 2
-        return cmd_migrate(args, target_db)
+        return cmd_migrate(args, target_db) if args.command == "migrate" else cmd_recall(args, target_db)
     if args.command == "grant" and not (0 < args.amount <= 10_000_000 and args.guild_id > 0 and args.user_id > 0):
         print("エラー: サーバーID・ユーザーIDは正の数、金額は 1〜10,000,000 にしてください。", file=sys.stderr)
         return 2

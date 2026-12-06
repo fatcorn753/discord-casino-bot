@@ -1,0 +1,364 @@
+"""資産の回収（インフレの巻き戻し）の本体。一回きりの移行で、manage.py recall から使う。
+
+決定は docs/denomination-plan.md（1・3・4）。順番:
+1. 人ごとの圧縮率 rᵤ を、いまの B/S（総資産 G・純資産 N）から決める。
+2. 証券（現物・信用取引・オプション）を強制売却して現金に戻す（譲渡益は非課税）。
+3. 現金・預金・稼ぎ・預かり金・会社の資金を rᵤ 倍して切り捨てる（1 以上だった額は最低 1）。
+4. 回収額（純資産の減った額）が TITLE_MIN_RECALLED 以上の人に、記念称号を贈る。
+5. 換算の前後で、各行の期待値と行数を確かめる。合わなければ例外を投げる（呼び出し側がロールバックする）。
+
+貸し借り・会社債・帝愛の借金・帝愛債券（CCP ノベーションが要る）、Lv2 以上の会社（floor_lv1 が要る）、
+バフのストックは、いま対象が 0 件なので換算の規則を入れていない。1 件でもあれば unsupported() が数え、
+--apply を止める（計画書 4.0 の PR C）。
+
+トランザクションは呼び出し側が `repos.db.tx()` で 1 つにまとめる。ここでは COMMIT しない。
+"""
+
+import json
+import statistics
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from typing import Any
+
+from domain import recall
+from domain.types import asset_groups
+from infra.db.repositories import RepositoryBundle
+
+GrantTitle = Callable[[int, int], bool]
+
+REASON = "資産の回収（インフレの巻き戻し）"
+KIND = "recall"
+
+# 回収の前後で行数が変わってはいけない表（サーバーごとに数える）
+STABLE_TABLES = (
+    "accounts",
+    "teiai_deposits",
+    "companies",
+    "company_stakes",
+    "labor_pot",
+    "escrow",
+    "market_auction_bids",
+    "horse_ownership",
+    "labor_upgrades",
+)
+# 前後の行数を報告だけする表（売却・称号で減る・増える）
+REPORTED_TABLES = ("crypto", "margin_positions", "inventory")
+
+# 換算の規則をまだ入れていないもの（1 件でもあれば --apply しない）
+UNSUPPORTED = (
+    ("有効な貸し借り", "SELECT COUNT(*) FROM loans WHERE status IN ('active', 'overdue')"),
+    ("有効な会社債", "SELECT COUNT(*) FROM company_bonds WHERE status IN ('active', 'overdue')"),
+    ("帝愛の借金", "SELECT COUNT(*) FROM teiai_debts WHERE debt > 0"),
+    ("帝愛債券（保有中）", "SELECT COUNT(*) FROM bonds WHERE status = 'active'"),
+    ("Lv2 以上の会社", "SELECT COUNT(*) FROM companies WHERE level >= 2"),
+    ("バフのストック", "SELECT COUNT(*) FROM user_buffs WHERE charges > 0"),
+)
+
+# B/S に載らない進行中のお金（決着を待ってから流す）
+IN_FLIGHT = (
+    ("競馬の未精算の馬券", "SELECT COUNT(*) FROM horse_bets WHERE settled=0"),
+    (
+        "配信の未決着の賭け",
+        "SELECT COUNT(*) FROM stream_bets b JOIN stream_rounds r "
+        "ON r.stream_id=b.stream_id AND r.round_no=b.round_no WHERE r.status IN ('open', 'locked')",
+    ),
+    ("締め切り前の抽選・ビンゴ", "SELECT COUNT(*) FROM raffle WHERE status!='done'"),
+    (
+        "共済の進行中の買い入札（預かり金つき）",
+        "SELECT COUNT(*) FROM kyosai_offer_bids WHERE status='active' AND side='buy' AND escrow>0",
+    ),
+    ("募集中で集まった会社債の資金", "SELECT COUNT(*) FROM company_bond_offers WHERE status='open' AND raised>0"),
+)
+
+
+@dataclass(frozen=True)
+class UserRecall:
+    guild_id: int
+    user_id: int
+    ratio: float
+    net_before: int
+    net_after: int
+    titled: bool = False
+
+    @property
+    def recalled(self) -> int:
+        return self.net_before - self.net_after
+
+
+@dataclass
+class RecallReport:
+    """回収の結果。guilds はサーバーごとの {"before": {...}, "after": {...}}。"""
+
+    guilds: dict[int, dict[str, dict[str, Any]]] = field(default_factory=dict)
+    users: list[UserRecall] = field(default_factory=list)
+    unsold: int = 0  # 価格がなく売れなかった証券の件数（圧縮しないまま残る）
+
+    def summary(self) -> dict[str, Any]:
+        """JSON にできる要約（recall_runs.summary に残す）。人ごとの値は入れない。"""
+        return {
+            "guilds": {str(g): v for g, v in self.guilds.items()},
+            "users": len(self.users),
+            "titled": sum(u.titled for u in self.users),
+            "recalled_total": sum(u.recalled for u in self.users),
+            "unsold": self.unsold,
+        }
+
+
+class RecallError(RuntimeError):
+    """回収を流せない、または換算の検証に失敗した。"""
+
+
+class RecallRunner:
+    """回収を 1 回流す。repos の接続の上で動き、COMMIT は呼び出し側に任せる。"""
+
+    def __init__(
+        self, repos: RepositoryBundle, grant_title: GrantTitle, k: float = recall.K, tau: float = recall.TAU
+    ) -> None:
+        self._r = repos
+        self._conn = repos.db.conn
+        self._grant_title = grant_title
+        self._k = k
+        self._tau = tau
+        self._expected: list[tuple[str, tuple[int, ...], int, str]] = []
+
+    # ------------------------------------------------------------------ #
+    # 前提の確認
+    # ------------------------------------------------------------------ #
+    def _count(self, checks: tuple[tuple[str, str], ...]) -> list[str]:
+        out = []
+        for label, query in checks:
+            n = int(self._conn.execute(query).fetchone()[0])
+            if n:
+                out.append(f"{label}: {n} 件")
+        return out
+
+    def unsupported(self) -> list[str]:
+        """換算の規則をまだ入れていないもの（貸し借り・会社債・帝愛の借金と債券・Lv2 以上の会社・バフ）の件数。"""
+        return self._count(UNSUPPORTED)
+
+    def blockers(self) -> list[str]:
+        """B/S に載らない進行中のお金の件数。"""
+        return self._count(IN_FLIGHT)
+
+    def already_applied(self) -> bool:
+        return self._conn.execute("SELECT 1 FROM recall_runs LIMIT 1").fetchone() is not None
+
+    # ------------------------------------------------------------------ #
+    # 本体
+    # ------------------------------------------------------------------ #
+    def run(self, now: float) -> RecallReport:
+        report = RecallReport()
+        self._expected = []
+        guild_ids = [int(r[0]) for r in self._conn.execute("SELECT DISTINCT guild_id FROM accounts ORDER BY guild_id")]
+        for gid in guild_ids:
+            before = self._snapshot(gid, now)
+            nets_before, ratios = self._ratios(gid, now)
+            report.unsold += self._sell_securities(gid, ratios, now)
+            self._compress_money(gid, ratios)
+            nets_after = self._nets(gid, now)[0]
+            guild_users = []
+            for uid, r in ratios.items():
+                user = UserRecall(gid, uid, r, nets_before[uid], nets_after.get(uid, 0))
+                if user.recalled >= recall.TITLE_MIN_RECALLED:
+                    self._grant_title(gid, uid)
+                    user = UserRecall(gid, uid, r, user.net_before, user.net_after, titled=True)
+                guild_users.append(user)
+            report.users.extend(guild_users)
+            after = self._snapshot(gid, now)
+            self._check_rows(gid, before, after)
+            ratio_list = [u.ratio for u in guild_users] or [1.0]
+            after["ratio_min"] = min(ratio_list)
+            after["ratio_median"] = statistics.median(ratio_list)
+            after["ratio_max"] = max(ratio_list)
+            after["recalled_buckets"] = _buckets([u.recalled for u in guild_users])
+            after["titled"] = sum(u.titled for u in guild_users)
+            report.guilds[gid] = {"before": before, "after": after}
+        self._check_values()
+        return report
+
+    def record(self, report: RecallReport, tag: str, now: float, backup: str) -> int:
+        """実行履歴を recall_runs・recall_users に残す。run の id を返す。"""
+        cur = self._conn.execute(
+            "INSERT INTO recall_runs (tag, applied_at, k, tau, backup, summary) VALUES (?, ?, ?, ?, ?, ?)",
+            (tag, now, self._k, self._tau, backup, json.dumps(report.summary(), ensure_ascii=False)),
+        )
+        run_id = int(cur.lastrowid or 0)
+        self._conn.executemany(
+            "INSERT INTO recall_users (run_id, guild_id, user_id, ratio, net_before, net_after, recalled, titled) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            [
+                (run_id, u.guild_id, u.user_id, u.ratio, u.net_before, u.net_after, u.recalled, int(u.titled))
+                for u in report.users
+            ],
+        )
+        return run_id
+
+    # ------------------------------------------------------------------ #
+    # 1. 圧縮率
+    # ------------------------------------------------------------------ #
+    def _nets(self, gid: int, now: float) -> tuple[dict[int, int], dict[int, int]]:
+        """({ユーザー: 純資産}, {ユーザー: 総資産})。"""
+        nets, grosses = {}, {}
+        for uid, p in self._r.assets.for_guild(gid).asset_parts(now).items():
+            g = asset_groups(p)
+            nets[uid] = g["net"]
+            grosses[uid] = g["gross"]
+        return nets, grosses
+
+    def _ratios(self, gid: int, now: float) -> tuple[dict[int, int], dict[int, float]]:
+        nets, grosses = self._nets(gid, now)
+        return nets, {uid: recall.ratio(nets[uid], grosses[uid], self._k, self._tau) for uid in nets}
+
+    # ------------------------------------------------------------------ #
+    # 2. 証券の強制売却（譲渡益は非課税: taxable=False）
+    # ------------------------------------------------------------------ #
+    def _sell_securities(self, gid: int, ratios: dict[int, float], now: float) -> int:
+        prices = self._r.market.latest_prices()
+        unsold = 0
+        for uid in ratios:
+            for symbol, _units, _cost in self._r.crypto.holdings_for(gid, uid):
+                if symbol in prices:
+                    self._r.crypto.crypto_sell_locked_for(gid, uid, None, prices[symbol], symbol)
+                else:
+                    unsold += 1
+            for side, symbol, *_ in self._r.margin.margin_positions_for(gid, uid):
+                if symbol in prices:
+                    # 担保を超える損失は、ふだんの決済と同じく取り立てて、足りなければ帝愛の借金にする
+                    label = f"{REASON}:{self._r.margin.SIDE_NAME[side]}決済"
+                    self._r.margin.margin_close_locked_for(
+                        gid, uid, side, None, prices[symbol], label, symbol, owe=True
+                    )
+                else:
+                    unsold += 1
+            for option_id in self._r.options.active_option_ids_for(gid, uid):
+                ok, _ = self._r.options.option_close_locked_for(gid, uid, option_id, now)
+                unsold += 0 if ok else 1
+        return unsold
+
+    # ------------------------------------------------------------------ #
+    # 3. お金の圧縮
+    # ------------------------------------------------------------------ #
+    def _scale_column(
+        self, table: str, column: str, key_cols: tuple[str, ...], owner_col: str, gid: int, ratios: dict[int, float]
+    ) -> None:
+        """table の column を、owner_col の人の rᵤ 倍にする（切り捨て・最低 1）。期待値を覚えて、あとで確かめる。"""
+        rows = self._conn.execute(
+            f"SELECT {', '.join(key_cols)}, {owner_col} AS owner, {column} AS v FROM {table} WHERE guild_id=?",
+            (gid,),
+        ).fetchall()
+        cond = " AND ".join(f"{c}=?" for c in key_cols)
+        for row in rows:
+            new = recall.scale(int(row["v"]), ratios.get(row["owner"], 1.0))
+            keys = tuple(row[c] for c in key_cols)
+            if new != row["v"]:
+                self._conn.execute(f"UPDATE {table} SET {column}=? WHERE {cond}", (new, *keys))
+            self._expected.append((f"SELECT {column} FROM {table} WHERE {cond}", keys, new, f"{table}.{column}"))
+
+    def _compress_money(self, gid: int, ratios: dict[int, float]) -> None:
+        # 現金は台帳に残すため account.apply で動かす
+        for uid, r in ratios.items():
+            before = self._r.account.raw_balance(gid, uid)
+            new = recall.scale(before, r)
+            if new != before:
+                self._r.account.apply(gid, uid, new - before, f"{REASON}（×{r:.4f}）", kind=KIND)
+            self._expected.append(
+                ("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (gid, uid), new, "accounts.balance")
+            )
+        self._scale_column("teiai_deposits", "amount", ("guild_id", "user_id"), "user_id", gid, ratios)
+        for row in self._conn.execute(
+            "SELECT user_id, unseasoned_amount FROM teiai_deposits WHERE guild_id=?", (gid,)
+        ).fetchall():
+            self._conn.execute(
+                "UPDATE teiai_deposits SET unseasoned_amount=MIN(amount, ?) WHERE guild_id=? AND user_id=?",
+                (row["unseasoned_amount"] * ratios.get(row["user_id"], 1.0), gid, row["user_id"]),
+            )
+        self._scale_column("labor_pot", "pot", ("guild_id", "user_id"), "user_id", gid, ratios)
+        self._scale_column("escrow", "amount", ("id",), "user_id", gid, ratios)
+        # 会社の資金は社長の rᵤ 倍（いまある会社はすべて Lv1 なので、Lv はそのまま）
+        self._scale_column("companies", "funds", ("guild_id", "user_id"), "user_id", gid, ratios)
+        # P2P の競りの入札（預かり中）。出品の値段は物価なので変えない
+        for row in self._conn.execute(
+            "SELECT b.listing_id, b.bidder_id, b.amount FROM market_auction_bids b "
+            "JOIN market_listings l ON l.id=b.listing_id WHERE l.guild_id=? AND l.status='active'",
+            (gid,),
+        ).fetchall():
+            new = recall.scale(row["amount"], ratios.get(row["bidder_id"], 1.0))
+            self._conn.execute("UPDATE market_auction_bids SET amount=? WHERE listing_id=?", (new, row["listing_id"]))
+            self._expected.append(
+                (
+                    "SELECT amount FROM market_auction_bids WHERE listing_id=?",
+                    (row["listing_id"],),
+                    new,
+                    "market_auction_bids.amount",
+                )
+            )
+
+    # ------------------------------------------------------------------ #
+    # 5. 検証
+    # ------------------------------------------------------------------ #
+    def _check_values(self) -> None:
+        wrong = []
+        for query, keys, expected, label in self._expected:
+            row = self._conn.execute(query, keys).fetchone()
+            actual = None if row is None else row[0]
+            if actual != expected:
+                wrong.append(f"{label} {keys}: 期待 {expected} / 実際 {actual}")
+        if wrong:
+            raise RecallError("換算の検証に失敗しました:\n" + "\n".join(wrong[:20]))
+
+    def _check_rows(self, gid: int, before: dict[str, Any], after: dict[str, Any]) -> None:
+        changed = [t for t in STABLE_TABLES if before["rows"][t] != after["rows"][t]]
+        if changed:
+            raise RecallError(
+                f"サーバー {gid}: 行数が変わりました: "
+                + ", ".join(f"{t} {before['rows'][t]}→{after['rows'][t]}" for t in changed)
+            )
+
+    # ------------------------------------------------------------------ #
+    # 前後の記録
+    # ------------------------------------------------------------------ #
+    def _sum(self, query: str, gid: int) -> int:
+        return int(self._conn.execute(query, (gid,)).fetchone()[0] or 0)
+
+    def _snapshot(self, gid: int, now: float) -> dict[str, Any]:
+        """サーバーの合計・中央値・行数・帝愛の準備率。"""
+        bank = self._r.bank.for_guild(gid).bank_status(now)  # 信託の利息をいままで進めてから読む
+        parts = self._r.assets.for_guild(gid).asset_parts(now)
+        liquid = [asset_groups(p)["liquid"] for p in parts.values()]
+        cash = [p["cash"] for p in parts.values()]
+        rows = {
+            t: self._sum(f"SELECT COUNT(*) FROM {t} WHERE guild_id=?", gid)
+            for t in STABLE_TABLES + REPORTED_TABLES
+            if t != "market_auction_bids"
+        }
+        rows["market_auction_bids"] = self._sum(
+            "SELECT COUNT(*) FROM market_auction_bids b JOIN market_listings l ON l.id=b.listing_id WHERE l.guild_id=?",
+            gid,
+        )
+        return {
+            "users": len(parts),
+            "cash_total": sum(cash),
+            "cash_median": statistics.median(cash) if cash else 0,
+            "liquid_total": sum(liquid),
+            "liquid_median": statistics.median(liquid) if liquid else 0,
+            "deposits": self._sum("SELECT SUM(amount) FROM teiai_deposits WHERE guild_id=?", gid),
+            "company_funds": self._sum("SELECT SUM(funds) FROM companies WHERE guild_id=?", gid),
+            "bank_cash": round(bank["cash"]),
+            "reserve_ratio": bank["ratio"],
+            "core_reserve_ratio": bank["core_ratio"],
+            "rows": rows,
+        }
+
+
+def _buckets(values: list[int]) -> dict[str, int]:
+    """回収額の分布（人数）。"""
+    edges = (("<1k", 1_000), ("1k-10k", 10_000), ("10k-100k", 100_000), ("100k-1M", 1_000_000))
+    out = {label: 0 for label, _ in edges} | {">=1M": 0}
+    for v in values:
+        for label, hi in edges:
+            if v < hi:
+                out[label] += 1
+                break
+        else:
+            out[">=1M"] += 1
+    return out
