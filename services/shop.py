@@ -151,9 +151,16 @@ class ShopService:
         }
 
     def equipped_title(self, guild_id: int, user_id: int) -> str | None:
-        title = self._shop.for_guild(guild_id).get_profile(user_id)["title"]
-        item = shop.BY_ID.get(title) if title is not None else None
-        return item.name if item else None
+        """装備中の称号の表示名（回収の記念称号は、全員共通の印とその人の名前）。"""
+        return self._shop.for_guild(guild_id).get_profile(user_id)["title_name"]
+
+    def named_title_texts(self, guild_id: int, user_id: int) -> list[str]:
+        """その人の記念称号の表示名（ニックネームから称号を外すとき、既知の称号として使う）。持っていなければ空。"""
+        repo = self._shop.for_guild(guild_id)
+        if not repo.inventory(user_id).get(shop.NAMED_TITLE):
+            return []
+        item = shop.BY_ID[shop.NAMED_TITLE]
+        return [shop.title_text(item, repo.title_name(user_id)), shop.title_text(item)]
 
     def nick_tag(self, guild_id: int, user_id: int) -> str | None:
         status = self._debt.for_guild(guild_id).status(user_id)

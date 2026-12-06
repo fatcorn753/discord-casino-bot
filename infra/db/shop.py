@@ -7,7 +7,7 @@ from typing import Any, cast
 
 from domain import shop as shop_mod
 from domain import teiai
-from domain.errors import fail
+from domain.errors import Outcome, fail
 from domain.ports.bridges import IStatusReader
 from domain.ports.contracts import ProfileView, SeizedBelongings, ShopStockInfo
 from domain.ports.repos import IShopRepo
@@ -45,12 +45,20 @@ class ShopRepo(ScopedRepo, IShopRepo):
 
         呼び出し側のトランザクションの中で使う。
         """
-        items = list(self._inventory.items(guild_id, user_id).items())
+        owned = self._inventory.items(guild_id, user_id)
+        # 名前を変えられる称号（価値 0）は没収しない。持ち物と装備をそのまま残す
+        kept = {i: q for i, q in owned.items() if shop_mod.kept_on_seizure(i)}
+        kept_title = self._profile.equipment(guild_id, user_id).get(shop_mod.TITLE)
+        items = [(i, q) for i, q in owned.items() if i not in kept]
         buff_items = {"daily_boost": shop_mod.DAILY_DOUBLE, "insurance": shop_mod.INSURANCE}
         for buff, charges in self._profile.buffs(guild_id, user_id).items():
             items.append((buff_items[buff], charges))
         self._inventory.delete_for_user(guild_id, user_id)
         self._profile.clear_user(guild_id, user_id)
+        for item_id, qty in kept.items():
+            self._inventory.add(guild_id, user_id, item_id, qty)
+        if kept_title in kept:
+            self._profile.equip(guild_id, user_id, shop_mod.TITLE, kept_title)
         return SeizedBelongings(items=tuple(items))
 
     def shop_stock(self, user_id: int, item_id: str, now: float) -> ShopStockInfo | None:
@@ -146,6 +154,85 @@ class ShopRepo(ScopedRepo, IShopRepo):
                 prof[buff] = charges
         return prof
 
+    # ------------------------- 名前を変えられる称号（回収の記念称号） ------------------------- #
+    def _title_name_row(self, guild_id: int, user_id: int, item_id: str) -> Any | None:
+        return self._one(
+            "SELECT name, renames FROM title_names WHERE guild_id=? AND user_id=? AND item_id=?",
+            (guild_id, user_id, item_id),
+        )
+
+    def title_name(self, user_id: int) -> str | None:
+        """その人が付けた称号の名前（付けていなければ None。表示ではカタログの初期名になる）。"""
+        item_id = shop_mod.NAMED_TITLE
+        with self._lock:
+            row = self._title_name_row(self._g(), user_id, item_id)
+        return row["name"] if row else None
+
+    def title_renames(self, user_id: int) -> int:
+        """自分で名前を変えた回数（1 回目は無料）。"""
+        item_id = shop_mod.NAMED_TITLE
+        with self._lock:
+            row = self._title_name_row(self._g(), user_id, item_id)
+        return int(row["renames"]) if row else 0
+
+    def named_title_holders(self) -> set[int]:
+        """このサーバーで、名前を変えられる称号を持っている人。"""
+        item_id = shop_mod.NAMED_TITLE
+        with self._lock:
+            return set(self._inventory.holders_of(self._g(), item_id))
+
+    def grant_named_title(self, user_id: int) -> bool:
+        """名前を変えられる称号を贈る（管理用。持っていれば何もしない）。贈ったら True。"""
+        item_id = shop_mod.NAMED_TITLE
+        with self._db.tx():
+            gid = self._g()
+            if self._inventory.has(gid, user_id, item_id):
+                return False
+            self._account.ensure(gid, user_id)
+            self._inventory.add(gid, user_id, item_id, 1)
+            return True
+
+    def rename_title(self, user_id: int, name: str, price: int) -> Outcome[int]:
+        """称号の名前を変える。1 回目は無料、2 回目から price を払う。(成功か, 払った額か Failure)。
+
+        name は domain.shop.check_title_name で整えた名前を渡す。
+        """
+        item_id = shop_mod.NAMED_TITLE
+        with self._db.tx():
+            gid = self._g()
+            if not self._inventory.has(gid, user_id, item_id):
+                return False, fail("title_name_not_owned")
+            row = self._title_name_row(gid, user_id, item_id)
+            renames = int(row["renames"]) if row else 0
+            current = (row["name"] if row else None) or shop_mod.BY_ID[item_id].name
+            if name == current:
+                return False, fail("title_name_same")
+            cost = 0 if renames == 0 else price
+            if cost > 0:
+                debt = self._account.debt(gid, user_id)
+                if debt > 0:
+                    return False, fail("debt_blocks", debt=debt, verb="名前を変えられません")
+                bal = self._account.raw_balance(gid, user_id)
+                if bal < cost:
+                    return False, fail("insufficient_balance_need", need=cost, balance=bal)
+                self._account.apply(gid, user_id, -cost, f"購入:称号の名前の変更（{name}）", kind="shop_purchase")
+            self._conn.execute(
+                "INSERT INTO title_names (guild_id, user_id, item_id, name, renames) VALUES (?, ?, ?, ?, 1) "
+                "ON CONFLICT(guild_id, user_id, item_id) DO UPDATE SET name=excluded.name, renames=renames + 1",
+                (gid, user_id, item_id, name),
+            )
+            return True, cost
+
+    def reset_title_name(self, user_id: int) -> bool:
+        """称号の名前を初期名に戻す（管理用）。変えた回数は残す（戻しても、無料の 1 回は戻らない）。戻したら True。"""
+        item_id = shop_mod.NAMED_TITLE
+        with self._db.tx():
+            cur = self._conn.execute(
+                "UPDATE title_names SET name=NULL WHERE guild_id=? AND user_id=? AND item_id=? AND name IS NOT NULL",
+                (self._g(), user_id, item_id),
+            )
+            return cur.rowcount > 0
+
     def get_profile(self, user_id: int, raw: bool = False) -> ProfileView:
         """装備中の称号・カード・演出、消耗品の効果、身分（status）。読み取り専用（口座は作らない）。
 
@@ -156,10 +243,16 @@ class ShopRepo(ScopedRepo, IShopRepo):
             gid = self._g()
             prof = self._load_profile(gid, user_id)
             prof["status"] = self._status_reader.status_for(gid, user_id, self._now())
+            title = shop_mod.BY_ID.get(prof["title"]) if prof["title"] else None
+            custom = (
+                self._title_name_row(gid, user_id, title.id) if title and title.id == shop_mod.NAMED_TITLE else None
+            )
+            prof["title_name"] = shop_mod.title_text(title, custom["name"] if custom else None) if title else None
         prof["frozen"] = prof["status"] != teiai.KATAGI
         if prof["frozen"] and not raw:
             for slot in self.SLOTS:
                 prof[slot] = None
+            prof["title_name"] = None
         return cast("ProfileView", prof)
 
     def equip(self, user_id: int, slot: str, item_id: str | None) -> bool:

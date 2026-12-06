@@ -302,6 +302,7 @@ class ProfileView(TypedDict):
 
     user_id: int
     title: str | None
+    title_name: str | None  # 装備中の称号の表示名（名前を変えられる称号は、印とその人の名前）
     card_color: str | None
     card_icon: str | None
     skin_dice: str | None

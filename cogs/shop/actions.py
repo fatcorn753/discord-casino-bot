@@ -463,7 +463,7 @@ async def set_title_display(cog: "ShopCog", interaction: discord.Interaction, mo
     problem = ""
     if was_on:
         try:
-            await apply_title_nick(guild, member, None, guild_repo)
+            await apply_title_nick(guild, member, None, guild_repo, cog.service.named_title_texts(gid, uid))
         except ShopError as exc:
             problem = f"\n⚠️ ニックネームを元に戻せませんでした（手動で直してください）: {exc}"
         guild_repo.set_nick_pref(gid, uid, False)

@@ -5,8 +5,9 @@ from dataclasses import dataclass, field
 
 from domain import living_cost
 from domain import missions as missions_mod
+from domain import shop as shop_mod
 from domain.earnings import MemoInfo
-from domain.errors import Notice
+from domain.errors import Failure, Notice, Outcome
 from domain.ports.clock import IClock
 from domain.ports.contracts import (
     LedgerEntry,
@@ -44,6 +45,15 @@ class BalanceCard:
     crypto_held: int
     bonds_held: int
     play: PlaySummary
+
+
+@dataclass(frozen=True)
+class TitleRename:
+    """回収の記念称号の名前を変えた結果。"""
+
+    name: str  # 表示名（全員共通の印つき）
+    cost: int  # 払った額（1 回目は 0）
+    next_cost: int  # 次に変えるときの料金
 
 
 @dataclass(frozen=True)
@@ -132,6 +142,24 @@ class EconomyService:
             bonds_held=self._bonds.for_guild(guild_id).bond_values().get(target_id, 0),
             play=self._records.for_guild(guild_id).play_summary(target_id),
         )
+
+    # ------------------------------ 回収の記念称号の名前 ------------------------------ #
+    def rename_title(self, guild_id: int, user_id: int, raw_name: str) -> Outcome[TitleRename]:
+        """回収の記念称号の名前を変える。1 回目は無料、2 回目からカタログの料金を払う。"""
+        _ok, checked = shop_mod.check_title_name(raw_name)
+        if isinstance(checked, Failure):
+            return False, checked
+        shop_repo = self._shop.for_guild(guild_id)
+        _done, result = shop_repo.rename_title(user_id, checked, shop_mod.NAMED_TITLE_RENAME_PRICE)
+        if isinstance(result, Failure):
+            return False, result
+        item = shop_mod.BY_ID[shop_mod.NAMED_TITLE]
+        return True, TitleRename(shop_mod.title_text(item, checked), result, shop_mod.NAMED_TITLE_RENAME_PRICE)
+
+    def title_rename_cost(self, guild_id: int, user_id: int) -> int:
+        """次に名前を変えるときの料金（1 回目は 0）。"""
+        renames = self._shop.for_guild(guild_id).title_renames(user_id)
+        return 0 if renames == 0 else shop_mod.NAMED_TITLE_RENAME_PRICE
 
     def mission_board(self, guild_id: int, user_id: int) -> MissionBoard:
         now = self.clock.now()

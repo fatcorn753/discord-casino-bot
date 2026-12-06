@@ -20,11 +20,12 @@ def no_account_embed(name: str) -> discord.Embed:
 def balance_embed(card: BalanceCard, name: str, avatar_url: str) -> discord.Embed:
     """残高カード。ショップで買ったカードの色・アイコン・称号を反映する。"""
     s, prof = card.stats, card.profile
-    color_item, icon_item, title_item = (
-        shop.BY_ID.get(v) if v is not None else None for v in (prof["card_color"], prof["card_icon"], prof["title"])
+    color_item, icon_item = (
+        shop.BY_ID.get(v) if v is not None else None for v in (prof["card_color"], prof["card_icon"])
     )
     icon = icon_item.value if icon_item else "💴"
-    title_line = f"## 🏷️ {title_item.name}\n" if title_item else ""
+    # 称号の表示名（回収の記念称号は、全員共通の印とその人の名前）
+    title_line = f"## 🏷️ {prof['title_name']}\n" if prof["title_name"] else ""
     e = ui.embed(
         f"{icon} {name} の残高",
         f"{title_line}# {ui.pelica(s['balance'])}",

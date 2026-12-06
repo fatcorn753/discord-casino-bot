@@ -1,5 +1,7 @@
 """ショップの Discord ロール・ニックネーム操作。"""
 
+from collections.abc import Iterable
+
 import discord
 
 from domain import nick, shop, teiai
@@ -89,12 +91,21 @@ def nick_blocker(guild: discord.Guild, member: discord.Member) -> str:
     return ""
 
 
-async def apply_title_nick(guild: discord.Guild, member: discord.Member, title: str | None, eco) -> None:
-    """ニックネームの後ろに称号を付ける（title=None なら外して元に戻す）。付ける前の名前を記録しておく。"""
+async def apply_title_nick(
+    guild: discord.Guild, member: discord.Member, title: str | None, eco, known: Iterable[str] = ()
+) -> None:
+    """ニックネームの後ろに称号を付ける（title=None なら外して元に戻す）。付ける前の名前を記録しておく。
+
+    known は、カタログにない称号の表示名（回収の記念称号の、その人の名前）。ニックネームから外すときに使う。
+    """
     reason = nick_blocker(guild, member)
     if reason:
         raise ShopError(reason)
-    titles = [i.name for i in shop.of_kind(shop.TITLE, include_limited=True)] + list(teiai.STATUS_NAME.values())
+    titles = (
+        [i.name for i in shop.of_kind(shop.TITLE, include_limited=True)]
+        + list(teiai.STATUS_NAME.values())
+        + list(known)
+    )
     stored = eco.get_nick_state(guild.id, member.id)
     state = nick.NickState(*stored) if stored else None
     new, new_state = nick.plan(member.nick, state, member.global_name or member.name, titles, title)

@@ -4,7 +4,7 @@ import discord
 
 from cogs.shared import ui
 from cogs.shared.texts import PART_LABELS
-from domain import teiai
+from domain import shop, teiai
 from services.ranking import RankingService
 
 MEDALS = ui.MEDALS
@@ -55,9 +55,11 @@ def build_embed(
         e = ui.embed(title, f"{header}まだ誰も遊んでいません。`/ペリカ デイリー` から始めましょう。", ui.INFO)
     else:
         wealthy = repos.wealthy_ids()  # カタギでない人・富豪は、名前の横に身分の印
+        named = repos.named_title_holders()  # 回収の記念称号を持つ人は、全員共通の印
+        named_mark = shop.BY_ID[shop.NAMED_TITLE].mark
 
         def row(rank: int, uid: int, total: int, g: dict[str, int]) -> str:
-            mark = teiai.STATUS_MARK.get(repos.display_status(uid, wealthy), "")
+            mark = teiai.STATUS_MARK.get(repos.display_status(uid, wealthy), "") + (named_mark if uid in named else "")
             return f"{MEDALS.get(rank, f'`{rank:>2}`')} <@{uid}>{mark}\u3000**{ui.pelica(total)}**{_groups_text(g, measure)}"
 
         lines = [row(r, uid, total, g) for r, (uid, total, g) in enumerate(ranked[:TOP_N], 1)]

@@ -7,8 +7,9 @@ import discord
 from cogs.admin.embeds import LEVEL_NAME, click_history_embed, pachinko_stats_embed, rtp_table_embed
 from cogs.admin.targets import event_targets, pick_channel, pick_guild, pick_member
 from cogs.shared import ui
-from cogs.shared.bridges import IEventAdminBridge, require_bridge
+from cogs.shared.bridges import DeferredShopTitleBridge, IEventAdminBridge, require_bridge
 from cogs.shared.tasks import allowed_guilds
+from domain import shop
 
 if TYPE_CHECKING:
     from cogs.admin.cog import ApprovalCog
@@ -47,6 +48,31 @@ async def set_balance(
         + (f"\n帝愛の借金: **{ui.pelica(debt_before)} → {ui.pelica(debt_after)}**" if amount < 0 else "")
         + (f"\n理由: {reason}" if reason else ""),
         title="残高を設定しました",
+    )
+
+
+async def reset_title_name(cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str, user_id: str) -> None:
+    picked = await pick_member(cog.bot, interaction, guild_id, user_id, "初期名に戻す")
+    if picked is None:
+        return
+    guild, member = picked
+    initial = shop.title_text(shop.BY_ID[shop.NAMED_TITLE])
+    if not cog._admin.reset_title_name(guild.id, member.id):
+        await ui.reply_warn(
+            interaction,
+            f"{guild.name} の {member.mention}（{member.display_name}）の称号は、すでに初期名（{initial}）です。",
+            title="戻すものがありません",
+        )
+        return
+    await interaction.response.defer(ephemeral=True)
+    problem, _others = await DeferredShopTitleBridge(cog.bot).sync_title_nick(member.id, guild, member)
+    await interaction.followup.send(
+        embed=ui.ok_embed(
+            "称号の名前を戻しました",
+            f"{guild.name} の {member.mention}（{member.display_name}）の称号を **{initial}** に戻しました。"
+            + (f"\n⚠️ ニックネームには反映できませんでした: {problem}" if problem else ""),
+        ),
+        ephemeral=True,
     )
 
 

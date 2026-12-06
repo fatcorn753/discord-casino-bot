@@ -87,7 +87,13 @@ class ShopCog(commands.Cog, IShopTitleBridge):
         if tag in teiai.STATUS_NAME.values():
             self._guild_repo.ensure_nick_row(guild.id, member.id)
         async with self._nick_locks.setdefault(member.id, asyncio.Lock()):
-            await apply_title_nick(guild, member, self.service.nick_tag(guild.id, member.id), self._guild_repo)
+            await apply_title_nick(
+                guild,
+                member,
+                self.service.nick_tag(guild.id, member.id),
+                self._guild_repo,
+                self.service.named_title_texts(guild.id, member.id),
+            )
 
     async def sync_title_nick(
         self, user_id: int, here: discord.Guild | None = None, member: discord.Member | None = None
@@ -107,7 +113,9 @@ class ShopCog(commands.Cog, IShopTitleBridge):
                         if is_here and member is not None
                         else (guild.get_member(user_id) or await guild.fetch_member(user_id))
                     )
-                    await apply_title_nick(guild, m, title, self._guild_repo)
+                    await apply_title_nick(
+                        guild, m, title, self._guild_repo, self.service.named_title_texts(gid, user_id)
+                    )
                     p, failed = "", 0
                 except discord.NotFound:
                     p, failed = "", 0

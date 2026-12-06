@@ -1,8 +1,10 @@
 """ショップの商品一覧（カタログ）。景品はすべてゲーム内・サーバー内で完結するもので、現実の価値はない。"""
 
+import unicodedata
 from dataclasses import dataclass
 
 from domain import labor, relics
+from domain.errors import Outcome, fail
 from domain.ports import get_catalogs
 
 TITLE, CARD_COLOR, CARD_ICON, CONSUMABLE, COLOR_ROLE = "title", "card_color", "card_icon", "consumable", "color_role"
@@ -138,6 +140,55 @@ def label(item: Item) -> str:
 def of_kind(kind: str, include_limited: bool = False) -> list[Item]:
     """その種類の商品。限定品は、販売の一覧には出さない（持ち物や称号の判定では include_limited=True）。"""
     return [i for i in CATALOG if i.kind == kind and (include_limited or not i.limited)]
+
+
+# ---------------------------------------------------------------- #
+# 名前を変えられる限定称号（回収の記念称号）。人ごとに名前を持ち、価値は 0
+# ---------------------------------------------------------------- #
+_NAMED = _CFG.named_title
+NAMED_TITLE = _NAMED.item  # 名前を変えられる称号の ID
+NAMED_TITLE_WORD = _NAMED.must_contain  # 名前に必ず含める言葉（NFKC で正規化して比べる）
+NAMED_TITLE_MAX = _NAMED.max_len  # 名前の文字数の上限（UTF-16 の単位）
+NAMED_TITLE_RENAME_PRICE = _NAMED.rename_price  # 2 回目からの名前の変更の料金
+# メンション・装飾・ニックネームの【】を壊す文字。改行などの制御文字は別に弾く
+NAMED_TITLE_BANNED = "@<>`*_~|#:/\\【】"
+
+
+def kept_on_seizure(item_id: str) -> bool:
+    """破産でも没収しない品か（名前を変えられる称号。価値 0 で、競売にも出さない）。"""
+    return item_id == NAMED_TITLE
+
+
+def title_text(item: Item, custom_name: str | None = None) -> str:
+    """称号の表示名。名前を変えられる称号は、全員共通の印のあとに、その人の名前（なければ初期名）。"""
+    if item.id == NAMED_TITLE:
+        return f"{item.mark}{custom_name or item.name}"
+    return item.name
+
+
+def _ulen(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def check_title_name(raw: str) -> Outcome[str]:
+    """称号の名前が使えるか。(使えるか, NFKC で正規化した名前か Failure)。
+
+    NFKC で正規化するので、半角カナの「ｲﾝﾌﾚ」も「インフレ」として扱う（保存するのも正規化した名前）。
+    """
+    normalized = unicodedata.normalize("NFKC", raw or "")
+    # 改行などの制御文字は、前後にあっても弾く（strip で消える前に見る）
+    if any(unicodedata.category(c)[0] == "C" for c in normalized):
+        return False, fail("title_name_invalid_chars")
+    name = normalized.strip()
+    if not name:
+        return False, fail("title_name_empty")
+    if any(c in NAMED_TITLE_BANNED for c in name) or "http" in name.lower():
+        return False, fail("title_name_invalid_chars")
+    if _ulen(name) > NAMED_TITLE_MAX:
+        return False, fail("title_name_too_long", max=NAMED_TITLE_MAX)
+    if NAMED_TITLE_WORD not in name:
+        return False, fail("title_name_needs_word", word=NAMED_TITLE_WORD)
+    return True, name
 
 
 def collection_value(inventory: dict[str, int]) -> tuple[list[Item], int]:

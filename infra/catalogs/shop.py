@@ -12,6 +12,7 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from domain.ports.catalog_types.shop import (
     SKIN_EXTRA_HOOKS,
     SKIN_MOODS,
+    NamedTitleContract,
     RelicBuffContract,
     RelicsCatalogContract,
     SeasonContract,
@@ -46,6 +47,14 @@ class StockRuleConfig(StockRuleContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class NamedTitleConfig(NamedTitleContract):
+    item: str = Field(min_length=1)
+    must_contain: str = Field(min_length=1)
+    max_len: int = Field(gt=0)
+    rename_price: int = Field(gt=0)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class ShopCatalog(ShopCatalogContract):
     kind_labels: Mapping[str, str]
     role_prefix: str = Field(min_length=1)
@@ -56,6 +65,7 @@ class ShopCatalog(ShopCatalogContract):
     confirm_from: int = Field(ge=0)
     status_nick_minutes: int = Field(gt=0)
     status_nick_per_guild: int = Field(gt=0)
+    named_title: NamedTitleConfig
 
     @model_validator(mode="after")
     def _validate_items(self) -> Self:
@@ -72,6 +82,10 @@ class ShopCatalog(ShopCatalogContract):
         for key in self.stock_rules:
             if key not in item_set:
                 raise ValueError(f"shop.yaml: stock_rules references unknown item {key!r}")
+        named = next((item for item in self.items if item.id == self.named_title.item), None)
+        # 名前を変えられる称号は、買えない・価値 0 の限定称号に限る（売り物にすると、名前を持つ品が売買されてしまう）
+        if named is None or named.kind != "title" or not named.limited or named.price != 0:
+            raise ValueError("shop.yaml: named_title.item must be a limited title with price 0")
         return self
 
 

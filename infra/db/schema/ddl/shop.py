@@ -64,10 +64,21 @@ NICK_PREFS_DDL = """
         PRIMARY KEY (guild_id, user_id)
     )"""
 
+TITLE_NAMES_DDL = """
+    CREATE TABLE IF NOT EXISTS title_names (     -- 名前を変えられる限定称号の、人ごとの名前（v27。domain/shop.py の NAMED_TITLE）
+        guild_id INTEGER NOT NULL,
+        user_id  INTEGER NOT NULL,
+        item_id  TEXT    NOT NULL,
+        name     TEXT,                                          -- NULL はカタログの初期名
+        renames  INTEGER NOT NULL DEFAULT 0 CHECK (renames >= 0), -- 自分で名前を変えた回数（1 回目は無料、2 回目から有料）
+        PRIMARY KEY (guild_id, user_id, item_id)
+    )"""
+
 STATEMENTS: tuple[str, ...] = (
     INVENTORY_DDL,
     SHOP_STOCK_DDL,
     USER_EQUIPMENT_DDL,
     USER_BUFFS_DDL,
     NICK_PREFS_DDL,
+    TITLE_NAMES_DDL,
 )

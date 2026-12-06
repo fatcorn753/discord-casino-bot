@@ -1,16 +1,35 @@
 """Bot の持ち主が使う運営の操作（ペリカの付与・残高の設定・還元率・パチンコの集計）のアプリケーションサービス。"""
 
 from domain.ports.contracts import PachinkoStats
-from domain.ports.repos import IPachinkoRepo, IRtpRepo, IWalletRepo
+from domain.ports.repos import IPachinkoRepo, IRtpRepo, IShopRepo, IWalletRepo
 
 
 class AdminService:
     """`/運営` の操作。台帳に理由を残して残高を動かす。"""
 
-    def __init__(self, wallet: IWalletRepo, rtp: IRtpRepo, pachinko: IPachinkoRepo) -> None:
+    def __init__(
+        self, wallet: IWalletRepo, rtp: IRtpRepo, pachinko: IPachinkoRepo, shop: IShopRepo | None = None
+    ) -> None:
         self._wallet = wallet
         self._rtp = rtp
         self._pachinko = pachinko
+        self._shop = shop
+
+    def _shop_repo(self, guild_id: int) -> IShopRepo:
+        if self._shop is None:
+            raise RuntimeError("AdminService: shop リポジトリが渡されていません")
+        return self._shop.for_guild(guild_id)
+
+    def grant_named_title(self, guild_id: int, user_id: int) -> bool:
+        """回収の記念称号を贈る（持っていれば何もしない）。贈ったら True。
+
+        誰に贈るかは、回収の移行で決める。コマンドからは呼ばない。
+        """
+        return self._shop_repo(guild_id).grant_named_title(user_id)
+
+    def reset_title_name(self, guild_id: int, user_id: int) -> bool:
+        """回収の記念称号の名前を、初期名に戻す。戻したら True（初期名のままなら False）。"""
+        return self._shop_repo(guild_id).reset_title_name(user_id)
 
     def grant(self, guild_id: int, user_id: int, amount: int, reason: str) -> int:
         """ペリカを付与して、付与後の残高を返す。"""

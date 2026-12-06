@@ -23,6 +23,14 @@ class StockRuleContract:
 
 
 @dataclass(frozen=True)
+class NamedTitleContract:
+    item: str
+    must_contain: str
+    max_len: int
+    rename_price: int
+
+
+@dataclass(frozen=True)
 class ShopCatalogContract:
     kind_labels: Mapping[str, str]
     role_prefix: str
@@ -33,6 +41,7 @@ class ShopCatalogContract:
     confirm_from: int
     status_nick_minutes: int
     status_nick_per_guild: int
+    named_title: NamedTitleContract
 
 
 # パチンコの演出のコマの色合い（black はブラックアウト用）

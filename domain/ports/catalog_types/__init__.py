@@ -62,6 +62,7 @@ from domain.ports.catalog_types.market import (
     TaxBracketContract,
 )
 from domain.ports.catalog_types.shop import (
+    NamedTitleContract,
     RelicBuffContract,
     RelicsCatalogContract,
     ShopCatalogContract,
@@ -121,6 +122,7 @@ __all__ = [
     "SlotSectionContract",
     "SlotSymbolContract",
     "StockRuleContract",
+    "NamedTitleContract",
     "StyleContract",
     "SymbolContract",
     "TaxBracketContract",

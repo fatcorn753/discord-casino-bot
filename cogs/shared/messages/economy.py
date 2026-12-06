@@ -19,6 +19,13 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "invalid_spec": "指定が正しくありません。",
     "amount_must_be_positive": "金額は1以上にしてください。",
     "insufficient_balance": lambda p: f"残高が足りません（いまの残高: {p['balance']:,}ペリカ）。",
+    # 回収の記念称号の名前
+    "title_name_empty": "名前を入れてください。",
+    "title_name_too_long": lambda p: f"名前は {p['max']} 文字までです（絵文字は 2 文字に数えます）。",
+    "title_name_invalid_chars": "名前に使えない文字（改行・@ < > ` * _ ~ | # : / 【 】 など）か、リンクが入っています。",
+    "title_name_needs_word": lambda p: f"名前には「{p['word']}」を入れてください（半角の ｲﾝﾌﾚ でもかまいません）。",
+    "title_name_not_owned": "名前を変えられる称号を持っていません。",
+    "title_name_same": "いまと同じ名前です。",
     # 会社
     "company_name_empty": "社名を入れてください。",
     "company_name_too_long": lambda p: f"社名は {p['max']} 文字までです。",
