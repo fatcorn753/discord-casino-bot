@@ -1,8 +1,9 @@
 # 突発イベントのスケジュール・倍率・対象ゲーム
 duration_min: 30
 earliest_hour: 12
-boost: 0.5
-bonus_cap: 10000
+boost: 0.2
+bonus_cap: 10000      # 1回で上乗せできる上限
+user_cap: 20000       # 1人が、1つのイベントで受け取れる上乗せの合計の上限
 
 games:
   - "チンチロ"

@@ -51,7 +51,7 @@ def test_active_only_during_the_thirty_minutes():
 
 
 def test_bonus_only_on_wins_and_is_capped():
-    assert events.bonus(1000, 3000) == 1000  # 勝ち分2000の半分
+    assert events.bonus(1000, 3000) == 400  # 勝ち分2000の20%
     assert events.bonus(1000, 1000) == 0 and events.bonus(1000, 0) == 0
     assert events.bonus(100_000, 1_000_000) == events.BONUS_CAP
 
@@ -68,7 +68,7 @@ def test_settle_adds_the_bonus_only_for_the_event_game(tmp_path, monkeypatch):
     bot = make_bot(tmp_path, monkeypatch, now)
     deps = make_casino_deps(bot)
     other = next(g for g in events.GAMES if g != ev.game)
-    for game, expect_bonus in ((ev.game, 1000), (other, 0)):
+    for game, expect_bonus in ((ev.game, 400), (other, 0)):
         eco = bot.repos.for_guild(G)
         eid = eco.escrow.place_bet(1, 1000, game)
         ctx = common.GameContext(deps, 1, eid, game, 1000, G)
@@ -135,12 +135,12 @@ def test_bonus_takes_a_custom_boost_and_best_boost_never_stacks():
     assert events.bonus(1000, 3000, 1.0) == 2000 and events.bonus(1000, 3000, 0.2) == 400
     assert events.bonus(1000, 100_000, 3.0) == events.BONUS_CAP
     ev = events.Event("スロット", 0, DAY)
-    manual = {"game": "スロット", "boost": 120}
+    manual = {"game": "スロット", "boost": 120, "starts": 1.0}
     assert events.best_boost("スロット", None, None) == 0
     assert events.best_boost("スロット", ev, None) == events.BOOST
     assert events.best_boost("スロット", None, manual) == 1.2
     assert events.best_boost("スロット", ev, manual) == 1.2  # 重ねず、大きいほう
-    assert events.best_boost("スロット", ev, {"game": "スロット", "boost": 20}) == events.BOOST
+    assert events.best_boost("スロット", ev, {"game": "スロット", "boost": 10, "starts": 2.0}) == events.BOOST
     assert events.best_boost("ルーレット", ev, manual) == 0  # 別のゲームには付かない
 
 
@@ -202,10 +202,10 @@ def test_manual_boost_does_not_stack_with_the_scheduled_event(tmp_path, monkeypa
     deps = make_casino_deps(bot)
     eco = bot.repos.for_guild(G)
     t = bot.services.clock.now_ts()
-    eco.events.manual_event_start(ev.game, 20, t - 10, t + 600)  # 定例(50%)より小さい特別イベント
+    eco.events.manual_event_start(ev.game, 10, t - 10, t + 600)  # 定例(20%)より小さい特別イベント
     eid = eco.escrow.place_bet(1, 1000, ev.game)
     ctx = common.GameContext(deps, 1, eid, ev.game, 1000, G)
-    assert ctx.settle(3000) == 2000 + 1000 and ctx.event_bonus == 1000  # 50% のほうだけ
+    assert ctx.settle(3000) == 2000 + 400 and ctx.event_bonus == 400  # 20% のほうだけ
 
 
 def make_cog(tmp_path, monkeypatch):
@@ -294,3 +294,158 @@ def test_schedule_command_embed_shows_today_tomorrow_and_strikes_finished(tmp_pa
     assert horse_line.startswith("~~")  # 今日の競馬は終わった
     tomorrow = text.split("明日（11/3）")[1]
     assert "🏇" in tomorrow and "~~" not in tomorrow
+
+
+# ----------------------------- 1人あたりの合計上限 ----------------------------- #
+
+
+def test_clamp_bonus_cuts_to_the_remaining_room():
+    assert events.clamp_bonus(5000, 0) == 5000
+    assert events.clamp_bonus(5000, events.USER_CAP - 1200) == 1200  # 残り枠に切り詰める
+    assert events.clamp_bonus(5000, events.USER_CAP) == 0 and events.clamp_bonus(5000, events.USER_CAP + 100) == 0
+    assert events.clamp_bonus(0, 0) == 0
+    assert events.clamp_bonus(500, 100, user_cap=300) == 200
+
+
+def test_event_keys_and_best_event_pick_the_adopted_one():
+    ev = events.Event("スロット", 0, DAY)
+    key = f"d:{DAY.isoformat()}"
+    big = {"game": "スロット", "boost": 120, "starts": 1234.9}
+    small = {"game": "スロット", "boost": 10, "starts": 99.0}
+    assert events.best_event("スロット", None, None) == (0.0, "")
+    assert events.best_event("スロット", ev, None) == (events.BOOST, key)
+    assert events.best_event("スロット", None, big) == (1.2, "m:1234")
+    assert events.best_event("スロット", ev, big) == (1.2, "m:1234")  # 大きいほうの特別イベントで数える
+    assert events.best_event("スロット", ev, small) == (events.BOOST, key)
+    assert events.best_event("スロット", ev, {**big, "boost": 20}) == (events.BOOST, key)  # 同じなら定例
+    assert events.best_event("ルーレット", ev, big) == (0.0, "")
+
+
+# 勝ち分200,000 の20% = 40,000 → 1回の上限 10,000。合計上限 20,000 は3回目で使い切る
+BIG_BET, BIG_PAYOUT = 100_000, 300_000
+
+
+def _win(deps, eco, game, bet=BIG_BET, payout=BIG_PAYOUT):
+    """bet を預けて payout で精算し、(コンテキスト, 損益) を返す。"""
+    eid = eco.escrow.place_bet(1, bet, game)
+    ctx = common.GameContext(deps, 1, eid, game, bet, G)
+    return ctx, ctx.settle(payout)
+
+
+def _user_cap_env(tmp_path, monkeypatch):
+    ev = events.schedule(G, DAY)
+    now = [at(DAY, ev.start_min + 1)]
+    bot = make_bot(tmp_path, monkeypatch, now)
+    deps = make_casino_deps(bot)
+    eco = bot.repos.for_guild(G)
+    eco.wallet.credit(1, 5_000_000, "テスト")
+    return ev, now, bot, deps, eco
+
+
+def test_user_total_never_exceeds_the_cap_across_many_wins(tmp_path, monkeypatch):
+    ev, _now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    got = []
+    for _ in range(5):
+        ctx, net = _win(deps, eco, ev.game)
+        got.append(ctx.event_bonus)
+        assert net == 200_000 + ctx.event_bonus
+    assert got == [10_000, 10_000, 0, 0, 0] and sum(got) == events.USER_CAP
+
+
+def test_capped_flag_marks_the_win_that_reaches_the_cap(tmp_path, monkeypatch):
+    ev, _now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    flags = []
+    ctx = None
+    for _ in range(3):
+        ctx, _ = _win(deps, eco, ev.game)
+        flags.append((ctx.event_bonus, ctx.event_capped, ctx.event_user_cap))
+    # 2回目でちょうど満額（まだ切り詰めはないが、これ以上は付かない）、3回目は付かない
+    assert flags == [(10_000, False, 0), (10_000, True, events.USER_CAP), (0, True, events.USER_CAP)]
+    assert ctx is not None
+    lines = common._event_lines(ctx)
+    assert len(lines) == 1 and "付きませんでした" in lines[0] and "上限" in lines[0]
+
+
+def test_partial_room_is_truncated_not_dropped(tmp_path, monkeypatch):
+    ev, _now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    _win(deps, eco, ev.game, bet=10_000, payout=70_000)  # 勝ち分60,000の20% = 12,000 → 上限で +10,000
+    _win(deps, eco, ev.game, bet=10_000, payout=40_000)  # 勝ち分30,000の20% = 6,000
+    ctx, _ = _win(deps, eco, ev.game, bet=10_000, payout=70_000)  # 残りは 4,000 だけ
+    assert ctx.event_bonus == 4_000 and ctx.event_capped
+    lines = common._event_lines(ctx)
+    assert "+4,000" in lines[0] and "20,000" in lines[0] and "上限" in lines[0]
+
+
+def test_each_event_has_its_own_room(tmp_path, monkeypatch):
+    ev, now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    for _ in range(3):
+        _win(deps, eco, ev.game)
+    assert _win(deps, eco, ev.game)[0].event_bonus == 0  # 今日の定例イベントは使い切り
+    t = now[0].timestamp()
+    eco.events.manual_event_start(ev.game, 50, t - 10, t + 600)  # 特別イベント(50%)は別枠
+    assert _win(deps, eco, ev.game)[0].event_bonus == 10_000
+    eco.events.manual_event_start(ev.game, 50, t - 5, t + 600)  # 開き直すと、また別のイベント
+    assert _win(deps, eco, ev.game)[0].event_bonus == 10_000
+    eco.events.manual_event_stop(t)
+    next_day = DAY + datetime.timedelta(days=1)
+    ev2 = events.schedule(G, next_day)  # 翌日の定例は別の日付のキー
+    now[0] = at(next_day, ev2.start_min + 1)
+    assert _win(deps, eco, ev2.game)[0].event_bonus == 10_000
+
+
+def test_other_users_and_keys_have_their_own_room(tmp_path, monkeypatch):
+    ev, _now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    for _ in range(3):
+        _win(deps, eco, ev.game)
+    assert eco.events.event_bonus_used(1, f"d:{DAY.isoformat()}") == events.USER_CAP
+    assert eco.events.event_bonus_used(2, f"d:{DAY.isoformat()}") == 0
+    assert eco.events.event_bonus_used(1, "d:2000-01-01") == 0
+
+
+def test_duplicate_settle_does_not_add_to_the_used_total(tmp_path, monkeypatch):
+    ev, _now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    eid = eco.escrow.place_bet(1, BIG_BET, ev.game)
+    first = deps.casino.settle_game(G, 1, eid, ev.game, BIG_BET, BIG_PAYOUT)
+    assert not first.duplicate and first.event_bonus == 10_000
+    again = deps.casino.settle_game(G, 1, eid, ev.game, BIG_BET, BIG_PAYOUT)  # 同じ預かり金の二重精算
+    assert again.duplicate
+    assert eco.events.event_bonus_used(1, f"d:{DAY.isoformat()}") == 10_000
+
+
+def test_failed_settle_does_not_add_to_the_used_total(tmp_path, monkeypatch):
+    ev, _now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    eid = eco.escrow.place_bet(1, BIG_BET, ev.game)
+    escrow_repo = deps.casino._escrow.for_guild(G)
+
+    def boom(*_a, **_k):
+        raise RuntimeError("精算失敗")
+
+    monkeypatch.setattr(type(escrow_repo), "settle_with_penalty", boom)
+    with pytest.raises(RuntimeError):
+        deps.casino.settle_game(G, 1, eid, ev.game, BIG_BET, BIG_PAYOUT)
+    assert eco.events.event_bonus_used(1, f"d:{DAY.isoformat()}") == 0
+
+
+def test_used_total_survives_a_restart(tmp_path, monkeypatch):
+    ev, now, _bot, deps, eco = _user_cap_env(tmp_path, monkeypatch)
+    for _ in range(3):
+        _win(deps, eco, ev.game)
+    # 同じ DB を、新しい Bot（サービスのインスタンス）で開き直す
+    bot2 = make_bot(tmp_path, monkeypatch, now)
+    deps2 = make_casino_deps(bot2)
+    eco2 = bot2.repos.for_guild(G)
+    assert eco2.events.event_bonus_used(1, f"d:{DAY.isoformat()}") == events.USER_CAP
+    ctx, net = _win(deps2, eco2, ev.game)
+    assert ctx.event_bonus == 0 and net == 200_000 and ctx.event_capped
+
+
+def test_old_event_rows_are_swept_when_recording(tmp_path):
+    eco = open_repositories(str(tmp_path / "t.db")).for_guild(G)
+    day = 86400.0
+    eco.events.event_bonus_add(1, "d:old", 100, 10 * day, events.KEEP_DAYS)
+    eco.events.event_bonus_add(2, "d:recent", 100, 15 * day, events.KEEP_DAYS)
+    eco.events.event_bonus_add(1, "d:now", 50, 18 * day, events.KEEP_DAYS)  # old は8日前 → 掃除、recent は3日前 → 残る
+    assert eco.events.event_bonus_used(1, "d:old") == 0
+    assert eco.events.event_bonus_used(2, "d:recent") == 100 and eco.events.event_bonus_used(1, "d:now") == 50
+    eco.events.event_bonus_add(1, "d:now", 25, 18 * day + 1, events.KEEP_DAYS)  # 加算は積み上がる
+    assert eco.events.event_bonus_used(1, "d:now") == 75

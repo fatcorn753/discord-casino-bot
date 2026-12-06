@@ -81,6 +81,16 @@ EVENT_STATE_DDL = """
         PRIMARY KEY (guild_id, day)
     )"""
 
+EVENT_BONUS_USED_DDL = """
+    CREATE TABLE IF NOT EXISTS event_bonus_used (  -- 突発イベントで、1人が1つのイベントから受け取った上乗せの合計（1人あたりの上限の判定。再起動しても残る）
+        guild_id  INTEGER NOT NULL,
+        user_id   INTEGER NOT NULL,
+        event_key TEXT    NOT NULL,                -- 定例は "d:日付"、特別イベントは "m:開始の epoch 秒"
+        total     INTEGER NOT NULL DEFAULT 0 CHECK (total >= 0),
+        updated   REAL    NOT NULL DEFAULT 0,      -- 最後に加算した時刻（古い行の掃除に使う）
+        PRIMARY KEY (guild_id, user_id, event_key)
+    )"""
+
 MANUAL_EVENT_V1_DDL = """
     CREATE TABLE IF NOT EXISTS manual_event (      -- v1 互換（v6 で channel_id を discord_posts へ分離）
         guild_id   INTEGER PRIMARY KEY,
@@ -134,6 +144,7 @@ STATEMENTS: tuple[str, ...] = (
     WEEKLY_STATE_DDL,
     SCHEMA_FLAGS_DDL,
     EVENT_STATE_DDL,
+    EVENT_BONUS_USED_DDL,
     MANUAL_EVENT_DDL,
     DISCORD_POSTS_DDL,
     STREAM_VOICE_CHANNELS_DDL,

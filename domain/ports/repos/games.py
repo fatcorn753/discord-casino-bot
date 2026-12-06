@@ -56,6 +56,14 @@ class IEventRepo(IGuildScopedRepo):
     def manual_event_finish_due(self, now: float) -> ManualEventRow | None:
         raise NotImplementedError
 
+    def event_bonus_used(self, user_id: int, event_key: str) -> int:
+        """そのイベントで、この人が受け取り済みの上乗せの合計。"""
+        raise NotImplementedError
+
+    def event_bonus_add(self, user_id: int, event_key: str, amount: int, now: float, keep_days: int) -> None:
+        """受け取った上乗せを加算する。keep_days より古い行はこのとき掃除する。"""
+        raise NotImplementedError
+
 
 class IPachinkoRepo(IGuildScopedRepo):
     def pachinko_record_set(

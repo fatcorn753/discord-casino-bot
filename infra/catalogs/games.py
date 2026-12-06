@@ -80,6 +80,7 @@ class EventsCatalog(EventsCatalogContract):
     earliest_hour: int = Field(ge=0, lt=24)
     boost: float = Field(gt=0)
     bonus_cap: int = Field(gt=0)
+    user_cap: int = Field(gt=0)
     games: tuple[str, ...] = Field(min_length=1)
 
 

@@ -52,6 +52,27 @@ class EventRepo(ScopedRepo, IEventRepo):
                 (self._g(), now, now),
             )
 
+    def event_bonus_used(self, user_id: int, event_key: str) -> int:
+        with self._lock:
+            v = self._scalar(
+                "SELECT total FROM event_bonus_used WHERE guild_id=? AND user_id=? AND event_key=?",
+                (self._g(), user_id, event_key),
+            )
+            return int(v) if v is not None else 0
+
+    def event_bonus_add(self, user_id: int, event_key: str, amount: int, now: float, keep_days: int) -> None:
+        with self._db.tx():
+            gid = self._g()
+            self._conn.execute(
+                "INSERT INTO event_bonus_used (guild_id, user_id, event_key, total, updated) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT(guild_id, user_id, event_key) DO UPDATE SET total=total+excluded.total, updated=excluded.updated",
+                (gid, user_id, event_key, amount, now),
+            )
+            # 古いイベントの行は、使われることがない。記録のついでに消して、表を太らせない
+            self._conn.execute(
+                "DELETE FROM event_bonus_used WHERE guild_id=? AND updated<?", (gid, now - keep_days * 86400)
+            )
+
     def manual_event_stop(self, now: float) -> ManualEventRow | None:
         """開催中の特別イベントを、すぐ終わらせる。終わらせたイベントを返す（開催中でなければ None）。"""
         with self._db.tx():
