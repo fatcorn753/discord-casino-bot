@@ -14,27 +14,13 @@ from services.ranking import RankingService
 
 
 class RankingView(ui.OwnerView):
-    """ランキングの切り替え（純資産 / 総資産 / 流動資産 / 運転資本 の 4 タブ）と、自分の財務3表への導線。押せるのは開いた本人だけ。"""
+    """流動資産のランキングと、自分の財務3表への導線。押せるのは開いた本人だけ。
 
-    # measure -> (タイトル, フッター)。ボタンと同じ順に 1 行のタブとして並ぶ
-    TABS: dict[str, tuple[str, str]] = {
-        "net": (
-            "🏆 このサーバーのランキング（純資産）",
-            "純資産 = 総資産 − 負債（帝愛への借金・個人からの借入） ｜ ペリカはサーバーごとに別々です",
-        ),
-        "gross": (
-            "🏆 このサーバーのランキング（総資産）",
-            "総資産 = 流動資産 ＋ 固定資産（負債を引く前） ｜ ペリカはサーバーごとに別々です",
-        ),
-        "liquid": (
-            "🏆 このサーバーのランキング（流動資産）",
-            "流動資産 = 現金・預金・株式・債券など、すぐペリカにできる資産（固定資産・負債は含まない）",
-        ),
-        "liquid_net": (
-            "🏆 このサーバーのランキング（運転資本）",
-            "運転資本 = 流動資産 − 流動負債（固定資産・固定負債は含まない） ｜ 内訳は「自分の財務」で",
-        ),
-    }
+    純資産・総資産・運転資本のタブは廃止した（固定資産が総資産の大半を占め、買い込んだ人が上位に居座るため）。
+    """
+
+    TITLE = "🏆 このサーバーのランキング（流動資産）"
+    FOOTER = "流動資産 = 現金・預金・株式・債券など、すぐペリカにできる資産（固定資産・負債は含まない） ｜ ペリカはサーバーごとに別々です"
 
     def __init__(
         self,
@@ -54,40 +40,11 @@ class RankingView(ui.OwnerView):
         self.repos = ranking_repos.for_guild(guild_id)
         self.user_id = user_id
 
-    def embed(self, mode: str) -> discord.Embed:
-        if mode not in self.TABS:
-            mode = "net"
-        title, footer = self.TABS[mode]
-        return ranking.build_embed(self.repos, None, title, self.user_id, footer=footer, measure=mode)
-
-    def _tab_buttons(self) -> dict[str, discord.ui.Button]:
-        return {"net": self.net, "gross": self.gross, "liquid": self.liquid, "liquid_net": self.liquid_net}
-
-    async def _switch(self, interaction: discord.Interaction, mode: str) -> None:
-        await interaction.response.defer()
-        for key, button in self._tab_buttons().items():
-            button.style = discord.ButtonStyle.primary if key == mode else discord.ButtonStyle.secondary
-        embed = self.embed(mode)
-        await interaction.edit_original_response(embed=embed, view=self)
+    def embed(self) -> discord.Embed:
+        return ranking.build_embed(self.repos, None, self.TITLE, self.user_id, footer=self.FOOTER)
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item) -> None:
-        logging.getLogger(__name__).exception("ランキングの切り替えに失敗しました: %r", error)
-
-    @discord.ui.button(label="純資産", emoji="🏆", style=discord.ButtonStyle.primary)
-    async def net(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        await self._switch(interaction, "net")
-
-    @discord.ui.button(label="総資産", emoji="📊", style=discord.ButtonStyle.secondary)
-    async def gross(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        await self._switch(interaction, "gross")
-
-    @discord.ui.button(label="流動資産", emoji="💧", style=discord.ButtonStyle.secondary)
-    async def liquid(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        await self._switch(interaction, "liquid")
-
-    @discord.ui.button(label="運転資本", emoji="⚖️", style=discord.ButtonStyle.secondary)
-    async def liquid_net(self, interaction: discord.Interaction, _button: discord.ui.Button):
-        await self._switch(interaction, "liquid_net")
+        logging.getLogger(__name__).exception("ランキングの操作に失敗しました: %r", error)
 
     @discord.ui.button(label="自分の財務", emoji="📊", style=discord.ButtonStyle.secondary)
     async def mine(self, interaction: discord.Interaction, _button: discord.ui.Button):
@@ -110,7 +67,7 @@ def board_embed(ranking_repos: RankingService, guild_id: int, interval_minutes: 
     return ranking.build_embed(
         ranking_repos.for_guild(guild_id),
         None,
-        "🏆 ペリカランキング（純資産）",
+        "🏆 ペリカランキング（流動資産）",
         header=f"最終更新: <t:{ts}:R>\n\n",
         footer=f"{interval_minutes}分ごとに自動で更新されます",
     )

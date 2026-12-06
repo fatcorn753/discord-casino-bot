@@ -202,12 +202,12 @@ def test_ranking_embed_shows_total_and_bs_groups(tmp_path):
     a.wallet.credit(1, 3_000 - INITIAL_BALANCE, "テスト")  # 現金 3,000
     a.crypto.crypto_buy(1, 2_000, 1000.0)
     text = ranking.build_embed(make_ranking_repos(a), None, "t").description
-    assert "3,000ペリカ**" in must(text)  # 株式の時価を含めた純資産が主数値に出る
-    assert "（流動 3,000）" not in must(text)  # 主数値と同額の小計は重複なので括弧に出さない
+    assert "3,000ペリカ**" in must(text)  # 株式の時価を含めた流動資産が主数値に出る
+    assert "3,000ペリカ**（" not in must(text)  # 固定資産も負債もなければ括弧を出さない
     set_test_debt(a, 1, 500, guild_id=G)
     a.db.conn.commit()
     text = ranking.build_embed(make_ranking_repos(a), None, "t").description
-    assert "2,500ペリカ**（流動 3,000・負債 500）" in must(text)  # 借金があると主数値が下がり、区分の小計が括弧に出る
+    assert "3,000ペリカ**（負債 500）" in must(text)  # 借金は流動資産から引かず、負債の小計として括弧に出る
 
 
 def test_daily_every_6_hours_and_next_time_is_stated(tmp_path, monkeypatch):

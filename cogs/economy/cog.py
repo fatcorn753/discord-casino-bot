@@ -231,13 +231,13 @@ class EconomyCog(commands.Cog):
 
     @group.command(
         name="ランキング",
-        description="このサーバーで、ペリカの多い順に並べる（純資産・総資産・流動資産・運転資本・自分の財務も見られる）",
+        description="このサーバーで、流動資産（現金・預金・株式・債券など）の多い順に並べる（自分の財務も見られる）",
     )
     async def ranking(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
         view = RankingView(self._ranking, interaction.user.id, gid, self._financials)
         await interaction.response.send_message(
-            embed=view.embed("net"), view=view, allowed_mentions=discord.AllowedMentions.none()
+            embed=view.embed(), view=view, allowed_mentions=discord.AllowedMentions.none()
         )
 
     # ------------------- 自動で更新されるランキング掲示板（boards.py へ委譲） ------------------- #

@@ -34,10 +34,11 @@ class RankingService:
         self._wallet.wealthy_ids()
         return self._assets.net_assets(user_ids)
 
-    def ranked_assets(self, measure: str, user_ids: set[int] | None = None) -> list[tuple[int, int, dict[str, int]]]:
-        """[(ユーザーID, 金額, 区分の小計)] を多い順に（同額はユーザーID順）。
+    def ranked_assets(self, user_ids: set[int] | None = None) -> list[tuple[int, int, dict[str, int]]]:
+        """[(ユーザーID, 流動資産, 区分の小計)] を多い順に（同額はユーザーID順）。
 
-        measure は "net"（純資産）・"gross"（総資産）・"liquid"（流動資産）・"liquid_net"（運転資本 = 流動資産 − 流動負債）のどれか（domain.types.asset_groups のキー）。
+        ランキングは流動資産だけで並べる。純資産・総資産は固定資産（買い込んだ馬・持ち物など）が大半を占め、
+        買い込んだ人が上位に居座るため廃止した（docs/denomination-plan.md）。富豪の判定は引き続き純資産で行う。
         """
         rows = [(uid, asset_groups(parts)) for uid, _net, parts in self.net_assets(user_ids)]
-        return sorted(((uid, g[measure], g) for uid, g in rows), key=lambda t: (-t[1], t[0]))
+        return sorted(((uid, g["liquid"], g) for uid, g in rows), key=lambda t: (-t[1], t[0]))

@@ -40,7 +40,7 @@ def balance_embed(card: BalanceCard, name: str, avatar_url: str) -> discord.Embe
             inline=False,
         )
     if card.rank:
-        e.add_field(name="このサーバーでの順位（純資産）", value=f"{card.rank[0]}位 / {card.rank[2]}人", inline=True)
+        e.add_field(name="このサーバーでの順位（流動資産）", value=f"{card.rank[0]}位 / {card.rank[2]}人", inline=True)
     if card.groups:  # 貸借対照表の区分。内訳を開かなくても、流動・固定・負債が分かるように
         g = card.groups
         e.add_field(

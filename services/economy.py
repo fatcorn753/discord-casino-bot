@@ -35,7 +35,7 @@ class BalanceCard:
     """`/ペリカ 残高` に出す値（表示の組み立ては cogs/economy/embeds.py）。"""
 
     stats: UserRow
-    rank: RankEntry | None  # 純資産（貸借対照表）での順位
+    rank: RankEntry | None  # 流動資産での順位（ランキングと同じ）
     groups: dict[str, int] | None  # 貸借対照表の区分の小計（domain.types.asset_groups）
     display_status: str
     profile: ProfileView
@@ -114,10 +114,14 @@ class EconomyService:
             return None
         # display_status は借金の利息（トイチ）を計上してから数えるので、純資産より先に読む
         display_status = wallet.display_status(target_id)
-        ranked = self._assets.for_guild(guild_id).net_assets()
-        mine = next(((i + 1, parts) for i, (uid, _net, parts) in enumerate(ranked) if uid == target_id), None)
-        rank = (mine[0], ranked[mine[0] - 1][1], len(ranked)) if mine else None
-        groups = asset_groups(mine[1]) if mine else None
+        # 順位はランキングと同じく流動資産で数える（同額はユーザーID順）。B/S の欄は純資産まで出す
+        ranked = sorted(
+            ((uid, asset_groups(parts)) for uid, _net, parts in self._assets.for_guild(guild_id).net_assets()),
+            key=lambda t: (-t[1]["liquid"], t[0]),
+        )
+        mine = next(((i + 1, g) for i, (uid, g) in enumerate(ranked) if uid == target_id), None)
+        rank = (mine[0], mine[1]["liquid"], len(ranked)) if mine else None
+        groups = mine[1] if mine else None
         profile = shop_repo.get_profile(target_id)  # カタギでないときは、装備が差し押さえ中で、空になって返る
         raw = shop_repo.get_profile(target_id, raw=True)
         return BalanceCard(
