@@ -149,8 +149,9 @@ def test_write_gives_the_premium_now_and_locks_the_margin(eco):
 
 
 def test_write_needs_bank_cash_for_the_premium(eco):
+    eco.wallet.credit(U, 2_000, "テスト")  # 証拠金不足で先に弾かれないよう、旧初期残高（3,000）相当に揃える
     ok, why = eco.options.option_write(U, opt.CALL, "numa", 3_000, time.time())  # 銀行に現金がない
-    assert not ok and why.code == "option_bank_no_cash" and eco.wallet.balance(U) == INITIAL_BALANCE
+    assert not ok and why.code == "option_bank_no_cash" and eco.wallet.balance(U) == INITIAL_BALANCE + 2_000
 
 
 def test_write_rules(eco):
@@ -182,6 +183,7 @@ def test_write_expires_worthless_the_premium_is_the_profit(eco):
 
 def test_write_loss_within_the_margin_is_paid_from_it(eco):
     fund_bank(eco)
+    eco.wallet.credit(U, 2_000, "テスト")  # 証拠金を出せるよう、旧初期残高相当に揃える
     ok, res = eco.options.option_write(U, opt.CALL, "cs", 2_000, time.time())
     price = res["strike"] * 1.05  # 行使価格を 5% 超えた: 損失 = 差 × 口数
     set_price(eco, "cs", price, res["expiry"] - 10)
@@ -273,6 +275,7 @@ def test_settle_does_not_seize_another_maturing_short_in_the_same_batch(eco):
 
 def test_the_loss_flows_to_the_bank(eco):
     fund_bank(eco)
+    eco.wallet.credit(U, 2_000, "テスト")  # 証拠金を出せるよう、旧初期残高相当に揃える
     ok, res = eco.options.option_write(U, opt.CALL, "cs", 2_000, time.time())
     before = eco.bank.bank_status(res["expiry"])["cash"]
     set_price(eco, "cs", res["strike"] * 1.05, res["expiry"] - 10)
@@ -284,6 +287,7 @@ def test_the_loss_flows_to_the_bank(eco):
 
 def test_write_can_be_bought_back_at_the_ask(eco):
     fund_bank(eco)
+    eco.wallet.credit(U, 2_000, "テスト")  # 証拠金を出せるよう、旧初期残高相当に揃える
     before = eco.wallet.balance(U)
     ok, res = eco.options.option_write(U, opt.PUT, "cs", 2_000, time.time())
     ok, back = eco.options.option_sell(U, res["id"], time.time())  # すぐ買い戻す

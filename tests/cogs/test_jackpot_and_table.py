@@ -41,7 +41,7 @@ def play(bot, uid: int, bet: int, payout: int) -> common.GameContext:
 
 # ----------------------------- 共有ジャックポット ----------------------------- #
 def test_losses_feed_the_pool_without_changing_the_bank_share(bot):
-    bot.repos.for_guild(G).wallet.balance(1)
+    bot.repos.for_guild(G).wallet.credit(1, 2_000, "テスト")  # 初期残高だけでは 2,000 賭けられないため足す
     play(bot, 1, 2_000, 0)  # 2千負け
     assert pool(bot) == int(2_000 * jackpot.SHARE)
     play(bot, 1, 1_000, 3_000)  # 勝ちは積まない
@@ -72,7 +72,7 @@ def test_a_hit_pays_the_whole_pool_once_and_resets_it(bot, monkeypatch):
 
 
 def test_result_shows_the_current_pool(bot):
-    bot.repos.for_guild(G).wallet.balance(1)
+    bot.repos.for_guild(G).wallet.credit(1, 2_000, "テスト")  # 初期残高だけでは 2,000 賭けられないため足す
     ctx = play(bot, 1, 2_000, 0)
     assert f"いま **{int(2_000 * jackpot.SHARE):,}" in common.result_lines(ctx, 0, -2_000)
 

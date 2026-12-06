@@ -92,16 +92,17 @@ def test_income_other_than_games_is_also_withheld_but_grants_and_loans_are_not(e
 def test_daily_for_a_debtor_is_skimmed_then_withheld(eco):
     indebt(eco, debt=5_000, balance=4_000)
     result = eco.wallet.claim_daily(U, datetime.date(2026, 11, 1))
-    assert (result.skimmed, result.repaid, result.seed) == (200, 240, 0)
-    assert eco.debt.debt(U) == 5_000 - 240  # ピンハネは、借金の元本を減らさない
-    assert eco.wallet.balance(U) == 4_000 + 800 - 240
+    skim, repay = DAILY_BASE * 20 // 100, DAILY_BASE * 24 // 100  # ピンハネ2割・返済2.4割（デイリー額に比例）
+    assert (result.skimmed, result.repaid, result.seed) == (skim, repay, 0)
+    assert eco.debt.debt(U) == 5_000 - repay  # ピンハネは、借金の元本を減らさない
+    assert eco.wallet.balance(U) == 4_000 + (DAILY_BASE - skim) - repay
 
 
 def test_daily_refills_the_seed_money_when_the_hand_is_below_the_limit(eco):
     indebt(eco, debt=5_000, balance=0)
     result = eco.wallet.claim_daily(U, datetime.date(2026, 11, 1))
     assert result.seed > 0 and eco.wallet.balance(U) == teiai.SEED  # 手元が枠まで補充される
-    assert eco.debt.debt(U) == 5_000 - 240 + result.seed
+    assert eco.debt.debt(U) == 5_000 - result.repaid + result.seed
 
 
 def test_daily_for_a_normal_player_is_untouched(eco):
@@ -1039,7 +1040,7 @@ def test_a_paid_off_debt_forgets_the_interest_clock(eco, monkeypatch):
 def test_daily_skim_goes_to_the_bank_and_other_servers_have_their_own(eco):
     indebt(eco, U, debt=5_000, balance=4_000)
     res = eco.wallet.claim_daily(U, datetime.date(2026, 11, 1))
-    assert res.skimmed == 200
+    assert res.skimmed == DAILY_BASE * 20 // 100
     s = eco.bank.bank_status(eco.db.now_ts())
     assert s["cash"] + s["thermostat"]["burned"] == pytest.approx(res.skimmed)
     assert eco.bank.house_account() == {"balance": 0, "skimmed": 0}  # 帝愛物産プールには入らない

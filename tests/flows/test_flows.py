@@ -299,7 +299,7 @@ def test_chinchiro_loss_beyond_balance_becomes_debt(bot):
 
 
 def test_chinchiro_lose_double_extra_comes_from_remaining_balance(bot):
-    bot.repos.wallet.credit(1, 7000, "テスト")  # 残高 10,000
+    bot.repos.wallet.credit(1, 10_000 - INITIAL_BALANCE, "テスト")  # 残高 10,000
     ctx, view = make_chinchiro_view(bot, 1000, (1, 1, 1), [(2, 2, 3)])  # 親ピンゾロ: 5倍 = 賭け金1000 + 追加4000
     view.final_embed()
     assert bot.repos.wallet.balance(1) == 10_000 - 1000 - 4000
@@ -388,7 +388,7 @@ def test_blackjack_double_on_teiai_credit_after_confirmation(bot, monkeypatch):
         return True
 
     monkeypatch.setattr(play_bj, "confirm_action", agree)
-    bot.repos.wallet.debit_up_to(1, INITIAL_BALANCE - 1200, "テスト")  # 残高 1,200
+    bot.repos.wallet.credit(1, 1_200 - INITIAL_BALANCE, "テスト")  # 残高 1,200
     ctx, view = make_bj(
         bot, 1000, ("5", "6"), ("10", "7"), deck=("10",)
     )  # 預けて残り 200 → 足りない 800 を、帝愛から借りる
@@ -565,11 +565,11 @@ def test_chinchiro_all_in_is_allowed_and_debt_is_collected_from_next_income(bot)
     view.final_embed()
     debt = INITIAL_BALANCE * 4 + teiai.SEED
     assert bot.repos.debt.debt(1) == debt and bot.repos.wallet.balance(1) == teiai.SEED
-    bot.repos.wallet.credit(1, 5000, "テスト")  # 付与などの入金は、天引きされない
-    assert bot.repos.wallet.balance(1) == teiai.SEED + 5000 and bot.repos.debt.debt(1) == debt
+    bot.repos.wallet.credit(1, 3000, "テスト")  # 付与などの入金は、天引きされない（借金 7,000 を超えない額）
+    assert bot.repos.wallet.balance(1) == teiai.SEED + 3000 and bot.repos.debt.debt(1) == debt
     ok, paid = bot.repos.debt.repay_debt(1)  # 自分から返す
     assert (
-        ok and paid == teiai.SEED + 5000 and bot.repos.wallet.balance(1) == 0 and bot.repos.debt.debt(1) == debt - paid
+        ok and paid == teiai.SEED + 3000 and bot.repos.wallet.balance(1) == 0 and bot.repos.debt.debt(1) == debt - paid
     )
     bot.repos.wallet.credit(1, 20_000, "テスト")
     ok, paid2 = bot.repos.debt.repay_debt(1)  # 完済して、残りが残高になる
@@ -588,12 +588,13 @@ def test_chinchiro_loss_is_always_fully_collectable_at_max_bet(bot):
 
 
 def test_chinchiro_timeout_and_button_race_settles_once(bot):
+    bot.repos.wallet.credit(1, 2_000, "テスト")  # 5倍払い（2,500）を残高から払えるようにする
     ctx, view = make_chinchiro_view(bot, 500, (1, 1, 1), [])  # 親のピンゾロ。子は放置
     first = view.final_embed()
     balance = bot.repos.wallet.balance(1)
     second = view.final_embed()  # 競合して2回呼ばれても
     assert first is second and bot.repos.wallet.balance(1) == balance  # 倍払いが二重に引かれない
-    assert balance == INITIAL_BALANCE - 500 * 5
+    assert balance == INITIAL_BALANCE + 2_000 - 500 * 5
 
 
 def test_chinchiro_deleting_message_after_seeing_dealer_roll_settles_as_menashi(bot, monkeypatch):
@@ -602,9 +603,12 @@ def test_chinchiro_deleting_message_after_seeing_dealer_roll_settles_as_menashi(
 
     strong = [((1, 1, 1), rules.Hand(rules.PINZORO))]
     monkeypatch.setattr(rules, "play_hand", lambda rng: strong)
+    bot.repos.wallet.credit(1, 2_000, "テスト")  # 5倍払い（1,500）を残高から払えるようにする
     it = FakeInteraction(fail_edit_after=0, fail_with=http_error(404))  # 親の出目を見せる編集で、メッセージが消えていた
     run(play_ch.play_chinchiro(as_interaction(it), make_casino_deps(bot), 300))
-    assert bot.repos.wallet.balance(1) == INITIAL_BALANCE - 300 * 5  # 賭け金＋ピンゾロの5倍払い（4倍分）を引かれる
+    assert (
+        bot.repos.wallet.balance(1) == INITIAL_BALANCE + 2_000 - 300 * 5
+    )  # 賭け金＋ピンゾロの5倍払い（4倍分）を引かれる
     assert_clean(bot)
 
 
@@ -616,10 +620,11 @@ def test_chinchiro_deleting_message_while_rolling_also_settles(bot, monkeypatch)
     monkeypatch.setattr(
         rules, "roll_dice", lambda rng: (1, 2, 4)
     )  # 振る目も固定する（ヒフミが出ると、倍払いが10倍になって結果が変わる）
+    bot.repos.wallet.credit(1, 2_000, "テスト")  # 5倍払い（1,500）を残高から払えるようにする
     ctx, view = make_chinchiro_view(bot, 300, (1, 1, 1), [(1, 2, 4), (1, 2, 4), (1, 2, 4)])
     it = FakeInteraction(fail_edit_after=0, fail_with=http_error(404))
     run(invoke(view.roll, it))
-    assert bot.repos.wallet.balance(1) == INITIAL_BALANCE - 300 * 5  # 返金されない
+    assert bot.repos.wallet.balance(1) == INITIAL_BALANCE + 2_000 - 300 * 5  # 返金されない
     assert_clean(bot)
 
 

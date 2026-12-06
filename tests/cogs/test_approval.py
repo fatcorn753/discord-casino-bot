@@ -418,7 +418,7 @@ def test_manage_tool_grants_to_the_right_server_and_lists_servers(tmp_path, caps
     open_repositories(path, strict=True).guild.set_guild_status(10, approval.APPROVED, "友達の鯖")
     assert manage.main(["grant", "10", "5", "777", "テスト"]) == 0
     assert (
-        open_repositories(path, strict=True).for_guild(10).wallet.balance(5) == 3000 + 777
+        open_repositories(path, strict=True).for_guild(10).wallet.balance(5) == INITIAL_BALANCE + 777
         and open_repositories(path, strict=True).for_guild(20).wallet.peek_stats(5) is None
     )
     assert manage.main(["servers"]) == 0
@@ -427,7 +427,7 @@ def test_manage_tool_grants_to_the_right_server_and_lists_servers(tmp_path, caps
     assert (
         manage.main(["grant", "10", "5", "0"]) == 2 and manage.main(["grant", "10", "5", "99999999"]) == 2
     )  # 範囲外は断る
-    assert open_repositories(path, strict=True).for_guild(10).wallet.balance(5) == 3000 + 777
+    assert open_repositories(path, strict=True).for_guild(10).wallet.balance(5) == INITIAL_BALANCE + 777
 
 
 def make_admin(tmp_path, guilds=None, extra_cogs=None):

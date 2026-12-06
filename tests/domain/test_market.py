@@ -123,18 +123,19 @@ def ledger_sum(eco, guild, user):
 def test_buy_and_sell_move_balance_and_ledger_consistently(eco):
     a = eco.for_guild(G)
     a.wallet.balance(U)
+    a.wallet.credit(U, 2_000, "テスト")  # 初期残高だけでは 3,000 買えないため足す
+    start = INITIAL_BALANCE + 2_000
     r = a.crypto.crypto_buy(U, 3_000, 1000)
-    assert (
-        r.ok and a.wallet.balance(U) == INITIAL_BALANCE - r.money and a.crypto.crypto_holding(U) == (r.units, r.money)
-    )
+    assert r.ok and a.wallet.balance(U) == start - r.money and a.crypto.crypto_holding(U) == (r.units, r.money)
     s = a.crypto.crypto_sell(U, None, 1100)
     assert s.ok and a.crypto.crypto_holding(U) == (0, 0) and s.profit == s.money - r.money
-    assert a.wallet.balance(U) == INITIAL_BALANCE - r.money + s.money
+    assert a.wallet.balance(U) == start - r.money + s.money
     assert ledger_sum(eco, G, U) == a.wallet.balance(U)  # 履歴の合計と残高が一致する
 
 
 def test_partial_sell_keeps_cost_basis_proportional(eco):
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")
     r = a.crypto.crypto_buy(U, 2_000, 1000)
     half = r.units // 2
     s = a.crypto.crypto_sell(U, half, 1000)
@@ -278,6 +279,7 @@ def test_avg_price_and_percent():
 
 def test_holders_are_per_server_sorted_and_limited(eco):
     a, b = eco.for_guild(G), eco.for_guild(20)
+    a.wallet.credit(2, 2_000, "テスト")  # 初期残高だけでは 2,000 買えないため足す
     a.crypto.crypto_buy(1, 500, 1000)
     a.crypto.crypto_buy(2, 2_000, 1000)
     a.crypto.crypto_buy(3, 1_000, 1000)
@@ -307,6 +309,7 @@ def time_now():
 
 
 def test_sell_shows_position_change_and_remaining(cog):
+    cog.bot.repos.for_guild(G).wallet.credit(U, 2_000, "テスト")
     run(orders.buy_spot(cog, as_interaction(It()), "cs", 2_000))
     have, _ = cog.bot.repos.for_guild(G).crypto.crypto_holding(U)
     cog.bot.repos.market.market_set(time_now() + 1, int(cog._market_svc.latest_price() * 1.2), 0)
@@ -538,6 +541,7 @@ def test_short_profits_when_price_falls_and_returns_margin(eco):
 
 def test_short_partial_close_is_proportional_and_loss_beyond_margin_is_collected(eco):
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")  # 損失の取り立てまで確かめるため、旧初期残高（3,000）相当に揃える
     assert a.margin.short_open(U, 10_000, 100.0, 1).ok  # 担保1000
     half = a.margin.short_close(U, 5_000, 120.0)  # 半分を、20%上がったところで決済: 損失100
     assert half.profit == -100 and a.margin.short_position(U)[0] == 5_000 and a.margin.short_position(U)[2] == 500
@@ -545,7 +549,7 @@ def test_short_partial_close_is_proportional_and_loss_beyond_margin_is_collected
         U, None, 500.0
     )  # 急騰: 担保500に対して損失2,000。戻りは0で、超えた1,500は手元の現金から取り立てる
     assert last.money == 0 and last.profit == -2000
-    assert a.wallet.balance(U) == INITIAL_BALANCE - 1000 + 400 - 1500 and a.debt.debt(U) == 0
+    assert a.wallet.balance(U) == INITIAL_BALANCE + 2_000 - 1000 + 400 - 1500 and a.debt.debt(U) == 0
 
 
 def test_short_validation(eco):

@@ -161,6 +161,7 @@ def test_consumables_get_a_quantity_select_and_buying_uses_it(cog, eco):
 
 
 def test_buying_a_title_then_equipping_and_unequipping_from_the_inventory_screen(cog, eco):
+    eco.wallet.credit(1, 10_000, "テスト")  # 初期残高だけでは称号（2,000）が買えないため足す
     view = ShopView(cog, 1, 0)
     run(view._make_tab("title")(as_interaction(It())))
     run(view._on_buy(as_interaction(It(values=["title_rookie"]))))
@@ -168,7 +169,9 @@ def test_buying_a_title_then_equipping_and_unequipping_from_the_inventory_screen
     it = It()
     run(view._on_purchase(as_interaction(it)))
     assert (
-        "title_rookie" in eco.shop.inventory(1) and it.sent[-1]["ephemeral"] and eco.wallet.balance(1) < INITIAL_BALANCE
+        "title_rookie" in eco.shop.inventory(1)
+        and it.sent[-1]["ephemeral"]
+        and eco.wallet.balance(1) < INITIAL_BALANCE + 10_000
     )
     inv_it = It()
     run(view._to_inventory(as_interaction(inv_it)))

@@ -16,6 +16,7 @@ import pytest
 
 from cogs.economy.cog import EconomyCog
 from cogs.economy.financials import BalanceMenuView, FinancialStatementsView
+from domain.types import INITIAL_BALANCE
 from tests.fakes import as_interaction, as_member, buttons, invoke, must
 from tests.support import insert_test_loan, make_economy_cog, make_test_bot
 
@@ -58,8 +59,8 @@ def member(uid, name):
     return as_member(SimpleNamespace(id=uid, display_name=name, display_avatar=SimpleNamespace(url="https://x/y.png")))
 
 
-def setup_account(bot, uid=U, amount=3000):
-    """口座を作ってお金を足す（initial_grant + admin_credit の 2 行が台帳に残る）。"""
+def setup_account(bot, uid=U, amount=6000 - INITIAL_BALANCE):
+    """口座を作ってお金を足す（initial_grant + admin_credit の 2 行が台帳に残る）。現金は合計 6,000 になる。"""
     bot.repos.wallet.credit(uid, amount, "テスト")
 
 
@@ -216,7 +217,9 @@ def test_bs_tab_splits_loans_into_short_and_long(bot):
     assert "短期借入金" in borrower_desc and "長期借入金" in borrower_desc
     assert "**📉 流動負債: 1,000ペリカ**" in borrower_desc
     assert "**🧱 固定負債: 5,000ペリカ**" in borrower_desc
-    assert "運転資本（流動資産 − 流動負債）: 2,000ペリカ" in borrower_desc  # 初期残高 3,000 - 短期借入 1,000
+    assert (
+        f"運転資本（流動資産 − 流動負債）: {INITIAL_BALANCE - 1000:,}ペリカ" in borrower_desc
+    )  # 初期残高 - 短期借入 1,000
 
 
 def test_tabs_switch_bs_pl_cf(bot):

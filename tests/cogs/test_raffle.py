@@ -58,6 +58,7 @@ def test_cancel_refunds_everyone(eco):
 def test_join_guards(eco):
     assert eco.raffle.raffle_join(1, NOW)[0] is False  # 募集がない
     open_raffle(eco, fee=2000)
+    eco.wallet.credit(1, 2_000, "テスト")  # 初期残高だけでは参加費 2,000 を払えないため足す
     assert eco.raffle.raffle_join(1, NOW) == (True, "")
     assert not eco.raffle.raffle_join(1, NOW)[0]  # 二重参加
     assert not eco.raffle.raffle_join(2, NOW + 3601)[0]  # 締切後

@@ -184,6 +184,7 @@ def test_alerts_need_enough_history():
 # ----------------------------- ロスカット水準の地図 ----------------------------- #
 def test_cut_map_finds_the_price_where_the_ratio_breaks(root):
     eco = root.for_guild(G)
+    eco.wallet.credit(U, 2_000, "テスト")  # 担保2,000 を出せるよう、初期残高に足す
     assert eco.margin.long_open(
         U, 10_000, 1000.0, 5, "cs"
     ).ok  # 10枚=10,000ペリカ分、5倍 → 担保2,000（残高3,000の範囲）

@@ -73,6 +73,7 @@ def test_long_loses_when_price_falls_and_partial_close_is_proportional(eco):
 
 def test_long_and_short_of_the_same_symbol_cannot_coexist_but_other_symbols_can(eco):
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")  # 担保 1,000 + 500 を出せるよう、旧初期残高（3,000）相当に揃える
     assert a.margin.long_open(U, 2_000, 1000.0, 2, "cs").ok
     refused = a.margin.short_open(U, 2_000, 1000.0, 2, "cs")
     assert not refused.ok and refused.reason.code == "margin_opposite_open"
@@ -146,6 +147,7 @@ def test_selling_spot_is_free_when_there_are_no_margin_positions(eco):
 # ----------------------------- ロスカット ----------------------------- #
 def test_long_is_cut_when_price_falls_and_the_loss_beyond_margin_becomes_debt(eco):
     a = eco.for_guild(G)
+    a.wallet.credit(U, 2_000, "テスト")  # 全財産が 3,000 になるよう、旧初期残高相当に揃える
     assert a.margin.long_open(U, 150_000, 100.0, 5).ok  # 15,000ペリカ分・担保3,000（全財産）。必要 1,200
     assert a.wallet.balance(U) == 0
     assert eco.margin.margin_losscut({"cs": 95.0}) == []  # 損失750 → 有効2,250 ÷ 必要1,140 ≒ 197%

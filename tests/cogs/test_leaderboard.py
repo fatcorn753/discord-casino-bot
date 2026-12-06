@@ -11,6 +11,7 @@ from discord import app_commands
 from cogs.economy import boards
 from cogs.economy.cog import BOARD_INTERVAL_MINUTES, EconomyCog
 from cogs.shared import ranking
+from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import as_guild, fake_response, invoke, must
 from tests.support import make_economy_cog, make_ranking_repos, make_test_bot
@@ -190,7 +191,7 @@ def test_refresh_edits_the_same_message_with_latest_ranking(eco):
     )
     msg = ch.messages[mid]
     assert (
-        len(msg.embeds) == 2 and "53,000ペリカ" in msg.embeds[-1].description
+        len(msg.embeds) == 2 and f"{INITIAL_BALANCE + 50_000:,}ペリカ" in msg.embeds[-1].description
     )  # 同じメッセージが、最新の金額に書き換わる
     assert len(ch.messages) == 1  # メッセージは増えない
 
