@@ -8,6 +8,8 @@
 - 保有 0 口でも「📥 買う板」と気配板は見られる（「📤 売る板」のタブは出さない）
 - 待機中（返金済み standby）の競り入札があるときは Embed に一覧を出し、row 2 の「↩️ 待機入札を取消」Select で
   その場で取消できる（#255）。P2P 売買・気配板・待機入札取消はこの `/共済 板` 1 画面で完結する
+- 帝愛の競りが出ているときは、Embed に「🔨 帝愛の競り」のセクションを出し、row 1 の「🔨 帝愛の競りに入札」ボタンから
+  その場で入札できる（入札の処理は `/共済 状況` と共通の cogs/kyosai/house_auction.py。P2P のオファー・気配板には混ぜない）
 
 数字とルールは domain/kyosai.py、処理は services/kyosai.py。ここは画面の部品だけ（読み込まれる Cog ではない）。
 """
@@ -17,17 +19,19 @@ from typing import Literal
 
 import discord
 
+from cogs.kyosai import house_auction
 from cogs.shared import approval_guard, logthrottle, ui
 from cogs.shared.amount import optional_amount, reject_bad_amount, typed_amount
 from cogs.shared.announce import announce_channel
 from cogs.shared.messages import format_failure
-from domain import kyosai
+from domain import kyosai, p2p
 from domain.errors import Failure
 from domain.ports.contracts import (
     KyosaiBuyableOffer,
     KyosaiOfferBidResult,
     KyosaiSellableOffer,
     KyosaiStandbyBidRow,
+    KyosaiStatus,
 )
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
@@ -150,6 +154,22 @@ def best_price_summary(board: kyosai.DepthBoard) -> str:
     return " ／ ".join(parts)
 
 
+def auction_lines(s: KyosaiStatus) -> list[str]:
+    """帝愛の競り（`s["auction"]`）のセクション。競りがなければ空。P2P のオファーとはルールが違うので、別の枠で出す。"""
+    a = s["auction"]
+    if a is None:
+        return []
+    top = f"いまの最高値 {ui.pelica(a['top_bid'])}（<@{a['top_bidder']}>）" if a["top_bidder"] else "まだ入札なし"
+    need = p2p.min_next_bid(kyosai.AUCTION_MIN_BID, a["top_bid"])
+    return [
+        "**🔨 帝愛の競り**（P2P のオファーとは別ルール。気配板・半板には混ざりません）",
+        f"出品 **{a['units']:,}口**　{top}　次の入札は {ui.pelica(need)} 以上"
+        f"　締切 <t:{int(a['ends'])}:R>　帝愛の残り持ち口 {s['house']:,}口",
+        "出品の口まるごとへの**総額入札**です（単価指定・分割購入・手数料 5% はありません）。"
+        "借金があると入札できません。準備率が低い間や破産猶予中でも競りは止まりません。",
+    ]
+
+
 def board_embed(svc: KyosaiService, guild_id: int, uid: int, side: BoardTab = "buy") -> discord.Embed:
     """`/共済 板` の画面。気配板と選択中の半板（buy なら売り枠、sell なら買い枠）を併置する。口がなければ売る板は買う板に落とす。"""
     s = svc.status(guild_id, uid)
@@ -162,6 +182,7 @@ def board_embed(svc: KyosaiService, guild_id: int, uid: int, side: BoardTab = "b
         "`*` はあなたの枠を含む単価）"
     ]
     lines += depth_lines(depth)
+    lines += auction_lines(s)
     if side == "sell":
         lines.append("**📤 売る板**（あなたに見える買いオファーを単価の高い順に並べます。選ぶと売却画面が開きます）")
         lines += [_format_sellable_line(o) for o in svc.sellable_offers(guild_id, uid)[:25]] or ["（いまはありません）"]
@@ -180,7 +201,7 @@ def board_embed(svc: KyosaiService, guild_id: int, uid: int, side: BoardTab = "b
             lines.append(f"（ほか {len(standby) - 5}件あります）")
     embed = ui.embed("📊 帝愛共済の板（P2P 市場）", "\n".join(lines))
     embed.set_footer(
-        text="口の売買（オファー）はここで行います。手数料は売り手の受け取りから 5%。「/共済 状況」で口・配当・帝愛の競り・動議を見られます。"
+        text="口の売買（オファー）はここで行います。手数料は売り手の受け取りから 5%（帝愛の競りは手数料なし）。帝愛の競りへの入札もここからできます。「/共済 状況」で口・配当・動議を見られます。"
     )
     return embed
 
@@ -348,6 +369,11 @@ class BoardPanel(ui.OwnerView):
             )
             standby_select.callback = self._on_pick_standby_cancel
             self.add_item(standby_select)
+        if s["auction"] is not None:
+            # row 1 は空き行: 帝愛の競りへの入札ボタン（P2P の半板とは独立した導線）
+            bid = discord.ui.Button(label="🔨 帝愛の競りに入札", style=discord.ButtonStyle.success, row=1)
+            bid.callback = self._on_bid_house_auction
+            self.add_item(bid)
         tabs: tuple[tuple[BoardTab, str], ...] = (
             ("buy", "📥 買う板"),
             ("sell", "📤 売る板"),
@@ -431,6 +457,14 @@ class BoardPanel(ui.OwnerView):
         await interaction.response.edit_message(embed=board_embed(self.svc, gid, self.uid, rebuilt.side), view=rebuilt)
         if notice is not None:
             await interaction.followup.send(embed=notice, ephemeral=True)
+
+    async def _on_bid_house_auction(self, interaction: discord.Interaction) -> None:
+        """「🔨 帝愛の競りに入札」ボタン。金額モーダルを開く（処理は `/共済 状況` と共通。cogs/kyosai/house_auction.py）。"""
+        await house_auction.open_bid_modal(interaction, self.svc, self._guild_repo, self.uid, self.do_bid_house_auction)
+
+    async def do_bid_house_auction(self, interaction: discord.Interaction, amount: int) -> None:
+        """モーダルから渡された金額で、帝愛の競りに入札する。入札後は板を描き直す。"""
+        await house_auction.place_bid(interaction, self.svc, self._guild_repo, amount, self._redraw)
 
     async def _on_pick_standby_cancel(self, interaction: discord.Interaction) -> None:
         """row 2 の「↩️ 待機入札を取消」Select。選んだ自分の standby 入札をその場でキャンセルして描き直す（#255・#239）。"""
