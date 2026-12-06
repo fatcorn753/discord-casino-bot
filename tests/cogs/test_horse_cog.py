@@ -93,7 +93,7 @@ def test_scheduled_flow_announces_closes_with_odds_runs_animation_and_settles(se
         )
     ok, hid = eco.horses.horse_create(U, "テストホース", "栗毛", "🟥")
     assert ok
-    now = 1_700_043_200.0  # 水曜 19:13（日本時間）。21時のレースの申し込み中
+    now = 1_700_039_600.0  # 水曜 18:13（日本時間）。20時のレースの申し込み中
     freeze_time(monkeypatch, bot.services.clock, now)
     asyncio.run(cog.run_once())  # 次の定時レースを作って、申し込み開始を知らせる
     race = eco.races.race_open()[0]
@@ -118,7 +118,7 @@ def test_scheduled_flow_announces_closes_with_odds_runs_animation_and_settles(se
     assert "R>" not in chan.retired[1][1]["embed"].description
     assert (
         len(chan.sent) == sent_before + 2
-    )  # アニメーションのメッセージ・結果（次のレースの申し込みは、翌日の19時に始まる）
+    )  # アニメーションのメッセージ・結果（次のレースの申し込みは、翌日の18時に始まる）
     assert "発走" in chan.sent[-2]["embed"].title
     assert len(chan.edits) >= 5 and "ゴール" in chan.edits[-1]["embed"].description
     assert "結果" in chan.sent[-1]["embed"].title and eco.horses.horse_get(hid)["races"] == 1

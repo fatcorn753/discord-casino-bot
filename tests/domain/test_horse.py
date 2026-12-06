@@ -176,13 +176,13 @@ def test_favorite_and_longshot_spread_is_reasonable():
     assert 0.2 < sum(tops) / len(tops) < 0.6 and sum(bottoms) / len(bottoms) < 0.05
 
 
-def test_race_slots_are_once_a_day_at_21_on_weekdays_in_local_time():
+def test_race_slots_are_once_a_day_at_20_on_weekdays_in_local_time():
     tz = 9.0
-    # 2026-11-9は月曜（平日）: 21時の1回だけ
+    # 2026-11-9は月曜（平日）: 20時の1回だけ
     base = datetime.datetime(2026, 11, 9, 11, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=tz))).timestamp()
     slots = race_slots(base, tz)
     local = [datetime.datetime.fromtimestamp(s, datetime.timezone(datetime.timedelta(hours=tz))) for s in slots[:2]]
-    assert [(x.day, x.hour) for x in local] == [(9, 21), (10, 21)]
+    assert [(x.day, x.hour) for x in local] == [(9, 20), (10, 20)]
     day = [
         s
         for s in slots
@@ -193,11 +193,11 @@ def test_race_slots_are_once_a_day_at_21_on_weekdays_in_local_time():
 
 def test_race_slots_are_once_a_day_on_weekends():
     tz = 9.0
-    # 2026-11-14は土曜（休日）: 21時の1回だけ
+    # 2026-11-14は土曜（休日）: 20時の1回だけ
     base = datetime.datetime(2026, 11, 14, 0, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=tz))).timestamp()
     slots = race_slots(base, tz, days=0)
     hours = {datetime.datetime.fromtimestamp(s, datetime.timezone(datetime.timedelta(hours=tz))).hour for s in slots}
-    assert hours == {21} and len(slots) == 1
+    assert hours == {20} and len(slots) == 1
 
 
 # ----------------------------- 馬 ----------------------------- #
@@ -691,12 +691,12 @@ def test_pace_shift_favors_closers_when_the_field_is_front_heavy():
     assert nige_fast < nige_slow  # ハイペースだと、逃げは序盤から苦しくなる
 
 
-def test_major_race_at_21_doubles_prizes_and_tops_up_from_house_cash(eco):
+def test_major_race_at_20_doubles_prizes_and_tops_up_from_house_cash(eco):
     eco.bank.bank_sync_for(eco.horses.guild_id, NOW)
     eco.bank.bank_set_for(eco.horses.guild_id, 1_000_000, 0)  # 重賞の原資
     hid = make_horse(eco, U)
-    # 21時になる発走時刻の、臨時レースではなく定時レース相当を作る（race_create_special は kind='special' なので、直接 regular を作る）
-    start = NOW - (NOW % 86400) + 21 * 3600  # 適当な日の21時（まだ先）
+    # 20時になる発走時刻の、臨時レースではなく定時レース相当を作る（race_create_special は kind='special' なので、直接 regular を作る）
+    start = NOW - (NOW % 86400) + 20 * 3600  # 適当な日の20時（まだ先）
     with eco.db.tx():
         eco.db.conn.execute(
             "INSERT INTO horse_races (guild_id, kind, start_at, entry_close, bet_close, status, created) "
