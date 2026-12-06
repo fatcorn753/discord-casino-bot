@@ -94,7 +94,7 @@ max_race_stake: 150000
 
 entry_fee: 1000
 prizes: [12000, 5000, 2000]
-major_hour: 21
+major_hour: 20
 major_prizes: [24000, 10000, 4000]
 major_house_topup: 10000
 
@@ -104,8 +104,8 @@ fatigue_max: 0.22
 noise: 0.03
 luck: 0.03
 
-weekday_hours: [21]
-weekend_hours: [21]
+weekday_hours: [20]  # 21時はくじ・ビンゴの締切と結果発表なので、ずらす
+weekend_hours: [20]
 entry_open_min: 120
 entry_lead_min: 60
 bet_lead_sec: 120
