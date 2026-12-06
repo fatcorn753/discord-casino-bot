@@ -75,7 +75,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
 
     @group.command(
         name="状況",
-        description="自分の口・配当・帝愛の競り・動議を見る（入札・投票はパネルから。売買は `/共済 板`）",
+        description="自分の口・配当・帝愛の競り・動議を見る（入札・投票はパネルから。売買と競りへの入札は `/共済 板` でも）",
     )
     async def status(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
@@ -88,7 +88,7 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
 
     @group.command(
         name="板",
-        description="P2P の気配板と売買（買う板/売る板）・待機中の競り入札の確認と取消（パネルから操作）",
+        description="気配板と口の売買（買う板/売る板）・帝愛の競りへの入札・待機中の入札の取消（パネルから操作）",
     )
     async def board(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)

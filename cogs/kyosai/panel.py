@@ -20,15 +20,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 import discord
 
+from cogs.kyosai import house_auction
 from cogs.kyosai.board_panel import best_price_summary
 from cogs.shared import approval_guard, logthrottle, ui
-from cogs.shared.amount import reject_bad_amount, typed_amount
-from cogs.shared.announce import announce_channel
 from cogs.shared.bridges import IKyosaiVoteBridge, NoOpKyosaiVoteBridge
 from cogs.shared.messages import format_failure
-from domain import kyosai, p2p
+from domain import kyosai
 from domain.errors import Failure
-from domain.ports.contracts import KyosaiAuctionRow, KyosaiOfferAuctionResult, KyosaiStandbyBidRow, KyosaiStatus
+from domain.ports.contracts import KyosaiOfferAuctionResult, KyosaiStandbyBidRow, KyosaiStatus
 from domain.ports.repos import IGuildRepo
 from services.kyosai import KyosaiService
 
@@ -67,7 +66,7 @@ def status_embed(
     if a is not None:
         top = f"いまの最高値 {ui.pelica(a['top_bid'])}（<@{a['top_bidder']}>）" if a["top_bidder"] else "まだ入札なし"
         lines.append(
-            f"🔨 帝愛の競り: **{a['units']:,}口**　{top}　締切 <t:{int(a['ends'])}:R>（下の「入札する」ボタンから）"
+            f"🔨 帝愛の競り: **{a['units']:,}口**　{top}　締切 <t:{int(a['ends'])}:R>（下の「入札する」ボタンか `/共済 板` から）"
             f"　帝愛の持ち口 {s['house']:,}口"
         )
     lines += [
@@ -206,7 +205,7 @@ def auction_post(event: Mapping[str, Any]) -> tuple[str, str] | None:
         return (
             "🔨 帝愛共済の口の競り",
             f"帝愛が回収した共済の口 **{event['units']:,}口** を競りに出しました（締切 <t:{int(event['ends'])}:R>）。\n"
-            f"`/共済 状況` のパネルの「入札する」ボタンで入札できます（借金がある人は入札できません）。",
+            f"`/共済 状況` の「入札する」ボタンか、`/共済 板` の「🔨 帝愛の競りに入札」で入札できます（借金がある人は入札できません）。",
         )
     return None
 
@@ -281,23 +280,6 @@ def offer_auction_post(event: KyosaiOfferAuctionResult) -> tuple[str, str] | Non
             "（全入札者の預かり金を全額返金済み）。",
         )
     return None
-
-
-class BidModal(discord.ui.Modal):
-    """帝愛の競りへの入札額の入力。"""
-
-    def __init__(self, panel: "KyosaiPanel", need: int):
-        super().__init__(title="🔨 帝愛の競りに入札")
-        self.panel = panel
-        self.amount = discord.ui.TextInput(label=f"入札額（{ui.pelica(need)} 以上）", default=str(need), max_length=12)
-        self.add_item(self.amount)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        amount = typed_amount(self.amount.value)
-        if amount is None:
-            await reject_bad_amount(interaction)
-            return
-        await self.panel.do_bid(interaction, amount)
 
 
 class MotionVoteView(ui.OwnerView):
@@ -383,49 +365,11 @@ class KyosaiPanel(ui.OwnerView):
             await interaction.followup.send(embed=notice, ephemeral=True)
 
     async def _on_bid(self, interaction: discord.Interaction) -> None:
-        if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
-            return
-        gid = ui.guild_id_of(interaction)
-        a = self.svc.status(gid, self.uid)["auction"]
-        if a is None:
-            return await ui.reply_error(interaction, "いまは競りに出ている口がありません。", title="入札できません")
-        await interaction.response.send_modal(BidModal(self, p2p.min_next_bid(kyosai.AUCTION_MIN_BID, a["top_bid"])))
+        await house_auction.open_bid_modal(interaction, self.svc, self._guild_repo, self.uid, self.do_bid)
 
     async def do_bid(self, interaction: discord.Interaction, amount: int) -> None:
-        """モーダルから渡された金額で入札する。"""
-        ok, result = self.svc.bid(ui.guild_id_of(interaction), interaction.user.id, amount)
-        if not ok:
-            return await ui.reply_error(interaction, format_failure(result), title="入札できません")
-        assert not isinstance(result, Failure)
-        await self._redraw(
-            interaction,
-            notice=ui.ok_embed(
-                "🔨 入札しました",
-                f"共済の口 **{result['units']:,}口** に {ui.pelica(amount)} で入札しました（締切 <t:{int(result['ends'])}:R>）。\n"
-                "入札額は預かります。ほかの人に上回られたら、手元に戻ります。",
-            ),
-        )
-        await self._announce_bid(interaction, result, amount)
-
-    async def _announce_bid(self, interaction: discord.Interaction, auction: KyosaiAuctionRow, amount: int) -> None:
-        """入札を、告知チャンネルに知らせる（パネルは本人にしか見えないので、ほかの人が競りに気づけるように）。"""
-        guild = interaction.guild
-        channel = announce_channel(guild, self._guild_repo) if guild is not None else None
-        if guild is None or channel is None:
-            return
-        try:
-            await ui.send_channel(
-                channel,
-                embed=ui.embed(
-                    "🔨 帝愛共済の競りに入札がありました",
-                    f"共済の口 **{auction['units']:,}口** に、<@{interaction.user.id}> が **{ui.pelica(amount)}** で入札しました"
-                    f"（締切 <t:{int(auction['ends'])}:R>）。\n"
-                    "`/共済 状況` のパネルの「入札する」ボタンで、もっと高く入札できます。",
-                ),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except discord.HTTPException as exc:
-            logthrottle.warn(("kyosai-bid", guild.id), f"共済の入札を告知できません: guild={guild.id}: {exc!r}")
+        """モーダルから渡された金額で入札する（処理は `/共済 板` と共通。cogs/kyosai/house_auction.py）。"""
+        await house_auction.place_bid(interaction, self.svc, self._guild_repo, amount, self._redraw)
 
     async def _on_pick_motion(self, interaction: discord.Interaction) -> None:
         """動議を選んだ瞬間に、その動議の賛成・反対ボタンつきの画面を本人だけに開く（パネルは動かさない）。"""

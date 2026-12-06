@@ -14,12 +14,13 @@ import pytest
 
 from cogs.kyosai.board_panel import AskOfferModal, BidOfferModal, BoardPanel, BuyOfferModal, SellOfferModal, board_embed
 from cogs.kyosai.cog import KyosaiCog, motion_embed
+from cogs.kyosai.house_auction import BidModal
 from cogs.kyosai.offer_panel import OfferFramePanel
 from cogs.kyosai.panel import KyosaiPanel, offer_auction_post, panel_embed
 from domain import kyosai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_bot, as_guild, as_interaction, buttons, invoke, must, selects
-from tests.support import give_test_kyosai_units, make_test_bot, set_test_balance
+from tests.support import give_test_kyosai_units, make_test_bot, set_test_balance, set_test_debt
 
 G, A, B = 10, 1, 2
 CH, MSG = 555, 4242
@@ -352,7 +353,7 @@ def test_panel_bid_button_opens_the_modal_and_escrows_the_amount(tmp_path):
 
 def test_panel_bid_is_announced_in_the_channel_without_pinging(tmp_path, monkeypatch):
     """パネルは本人にしか見えないので、入札は告知チャンネルに新しい投稿で知らせる（メンションは鳴らさない）。"""
-    import cogs.kyosai.panel as panel_mod
+    import cogs.kyosai.house_auction as panel_mod
 
     cog, ch, guild, bot = setup_cog(tmp_path)
     monkeypatch.setattr(panel_mod, "announce_channel", lambda g, repo: ch)
@@ -365,6 +366,118 @@ def test_panel_bid_is_announced_in_the_channel_without_pinging(tmp_path, monkeyp
     before = len(ch.sent)
     asyncio.run(panel.do_bid(as_interaction(interaction(A, guild, ch)), 10))  # 足りない入札は、告知しない
     assert len(ch.sent) == before
+
+
+def _open_house_auction(cog, bot, uid=A, balance=100_000):
+    """帝愛の持ち口から競りを出し、uid に入札できる残高を持たせる（競りの出品は tick）。"""
+    give(bot, B, 100)
+    bot.repos.for_guild(G).wallet.balance(uid)  # 口座を作ってから残高を設定する
+    set_test_balance(bot.repos, uid, balance, guild_id=G)
+    cog._kyosai.tick(G)
+    assert cog._kyosai.status(G, uid)["auction"] is not None
+
+
+def test_board_embed_shows_the_house_auction_section_only_while_it_runs(tmp_path):
+    """競りが出ていれば「🔨 帝愛の競り」を別枠で出し、P2P との違いを書く。なければ出さない（#325）。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    bot.repos.for_guild(G).wallet.balance(A)
+    assert "帝愛の競り" not in must(board_embed(cog._kyosai, G, A).description)
+    _open_house_auction(cog, bot)
+    a = must(cog._kyosai.status(G, A)["auction"])
+    desc = must(board_embed(cog._kyosai, G, A).description)
+    assert "🔨 帝愛の競り" in desc and f"**{a['units']:,}口**" in desc and "まだ入札なし" in desc
+    assert f"<t:{int(a['ends'])}:R>" in desc and f"{cog._kyosai.status(G, A)['house']:,}口" in desc
+    for note in (
+        "総額入札",
+        "手数料 5% はありません",
+        "借金があると入札できません",
+        "競りは止まりません",
+        "混ざりません",
+    ):
+        assert note in desc
+    assert desc.index("📊 気配板") < desc.index("🔨 帝愛の競り") < desc.index("📥 買う板")
+    ok, _ = cog._kyosai.bid(G, A, 1000)
+    assert ok
+    desc2 = must(board_embed(cog._kyosai, G, A).description)
+    assert f"<@{A}>" in desc2 and "1,000" in desc2 and "まだ入札なし" not in desc2
+
+
+def test_board_panel_has_the_house_bid_button_only_while_the_auction_runs(tmp_path):
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    bot.repos.for_guild(G).wallet.balance(A)
+    before = BoardPanel(cog._kyosai, bot.repos.guild, A, G)
+    assert "🔨 帝愛の競りに入札" not in [b.label for b in buttons(before)]
+    _open_house_auction(cog, bot)
+    panel = BoardPanel(cog._kyosai, bot.repos.guild, A, G)
+    bid = next(b for b in buttons(panel) if b.label == "🔨 帝愛の競りに入札")
+    assert bid.row == 1  # 行 0 のタブ・行 2 の待機取消・行 3 の半板と衝突しない
+    assert all(c.row != 1 for c in panel.children if c is not bid)
+
+
+def test_board_bid_button_opens_the_modal_escrows_redraws_the_board_and_announces(tmp_path, monkeypatch):
+    """板の入札ボタン → モーダル → 預かり金 → 板の描き直し（view は BoardPanel）→ 告知。/共済 状況 と同じ処理（#325）。"""
+    import cogs.kyosai.house_auction as house_mod
+
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    monkeypatch.setattr(house_mod, "announce_channel", lambda g, repo: ch)
+    _open_house_auction(cog, bot)
+    panel = BoardPanel(cog._kyosai, bot.repos.guild, A, G)
+    bid_btn = next(b for b in buttons(panel) if b.label == "🔨 帝愛の競りに入札")
+    it = interaction(A, guild, ch)
+    asyncio.run(invoke(bid_btn, as_interaction(it)))
+    modal = it.response.modals[-1]
+    assert isinstance(modal, BidModal)
+    modal.amount._value = "1000"
+    it2 = interaction(A, guild, ch)
+    asyncio.run(modal.on_submit(as_interaction(it2)))
+    redrawn = it2.response.edited[0]
+    assert isinstance(redrawn["view"], BoardPanel) and "1,000" in must(redrawn["embed"].description)
+    assert "📊 気配板" in must(redrawn["embed"].description)  # /共済 状況 ではなく板が描き直される
+    notice = it2.followup.sent[0][1]
+    assert notice["ephemeral"] is True and "入札しました" in must(notice["embed"].title)
+    assert bot.repos.for_guild(G).wallet.balance(A) == 100_000 - 1000  # 入札額は預かり
+    post = ch.sent[-1]
+    assert "入札" in must(post.title) and f"<@{A}>" in must(post.description) and "1,000" in must(post.description)
+    assert "/共済 板" in must(post.description)
+
+
+def test_board_bid_is_refunded_when_outbid_and_rejected_for_a_debtor(tmp_path, monkeypatch):
+    """上回られた入札は返金され、借金がある人は板からも入札できない（検証は既存の bid のまま。#325）。"""
+    import cogs.kyosai.house_auction as house_mod
+
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    monkeypatch.setattr(house_mod, "announce_channel", lambda g, repo: ch)
+    _open_house_auction(cog, bot)
+    set_test_balance(bot.repos, B, 100_000, guild_id=G)  # B は give で口座あり
+    panel_a = BoardPanel(cog._kyosai, bot.repos.guild, A, G)
+    asyncio.run(panel_a.do_bid_house_auction(as_interaction(interaction(A, guild, ch)), 1000))
+    panel_b = BoardPanel(cog._kyosai, bot.repos.guild, B, G)
+    asyncio.run(panel_b.do_bid_house_auction(as_interaction(interaction(B, guild, ch)), 5000))
+    assert bot.repos.for_guild(G).wallet.balance(A) == 100_000  # 上回られたので戻る
+    assert bot.repos.for_guild(G).wallet.balance(B) == 100_000 - 5000
+    sent_before = len(ch.sent)
+    # 借金がある人は入札できない: エラーを返すだけで、画面は変わらず・告知もしない
+    uid = 3
+    bot.repos.for_guild(G).wallet.balance(uid)
+    set_test_balance(bot.repos, uid, 100_000, guild_id=G)
+    set_test_debt(bot.repos, uid, 500, guild_id=G)
+    panel_c = BoardPanel(cog._kyosai, bot.repos.guild, uid, G)
+    it = interaction(uid, guild, ch)
+    asyncio.run(panel_c.do_bid_house_auction(as_interaction(it), 10_000))
+    assert it.response.sent and not it.response.edited and len(ch.sent) == sent_before
+    assert bot.repos.for_guild(G).wallet.balance(uid) == 100_000
+
+
+def test_status_and_board_bid_buttons_both_work_and_status_keeps_its_own_redraw(tmp_path):
+    """/共済 状況 の入札ボタンは残り、押すと従来どおり KyosaiPanel を描き直す。板側のボタンとは独立に動く（#325）。"""
+    cog, ch, guild, bot = setup_cog(tmp_path)
+    _open_house_auction(cog, bot)
+    status_panel = KyosaiPanel(cog._kyosai, bot.repos.guild, A, G)
+    assert "🔨 入札する" in [b.label for b in buttons(status_panel)]
+    it = interaction(A, guild, ch)
+    asyncio.run(status_panel.do_bid(as_interaction(it), 1000))
+    assert isinstance(it.response.edited[0]["view"], KyosaiPanel)
+    assert "`/共済 板` から" in must(panel_embed(cog._kyosai, G, A).description)  # 板からも入札できる旨
 
 
 def test_panel_buys_offer_frame_partially_without_typing_ids(tmp_path):
