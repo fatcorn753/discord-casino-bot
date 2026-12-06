@@ -1,22 +1,32 @@
 """ランキング（`/ペリカ ランキング`・掲示板・週間発表）の読み取り専用の問い合わせ。"""
 
 from domain.ports.contracts import CompanyValuation
-from domain.ports.repos import IAssetRepo, ICompanyRepo, IWalletRepo
+from domain.ports.repos import IAssetRepo, ICompanyRepo, IShopRepo, IWalletRepo
 from domain.types import asset_groups
 
 
 class RankingService:
     """ランキングの描画に要る値だけを読む（書き込みは持たない）。for_guild でサーバーを絞る。"""
 
-    def __init__(self, wallet: IWalletRepo, assets: IAssetRepo, company: ICompanyRepo) -> None:
+    def __init__(
+        self, wallet: IWalletRepo, assets: IAssetRepo, company: ICompanyRepo, shop: IShopRepo | None = None
+    ) -> None:
         self._wallet = wallet
         self._assets = assets
         self._company = company
+        self._shop = shop
 
     def for_guild(self, guild_id: int) -> "RankingService":
         return RankingService(
-            self._wallet.for_guild(guild_id), self._assets.for_guild(guild_id), self._company.for_guild(guild_id)
+            self._wallet.for_guild(guild_id),
+            self._assets.for_guild(guild_id),
+            self._company.for_guild(guild_id),
+            self._shop.for_guild(guild_id) if self._shop is not None else None,
         )
+
+    def named_title_holders(self) -> set[int]:
+        """回収の記念称号を持っている人（ランキングで、名前の横に全員共通の印を付ける）。"""
+        return self._shop.named_title_holders() if self._shop is not None else set()
 
     def company_valuation(self, user_id: int) -> CompanyValuation:
         """資産の内訳の「会社」の行に添える、会社資金・建設費・出資の内訳。"""

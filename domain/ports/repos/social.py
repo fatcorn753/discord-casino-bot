@@ -158,6 +158,25 @@ class IShopRepo(IGuildScopedRepo):
     def arm(self, user_id: int, item_id: str) -> bool:
         raise NotImplementedError
 
+    # 名前を変えられる限定称号（回収の記念称号。domain.shop.NAMED_TITLE）
+    def title_name(self, user_id: int) -> str | None:
+        raise NotImplementedError
+
+    def title_renames(self, user_id: int) -> int:
+        raise NotImplementedError
+
+    def named_title_holders(self) -> set[int]:
+        raise NotImplementedError
+
+    def grant_named_title(self, user_id: int) -> bool:
+        raise NotImplementedError
+
+    def rename_title(self, user_id: int, name: str, price: int) -> Outcome[int]:
+        raise NotImplementedError
+
+    def reset_title_name(self, user_id: int) -> bool:
+        raise NotImplementedError
+
 
 class IAuctionRepo(IGuildScopedRepo):
     def auction_price(self, item_id: str, listed_at: float, now: float) -> int:

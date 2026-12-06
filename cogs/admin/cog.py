@@ -175,6 +175,19 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     set_balance.autocomplete("guild_id")(guild_autocomplete)
     set_balance.autocomplete("user_id")(user_autocomplete)
 
+    @group.command(name="称号名リセット", description="[管理者] 指定した人の回収の記念称号の名前を、初期名に戻す")
+    @app_commands.rename(guild_id="サーバー", user_id="ユーザー")
+    @app_commands.describe(
+        guild_id="対象のサーバー（候補から選ぶ）",
+        user_id="対象の人（名前の候補が出なければ、ユーザーIDを貼る）",
+    )
+    async def reset_title_name(self, interaction: discord.Interaction, guild_id: str, user_id: str):
+        if await approval_ops.owner_only(self, interaction):
+            await economy_ops.reset_title_name(self, interaction, guild_id, user_id)
+
+    reset_title_name.autocomplete("guild_id")(guild_autocomplete)
+    reset_title_name.autocomplete("user_id")(user_autocomplete)
+
     @event_group.command(
         name="開始", description="[管理者] 特別イベントを開く。指定したゲームで勝つと、勝ち分に上乗せされる"
     )

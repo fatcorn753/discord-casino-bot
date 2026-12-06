@@ -40,8 +40,9 @@ from infra.db.schema.migrations_v23 import migrate_v22_to_v23
 from infra.db.schema.migrations_v24 import migrate_v23_to_v24
 from infra.db.schema.migrations_v25 import migrate_v24_to_v25
 from infra.db.schema.migrations_v26 import migrate_v25_to_v26
+from infra.db.schema.migrations_v27 import migrate_v26_to_v27
 
-CURRENT_SCHEMA_VERSION = 26
+CURRENT_SCHEMA_VERSION = 27
 
 
 @dataclass(frozen=True)
@@ -208,6 +209,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=26,
         name="v25_to_v26_event_bonus_used",
         fn=migrate_v25_to_v26,
+    ),
+    MigrationStep(
+        version=27,
+        name="v26_to_v27_title_names",
+        fn=migrate_v26_to_v27,
     ),
 )
 

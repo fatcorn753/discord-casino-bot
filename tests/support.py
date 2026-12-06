@@ -326,7 +326,7 @@ def make_approval_cog(bot: Any):
 def make_ranking_repos(repos: RepositoryBundle):
     from services.ranking import RankingService
 
-    return RankingService(wallet=repos.wallet, assets=repos.assets, company=repos.company)
+    return RankingService(wallet=repos.wallet, assets=repos.assets, company=repos.company, shop=repos.shop)
 
 
 def make_casino_deps(bot: Any):

@@ -32,6 +32,13 @@ confirm_from: 10000
 status_nick_minutes: 2
 status_nick_per_guild: 200
 
+# 名前を持ち主ごとに変えられる限定称号（回収の記念称号）。破産でも没収せず、競売・P2P にも出さない（価値 0）
+named_title:
+  item: title_inflation
+  must_contain: "インフレ"   # NFKC で正規化してから判定する（半角の ｲﾝﾌﾚ も可）
+  max_len: 12               # UTF-16 の単位。ニックネームの【🎈名前】が 32 文字の上限に収まるように
+  rename_price: 10000       # 2 回目からの名前の変更の料金（1 回目は無料）。回収後の流動資産の中央値（約 7,600）より少し高い額
+
 items:
   # 称号: 残高カードとランキングの名前の横に表示される
   - id: title_rookie
@@ -90,6 +97,15 @@ items:
     kind: title
     price: 0
     desc: "先週のゲームの稼ぎ1位に贈られる。次の発表まで持てる"
+    limited: true
+  # 回収の記念称号（買えない・売れない・価値 0）。資産の回収（インフレの巻き戻し）で多く回収された人に、今回限りで贈られる。
+  # 名前は持ち主ごとに変えられる（規則は下の named_title）。印（mark）は全員共通で、名前の前に付く
+  - id: title_inflation
+    name: "インフレ作成者"
+    kind: title
+    price: 0
+    mark: "🎈"
+    desc: "資産の回収（インフレの巻き戻し）の記念。今回限りで、ほかの経路では手に入らない。名前は `/ショップ` の「🎒 持ち物」から変えられる"
     limited: true
 
   # 残高カードの色

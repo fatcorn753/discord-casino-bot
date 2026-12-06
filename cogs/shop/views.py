@@ -413,6 +413,10 @@ class ShopView(ui.OwnerView):
             btn = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary, row=row)
             btn.callback = self._make_nick(mode)
             self.add_item(btn)
+        if inv.get(shop.NAMED_TITLE):  # 回収の記念称号を持つ人だけ、名前を変えられる
+            rename = discord.ui.Button(label="✏️ 記念称号の名前を変える", style=discord.ButtonStyle.secondary, row=2)
+            rename.callback = self._on_rename_title
+            self.add_item(rename)
         back = discord.ui.Button(label="🛍️ ショップ", style=discord.ButtonStyle.primary, row=3)
         back.callback = self._to_shop
         self.add_item(back)
@@ -484,8 +488,35 @@ class ShopView(ui.OwnerView):
     async def _on_unequip(self, interaction: discord.Interaction):
         await actions.unequip_item(self.cog, interaction, ui.selected_values(interaction)[0])
 
+    async def _on_rename_title(self, interaction: discord.Interaction):
+        cost = self.cog.service.title_rename_cost(self.guild_id, self.user_id)
+        await interaction.response.send_modal(
+            TitleNameModal(
+                self.cog,
+                current=self.cog.service.title_name(self.guild_id, self.user_id),
+                cost_text="1 回目は無料" if cost == 0 else f"{ui.pelica(cost)} かかります",
+            )
+        )
+
     def _make_nick(self, mode: str):
         async def callback(interaction: discord.Interaction):
             await actions.set_title_display(self.cog, interaction, mode)
 
         return callback
+
+
+class TitleNameModal(discord.ui.Modal):
+    """回収の記念称号の新しい名前を入れる Modal。送ると、名前の規則と料金の確認へ進む。"""
+
+    def __init__(self, cog: "ShopCog", *, current: str, cost_text: str) -> None:
+        super().__init__(title=f"記念称号の名前（{cost_text}）"[:45])
+        self._cog = cog
+        self.new_name: discord.ui.TextInput[TitleNameModal] = discord.ui.TextInput(
+            label=f"「{shop.NAMED_TITLE_WORD}」を含めて {shop.NAMED_TITLE_MAX} 文字まで",
+            default=current,
+            max_length=shop.NAMED_TITLE_MAX,  # 細かい数え方（絵文字など）は check_title_name が見る
+        )
+        self.add_item(self.new_name)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await actions.rename_title(self._cog, interaction, self.new_name.value)

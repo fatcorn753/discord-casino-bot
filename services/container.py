@@ -129,7 +129,7 @@ def build_services(
         poll=PollService(polls=repos.polls, clock=clock),
         stream=StreamService(streams=repos.streams, wallet=repos.wallet, clock=clock),
         event=EventService(events=repos.events, clock=clock),
-        admin=AdminService(wallet=repos.wallet, rtp=repos.rtp, pachinko=repos.pachinko),
-        ranking=RankingService(wallet=repos.wallet, assets=repos.assets, company=repos.company),
+        admin=AdminService(wallet=repos.wallet, rtp=repos.rtp, pachinko=repos.pachinko, shop=repos.shop),
+        ranking=RankingService(wallet=repos.wallet, assets=repos.assets, company=repos.company, shop=repos.shop),
         financials=FinancialsService(wallet=repos.wallet, clock=clock),
     )
