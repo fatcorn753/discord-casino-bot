@@ -215,11 +215,13 @@ def test_balance_card_shows_the_custom_name(tmp_path):
     assert "## 🏷️ 🎈インフレの王" in must(e.description)
 
 
-def test_ranking_marks_holders(eco):
+@pytest.mark.parametrize("measure", ["gross", "net", "liquid_net", "liquid"])
+def test_ranking_marks_holders(eco, measure):
+    """総資産・純資産・運転資本・流動資産のどのタブでも、同じ印が出る。"""
     eco.wallet.balance(U)
     eco.wallet.balance(A)
     eco.shop.grant_named_title(U)
-    text = must(ranking.build_embed(make_ranking_repos(eco), None, "🏆").description)
+    text = must(ranking.build_embed(make_ranking_repos(eco), None, "🏆", measure=measure).description)
     line_u = next(line for line in text.splitlines() if f"<@{U}>" in line)
     line_a = next(line for line in text.splitlines() if f"<@{A}>" in line)
     assert ITEM.mark in line_u and ITEM.mark not in line_a
