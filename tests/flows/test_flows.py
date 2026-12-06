@@ -359,11 +359,12 @@ def test_blackjack_stand_win_and_natural(bot):
 
 
 def test_blackjack_double_down_doubles_bet_and_payout(bot):
+    bot.repos.wallet.credit(1, 2000, "テスト")  # ダブルの追加分を手元で払えるようにする
     ctx, view = make_bj(bot, 1000, ("5", "6"), ("10", "7"), deck=("10",))  # 11 + 10 = 21 で勝ち
     pressed = FakeInteraction()
     run(invoke(view.double_button, pressed))
     assert ctx.bet == 2000 and view.game.doubled
-    assert bot.repos.wallet.balance(1) == INITIAL_BALANCE + 2000  # 賭け金2000が倍になって戻る
+    assert bot.repos.wallet.balance(1) == INITIAL_BALANCE + 2000 + 2000  # 賭け金2000が倍になって戻る
     assert_clean(bot)
     assert ledger_matches_balance(bot)
 
@@ -873,6 +874,7 @@ def test_chinchiro_result_has_replay_button_with_original_bet(bot, monkeypatch):
 
 
 def test_blackjack_result_replay_uses_the_original_bet_not_the_doubled_one(bot):
+    bot.repos.wallet.credit(1, 2000, "テスト")  # ダブルの追加分を手元で払えるようにする
     ctx, view = make_bj(bot, 1000, ("5", "6"), ("10", "7"), deck=("10",))
     it = FakeInteraction()
     run(invoke(view.double_button, it))  # ダブルで賭け金が2000になる
@@ -889,6 +891,7 @@ def test_blackjack_double_win_shows_flair_counts_for_mission_and_has_no_other_ga
         "today_missions",
         lambda day: [missions.BY_ID["bj_double"], missions.BY_ID["game_スロット"], missions.BY_ID["play5"]],
     )
+    bot.repos.wallet.credit(1, 2000, "テスト")  # ダブルの追加分を手元で払えるようにする
     ctx, view = make_bj(bot, 1000, ("5", "6"), ("10", "7"), deck=("10",))  # 11 に10を引いて21。ダブルで勝つ
     it = FakeInteraction()
     run(invoke(view.double_button, it))

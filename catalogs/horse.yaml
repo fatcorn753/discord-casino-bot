@@ -133,11 +133,11 @@ place_cap: 0.95
 ability_prior_weight: 0.3
 
 max_races: 32
-retire_win: 5000
-retire_place: 2000
-retire_loss: 2000
-retire_max: 60000
-retire_fee_max: 20000
+retire_win: 500
+retire_place: 200
+retire_loss: 200
+retire_max: 6000
+retire_fee_max: 2000
 
 npc_names:
   - "ハヤテノツバサ"

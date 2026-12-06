@@ -2,8 +2,8 @@
 duration_min: 30
 earliest_hour: 12
 boost: 0.2
-bonus_cap: 10000      # 1回で上乗せできる上限
-user_cap: 20000       # 1人が、1つのイベントで受け取れる上乗せの合計の上限
+bonus_cap: 1000       # 1回で上乗せできる上限
+user_cap: 2000        # 1人が、1つのイベントで受け取れる上乗せの合計の上限
 
 games:
   - "チンチロ"

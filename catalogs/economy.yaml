@@ -1,8 +1,8 @@
 # 経済共通・送金・貸付・クイズ報酬・抽選・週間ランキング・プレイヤー間取引の定数
 wallet:
-  initial_balance: 3000
-  daily_base: 1000
-  daily_streak_bonus: 100
+  initial_balance: 1000
+  daily_base: 100
+  daily_streak_bonus: 5
   daily_streak_cap: 20
   daily_slot_hours: 6
   max_notices: 5
