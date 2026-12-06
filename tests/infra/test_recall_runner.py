@@ -6,7 +6,7 @@ import sqlite3
 import pytest
 
 import manage
-from domain import recall, shop
+from domain import market, recall, shop
 from infra.db.repositories import open_repositories
 from infra.db.schema.recall import RecallRunner
 from services.admin import AdminService
@@ -138,3 +138,97 @@ def test_manage_apply_stops_when_unsupported_rows_exist(db, capsys):
     assert "中止" in capsys.readouterr().err
     assert sqlite3.connect(db).execute("SELECT SUM(balance) FROM accounts").fetchone()[0] == before
     assert sqlite3.connect(db).execute("SELECT COUNT(*) FROM recall_runs").fetchone()[0] == 0
+
+
+def _bank_cash(conn, gid):
+    row = conn.execute("SELECT cash FROM teiai_bank WHERE guild_id=?", (gid,)).fetchone()
+    return 0.0 if row is None else row[0]
+
+
+def test_institution_balances_follow_player_money_and_bank_keeps_reserve_ratio(db):
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        repos.bank.bank_sync_for(G, now)
+        repos.bank.bank_set_for(G, 30_000.0, 0.0)  # 預金 20,000 に対して準備率 1.5
+        conn.execute("INSERT INTO jackpot (guild_id, pool) VALUES (?, 10000)", (G,))
+        conn.execute("INSERT INTO teiai_house (guild_id, balance, skimmed) VALUES (?, 5000, 7)", (G,))
+        conn.execute("INSERT INTO kyosai_state (guild_id, paid, charged) VALUES (?, 900, 100)", (G,))
+        conn.commit()
+        ratio_before = repos.bank.for_guild(G).bank_status(now)["ratio"]
+        runner = _runner(repos)
+        with repos.db.tx():
+            report = runner.run(now)
+        factor = report.guilds[G]["after"]["money_factor"]
+        assert 0 < factor < 1
+        assert conn.execute("SELECT pool FROM jackpot WHERE guild_id=?", (G,)).fetchone()[0] == recall.scale(
+            10_000, factor
+        )
+        assert tuple(conn.execute("SELECT balance, skimmed FROM teiai_house WHERE guild_id=?", (G,)).fetchone()) == (
+            recall.scale(5_000, factor),
+            7,  # 帳簿上の記録は据え置き
+        )
+        assert tuple(conn.execute("SELECT paid, charged FROM kyosai_state WHERE guild_id=?", (G,)).fetchone()) == (
+            900,
+            100,
+        )
+        assert repos.bank.for_guild(G).bank_status(now)["ratio"] == pytest.approx(ratio_before)
+        assert _bank_cash(conn, G) < 30_000
+    finally:
+        repos.close()
+
+
+def test_forced_sale_takes_no_fee_spread_or_interest(db, monkeypatch):
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        unit = market.UNIT
+        repos.market.market_set(repos.db.now_ts(), 1_000, symbol="cs")
+        conn.execute(
+            "INSERT INTO crypto (guild_id, user_id, symbol, units, cost) VALUES (?, ?, 'cs', ?, 8000)",
+            (G, MID, 10 * unit),
+        )
+        conn.execute(
+            "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin, unpaid_fee) "
+            "VALUES (?, ?, 'cs', 'long', ?, 4000, 2000, 300)",
+            (G, POOR, 5 * unit),
+        )
+        monkeypatch.setattr(type(repos.crypto), "_spread_for", lambda self, symbol: 0.05)
+        monkeypatch.setattr(type(repos.margin), "_spread_for", lambda self, symbol: 0.05)
+        cash_before = _bank_cash(conn, G)
+        mid_before = _balance(conn, G, MID)
+        poor_before = _balance(conn, G, POOR)
+        repos.crypto.crypto_sell_locked_for(G, MID, None, 1_000, "cs", fee_free=True)
+        repos.margin.margin_close_locked_for(G, POOR, "long", None, 1_000, "回収", "cs", fee_free=True)
+        assert _balance(conn, G, MID) == mid_before + 10_000  # 売値の総額そのまま
+        assert _balance(conn, G, POOR) == poor_before + 2_000 + 1_000  # 担保 + 損益（金利・スプレッドなし）
+        assert _bank_cash(conn, G) == cash_before  # 帝愛の手元は増えない
+    finally:
+        repos.close()
+
+
+def test_margin_shortfall_and_live_auction_bids_stop_apply(db):
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        repos.market.market_set(now, 100, symbol="cs")
+        conn.execute(
+            "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
+            "VALUES (?, ?, 'cs', 'long', ?, 10000, 1000)",
+            (G, RICH, 10 * market.UNIT),
+        )
+        cur = conn.execute(
+            "INSERT INTO market_listings (guild_id, seller_id, kind, ref, mode, price, created, end_at) "
+            "VALUES (?, ?, 'item', 'x', 'auction', 1500, ?, ?)",
+            (G, MID, now, now + 3600),
+        )
+        conn.execute(
+            "INSERT INTO market_auction_bids (listing_id, bidder_id, amount) VALUES (?, ?, 1600)", (cur.lastrowid, POOR)
+        )
+        runner = _runner(repos)
+        assert any("不足分が出る信用取引: 1 件" in f for f in runner.unsupported())
+        assert any("進行中の P2P の競りの入札: 1 件" in f for f in runner.blockers())
+    finally:
+        repos.close()

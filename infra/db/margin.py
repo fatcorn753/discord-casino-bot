@@ -451,8 +451,13 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         symbol: str = DEFAULT,
         owe: bool = False,
         taxable: bool = False,
+        *,
+        fee_free: bool = False,
     ) -> CryptoResult:
-        """建玉を units 口、決済する（None なら全部）。担保 + 損益 − 未払い金利が戻る。不足時は owe_for で取り立てる。"""
+        """建玉を units 口、決済する（None なら全部）。担保 + 損益 − 未払い金利が戻る。不足時は owe_for で取り立てる。
+
+        fee_free=True は資産の回収の強制決済用で、スプレッドも未払い金利も取らない（帝愛の手元に入れない）。
+        """
         row = self._one(
             sql("margin", "get_position_with_fee"),
             (guild_id, user_id, symbol, side),
@@ -470,9 +475,10 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         part_margin = margin if whole else round(margin * units / have)
         part_entry = entry_value if whole else entry_value * units / have
         part_unpaid = unpaid_fee if whole else unpaid_fee * units / have
-        unpaid_int = int(round(part_unpaid))
+        unpaid_int = 0 if fee_free else int(round(part_unpaid))
         pnl = market_mod.margin_pnl(side, units, part_entry, price)
-        fee = math.ceil(round(units * price / market_mod.UNIT * self._spread_for(symbol), 6))  # 動的スプレッド（#155）
+        spread = 0.0 if fee_free else self._spread_for(symbol)
+        fee = math.ceil(round(units * price / market_mod.UNIT * spread, 6))  # 動的スプレッド（#155）
         net_before_tax = part_margin + pnl - unpaid_int - fee
         payout_gross = max(0, net_before_tax)
         paid_fee_now = min(unpaid_int, max(0, part_margin + pnl)) if unpaid_int > 0 else 0

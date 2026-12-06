@@ -157,12 +157,16 @@ def _print_recall(report: RecallReport, show_users: bool) -> None:
             ("deposits", "預金"),
             ("company_funds", "会社の資金"),
             ("bank_cash", "帝愛銀行の手元"),
+            ("bank_loaned", "帝愛銀行の地下融資"),
+            ("jackpot", "ジャックポット"),
+            ("house_pool", "帝愛物産の買取プール"),
         ):
             print(f"  {label}: {round(b[key]):,} → {round(a[key]):,}")
         print(
             f"  準備率: {_ratio_text(b['reserve_ratio'])} → {_ratio_text(a['reserve_ratio'])}"
             f"（コア {_ratio_text(b['core_reserve_ratio'])} → {_ratio_text(a['core_reserve_ratio'])}）"
         )
+        print(f"  プレイヤーのお金の縮小率（機関の残高に使う）: {a['money_factor']:.4f}")
         print(f"  圧縮率: 最小 {a['ratio_min']:.3f} / 中央値 {a['ratio_median']:.3f} / 最大 {a['ratio_max']:.3f}")
         print(f"  回収額の分布（人数）: {a['recalled_buckets']}  記念称号: {a['titled']} 人")
         moved = {t: f"{b['rows'][t]}→{a['rows'][t]}" for t in b["rows"] if b["rows"][t] != a["rows"][t]}

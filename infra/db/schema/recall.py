@@ -2,14 +2,15 @@
 
 決定は docs/denomination-plan.md（1・3・4）。順番:
 1. 人ごとの圧縮率 rᵤ を、いまの B/S（総資産 G・純資産 N）から決める。
-2. 証券（現物・信用取引・オプション）を強制売却して現金に戻す（譲渡益は非課税）。
+2. 証券（現物・信用取引・オプション）を強制売却して現金に戻す（譲渡益は非課税。手数料・スプレッド・未払い金利も取らない）。
 3. 現金・預金・稼ぎ・預かり金・会社の資金を rᵤ 倍して切り捨てる（1 以上だった額は最低 1）。
-4. 回収額（純資産の減った額）が TITLE_MIN_RECALLED 以上の人に、記念称号を贈る。
-5. 換算の前後で、各行の期待値と行数を確かめる。合わなければ例外を投げる（呼び出し側がロールバックする）。
+4. プレイヤーへお金が流れ出る経路がある機関の残高を縮める（_compress_institutions）。
+5. 回収額（純資産の減った額。証券を売ったあと）が TITLE_MIN_RECALLED 以上の人に、記念称号を贈る。
+6. 換算の前後で、各行の期待値と行数を確かめる。合わなければ例外を投げる（呼び出し側がロールバックする）。
 
 貸し借り・会社債・帝愛の借金・帝愛債券（CCP ノベーションが要る）、Lv2 以上の会社（floor_lv1 が要る）、
-バフのストックは、いま対象が 0 件なので換算の規則を入れていない。1 件でもあれば unsupported() が数え、
---apply を止める（計画書 4.0 の PR C）。
+バフのストック、強制決済で不足分が出る建玉は、いま対象が 0 件なので換算の規則を入れていない。
+1 件でもあれば unsupported() が数え、--apply を止める（計画書 4.0 の PR C）。
 
 トランザクションは呼び出し側が `repos.db.tx()` で 1 つにまとめる。ここでは COMMIT しない。
 """
@@ -20,7 +21,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from domain import recall
+from domain import market, recall
 from domain.types import asset_groups
 from infra.db.repositories import RepositoryBundle
 
@@ -68,6 +69,12 @@ IN_FLIGHT = (
         "SELECT COUNT(*) FROM kyosai_offer_bids WHERE status='active' AND side='buy' AND escrow>0",
     ),
     ("募集中で集まった会社債の資金", "SELECT COUNT(*) FROM company_bond_offers WHERE status='open' AND raised>0"),
+    # 物価据え置きの品に、縮めた安い入札が残ると出品者が損をするので、縮めずに決着を待つ
+    (
+        "進行中の P2P の競りの入札",
+        "SELECT COUNT(*) FROM market_auction_bids b JOIN market_listings l ON l.id=b.listing_id "
+        "WHERE l.status='active'",
+    ),
 )
 
 
@@ -133,8 +140,28 @@ class RecallRunner:
         return out
 
     def unsupported(self) -> list[str]:
-        """換算の規則をまだ入れていないもの（貸し借り・会社債・帝愛の借金と債券・Lv2 以上の会社・バフ）の件数。"""
-        return self._count(UNSUPPORTED)
+        """換算の規則をまだ入れていないもの（貸し借り・会社債・帝愛の借金と債券・Lv2 以上の会社・バフ）と、
+        強制決済で不足分（帝愛の借金）が出る建玉の件数。"""
+        return self._count(UNSUPPORTED) + self._shortfalls()
+
+    def _shortfalls(self) -> list[str]:
+        """いまの価格で強制決済すると、担保が足りずに借金が生まれる建玉（信用取引・オプションの売り）。"""
+        prices = self._r.market.latest_prices()
+        margin_n = 0
+        option_n = 0
+        for gid, uid in self._conn.execute("SELECT DISTINCT guild_id, user_id FROM margin_positions").fetchall():
+            for side, symbol, units, entry_value, margin in self._r.margin.margin_positions_for(gid, uid):
+                if symbol in prices and margin + market.margin_pnl(side, units, entry_value, prices[symbol]) < 0:
+                    margin_n += 1
+        for row in self._conn.execute("SELECT * FROM options WHERE status='active' AND side='short'").fetchall():
+            if self._r.options.option_close_cost(row, self._r.db.now_ts(), prices) > row["margin"]:
+                option_n += 1
+        out = []
+        if margin_n:
+            out.append(f"強制決済で不足分が出る信用取引: {margin_n} 件")
+        if option_n:
+            out.append(f"買い戻しで不足分が出るオプションの売り: {option_n} 件")
+        return out
 
     def blockers(self) -> list[str]:
         """B/S に載らない進行中のお金の件数。"""
@@ -154,7 +181,9 @@ class RecallRunner:
             before = self._snapshot(gid, now)
             nets_before, ratios = self._ratios(gid, now)
             report.unsold += self._sell_securities(gid, ratios, now)
-            self._compress_money(gid, ratios)
+            money_before, money_after = self._compress_money(gid, ratios)
+            factor = money_after / money_before if money_before > 0 else 1.0
+            self._compress_institutions(gid, factor, before["reserve_ratio"], now)
             nets_after = self._nets(gid, now)[0]
             guild_users = []
             for uid, r in ratios.items():
@@ -172,6 +201,7 @@ class RecallRunner:
             after["ratio_max"] = max(ratio_list)
             after["recalled_buckets"] = _buckets([u.recalled for u in guild_users])
             after["titled"] = sum(u.titled for u in guild_users)
+            after["money_factor"] = factor
             report.guilds[gid] = {"before": before, "after": after}
         self._check_values()
         return report
@@ -210,7 +240,7 @@ class RecallRunner:
         return nets, {uid: recall.ratio(nets[uid], grosses[uid], self._k, self._tau) for uid in nets}
 
     # ------------------------------------------------------------------ #
-    # 2. 証券の強制売却（譲渡益は非課税: taxable=False）
+    # 2. 証券の強制売却（譲渡益は非課税: taxable=False。手数料・スプレッド・未払い金利も取らない）
     # ------------------------------------------------------------------ #
     def _sell_securities(self, gid: int, ratios: dict[int, float], now: float) -> int:
         prices = self._r.market.latest_prices()
@@ -218,15 +248,15 @@ class RecallRunner:
         for uid in ratios:
             for symbol, _units, _cost in self._r.crypto.holdings_for(gid, uid):
                 if symbol in prices:
-                    self._r.crypto.crypto_sell_locked_for(gid, uid, None, prices[symbol], symbol)
+                    self._r.crypto.crypto_sell_locked_for(gid, uid, None, prices[symbol], symbol, fee_free=True)
                 else:
                     unsold += 1
             for side, symbol, *_ in self._r.margin.margin_positions_for(gid, uid):
                 if symbol in prices:
-                    # 担保を超える損失は、ふだんの決済と同じく取り立てて、足りなければ帝愛の借金にする
+                    # 不足分が出る建玉は unsupported() が先に止めるので、ここでは借金を作らない
                     label = f"{REASON}:{self._r.margin.SIDE_NAME[side]}決済"
                     self._r.margin.margin_close_locked_for(
-                        gid, uid, side, None, prices[symbol], label, symbol, owe=True
+                        gid, uid, side, None, prices[symbol], label, symbol, owe=False, fee_free=True
                     )
                 else:
                     unsold += 1
@@ -240,21 +270,30 @@ class RecallRunner:
     # ------------------------------------------------------------------ #
     def _scale_column(
         self, table: str, column: str, key_cols: tuple[str, ...], owner_col: str, gid: int, ratios: dict[int, float]
-    ) -> None:
-        """table の column を、owner_col の人の rᵤ 倍にする（切り捨て・最低 1）。期待値を覚えて、あとで確かめる。"""
+    ) -> tuple[int, int]:
+        """table の column を、owner_col の人の rᵤ 倍にする（切り捨て・最低 1）。期待値を覚えて、あとで確かめる。
+
+        (前の合計, 後の合計) を返す。
+        """
         rows = self._conn.execute(
             f"SELECT {', '.join(key_cols)}, {owner_col} AS owner, {column} AS v FROM {table} WHERE guild_id=?",
             (gid,),
         ).fetchall()
         cond = " AND ".join(f"{c}=?" for c in key_cols)
+        total_before = total_after = 0
         for row in rows:
             new = recall.scale(int(row["v"]), ratios.get(row["owner"], 1.0))
             keys = tuple(row[c] for c in key_cols)
             if new != row["v"]:
                 self._conn.execute(f"UPDATE {table} SET {column}=? WHERE {cond}", (new, *keys))
             self._expected.append((f"SELECT {column} FROM {table} WHERE {cond}", keys, new, f"{table}.{column}"))
+            total_before += int(row["v"])
+            total_after += new
+        return total_before, total_after
 
-    def _compress_money(self, gid: int, ratios: dict[int, float]) -> None:
+    def _compress_money(self, gid: int, ratios: dict[int, float]) -> tuple[int, int]:
+        """プレイヤーのお金を rᵤ 倍にする。(前の合計, 後の合計) を返す（機関の残高の縮小率に使う）。"""
+        total_before = total_after = 0
         # 現金は台帳に残すため account.apply で動かす
         for uid, r in ratios.items():
             before = self._r.account.raw_balance(gid, uid)
@@ -264,37 +303,60 @@ class RecallRunner:
             self._expected.append(
                 ("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (gid, uid), new, "accounts.balance")
             )
-        self._scale_column("teiai_deposits", "amount", ("guild_id", "user_id"), "user_id", gid, ratios)
-        for row in self._conn.execute(
-            "SELECT user_id, unseasoned_amount FROM teiai_deposits WHERE guild_id=?", (gid,)
-        ).fetchall():
-            self._conn.execute(
-                "UPDATE teiai_deposits SET unseasoned_amount=MIN(amount, ?) WHERE guild_id=? AND user_id=?",
-                (row["unseasoned_amount"] * ratios.get(row["user_id"], 1.0), gid, row["user_id"]),
-            )
-        self._scale_column("labor_pot", "pot", ("guild_id", "user_id"), "user_id", gid, ratios)
-        self._scale_column("escrow", "amount", ("id",), "user_id", gid, ratios)
-        # 会社の資金は社長の rᵤ 倍（いまある会社はすべて Lv1 なので、Lv はそのまま）
-        self._scale_column("companies", "funds", ("guild_id", "user_id"), "user_id", gid, ratios)
-        # P2P の競りの入札（預かり中）。出品の値段は物価なので変えない
-        for row in self._conn.execute(
-            "SELECT b.listing_id, b.bidder_id, b.amount FROM market_auction_bids b "
-            "JOIN market_listings l ON l.id=b.listing_id WHERE l.guild_id=? AND l.status='active'",
-            (gid,),
-        ).fetchall():
-            new = recall.scale(row["amount"], ratios.get(row["bidder_id"], 1.0))
-            self._conn.execute("UPDATE market_auction_bids SET amount=? WHERE listing_id=?", (new, row["listing_id"]))
-            self._expected.append(
-                (
-                    "SELECT amount FROM market_auction_bids WHERE listing_id=?",
-                    (row["listing_id"],),
-                    new,
-                    "market_auction_bids.amount",
-                )
-            )
+            total_before += max(before, 0)
+            total_after += max(new, 0)
+        for table, column, keys in (
+            ("teiai_deposits", "amount", ("guild_id", "user_id")),
+            ("labor_pot", "pot", ("guild_id", "user_id")),
+            ("escrow", "amount", ("id",)),
+            # 会社の資金は社長の rᵤ 倍（いまある会社はすべて Lv1 なので、Lv はそのまま）
+            ("companies", "funds", ("guild_id", "user_id")),
+        ):
+            b, a = self._scale_column(table, column, keys, "user_id", gid, ratios)
+            total_before += b
+            total_after += a
+            if table == "teiai_deposits":
+                for row in self._conn.execute(
+                    "SELECT user_id, unseasoned_amount FROM teiai_deposits WHERE guild_id=?", (gid,)
+                ).fetchall():
+                    self._conn.execute(
+                        "UPDATE teiai_deposits SET unseasoned_amount=MIN(amount, ?) WHERE guild_id=? AND user_id=?",
+                        (row["unseasoned_amount"] * ratios.get(row["user_id"], 1.0), gid, row["user_id"]),
+                    )
+        return total_before, total_after
 
     # ------------------------------------------------------------------ #
-    # 5. 検証
+    # 4. 機関の残高
+    # ------------------------------------------------------------------ #
+    def _compress_institutions(self, gid: int, factor: float, reserve_before: float | None, now: float) -> None:
+        """プレイヤーへお金が流れ出る経路がある機関の残高を縮める。帳簿上の記録（累計など）は据え置く。
+
+        - ジャックポットの積み立て・帝愛物産の買取プール・地下融資（回収されて手元に戻る）: プレイヤーのお金の縮小率 factor 倍
+        - 帝愛銀行の手元: 準備率を回収前の値に保つ額にする（#335 と同じ考え）。負債がなく準備率がないときは factor 倍
+        """
+        for table, column in (("jackpot", "pool"), ("teiai_house", "balance")):
+            row = self._conn.execute(f"SELECT {column} FROM {table} WHERE guild_id=?", (gid,)).fetchone()
+            if row is None:
+                continue
+            new = recall.scale(int(row[0]), factor)
+            self._conn.execute(f"UPDATE {table} SET {column}=? WHERE guild_id=?", (new, gid))
+            self._expected.append((f"SELECT {column} FROM {table} WHERE guild_id=?", (gid,), new, f"{table}.{column}"))
+        state = self._r.bank.bank_sync_for(gid, now)
+        self._conn.execute(
+            "UPDATE teiai_loan_tranches SET principal=principal*? WHERE guild_id=? AND status='active'", (factor, gid)
+        )
+        loaned = state["loaned"] * factor
+        if reserve_before is None:
+            cash = state["cash"] * factor
+        else:
+            liabilities = self._sum("SELECT SUM(amount) FROM teiai_deposits WHERE guild_id=?", gid) + self._sum(
+                "SELECT SUM(principal) FROM bonds WHERE guild_id=? AND status='active'", gid
+            )
+            cash = min(state["cash"], self._r.bank.bank_locks_for(gid, now) + reserve_before * liabilities)
+        self._r.bank.bank_set_for(gid, cash, loaned)
+
+    # ------------------------------------------------------------------ #
+    # 6. 検証
     # ------------------------------------------------------------------ #
     def _check_values(self) -> None:
         wrong = []
@@ -344,6 +406,9 @@ class RecallRunner:
             "deposits": self._sum("SELECT SUM(amount) FROM teiai_deposits WHERE guild_id=?", gid),
             "company_funds": self._sum("SELECT SUM(funds) FROM companies WHERE guild_id=?", gid),
             "bank_cash": round(bank["cash"]),
+            "bank_loaned": round(self._r.bank.bank_sync_for(gid, now)["loaned"]),
+            "jackpot": self._sum("SELECT SUM(pool) FROM jackpot WHERE guild_id=?", gid),
+            "house_pool": self._sum("SELECT SUM(balance) FROM teiai_house WHERE guild_id=?", gid),
             "reserve_ratio": bank["ratio"],
             "core_reserve_ratio": bank["core_ratio"],
             "rows": rows,
