@@ -31,6 +31,10 @@ class EventService:
         repo.manual_event_start(game, boost_pct, now, now + minutes * 60, channel_id)
         return replaced, repo.manual_event_get(now)
 
+    def manual_active(self, guild_id: int) -> ManualEventRow | None:
+        """いま開催中の特別イベント（無ければ None）。"""
+        return self._events.for_guild(guild_id).manual_event_get(self._clock.now_ts())
+
     def stop_manual(self, guild_id: int) -> ManualEventRow | None:
         return self._events.for_guild(guild_id).manual_event_stop(self._clock.now_ts())
 
