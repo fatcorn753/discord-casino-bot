@@ -186,7 +186,7 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
             bridges.unregister(IHorseButtonBridge, self)
 
     group = app_commands.Group(
-        name="競馬", description="🏇 競走馬を育てて走らせる・馬券を買う（平日5回・土日4回）", guild_only=True
+        name="競馬", description="🏇 競走馬を育てて走らせる・馬券を買う（毎日20時）", guild_only=True
     )
 
     def _desk_for(self, interaction: discord.Interaction) -> HorseDesk:

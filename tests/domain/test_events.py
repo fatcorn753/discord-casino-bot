@@ -263,3 +263,34 @@ def test_the_coin_game_is_gone():
 
     assert "コイン" not in events.GAMES and "コイン" not in missions.GAMES
     assert not hasattr(Casino, "coin")
+
+
+# ----------------------------- 予定表（/イベント 予定） ----------------------------- #
+def test_schedule_table_lists_raffle_horse_and_event_in_time_order():
+    from domain import schedule
+
+    items = schedule.day_items(DAY, G, 9.0, raffle_open_hour=9, raffle_close_hour=21)
+    assert [i.start_min for i in items] == sorted(i.start_min for i in items)
+    titles = " ".join(i.title for i in items)
+    assert "競馬（重賞）" in titles and events.schedule(G, DAY).game in titles
+    assert any(i.title in ("くじ", "ビンゴ") for i in items)
+    horse = next(i for i in items if i.icon == "🏇")
+    assert horse.start_min == 18 * 60 and horse.end_min == 20 * 60  # 申し込み18時、発走20時
+    assert not [
+        i
+        for i in schedule.day_items(DAY, G, 9.0, raffle_open_hour=9, raffle_close_hour=21, horse_on=False)
+        if i.icon == "🏇"
+    ]
+
+
+def test_schedule_command_embed_shows_today_tomorrow_and_strikes_finished(tmp_path, monkeypatch):
+    now = [at(DAY, 20 * 60 + 30)]  # 競馬の発走（20時）のあと
+    bot = make_bot(tmp_path, monkeypatch, now)
+    cog = make_event_cog(bot)
+    embed = cog.schedule_embed(G)
+    text = embed.description or ""
+    assert "今日（11/2）" in text and "明日（11/3）" in text
+    horse_line = next(line for line in text.splitlines() if "🏇" in line)
+    assert horse_line.startswith("~~")  # 今日の競馬は終わった
+    tomorrow = text.split("明日（11/3）")[1]
+    assert "🏇" in tomorrow and "~~" not in tomorrow
