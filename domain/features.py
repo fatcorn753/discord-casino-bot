@@ -11,7 +11,6 @@ FEATURES: dict[str, str] = {
     "slot": "スロット",
     "blackjack": "ブラックジャック",
     "roulette": "ルーレット",
-    "arena": "地下闘技場",
     "horse": "競馬",
     "market": "証券（株・信用・オプション）",
     "bonds": "債券",
@@ -40,7 +39,6 @@ CASINO_GAMES: dict[str, str] = {
 COMMANDS: dict[str, str] = {
     **{f"カジノ {name}": key for name, key in CASINO_GAMES.items()},
     "カジノ チンチロ卓": "chinchiro",
-    "闘技場": "arena",
     "競馬": "horse",
     "証券 注文": "market",
     "証券 注文 債券": "bonds",

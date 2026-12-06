@@ -8,7 +8,6 @@ from domain.ports.repos import IRepositoryBundle
 from domain.ports.session import ISessionGuard
 from infra.clock import ConfigClock
 from services.admin import AdminService
-from services.arena import ArenaService
 from services.casino import CasinoService
 from services.company import CompanyService
 from services.economy import EconomyService
@@ -40,7 +39,6 @@ class ServiceRegistry:
     horse: HorseService
     economy: EconomyService
     labor: LaborService
-    arena: ArenaService
     company: CompanyService
     loan: LoanService
     shop: ShopService
@@ -102,7 +100,6 @@ def build_services(
             company=repos.company,
         ),
         labor=LaborService(labor=repos.labor, clock=clock, relics=repos.relics),
-        arena=ArenaService(arena=repos.arena, clock=clock),
         company=CompanyService(company=repos.company, clock=clock),
         loan=LoanService(loans=repos.loans, clock=clock),
         shop=ShopService(

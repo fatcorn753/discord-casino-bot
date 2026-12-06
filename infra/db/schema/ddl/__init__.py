@@ -72,6 +72,12 @@ from infra.db.schema.ddl.labor import (
     LABOR_UPGRADES_DDL,
     LABOR_V1_DDL,
 )
+from infra.db.schema.ddl.legacy_arena import (
+    ARENA_BETS_V1_DDL,
+    ARENA_NPC_BETS_DDL,
+    ARENA_NPC_BETS_INDEX_DDL,
+    LEGACY_ARENA_V1_STATEMENTS,
+)
 from infra.db.schema.ddl.market import (
     CRYPTO_LONG_DDL,
     CRYPTO_SHORT_DDL,
@@ -92,10 +98,6 @@ from infra.db.schema.ddl.market import (
 )
 from infra.db.schema.ddl.shop import INVENTORY_DDL, PROFILE_DDL, SHOP_STOCK_DDL, USER_BUFFS_DDL, USER_EQUIPMENT_DDL
 from infra.db.schema.ddl.social import (
-    ARENA_BETS_DDL,
-    ARENA_BETS_V1_DDL,
-    ARENA_NPC_BETS_DDL,
-    ARENA_NPC_BETS_INDEX_DDL,
     LOAN_TERMS_DDL,
     LOANS_DDL,
     LOANS_V1_DDL,
@@ -286,7 +288,6 @@ _V1_SKIP_SET = frozenset(
         EARNINGS_DDL,
         EARNINGS_MEMOS_DDL,
         EARNINGS_SHOP_DDL,
-        ARENA_BETS_DDL,
         TEIAI_LOAN_TRANCHES_DDL,
         TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL,
         COMPANY_BOND_OFFERS_DDL,
@@ -391,6 +392,8 @@ def create_v1_missing_tables(conn: sqlite3.Connection) -> None:
     for stmt in ALL_STATEMENTS:
         if stmt not in _V1_SKIP_SET:
             conn.execute(stmt)
+    for stmt in LEGACY_ARENA_V1_STATEMENTS:  # 闘技場（v25 で廃止）の表を持つ v0 DB を、古い移行に通すため
+        conn.execute(stmt)
 
 
 __all__ = [

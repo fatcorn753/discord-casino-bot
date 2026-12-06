@@ -17,7 +17,6 @@ from domain.ports.repos.economy import (
     IWalletStatsReader,
 )
 from domain.ports.repos.games import (
-    IArenaRepo,
     IEventRepo,
     IHorseRepo,
     IPachinkoRepo,
@@ -60,7 +59,6 @@ __all__ = [
     "INickPrefRepo",
     "ILeaderboardConfigRepo",
     "IGuildApprovalRepo",
-    "IArenaRepo",
     "IAssetRepo",
     "IAuctionRepo",
     "ICompanyRepo",

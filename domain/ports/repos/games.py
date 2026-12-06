@@ -1,4 +1,4 @@
-"""カジノ・イベント・競馬・地下闘技場・遺物のリポジトリポート契約。"""
+"""カジノ・イベント・競馬・遺物のリポジトリポート契約。"""
 
 import datetime
 import random
@@ -6,11 +6,6 @@ from typing import TYPE_CHECKING
 
 from domain.errors import Outcome
 from domain.ports.contracts import (
-    ArenaBetRow,
-    ArenaFighterRow,
-    ArenaFinalResult,
-    ArenaSemiResult,
-    ArenaTournamentDetailRow,
     AuctionHorseRow,
     HorseRow,
     ManualEventRow,
@@ -174,44 +169,4 @@ class IRaceRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def race_run(self, race_id: int, tz_hours: float, rng: random.Random | None = None) -> RaceRunResult | None:
-        raise NotImplementedError
-
-
-class IArenaRepo(IGuildScopedRepo):
-    def arena_today(self, now: float, tz_hours: float) -> str:
-        raise NotImplementedError
-
-    def arena_tournament_ensure(
-        self, fmt: str, now: float, tz_hours: float, rng: random.Random | None = None
-    ) -> ArenaTournamentDetailRow:
-        raise NotImplementedError
-
-    def arena_tournaments_ensure_today(
-        self, now: float, tz_hours: float, rng: random.Random | None = None
-    ) -> list[ArenaTournamentDetailRow]:
-        raise NotImplementedError
-
-    def arena_tournament_get_by_day(self, day: str, fmt: str) -> ArenaTournamentDetailRow | None:
-        raise NotImplementedError
-
-    def arena_fighters(self, tournament_id: int) -> list[ArenaFighterRow]:
-        raise NotImplementedError
-
-    def arena_bet(self, user_id: int, fighter_id: int, amount: int, now: float) -> Outcome[str]:
-        raise NotImplementedError
-
-    def arena_run_semis(
-        self, tournament_id: int, rng: random.Random | None = None, now: float | None = None
-    ) -> ArenaSemiResult | None:
-        raise NotImplementedError
-
-    def arena_run_final(
-        self, tournament_id: int, rng: random.Random | None = None, now: float | None = None
-    ) -> ArenaFinalResult | None:
-        raise NotImplementedError
-
-    def arena_my_bets(self, tournament_id: int, user_id: int) -> list[ArenaBetRow]:
-        raise NotImplementedError
-
-    def arena_bets_breakdown(self, tournament_id: int) -> dict[int, list[ArenaBetRow]]:
         raise NotImplementedError

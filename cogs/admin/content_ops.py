@@ -11,7 +11,6 @@ from cogs.admin.targets import pick_channel, pick_guild
 from cogs.admin.views import AnnounceModal, PurgeConfirm, QuizBulkConfirm
 from cogs.shared import ui
 from cogs.shared.bridges import (
-    IArenaAdminBridge,
     IHorseAdminBridge,
     IQuizAdminBridge,
     IRaffleAdminBridge,
@@ -49,31 +48,6 @@ async def special_race(
         interaction,
         f"{guild.name} で、臨時レース（#{race_id}）の申し込みを始めました（掲示は{channel.mention if channel else '告知チャンネル'}）。申し込み {entry_min}分 → 馬券 {bet_min}分 → 発走（2分後）。",
         title="臨時レースを開催しました",
-    )
-
-
-async def host_arena(
-    cog: "ApprovalCog",
-    interaction: discord.Interaction,
-    guild_id: str,
-    advance: bool,
-    fmt: str | None,
-    channel_id: str | None,
-) -> None:
-    guild = await pick_guild(cog.bot, interaction, guild_id)
-    if guild is None:
-        return
-    ok, channel = await pick_channel(interaction, guild, channel_id)
-    if not ok:
-        return
-    arena_bridge = await require_bridge(interaction, cog.bot, IArenaAdminBridge, "闘技場")
-    if arena_bridge is None:
-        return
-    status = await arena_bridge.host_now(guild, channel, advance, fmt)
-    await ui.reply_ok(
-        interaction,
-        f"{guild.name} で、今日の大会を出しました（掲示は{channel.mention if channel else '告知チャンネル'}）。状態: {status}",
-        title="闘技場を開催しました",
     )
 
 

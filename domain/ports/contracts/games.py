@@ -1,4 +1,4 @@
-"""ゲーム機能（競馬・レース・地下闘技場・特別イベント）の行モデル。
+"""ゲーム機能（競馬・レース・特別イベント）の行モデル。
 
 対応する表の定義は infra/db/schema/tables.py。キーは `SELECT *` の列と同じ。
 """
@@ -90,50 +90,6 @@ class RaceBetRow(TypedDict):
     created: float
 
 
-class ArenaTournamentRow(TypedDict):
-    """地下闘技場の大会（arena_tournaments 表の行）。"""
-
-    id: int
-    guild_id: int
-    day: str
-    format: str  # duel（1on1）/ royale（バトロワ）
-    status: str  # semi_betting -> semi_done -> final_betting -> done
-    created: float
-
-
-class ArenaTournamentDetailRow(ArenaTournamentRow):
-    """大会の詳細（大会の行に、戦士一覧を足したもの）。"""
-
-    fighters: list["ArenaFighterRow"]
-
-
-class ArenaFighterRow(TypedDict):
-    """闘技場の戦士（arena_fighters 表の行）。"""
-
-    id: int
-    tournament_id: int
-    name: str
-    base_power: int
-    group_no: int
-    stage: str  # semi / final / out
-    bet_total: int
-    result: str | None  # NULL 未決着 / won / lost
-
-
-class ArenaBetRow(TypedDict):
-    """闘技場への賭け（arena_bets 表の行）。"""
-
-    id: int
-    tournament_id: int
-    stage: str  # semi / final
-    fighter_id: int
-    user_id: int
-    amount: int
-    payout: int
-    settled: int
-    created: float
-
-
 class ManualEventRow(TypedDict):
     """持ち主が開いた特別イベント（manual_event 表の行）。"""
 
@@ -203,24 +159,3 @@ class RaceRunResult(TypedDict):
     retired: list[RetiredHorseRow]  # 定年引退した馬
     is_major: bool  # 重賞か
     styles: dict[int, str]  # {枠番: 脚質}
-
-
-class ArenaGroupResult(TypedDict):
-    """準決勝の1組の結果（arena_run_semis の groups の値）。"""
-
-    winner: str
-    losers: list[str]
-
-
-class ArenaSemiResult(TypedDict):
-    """準決勝の全組の結果（arena_run_semis の返り値）。"""
-
-    groups: dict[int, ArenaGroupResult]  # {組番号: 結果}
-    finalists: list[str]  # 決勝へ進んだ戦士の名前
-
-
-class ArenaFinalResult(TypedDict):
-    """決勝の結果（arena_run_final の返り値）。"""
-
-    champion: str
-    runner_up: list[str]

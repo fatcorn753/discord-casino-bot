@@ -12,7 +12,6 @@ from domain import shop as shop_mod
 from domain.games.rtplevel import DEFAULT_RTP_POLICY
 from domain.ports.clock import IClock
 from domain.ports.contracts import (
-    ArenaTournamentDetailRow,
     ManualEventRow,
     PlayRecord,
     ProfileView,
@@ -23,7 +22,6 @@ from domain.ports.contracts import (
     UserRow,
 )
 from domain.ports.repos import (
-    IArenaRepo,
     IAssetRepo,
     IAuctionRepo,
     IBondRepo,
@@ -46,7 +44,6 @@ from domain.ports.repos import (
 )
 from domain.ports.session import ISessionGuard
 from domain.types import DailyResult, TransferResult
-from services.arena import ArenaService
 from services.casino import CasinoService
 from services.economy import EconomyService
 from services.horse import HorseService
@@ -303,19 +300,6 @@ def test_economy_horse_and_labor_services_work_with_narrow_stubs():
     assert labor_svc.click_report(10, 1, 24)["clicks"] == 3
 
 
-class StubArena(IArenaRepo):
-    def for_guild(self, guild_id: int) -> Self:
-        return self
-
-    def arena_tournament_ensure(self, fmt, now=None, tz_hours=9.0, rng=None) -> ArenaTournamentDetailRow:
-        return cast(
-            "ArenaTournamentDetailRow", {"id": 1, "day": "2026-11-15", "status": "semi_betting", "fighters": []}
-        )
-
-    def arena_bet(self, user_id: int, fighter_id: int, amount: int, now=None) -> tuple[Any, ...]:
-        return (True, amount)
-
-
 class StubLoan(ILoanRepo):
     def for_guild(self, guild_id: int) -> Self:
         return self
@@ -395,13 +379,8 @@ class StubShopForService(StubShop):
         return cast("ProfileView", {"card_color": None, "card_icon": None, "title": None, "insurance": 2})
 
 
-def test_arena_loan_and_shop_services_work_with_narrow_stubs():
+def test_loan_and_shop_services_work_with_narrow_stubs():
     clock = FakeClock(datetime.datetime(2026, 11, 15, 20, 0, tzinfo=datetime.timezone(datetime.timedelta(hours=9))))
-
-    arena_svc = ArenaService(StubArena(), clock)
-    assert arena_svc.ensure_tournament(1, "duel")["status"] == "semi_betting"
-    assert arena_svc.local_hour() == 20
-    assert arena_svc.place_bet(1, 10, 1, 500) == (True, 500)
 
     loan_svc = LoanService(StubLoan(), clock)
     outcome = loan_svc.process_tick(1)

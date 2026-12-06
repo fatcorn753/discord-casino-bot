@@ -354,12 +354,6 @@ def make_labor_cog(bot: Any):
     return LaborCog(bot, bot.services.labor)
 
 
-def make_arena_cog(bot: Any):
-    from cogs.arena.cog import ArenaCog
-
-    return ArenaCog(bot, bot.config, bot.services.arena, bot.repos.guild)
-
-
 def make_weekly_cog(bot: Any):
     from cogs.weekly.cog import WeeklyCog
 

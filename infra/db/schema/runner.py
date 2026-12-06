@@ -38,8 +38,9 @@ from infra.db.schema.migrations_v21 import migrate_v20_to_v21
 from infra.db.schema.migrations_v22 import migrate_v21_to_v22
 from infra.db.schema.migrations_v23 import migrate_v22_to_v23
 from infra.db.schema.migrations_v24 import migrate_v23_to_v24
+from infra.db.schema.migrations_v25 import migrate_v24_to_v25
 
-CURRENT_SCHEMA_VERSION = 24
+CURRENT_SCHEMA_VERSION = 25
 
 
 @dataclass(frozen=True)
@@ -194,6 +195,13 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=24,
         name="v23_to_v24_company_ir_and_flash",
         fn=migrate_v23_to_v24,
+    ),
+    MigrationStep(
+        version=25,
+        name="v24_to_v25_retire_arena",
+        fn=migrate_v24_to_v25,
+        # 未精算の賭けの払い戻しで、残高の合計と台帳が変わる
+        ignore_invariant_keys=("accounts_balance_sum", "ledger_count", "ledger_delta_sum"),
     ),
 )
 

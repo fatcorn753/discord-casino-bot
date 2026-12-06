@@ -13,7 +13,6 @@ _log = logging.getLogger(__name__)
 COG_MODULES: tuple[str, ...] = (
     "cogs.p2p.cog",
     "cogs.shop.cog",
-    "cogs.arena.cog",
     "cogs.casino.cog",
     "cogs.company.cog",
     "cogs.economy.cog",
