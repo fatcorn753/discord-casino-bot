@@ -121,7 +121,7 @@ class EventCog(commands.Cog, IEventAdminBridge):
         text = (
             f"{blurb}\n\n**{ev.clock(ev.start_min)} 〜 {ev.clock(ev.end_min)}**（{events.DURATION_MIN}分間）の間、"
             f"`/カジノ {ev.game}` で勝つと、**勝ち分が{1 + events.BOOST:g}倍**になります。\n"
-            f"（上乗せは1回につき最大 {ui.pelica(events.BONUS_CAP)} まで）"
+            f"（上乗せは1回につき最大 {ui.pelica(events.BONUS_CAP)}、1人あたりこのイベントの合計で最大 {ui.pelica(events.USER_CAP)} まで）"
         )
         return ui.embed(f"🔥 突発イベント発生！ {title}", text, ui.GOLD)
 
@@ -132,7 +132,7 @@ class EventCog(commands.Cog, IEventAdminBridge):
         text = (
             f"{blurb}\n\n<t:{int(m['starts'])}:t> 〜 <t:{int(m['ends'])}:t>（<t:{int(m['ends'])}:R>に終了）の間、"
             f"`/カジノ {m['game']}` で勝つと、**勝ち分が{1 + m['boost'] / 100:g}倍**になります。\n"
-            f"（上乗せは1回につき最大 {ui.pelica(events.BONUS_CAP)} まで）"
+            f"（上乗せは1回につき最大 {ui.pelica(events.BONUS_CAP)}、1人あたりこのイベントの合計で最大 {ui.pelica(events.USER_CAP)} まで）"
         )
         return ui.embed(f"🔥 特別イベント発生！ {title}", text, ui.GOLD)
 

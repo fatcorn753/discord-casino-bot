@@ -63,6 +63,8 @@ class GameContext:
         self.penalty_taken = 0  # チンチロの倍払いなどで、預かり金のほかに引いた額
         self.insured_refund = 0  # 保険券で戻った額
         self.event_bonus = 0  # 突発イベントで上乗せされた額
+        self.event_capped = False  # 突発イベントの、1人あたりの合計上限に達したか
+        self.event_user_cap = 0  # 上の上限の額（表示用）
         self.rtp_shift = 0  # 還元率レベルで増減した払い戻し（表示の払い戻しに足す。レベルそのものは見せない）
         self.events: PlayRecord | None = None  # 連勝・ミッションの結果（演出の表示に使う）
         self.skin: Any = None  # 装備中の、演出の変更品（domain/skins.py）。見た目だけが変わる
@@ -100,6 +102,7 @@ class GameContext:
         if not rtp_done:
             self.rtp_shift = res.rtp_shift
         self.event_bonus = res.event_bonus
+        self.event_capped, self.event_user_cap = res.event_capped, res.event_user_cap
         if res.duplicate:
             return 0
         self.penalty_taken = res.penalty_taken
@@ -209,6 +212,14 @@ def signed(n: int) -> str:
     return f"+{n:,}" if n > 0 else f"{n:,}"
 
 
+def _event_lines(ctx: GameContext) -> list[str]:
+    """突発イベントのボーナスの行。1人あたりの合計上限に達したときは、そう添える。"""
+    cap = f"（このイベントの上限 {ui.pelica(ctx.event_user_cap)} に達しました）" if ctx.event_capped else ""
+    if ctx.event_bonus:
+        return [f"🔥 **突発イベントのボーナス +{ui.pelica(ctx.event_bonus)}**{cap}"]
+    return [f"🔥 突発イベントのボーナスは付きませんでした{cap}"] if ctx.event_capped else []
+
+
 def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_line: bool = True) -> str:
     """結果の共通表示。出目や役（extra）が先頭、そのあとに大勝ち・連勝の演出、賭け金・払い戻し・損益・残高、最後にミッション達成。
     skin_line=False なら、変更品の勝ち負けの一言を出さない（extra がすでに変更品の文で、セリフが重なるとき）。"""
@@ -218,7 +229,7 @@ def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_
         top.append(ctx.skin.win_line if net > 0 else ctx.skin.lose_line)
     if ctx.insured_refund:
         top.append(f"🎟️ 保険券を使った！ 賭け金の半分（{ui.pelica(ctx.insured_refund)}）が戻った")
-    event = [f"🔥 **突発イベントのボーナス +{ui.pelica(ctx.event_bonus)}**"] if ctx.event_bonus else []
+    event = _event_lines(ctx)
     stats = event + [
         f"賭け金: **{ui.pelica(ctx.bet)}**",
         f"払い戻し: **{ui.pelica(payout + ctx.rtp_shift + ctx.insured_refund)}**",

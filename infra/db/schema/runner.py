@@ -39,8 +39,9 @@ from infra.db.schema.migrations_v22 import migrate_v21_to_v22
 from infra.db.schema.migrations_v23 import migrate_v22_to_v23
 from infra.db.schema.migrations_v24 import migrate_v23_to_v24
 from infra.db.schema.migrations_v25 import migrate_v24_to_v25
+from infra.db.schema.migrations_v26 import migrate_v25_to_v26
 
-CURRENT_SCHEMA_VERSION = 25
+CURRENT_SCHEMA_VERSION = 26
 
 
 @dataclass(frozen=True)
@@ -202,6 +203,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         fn=migrate_v24_to_v25,
         # 未精算の賭けの払い戻しで、残高の合計と台帳が変わる
         ignore_invariant_keys=("accounts_balance_sum", "ledger_count", "ledger_delta_sum"),
+    ),
+    MigrationStep(
+        version=26,
+        name="v25_to_v26_event_bonus_used",
+        fn=migrate_v25_to_v26,
     ),
 )
 

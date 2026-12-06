@@ -74,7 +74,7 @@ def test_cross_catalog_consistency() -> None:
     assert sum(p for _, _, p in pachinko.ROUNDS) == pytest.approx(1.0)
     assert 0.95 < pachinko.rtp() < 1.0
     assert casino_texts.JACKPOT_ART.startswith("```") and casino_texts.JACKPOT_ART.endswith("```")
-    assert events.BOOST == pytest.approx(0.5)
+    assert events.BOOST == pytest.approx(0.2)
     assert market.EVENT_PROB == pytest.approx(1 / 720)
     assert market_events.ANNOUNCE_PROB == pytest.approx(1 / 300)
     assert earnings.RELEASE_WEEKDAY == 1

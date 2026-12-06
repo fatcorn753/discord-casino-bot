@@ -169,6 +169,12 @@ class StubEvents(IEventRepo):
     def manual_event_get(self, now: float) -> ManualEventRow | None:
         return None
 
+    def event_bonus_used(self, user_id: int, event_key: str) -> int:
+        return 0
+
+    def event_bonus_add(self, user_id: int, event_key: str, amount: int, now: float, keep_days: int) -> None:
+        pass
+
 
 class StubNotices(INoticeRepo):
     def for_guild(self, guild_id: int) -> Self:
