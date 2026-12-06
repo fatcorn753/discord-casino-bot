@@ -492,6 +492,7 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "運営",
         "クイズ",
         "貸付",
+        "イベント",
         "競馬",
         "会社",
         "地下",

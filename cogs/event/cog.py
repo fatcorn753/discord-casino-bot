@@ -9,14 +9,16 @@ import logging
 from typing import TYPE_CHECKING, Any
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
 from cogs.event.texts import event_copy
-from cogs.shared import logthrottle, ui
+from cogs.shared import approval_guard, logthrottle, ui
 from cogs.shared.announce import announce_channel
 from cogs.shared.bridges import BotBridges, IEventAdminBridge
 from cogs.shared.tasks import run_for_allowed_guilds
-from domain import events
+from domain import events, schedule
+from domain.ports import get_catalogs
 from domain.ports.clock import IClock
 from domain.ports.contracts import ManualEventRow
 from domain.ports.repos import IGuildRepo
@@ -31,6 +33,10 @@ if TYPE_CHECKING:
 def _event_channel(guild: discord.Guild, m: ManualEventRow) -> discord.abc.GuildChannel | None:
     """特別イベントの開始を告知したチャンネル（消えていれば None → 告知チャンネルに出す）。"""
     return guild.get_channel(m["channel_id"]) if m.get("channel_id") else None
+
+
+def _tz_label(utc_offset: float) -> str:
+    return "日本時間" if utc_offset == 9 else f"UTC{utc_offset:+g}"
 
 
 class EventCog(commands.Cog, IEventAdminBridge):
@@ -56,6 +62,46 @@ class EventCog(commands.Cog, IEventAdminBridge):
         bridges = getattr(self.bot, "bridges", None)
         if isinstance(bridges, BotBridges):
             bridges.unregister(IEventAdminBridge, self)
+
+    group = app_commands.Group(
+        name="イベント", description="🔥 今日・明日の予定（くじ・ビンゴ、競馬、突発イベント）", guild_only=True
+    )
+
+    @group.command(name="予定", description="今日と明日の、くじ・ビンゴ、競馬、突発イベントの時刻を見る")
+    async def schedule_table(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_message(embed=self.schedule_embed(ui.guild_id_of(interaction)), ephemeral=True)
+
+    def schedule_embed(self, guild_id: int) -> discord.Embed:
+        """今日と明日の予定表。今日の終わった予定は取り消し線にする。"""
+        now = self._clock.now()
+        offset = self._clock.offset_hours()
+        raffle_cfg = get_catalogs().economy().raffle
+        horse_on = not approval_guard.feature_off(self._guild_repo, guild_id, "horse")
+        minutes = now.hour * 60 + now.minute
+        parts: list[str] = []
+        for add, label in ((0, "今日"), (1, "明日")):
+            day = now.date() + datetime.timedelta(days=add)
+            items = schedule.day_items(
+                day,
+                guild_id,
+                offset,
+                raffle_open_hour=raffle_cfg.schedule_open_hour,
+                raffle_close_hour=raffle_cfg.schedule_close_hour,
+                horse_on=horse_on,
+            )
+            lines = []
+            for it in items:
+                line = f"{it.icon} **{it.title}**　{it.detail}"
+                lines.append(f"~~{line}~~" if add == 0 and it.end_min <= minutes else line)
+            parts.append(f"**{label}（{day.month}/{day.day}）**\n" + "\n".join(lines))
+        manual = self._events.manual_active(guild_id)
+        if manual is not None:
+            title, _ = event_copy(manual["game"])
+            parts.insert(
+                0,
+                f"🔥 **特別イベント開催中**　{title}（<t:{int(manual['ends'])}:t> まで、勝ち分が{1 + manual['boost'] / 100:g}倍）",
+            )
+        return ui.embed(f"📅 イベントの予定（{_tz_label(offset)}）", "\n\n".join(parts), ui.INFO)
 
     @tasks.loop(minutes=1)
     async def tick(self) -> None:
