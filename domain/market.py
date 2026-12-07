@@ -315,9 +315,14 @@ def buy_quote(amount: int, price: float, spread: float = 0.0) -> tuple[int, int,
     return 0, 0, 0
 
 
+def sell_gross(units: int, price: float) -> int:
+    """units 口の売値の総額（手数料を引く前）。"""
+    return int(round(units * price / UNIT, 6) // 1)  # 小数の誤差で1ペリカずれないよう丸めてから切り捨てる
+
+
 def sell_quote(units: int, price: float, spread: float = 0.0) -> tuple[int, int]:
     """units 口を売ったときの (受け取る額, 手数料)。spread は動的スプレッド（#155）。"""
-    gross = int(round(units * price / UNIT, 6) // 1)  # 小数の誤差で1ペリカずれないよう丸めてから切り捨てる
+    gross = sell_gross(units, price)
     fee = _fee(gross, spread)
     return max(0, gross - fee), fee
 

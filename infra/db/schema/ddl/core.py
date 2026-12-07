@@ -144,6 +144,31 @@ RTP_LEVEL_DDL = """
         PRIMARY KEY (guild_id, game)
     )"""
 
+RECALL_RUNS_DDL = """
+    CREATE TABLE IF NOT EXISTS recall_runs (       -- 資産の回収（一回きりの移行。manage.py recall --apply）の実行履歴（v28）
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        tag        TEXT    NOT NULL UNIQUE,
+        applied_at REAL    NOT NULL,
+        k          REAL    NOT NULL,                -- 圧縮の折れ目 K
+        tau        REAL    NOT NULL,                -- 圧縮の傾き τ
+        backup     TEXT    NOT NULL DEFAULT '',     -- 実行前のバックアップの場所
+        summary    TEXT    NOT NULL DEFAULT '{}'    -- サーバーごとの前後の合計・行数・準備率（JSON）
+    )"""
+
+RECALL_USERS_DDL = """
+    CREATE TABLE IF NOT EXISTS recall_users (      -- 資産の回収で、人ごとにかけた圧縮率と回収額（v28）
+        run_id     INTEGER NOT NULL,
+        guild_id   INTEGER NOT NULL,
+        user_id    INTEGER NOT NULL,
+        ratio      REAL    NOT NULL CHECK (ratio > 0 AND ratio <= 1),
+        net_before INTEGER NOT NULL,
+        net_after  INTEGER NOT NULL,
+        recalled   INTEGER NOT NULL,                -- 純資産の減った額（net_before − net_after）
+        titled     INTEGER NOT NULL DEFAULT 0 CHECK (titled IN (0, 1)),   -- 記念称号を贈ったら 1
+        PRIMARY KEY (run_id, guild_id, user_id),
+        FOREIGN KEY (run_id) REFERENCES recall_runs (id) ON DELETE CASCADE
+    )"""
+
 STATEMENTS: tuple[str, ...] = (
     ACCOUNTS_DDL,
     USER_DAILY_DDL,
@@ -156,4 +181,6 @@ STATEMENTS: tuple[str, ...] = (
     PLAY_STATE_DDL,
     MISSIONS_DDL,
     RTP_LEVEL_DDL,
+    RECALL_RUNS_DDL,
+    RECALL_USERS_DDL,
 )

@@ -159,8 +159,13 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         price: float,
         symbol: str = DEFAULT,
         taxable: bool = False,
+        *,
+        fee_free: bool = False,
     ) -> CryptoResult:
-        """crypto_sell の本体（呼び出し側が、ロックとトランザクションの中で使う）。taxable=True なら、利益に税がかかる。"""
+        """crypto_sell の本体（呼び出し側が、ロックとトランザクションの中で使う）。taxable=True なら、利益に税がかかる。
+
+        fee_free=True は資産の回収の強制売却用で、手数料もスプレッドも取らない。
+        """
         name = market_mod.BY_KEY[symbol].name
         have, cost = self._crypto_holding_for(guild_id, user_id, symbol)
         if have <= 0:
@@ -168,7 +173,10 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         units = have if units is None else units
         if units < 1 or units > have:
             return CryptoResult(False, fail("crypto_sell_range", max_lots=market_mod.lots(have)))
-        proceeds, fee = market_mod.sell_quote(units, price, self._spread_for(symbol))
+        if fee_free:
+            proceeds, fee = market_mod.sell_gross(units, price), 0
+        else:
+            proceeds, fee = market_mod.sell_quote(units, price, self._spread_for(symbol))
         if proceeds < 1 and units != have:
             return CryptoResult(False, fail("crypto_proceeds_too_small"))
         removed = (

@@ -41,8 +41,9 @@ from infra.db.schema.migrations_v24 import migrate_v23_to_v24
 from infra.db.schema.migrations_v25 import migrate_v24_to_v25
 from infra.db.schema.migrations_v26 import migrate_v25_to_v26
 from infra.db.schema.migrations_v27 import migrate_v26_to_v27
+from infra.db.schema.migrations_v28 import migrate_v27_to_v28
 
-CURRENT_SCHEMA_VERSION = 27
+CURRENT_SCHEMA_VERSION = 28
 
 
 @dataclass(frozen=True)
@@ -214,6 +215,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=27,
         name="v26_to_v27_title_names",
         fn=migrate_v26_to_v27,
+    ),
+    MigrationStep(
+        version=28,
+        name="v27_to_v28_recall_runs",
+        fn=migrate_v27_to_v28,
     ),
 )
 
