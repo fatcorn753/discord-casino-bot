@@ -10,6 +10,9 @@
       資産の回収（一回きり。docs/denomination-plan.md）。--apply なしは DB の写しで流して結果を見るだけ。
       --apply は Bot を止めてから。バックアップ（<DB>.bak-pre-recall-<TAG>）を取り、1 トランザクションで流す
 
+  .venv/bin/python manage.py flows [--db PATH] [--days 7] [--guild サーバーID]
+      経済の蛇口（増えたお金）と吐き口（消えたお金）をサーバーごとに集計する（読み取り専用。インフレの早期発見用）
+
 Bot の起動中に実行しても安全（SQLite の同じ DB に、トランザクションで書き込む）。ただし recall --apply は Bot を止めてから。
 """
 
@@ -26,7 +29,10 @@ from infra.catalogs import bind_catalogs
 bind_catalogs()
 
 from domain import approval  # noqa: E402
+from domain import flows as flows_mod  # noqa: E402
 from domain.ports.repos import IGuildRepo, IWalletRepo  # noqa: E402
+from infra.clock import offset_hours  # noqa: E402
+from infra.db import flows_reader  # noqa: E402
 from infra.db.repositories import RepositoryBundle, open_repositories  # noqa: E402
 from infra.db.schema import CURRENT_SCHEMA_VERSION, MigrationReport, initialize_db  # noqa: E402
 from infra.db.schema.recall import RecallError, RecallReport, RecallRunner  # noqa: E402
@@ -245,6 +251,99 @@ def cmd_recall(args: argparse.Namespace, target_db: str) -> int:
 ANNOUNCE_BODY_MAX = 4000  # 埋め込みの本文の上限 4096 字に収める
 
 
+def _day_text(ts: float) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(ts))
+
+
+def _kind_label(kind: str, labels: dict[str, str]) -> str:
+    return labels.get(kind, kind)
+
+
+def _kind_line(t: flows_mod.KindTotal, labels: dict[str, str], *, drain: bool) -> str:
+    amount = -t.net if drain else t.net
+    mixed = f"（＋{t.pos:,} / −{-t.neg:,}）" if t.pos and t.neg else ""
+    return f"  {_kind_label(t.kind, labels):<24s}{amount:>14,}{f'  {t.count:,}件' if t.count else ''}{mixed}"
+
+
+def format_flows(
+    guild_id: int, name: str, data: flows_reader.GuildFlowData, days: int, since: float, until: float
+) -> str:
+    """1 サーバー分の集計を人間向けの文字列にする（人名・ユーザーID は出さない）。"""
+    from cogs.economy.financials import KIND_LABELS  # discord を読み込むので、使うときだけ
+
+    labels = {**KIND_LABELS, flows_mod.HOUSE_GRANT_KIND: "会社の買取（帝愛が新しく出した分）"}
+    s = flows_mod.summarize(data.rows, data.house_grants)
+    out = [
+        f"== サーバー {guild_id}  {name or '?'} ==",
+        f"期間: {_day_text(since)} 〜 {_day_text(until)}（{days}日）  アクティブ: {data.active_users:,}人",
+        "",
+        "【蛇口】増えたお金（機関 → プレイヤー）",
+        *[_kind_line(t, labels, drain=False) for t in s.faucets],
+        f"  {'合計':<24s}{s.faucet_total:>14,}",
+        "",
+        "【吐き口】消えたお金（プレイヤー → 機関）",
+        *[_kind_line(t, labels, drain=True) for t in s.drains],
+        f"  {'合計':<24s}{s.drain_total:>14,}",
+        "",
+        f"差し引き（蛇口 − 吐き口）: {s.net:+,}  / 1日あたり {s.net / days:+,.0f}",
+    ]
+    if s.group_nets or s.game_nets:
+        out += ["", "【純額】賭け金と払い戻しなど、対になるものの合計（＋は M が増えた、−は減った）"]
+        out += [f"  {label:<24s}{net:>+14,}" for label, net in s.group_nets]
+        out += [f"  ゲーム:{game:<18s}{net:>+14,}" for game, net in s.game_nets]
+    out += [
+        "",
+        f"内側の移動（参考）: 総額 {s.internal_gross:,} / 純額 {s.internal_net:+,}"
+        "（純額が 0 でないのは、P2P の手数料など機関へ出た分や、預金・会社資金への移し替え）",
+    ]
+    if s.unclassified:
+        out += ["", "【未分類】分類表に無い kind（domain/flows.py に足す）"]
+        out += [f"  {t.kind or '(kind なし)':<24s}{t.net:>+14,}  {t.count:,}件" for t in s.unclassified]
+    else:
+        out += ["未分類: なし"]
+    sup = data.supply
+    per = f"{sup.total // data.active_users:,}" if data.active_users else "-"
+    start = flows_mod.start_supply_estimate(sup, s.net)
+    rate = flows_mod.growth_rate(start, s.net)
+    out += [
+        "",
+        f"今のお金の総量 M: {sup.total:,}  （現金 {sup.cash:,} / 預金 {sup.deposits:,} / 会社資金 {sup.company_funds:,}）",
+        f"  1人あたり（アクティブ人数で割る）: {per}",
+        f"期間の初めの M（推定 = M − 差し引き）: {start:,}  増加率: " + (f"{rate:+.1%}" if rate is not None else "-"),
+        "※ 買取プールから出た分と、維持費・変動費は台帳に出ないので含まない",
+    ]
+    return "\n".join(out)
+
+
+def _utc_offset_hours() -> float:
+    """会社の日付の切り替えと同じ時差。config.json が無ければ既定値。"""
+    try:
+        return offset_hours(_read_config())
+    except (OSError, ValueError):
+        return offset_hours({})
+
+
+def cmd_flows(args: argparse.Namespace, target_db: str) -> int:
+    until = time.time()
+    since = until - args.days * 86400
+    try:
+        conn = flows_reader.open_readonly(target_db)
+        try:
+            names = flows_reader.guild_names(conn)
+            reports = flows_reader.read_all(conn, since, until, args.guild, _utc_offset_hours())
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        print(f"エラー: DB を読めませんでした（{e}）。migrate 済みの DB を指定してください。", file=sys.stderr)
+        return 2
+    if not reports:
+        print("期間内に台帳の記録があるサーバーはありません。")
+    for data in reports:
+        print(format_flows(data.guild_id, names.get(data.guild_id, ""), data, args.days, since, until))
+        print()
+    return 0
+
+
 def _read_config() -> dict:
     with open(CONFIG_PATH, encoding="utf-8") as f:
         return json.load(f)
@@ -331,12 +430,21 @@ def main(argv=None) -> int:
     r.add_argument("--tag", default="", help="実行の名前（バックアップのファイル名にも使う。既定は日時）")
     r.add_argument("--users", action="store_true", help="人ごとの圧縮率と回収額も出す（ユーザーID）")
     r.add_argument("--json", default="", help="要約を JSON で書き出す先")
+    f = sub.add_parser("flows", help="経済の蛇口と吐き口の集計（読み取り専用）")
+    f.add_argument("--db", default=None, help="対象の SQLite DB ファイルパス")
+    f.add_argument("--days", type=int, default=7, help="集計する日数（既定 7）")
+    f.add_argument("--guild", type=int, default=None, help="1つのサーバーだけ集計する（サーバーID）")
     args = p.parse_args(argv)
-    if args.command in ("migrate", "recall"):
+    if args.command == "flows" and args.days <= 0:
+        print("エラー: --days は 1 以上にしてください。", file=sys.stderr)
+        return 2
+    if args.command in ("migrate", "recall", "flows"):
         target_db = args.db or DB_PATH
         if not os.path.exists(target_db):
             print(f"エラー: {target_db} が見つかりません。", file=sys.stderr)
             return 2
+        if args.command == "flows":
+            return cmd_flows(args, target_db)
         return cmd_migrate(args, target_db) if args.command == "migrate" else cmd_recall(args, target_db)
     if args.command == "grant" and not (0 < args.amount <= 10_000_000 and args.guild_id > 0 and args.user_id > 0):
         print("エラー: サーバーID・ユーザーIDは正の数、金額は 1〜10,000,000 にしてください。", file=sys.stderr)

@@ -22,7 +22,7 @@
 | パス | 内容 |
 |---|---|
 | `main.py` | Composition Root（Bot 起動点）。設定を読み、`infra` と `services` を組み立て、`cogs/loader.py` で Cog を読み込む |
-| `manage.py` | Composition Root（持ち主向け CLI 管理ツール）。`grant` でペリカ付与、`servers` で許可状況参照、`migrate [--db PATH] [--check] [--legacy-guild-id ID]` でスキーマ移行・事前検証（ここまでは `discord.py` 非依存）、`announce 本文.txt [--title] [--guild] [--send]` で Bot と同じトークンで一時接続してお知らせを告知チャンネルへ出す |
+| `manage.py` | Composition Root（持ち主向け CLI 管理ツール）。`grant` でペリカ付与、`servers` で許可状況参照、`migrate [--db PATH] [--check] [--legacy-guild-id ID]` でスキーマ移行・事前検証（ここまでは `discord.py` 非依存）、`flows [--db PATH] [--days 7] [--guild ID]` で経済の蛇口・吐き口・お金の総量をサーバーごとに集計（読み取り専用。分類表は `domain/flows.py`）、`announce 本文.txt [--title] [--guild] [--send]` で Bot と同じトークンで一時接続してお知らせを告知チャンネルへ出す |
 | `config.example.json` | 設定ファイルの見本（トークンなどは空）。`config.json` を作るときのひな形 |
 | `config.json` | 実際の設定（Bot のトークンなど）。**秘匿情報なので Git に入れない**（`.gitignore` 済み） |
 | `config.json.migrated-to-server` | 古い設定ファイルの控え。`config.json.*` として Git に入れない |
