@@ -277,10 +277,12 @@ class LaborRepo(ScopedRepo, ILaborRepo):
 
     def _labor_flush(self, guild_id: int, user_id: int, row: dict[str, Any]) -> int:
         """受け取る前の稼ぎを、残高に移す（収入）。残高に入った額（天引きの前）を返す。"""
-        amount = row["pot"]
-        if amount <= 0:
+        pot = row["pot"]
+        if pot <= 0:
             return 0
         self._account.ensure(guild_id, user_id)
+        # 新しいお金が生まれるのは、pot が残高に移るこの 1 回だけ。景気連動はここだけでかける（クリック・作業員の加算にはかけない）
+        amount = self._account.throttle(guild_id, pot)
         skimmed = teiai.labor_skim(amount)  # 地下労働なので、帝愛がピンハネする（借金の有無に関わらず）
         net = amount - skimmed
         self._account.apply(guild_id, user_id, amount, "地下作業:稼ぎ", income=net, kind="labor_earn")

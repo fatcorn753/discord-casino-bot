@@ -172,6 +172,13 @@ class LivingCostSectionContract:
 
 
 @dataclass(frozen=True)
+class ThrottleSectionContract:
+    per_capita_target: int
+    floor: float
+    active_days: int
+
+
+@dataclass(frozen=True)
 class TransferSectionContract:
     fee_rate: float
     daily_limit: int
@@ -284,6 +291,7 @@ class StreamSectionContract:
 class EconomyCatalogContract:
     wallet: WalletSectionContract
     living_cost: LivingCostSectionContract
+    throttle: ThrottleSectionContract
     transfer: TransferSectionContract
     loans: LoansSectionContract
     quizpay: QuizpaySectionContract

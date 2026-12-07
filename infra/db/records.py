@@ -103,16 +103,17 @@ class RecordRepo(ScopedRepo, IRecordRepo):
                     (g, user_id, d, m.id, min(progress, m.target), int(done)),
                 )
                 if done:
+                    reward = self._account.throttle(g, m.reward)  # 景気連動
                     self._account.apply(
-                        g, user_id, m.reward, f"ミッション報酬:{m.name}", income=m.reward, kind="mission_reward"
+                        g, user_id, reward, f"ミッション報酬:{m.name}", income=reward, kind="mission_reward"
                     )
-                    completed.append((m, m.reward))
+                    completed.append((m, reward))
             if completed:
                 n = self._scalar(
                     "SELECT COUNT(*) FROM missions WHERE guild_id=? AND user_id=? AND day=? AND done=1", (g, user_id, d)
                 )
                 if n >= missions_mod.PER_DAY:
-                    bonus = missions_mod.COMPLETE_BONUS
+                    bonus = self._account.throttle(g, missions_mod.COMPLETE_BONUS)  # 景気連動
                     self._account.apply(
                         g, user_id, bonus, "ミッション全達成ボーナス", income=bonus, kind="mission_bonus"
                     )

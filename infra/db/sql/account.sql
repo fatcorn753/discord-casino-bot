@@ -98,3 +98,27 @@ ON CONFLICT (guild_id, user_id) DO UPDATE SET
     games_played = user_play_stats.games_played + 1,
     total_won = user_play_stats.total_won + excluded.total_won,
     biggest_win = MAX(user_play_stats.biggest_win, excluded.biggest_win);
+
+-- name: select_money_cash
+-- 景気連動: プレイヤーの現金（負の残高は 0 とみなす）
+SELECT COALESCE(SUM(MAX(balance, 0)), 0)
+FROM accounts
+WHERE guild_id = ?;
+
+-- name: select_money_deposits
+-- 景気連動: 帝愛への預金
+SELECT COALESCE(SUM(amount), 0)
+FROM teiai_deposits
+WHERE guild_id = ?;
+
+-- name: select_money_company_funds
+-- 景気連動: 会社の資金
+SELECT COALESCE(SUM(funds), 0)
+FROM companies
+WHERE guild_id = ?;
+
+-- name: select_active_users
+-- 景気連動: 指定時刻以降に台帳の記録がある人数
+SELECT COUNT(DISTINCT user_id)
+FROM ledger
+WHERE guild_id = ? AND ts >= ?;

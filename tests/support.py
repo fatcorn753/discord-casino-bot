@@ -364,3 +364,17 @@ def make_weekly_cog(bot: Any):
         bot.repos.guild,
         clock=bot.services.clock,
     )
+
+
+def patch_throttle(monkeypatch: Any, **changes: Any) -> None:
+    """テスト用: 景気連動の数字（catalogs/economy.yaml の throttle）を差し替える。
+
+    入口の額を固定値で確かめるテストは、per_capita_target を大きくして M を目標以下に保つ（景気を平常にする）。
+    """
+    import dataclasses
+
+    from infra import catalogs
+
+    real = catalogs.economy()
+    patched = dataclasses.replace(real, throttle=dataclasses.replace(real.throttle, **changes))
+    monkeypatch.setattr("infra.db.account.catalogs.economy", lambda: patched)

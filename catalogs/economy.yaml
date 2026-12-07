@@ -14,6 +14,12 @@ living_cost:
   exemption: 100000
   rate: 0.002
 
+# 景気連動の入口: お金の総量が目標 T（1人あたり × 最近 active_days 日に台帳記録のある人数）を超えると、入口の額に 1−(M−T)/T（下限 floor）をかける
+throttle:
+  per_capita_target: 10000
+  floor: 0.1
+  active_days: 7
+
 transfer:
   fee_rate: 0.10
   daily_limit: 20000

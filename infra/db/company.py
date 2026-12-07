@@ -314,7 +314,9 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
 
     def _budget_for(self, guild_id: int, day: str) -> int:
         """帝愛物産の買取予算（買取プールの残高と、今日の買取枠の残り）。"""
-        grant = self._house.house_grant_left_for(guild_id, day, company_mod.DAILY_GRANT)
+        grant = self._house.house_grant_left_for(
+            guild_id, day, self._account.throttle(guild_id, company_mod.DAILY_GRANT)
+        )  # 景気連動: 帝愛が新しく出す買取代金の上限を絞る
         return self._house.house_balance_for(guild_id) + grant
 
     def _view(self, c: dict[str, Any], now: float) -> CompanyView:

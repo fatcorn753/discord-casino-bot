@@ -3,8 +3,10 @@
 クエリ定義は infra/db/sql/account.sql にある。
 """
 
+from domain import economy_throttle
 from domain.ports.bridges import IDebtLifecycleHook, NoOpDebtLifecycleHook
 from domain.types import INITIAL_BALANCE
+from infra import catalogs
 from infra.db.base import EcoDb, fetch_scalar
 from infra.db.sql_loader import sql
 
@@ -177,3 +179,24 @@ class AccountCore:
             sql("account", "upsert_game_result"),
             (guild_id, user_id, won, max(0, net)),
         )
+
+    # ------------------------------------------------------------------ #
+    # 景気連動の入口（読み取りだけ。呼び出し側のトランザクション内で使う） #
+    # ------------------------------------------------------------------ #
+    def throttle_multiplier(self, guild_id: int) -> float:
+        """いまの入口の倍率 g。入口を払うたびに、その場で M（現金＋帝愛の預金＋会社の資金）を数える。"""
+        cfg = catalogs.economy().throttle
+        total = sum(
+            int(fetch_scalar(self._conn, sql("account", q), (guild_id,)))
+            for q in ("select_money_cash", "select_money_deposits", "select_money_company_funds")
+        )
+        since = self._db.now_ts() - cfg.active_days * 86400
+        active = int(fetch_scalar(self._conn, sql("account", "select_active_users"), (guild_id, since)))
+        target = economy_throttle.money_target(cfg.per_capita_target, active)
+        return economy_throttle.multiplier(total, target, cfg.floor)
+
+    def throttle(self, guild_id: int, amount: int) -> int:
+        """入口の額 amount に、いまの倍率 g をかけた額（切り捨て、もとが 1 以上なら最低 1）。"""
+        if amount <= 0:
+            return amount
+        return economy_throttle.throttled(amount, self.throttle_multiplier(guild_id))

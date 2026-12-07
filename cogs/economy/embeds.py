@@ -4,6 +4,7 @@ from typing import Any
 
 import discord
 
+from cogs.economy import texts
 from cogs.shared import ui
 from cogs.shared.messages import format_history
 from domain import missions as missions_mod
@@ -113,9 +114,10 @@ def daily_embed(
         debt_line += f"💸 借金の返済に天引きされた: **{ui.pelica(result.repaid)}**\n"
     if result.seed:
         debt_line += f"🕴️ 帝愛が種銭を貸し付けた: **{ui.pelica(result.seed)}**（借金に加わります）\n"
+    economy = texts.ECONOMY_NORMAL if result.throttle >= 1.0 else texts.economy_hot(result.throttle)
     lead = f"{season.daily_line}\n" if season and season.daily_line else ""
     body = (
-        f"{lead}{boost}**+{ui.pelica(result.amount)}**\n{debt_line}連続ログイン: **{result.streak}日**（明日は {ui.pelica(next_bonus)}）\n残高: **{ui.pelica(result.balance)}**\n\n"
+        f"{lead}{boost}**+{ui.pelica(result.amount)}**\n{debt_line}連続ログイン: **{result.streak}日**（明日は {ui.pelica(next_bonus)}）\n残高: **{ui.pelica(result.balance)}**\n{economy}\n\n"
         f"🕛 次のボーナスは **{next_label}**（<t:{next_ts}:R>）から。6時間ごと（0・6・12・18時）に受け取れます。"
     )
     if season and season.daily_title:  # 季節の見出しは、自前の絵文字で始まるので ✅ を付けない

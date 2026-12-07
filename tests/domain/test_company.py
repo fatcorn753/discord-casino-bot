@@ -6,6 +6,7 @@ from domain import company as co
 from domain import teiai
 from domain.errors import Failure
 from infra.db.repositories import open_repositories
+from tests.support import patch_throttle
 
 pytestmark = pytest.mark.real_scope
 
@@ -173,6 +174,7 @@ def test_ship_is_limited_by_the_house_budget(eco, monkeypatch):
 
 def test_daily_grant_covers_the_shortfall_up_to_the_cap_and_resets_next_day(eco, monkeypatch):
     monkeypatch.setattr(co, "DAILY_GRANT", 300)
+    patch_throttle(monkeypatch, per_capita_target=10**9)  # 景気は平常（入口を絞らない）
     found(eco)
     t = NOON + DAY / 2
     eco.company.company_get(U, t)  # 先に日次精算を済ませる

@@ -22,6 +22,7 @@ from domain.ports.catalog_types.economy import (
     TeiaiCatalogContract,
     TeiaiStatusContract,
     ThermostatSectionContract,
+    ThrottleSectionContract,
     TransferSectionContract,
     WalletSectionContract,
     WeeklySectionContract,
@@ -215,6 +216,13 @@ class LivingCostSection(LivingCostSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class ThrottleSection(ThrottleSectionContract):
+    per_capita_target: int = Field(gt=0)
+    floor: float = Field(gt=0, le=1)
+    active_days: int = Field(gt=0)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class LoansSection(LoansSectionContract):
     user_min_principal: int = Field(gt=0)
     min_term_days: int = Field(gt=0)
@@ -322,6 +330,7 @@ class StreamSection(StreamSectionContract):
 class EconomyCatalog(EconomyCatalogContract):
     wallet: WalletSection
     living_cost: LivingCostSection
+    throttle: ThrottleSection
     transfer: TransferSection
     loans: LoansSection
     quizpay: QuizpaySection

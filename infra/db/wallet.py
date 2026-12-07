@@ -4,6 +4,7 @@ import datetime
 import math
 
 from domain import teiai
+from domain.economy_throttle import throttled
 from domain.errors import fail
 from domain.ports.bridges import (
     IBankCashFlow,
@@ -181,6 +182,8 @@ class WalletRepo(ScopedRepo, IWalletRepo):
             amount = round(
                 amount * (1 + self._relics.relic_buffs_for(gid, user_id).get("daily", 0.0))
             )  # 発掘品（王家の黄金冠）の効果
+            throttle = self._account.throttle_multiplier(gid)  # 景気連動: 新しく生まれるお金を、お金の総量に応じて絞る
+            amount = throttled(amount, throttle)
             debt_before = self._account.debt(gid, user_id)
             skimmed = teiai.skim(amount) if debt_before > 0 else 0  # 借金中は、帝愛がピンハネ（借金の元本は減らない）
             credit = amount - skimmed
@@ -219,6 +222,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                 skimmed,
                 seed,
                 guarded,
+                throttle,
             )
 
     def active_daily_users(self, since: datetime.date, until: datetime.date) -> set[int]:
