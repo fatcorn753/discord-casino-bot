@@ -629,6 +629,18 @@ class CompanyBondOfferView(CompanyBondOfferRow):
     remaining: int
 
 
+class CompanyListRow(TypedDict):
+    """会社一覧（company_list の返り値の要素）。会社資金・在庫は載せない（非公開）。"""
+
+    owner_id: int
+    name: str
+    kind: str
+    level: int
+    dividend_rate: float
+    stakes_total: int  # この会社への出資の合計
+    bond_remaining: int  # 募集中の会社債枠の残り（募集していなければ 0）
+
+
 class CompanyBondRow(TypedDict):
     """会社債（company_bonds 表の行）。"""
 

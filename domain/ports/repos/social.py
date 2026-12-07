@@ -12,6 +12,7 @@ from domain.ports.contracts import (
     CompanyBondView,
     CompanyFlash,
     CompanyIrDraft,
+    CompanyListRow,
     CompanyShipResult,
     CompanyValuation,
     CompanyView,
@@ -464,6 +465,9 @@ class ICompanyRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def company_bond_offers_open(self, now: float) -> list[CompanyBondOfferView]:
+        raise NotImplementedError
+
+    def company_list(self, now: float) -> list[CompanyListRow]:
         raise NotImplementedError
 
     def company_bond_holdings(self, lender_id: int, now: float) -> list[CompanyBondView]:
