@@ -7,7 +7,7 @@ import pytest
 from domain import company as co
 from domain import missions
 from domain.economy_throttle import throttled
-from domain.types import DAILY_BASE, INITIAL_BALANCE
+from domain.types import DAILY_BASE, DAILY_STREAK_BONUS, INITIAL_BALANCE
 from infra import catalogs
 from infra.db.repositories import open_repositories
 from tests.support import patch_throttle, set_test_balance
@@ -84,7 +84,8 @@ def test_daily_is_full_when_money_is_small_and_throttled_when_large(eco):
     _make_rich(eco)
     cut = eco.wallet.claim_daily(U, TODAY + datetime.timedelta(days=1), 2)
     assert cut.ok and cut.throttle == CFG.floor
-    assert cut.amount == throttled(DAILY_BASE + 5, CFG.floor) < DAILY_BASE  # 連続ボーナス込みの額にかかる
+    # 連続ボーナス込みの額にかかる
+    assert cut.amount == throttled(DAILY_BASE + DAILY_STREAK_BONUS, CFG.floor) < DAILY_BASE
 
 
 def test_initial_grant_is_never_throttled(eco):

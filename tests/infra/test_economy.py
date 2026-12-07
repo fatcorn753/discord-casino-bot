@@ -7,7 +7,7 @@ from domain.types import DAILY_BASE, DAILY_STREAK_BONUS, DAILY_STREAK_CAP, INITI
 from infra.db.repositories import open_repositories
 from services.session import Sessions
 from tests.fakes import must
-from tests.support import set_test_debt
+from tests.support import patch_throttle, set_test_debt
 
 
 @pytest.fixture
@@ -84,7 +84,8 @@ def test_daily_streak_and_once_per_day(eco):
     assert r3.streak == 1 and r3.amount == DAILY_BASE
 
 
-def test_daily_streak_bonus_is_capped(eco):
+def test_daily_streak_bonus_is_capped(eco, monkeypatch):
+    patch_throttle(monkeypatch, per_capita_target=10**12)  # 30 日分の受け取りで M が目標を超えないよう景気を平常にする
     day = datetime.date(2026, 1, 1)
     last = None
     for i in range(30):

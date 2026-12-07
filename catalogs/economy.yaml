@@ -2,7 +2,7 @@
 wallet:
   initial_balance: 1000
   daily_base: 100
-  daily_streak_bonus: 5
+  daily_streak_bonus: 20
   daily_streak_cap: 20
   daily_slot_hours: 6
   max_notices: 5
