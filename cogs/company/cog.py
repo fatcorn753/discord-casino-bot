@@ -11,8 +11,9 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from cogs.company.broadcast import CompanyBroadcaster
-from cogs.company.embeds import bond_list_embed, holdings_embed, kind_label
-from cogs.company.views import CompanyPanel
+from cogs.company.embeds import bond_list_embed, company_list_embed, holdings_embed, kind_label
+from cogs.company.pick import company_choices, parse_owner_id
+from cogs.company.views import CompanyListView, CompanyPanel, lend_to
 from cogs.shared import ui
 from cogs.shared.announce import announce_channel
 from cogs.shared.messages import format_failure
@@ -73,6 +74,35 @@ class CompanyCog(commands.Cog):
     async def status(self, interaction: discord.Interaction) -> None:
         panel = CompanyPanel(self._company, interaction.user.id, ui.guild_id_of(interaction), self._broadcaster)
         await interaction.response.send_message(embed=panel.embed(), view=panel, ephemeral=True)
+
+    @group.command(name="一覧", description="このサーバーの会社を見て、募集中の会社債に融資する")
+    async def company_list(self, interaction: discord.Interaction) -> None:
+        rows = self._company.company_list(ui.guild_id_of(interaction))
+        if not rows:
+            await interaction.response.send_message(embed=company_list_embed([], 0, 1), ephemeral=True)
+            return
+        view = CompanyListView(self._company, interaction.user.id, interaction.guild, rows)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True, allowed_mentions=NONE)
+
+    async def _company_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        if interaction.guild_id is None:
+            return []
+        rows = self._company.company_list(interaction.guild_id)
+        return company_choices(rows, interaction.guild, current)
+
+    async def _resolve_owner(self, interaction: discord.Interaction, raw: str) -> int | None:
+        """autocomplete の値を社長の ID にする。数字でない・会社が無いときは、エラーを返して None。"""
+        owner_id = parse_owner_id(raw)
+        if owner_id is None or self._company.get(ui.guild_id_of(interaction), owner_id) is None:
+            await ui.reply_error(
+                interaction,
+                "会社を、候補から選んでください（`/会社 一覧` でも探せます）。",
+                title="会社が見つかりません",
+            )
+            return None
+        return owner_id
 
     # ------------------------------ ほかの人の会社への出資（#71） ------------------------------ #
     @group.command(name="出資", description="ほかの人の会社に出資する（払い戻しなし。配当を受け取れる）")
@@ -165,28 +195,16 @@ class CompanyCog(commands.Cog):
         await ui.reply_ok(interaction, "募集中の会社債枠を締め切りました。", title="募集を締め切りました")
 
     @group.command(name="融資", description="募集中の会社債を引き受ける（個人残高から会社資金へ融資）")
-    @app_commands.rename(owner="社長", amount="金額")
+    @app_commands.rename(company="会社", amount="金額")
     @app_commands.describe(
-        owner="融資する会社の社長", amount=f"引き受ける額（{company_mod.BOND_MIN_AMOUNT:,}ペリカから）"
+        company="融資する会社（募集中の会社が先に出ます）",
+        amount=f"引き受ける額（{company_mod.BOND_MIN_AMOUNT:,}ペリカから）",
     )
-    async def bond_buy(self, interaction: discord.Interaction, owner: discord.Member, amount: int) -> None:
-        gid = ui.guild_id_of(interaction)
-        ok, result = self._company.bond_buy(gid, interaction.user.id, owner.id, amount)
-        if not ok:
-            await ui.reply_error(interaction, format_failure(result), title="融資できません")
-            return
-        assert not isinstance(result, Failure)
-        await interaction.response.send_message(
-            embed=ui.ok_embed(
-                "📜 会社債を引き受けました",
-                f"{interaction.user.mention} が、{owner.mention} の **{result['company_name']}** に"
-                f" **{ui.pelica(result['principal'])}** を融資しました。\n"
-                f"満期: <t:{int(result['due_at'])}:R>（{result['term_days']}日）　"
-                f"基礎利息: **{ui.pelica(result['base_interest'])}**＋売上ボーナス {result['bonus_rate']:.0%}\n"
-                "満期時に会社資金から自動償還されます（会社が倒産すると元本割れのリスクがあります）。",
-            ),
-            allowed_mentions=NONE,
-        )
+    @app_commands.autocomplete(company=_company_autocomplete)
+    async def bond_buy(self, interaction: discord.Interaction, company: str, amount: int) -> None:
+        owner_id = await self._resolve_owner(interaction, company)
+        if owner_id is not None:
+            await lend_to(self._company, interaction, owner_id, amount)
 
     @group.command(name="社債一覧", description="募集中の会社債と、自分が保有している会社債を見る")
     async def bond_list(self, interaction: discord.Interaction) -> None:

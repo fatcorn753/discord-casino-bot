@@ -27,6 +27,7 @@ from domain.ports.contracts import (
     CompanyBondView,
     CompanyFlash,
     CompanyIrDraft,
+    CompanyListRow,
     CompanyShipResult,
     CompanyValuation,
     CompanyView,
@@ -790,6 +791,44 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 if rem <= 0:
                     continue
                 out.append(cast("CompanyBondOfferView", {**r, "remaining": rem}))
+            return out
+
+    def company_list(self, now: float) -> list[CompanyListRow]:
+        """サーバー内の会社一覧（Lv 降順 → 出資の合計の降順 → 社長 ID 順）。表示の前に各社を精算する（倒産した会社は出ない）。会社資金・在庫は返さない。"""
+        with self._db.tx():
+            gid = self._g()
+            self._expire_offers_for(gid, now)
+            stakes = {
+                r["owner_id"]: int(r["total"])
+                for r in self._all(
+                    "SELECT owner_id, SUM(amount) AS total FROM company_stakes WHERE guild_id=? GROUP BY owner_id",
+                    (gid,),
+                )
+            }
+            offers = {
+                r["owner_id"]: max(0, int(r["target"]) - int(r["raised"]))
+                for r in self._all(
+                    "SELECT owner_id, target, raised FROM company_bond_offers WHERE guild_id=? AND status='open'",
+                    (gid,),
+                )
+            }
+            out: list[CompanyListRow] = []
+            for row in self._all("SELECT * FROM companies WHERE guild_id=?", (gid,)):
+                c = dict(row)
+                if not self._settle(c, now):
+                    continue  # 倒産していたら、精算で消えている
+                out.append(
+                    {
+                        "owner_id": c["user_id"],
+                        "name": c["name"],
+                        "kind": c["kind"],
+                        "level": c["level"],
+                        "dividend_rate": c.get("dividend_rate") or 0.0,
+                        "stakes_total": stakes.get(c["user_id"], 0),
+                        "bond_remaining": offers.get(c["user_id"], 0),
+                    }
+                )
+            out.sort(key=lambda r: (-r["level"], -r["stakes_total"], r["owner_id"]))
             return out
 
     def _to_bond_views(self, gid: int, rows: list[dict[str, Any]], now: float) -> list[CompanyBondView]:

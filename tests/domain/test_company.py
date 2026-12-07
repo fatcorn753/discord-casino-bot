@@ -708,3 +708,36 @@ def test_flash_take_reports_each_close_once_and_only_when_on(eco):
     assert eco.company.company_flash_take(NOON + 3 * DAY) == []
     ok, f2 = eco.company.company_set_flash(V, True, NOON)
     assert not ok and isinstance(f2, Failure) and f2.code == "company_none"
+
+
+# ---------------------------------------------------------------------- #
+# 会社一覧（#345）
+# ---------------------------------------------------------------------- #
+def test_company_list_orders_by_level_then_stakes_and_shows_open_bond_offer(eco):
+    assert eco.company.company_list(NOON) == []
+    found(eco, U, "mine")
+    found(eco, V, "farm")
+    _seed_legacy_stake(eco, W, V, 200_000)
+    rows = eco.company.company_list(NOON)
+    assert [r["owner_id"] for r in rows] == [V, U]  # 同じ Lv なら出資の合計が多い方が先
+    assert rows[0]["stakes_total"] == 200_000 and rows[1]["stakes_total"] == 0
+    assert {r["bond_remaining"] for r in rows} == {0}
+    assert "funds" not in rows[0] and "stock" not in rows[0]  # 会社資金・在庫は出さない
+
+    assert eco.company.company_invest(U, 500_000, NOON)[0]  # 増築の費用を会社資金へ
+    assert eco.company.company_upgrade(U, NOON)[0]
+    assert eco.company.company_bond_offer(U, 50_000, 3, 0.02, 0.10, NOON)[0]
+    rows = eco.company.company_list(NOON)
+    assert [r["owner_id"] for r in rows] == [U, V]  # Lv が高い方が先
+    assert rows[0]["level"] == 2 and rows[0]["bond_remaining"] == 50_000 and rows[1]["bond_remaining"] == 0
+    assert rows[0]["name"] == "テスト商事" and rows[0]["dividend_rate"] == 0.0
+
+
+def test_company_list_drops_bankrupt_companies_and_is_per_guild(tmp_path):
+    repos = open_repositories(str(tmp_path / "t.db"), strict=True)
+    eco, other = repos.for_guild(G), repos.for_guild(G + 1)
+    found(eco)
+    assert other.company.company_list(NOON) == []  # 他のサーバーの会社は出ない
+    later = NOON + DAY * (co.BANKRUPT_DAYS + 30)
+    eco.company.company_withdraw(U, None, NOON)  # 会社資金を空にして、維持費を払えなくする
+    assert eco.company.company_list(later) == []

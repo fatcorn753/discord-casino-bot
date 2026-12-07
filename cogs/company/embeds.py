@@ -6,10 +6,12 @@ from cogs.company.texts import CONDITION_TEXT, KIND_BLURB, KIND_MARK, PANEL_HINT
 from cogs.shared import ui
 from domain import company as company_mod
 from domain.ports.contracts import (
+    CompanyBondBuyResult,
     CompanyBondOfferView,
     CompanyBondView,
     CompanyFlash,
     CompanyIrDraft,
+    CompanyListRow,
     CompanyView,
     StakeHolding,
 )
@@ -145,6 +147,39 @@ def bond_list_embed(offers: list[CompanyBondOfferView], holdings: list[CompanyBo
     else:
         e.add_field(name="💼 あなたの保有社債", value="保有中の会社債はありません。", inline=False)
     return e
+
+
+LIST_PAGE_SIZE = 10  # 1ページの会社数（Select の上限 25 と、embed の文字数に収まる範囲）
+
+
+def company_list_embed(rows: list[CompanyListRow], page: int, pages: int) -> discord.Embed:
+    """サーバーの会社一覧（/会社 一覧）の1ページ分。rows はそのページの会社。"""
+    if not rows:
+        return ui.embed("🏢 会社一覧", "まだ会社はありません。`/会社 設立` で作れます。", ui.INFO)
+    lines = []
+    for r in rows:
+        line = (
+            f"**{r['name']}**（{kind_label(r['kind'])} Lv{r['level']}）　社長 <@{r['owner_id']}>\n"
+            f"　配当率 {r['dividend_rate']:.0%}・出資の合計 {ui.pelica(r['stakes_total'])}"
+        )
+        if r["bond_remaining"] > 0:
+            line += f"\n　📜 会社債 募集中（残り {ui.pelica(r['bond_remaining'])}）"
+        lines.append(line)
+    e = ui.embed("🏢 会社一覧", "\n".join(lines), ui.INFO)
+    e.set_footer(text=f"{page + 1} / {pages} ページ・募集中の会社を選んで、融資ボタンを押せます")
+    return e
+
+
+def bond_result_embed(lender_id: int, owner_id: int, result: CompanyBondBuyResult) -> discord.Embed:
+    """会社債を引き受けたときの告知（/会社 融資 と、一覧の融資ボタンで共通）。"""
+    return ui.ok_embed(
+        "📜 会社債を引き受けました",
+        f"<@{lender_id}> が、<@{owner_id}> の **{result['company_name']}** に"
+        f" **{ui.pelica(result['principal'])}** を融資しました。\n"
+        f"満期: <t:{int(result['due_at'])}:R>（{result['term_days']}日）　"
+        f"基礎利息: **{ui.pelica(result['base_interest'])}**＋売上ボーナス {result['bonus_rate']:.0%}\n"
+        "満期時に会社資金から自動償還されます（会社が倒産すると元本割れのリスクがあります）。",
+    )
 
 
 def holdings_embed(rows: list[StakeHolding]) -> discord.Embed:

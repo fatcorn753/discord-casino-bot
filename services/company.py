@@ -9,6 +9,7 @@ from domain.ports.contracts import (
     CompanyBondView,
     CompanyFlash,
     CompanyIrDraft,
+    CompanyListRow,
     CompanyShipResult,
     CompanyView,
     StakeHolding,
@@ -29,6 +30,10 @@ class CompanyService:
 
     def get(self, guild_id: int, user_id: int) -> CompanyView | None:
         return self._repo(guild_id).company_get(user_id, self._clock.now_ts())
+
+    def company_list(self, guild_id: int) -> list[CompanyListRow]:
+        """サーバーの会社一覧（Lv 降順 → 出資の合計の降順）。"""
+        return self._repo(guild_id).company_list(self._clock.now_ts())
 
     def found(self, guild_id: int, user_id: int, name: str, kind: str) -> Outcome[CompanyView]:
         return self._repo(guild_id).company_found(user_id, name, kind, self._clock.now_ts())

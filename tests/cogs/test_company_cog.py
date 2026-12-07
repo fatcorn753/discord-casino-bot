@@ -218,8 +218,7 @@ def test_company_bond_commands_flow(setup):
     assert any("帝愛商事" in (f.value or "") for f in list_it.sent[0]["embed"].fields)
 
     buy_it = _It(lender)
-    owner = SimpleNamespace(id=U, mention=f"<@{U}>")
-    asyncio.run(cog.bond_buy.callback(cog, buy_it, owner, 30_000))
+    asyncio.run(cog.bond_buy.callback(cog, buy_it, str(U), 30_000))
     assert "引き受けました" in buy_it.sent[0]["embed"].title and "30,000" in buy_it.sent[0]["embed"].description
 
     panel = views.CompanyPanel(cog._company, U, 0)
@@ -380,3 +379,111 @@ def test_dividend_flash_only_when_on(setup):
     it.guild = guild
     asyncio.run(cog.dividend.callback(cog, it, 30))
     assert "配当率変更" in chan.sent[-1]["embed"].title and "30%" in chan.sent[-1]["embed"].description
+
+
+# ------------------------------ 会社一覧（#345） ------------------------------ #
+W = 2  # 社長役
+
+
+def _guild_it(uid, **kw):
+    it = _It(uid, **kw)
+    it.guild = SimpleNamespace(id=0, get_member=lambda i: SimpleNamespace(display_name=f"社長{i}"))
+    return it
+
+
+def _seed_played(repos, uid):
+    repos.wallet.balance(uid)
+    with repos.db.tx():
+        repos.db.conn.execute(
+            "INSERT INTO user_play_stats (guild_id, user_id, games_played) VALUES (0, ?, 5) "
+            "ON CONFLICT(guild_id, user_id) DO UPDATE SET games_played=5",
+            (uid,),
+        )
+
+
+def test_list_command_says_how_to_start_when_there_are_no_companies(setup):
+    repos, chan, guild, cog, now = setup
+    it = _guild_it(U)
+    asyncio.run(invoke(cog.company_list, cog, it))
+    assert "設立" in it.sent[0]["embed"].description and it.sent[0]["ephemeral"] and "view" not in it.sent[0]
+
+
+def test_list_command_lists_companies_and_lends_from_the_button(setup):
+    repos, chan, guild, cog, now = setup
+    repos.wallet.credit(W, 5_000_000, "テスト")
+    repos.company.company_found(W, "帝愛商事", "mine", now[0])
+    assert repos.company.company_bond_offer(W, 50_000, 3, 0.02, 0.1, now[0])[0]
+    _seed_played(repos, U)
+    it = _guild_it(U)
+    asyncio.run(invoke(cog.company_list, cog, it))
+    sent = it.sent[0]
+    desc = sent["embed"].description
+    assert "帝愛商事" in desc and f"<@{W}>" in desc and "Lv1" in desc and "会社債 募集中" in desc
+    view = sent["view"]
+    assert not any("出資" in (getattr(c, "label", "") or "") for c in view.children)
+
+    # 会社を選ぶ前は、金額入力へ進めない
+    it2 = _guild_it(U)
+    asyncio.run(button(view, "融資").callback(as_interaction(it2)))
+    assert "会社を選んでいません" in it2.sent[0]["embed"].title and not it2.modals
+
+    assert [o.value for o in view.children[0].options] == [str(W)]
+    it3 = _guild_it(U, values=[str(W)])
+    asyncio.run(view.children[0].callback(as_interaction(it3)))
+    assert view.picked == W and view.children[0].options[0].default
+
+    it4 = _guild_it(U)
+    asyncio.run(button(view, "融資").callback(as_interaction(it4)))
+    modal = it4.modals[0]
+    modal.amount._value = "10,000"
+    it5 = _guild_it(U)
+    asyncio.run(modal.on_submit(as_interaction(it5)))
+    assert "会社債を引き受けました" in it5.sent[0]["embed"].title
+    assert repos.company.company_bond_holdings(U, now[0])[0]["principal"] == 10_000
+    assert it5.sent[0]["allowed_mentions"].users is False
+
+    modal.amount._value = "abc"
+    it6 = _guild_it(U)
+    asyncio.run(modal.on_submit(as_interaction(it6)))
+    assert "金額が正しくありません" in it6.sent[0]["embed"].title
+
+
+def test_list_pages_over_page_size(setup):
+    repos, chan, guild, cog, now = setup
+    from cogs.company.embeds import LIST_PAGE_SIZE
+
+    n = LIST_PAGE_SIZE + 3
+    for uid in range(100, 100 + n):
+        repos.wallet.credit(uid, 5_000_000, "テスト")
+        assert repos.company.company_found(uid, f"会社{uid}", "mine", now[0])[0]
+    it = _guild_it(U)
+    asyncio.run(invoke(cog.company_list, cog, it))
+    view = it.sent[0]["view"]
+    assert view.pages == 2 and len(view.rows) == n
+    assert button(view, "融資").disabled  # 募集中の会社がなければ、選べるものがない
+    assert button(view, "前へ").disabled and not button(view, "次へ").disabled
+    it2 = _guild_it(U)
+    asyncio.run(button(view, "次へ").callback(as_interaction(it2)))
+    assert button(view, "次へ").disabled
+    assert "2 / 2" in it2.edited[0]["embed"].footer.text
+
+
+def test_bond_command_takes_the_company_from_autocomplete_value(setup):
+    repos, chan, guild, cog, now = setup
+    repos.wallet.credit(W, 5_000_000, "テスト")
+    repos.company.company_found(W, "帝愛商事", "mine", now[0])
+    assert repos.company.company_bond_offer(W, 50_000, 3, 0.02, 0.1, now[0])[0]
+    _seed_played(repos, U)
+
+    it = _guild_it(U)
+    choices = asyncio.run(cog._company_autocomplete(as_interaction(it), "帝愛"))
+    assert [(c.name, c.value) for c in choices] == [(f"帝愛商事（社長{W}）", str(W))]
+
+    ok = _guild_it(U)
+    asyncio.run(invoke(cog.bond_buy, cog, ok, str(W), 10_000))
+    assert "会社債を引き受けました" in ok.sent[0]["embed"].title
+
+    for bad in ("帝愛商事", "99999"):  # 数字でない・存在しない
+        it = _guild_it(U)
+        asyncio.run(invoke(cog.bond_buy, cog, it, bad, 10_000))
+        assert "会社が見つかりません" in it.sent[0]["embed"].title and it.sent[0]["ephemeral"]

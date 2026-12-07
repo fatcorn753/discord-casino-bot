@@ -1,15 +1,146 @@
-"""会社の画面の部品（CompanyPanel と、種類の入力）。"""
+"""会社の画面の部品（CompanyPanel・会社一覧と、種類の入力）。"""
+
+import math
+from functools import partial
 
 import discord
 
 from cogs.company.broadcast import CompanyBroadcaster
-from cogs.company.embeds import company_embed, guide_embed, kind_label
+from cogs.company.embeds import (
+    LIST_PAGE_SIZE,
+    bond_result_embed,
+    company_embed,
+    company_list_embed,
+    guide_embed,
+    kind_label,
+)
+from cogs.company.pick import owner_name
 from cogs.shared import ui
 from cogs.shared.amount import AmountModal
 from cogs.shared.messages import format_failure
 from domain import company as company_mod
 from domain.errors import Failure, fail
+from domain.ports.contracts import CompanyListRow
 from services.company import CompanyService
+
+NONE = discord.AllowedMentions.none()
+
+
+async def lend_to(company: CompanyService, interaction: discord.Interaction, owner_id: int, amount: int) -> None:
+    """ほかの人の会社の会社債を引き受けて、結果を出す（/会社 融資 と、一覧の融資ボタンで共通）。"""
+    ok, result = company.bond_buy(ui.guild_id_of(interaction), interaction.user.id, owner_id, amount)
+    if not ok:
+        await ui.reply_error(interaction, format_failure(result), title="融資できません")
+        return
+    assert not isinstance(result, Failure)
+    await interaction.response.send_message(
+        embed=bond_result_embed(interaction.user.id, owner_id, result), allowed_mentions=NONE
+    )
+
+
+class CompanyListView(ui.OwnerView):
+    """`/会社 一覧` の画面。会社債を募集中の会社を選んで、融資の金額入力へ進む。
+
+    選んだ会社をこの View が覚えるので、開いた本人だけが操作できる（ephemeral で出す）。
+    """
+
+    def __init__(
+        self, company: CompanyService, user_id: int, guild: discord.Guild | None, rows: list[CompanyListRow]
+    ) -> None:
+        super().__init__(user_id, timeout=600, owner_message="この一覧は他の人のものです。`/会社 一覧` で開けます。")
+        self.company = company
+        self.guild = guild
+        self.rows = rows
+        self.page = 0
+        self.picked: int | None = None  # 選んだ会社の社長 ID
+        self._build()
+
+    @property
+    def pages(self) -> int:
+        return max(1, math.ceil(len(self.rows) / LIST_PAGE_SIZE))
+
+    def _page_rows(self) -> list[CompanyListRow]:
+        start = self.page * LIST_PAGE_SIZE
+        return self.rows[start : start + LIST_PAGE_SIZE]
+
+    def embed(self) -> discord.Embed:
+        return company_list_embed(self._page_rows(), self.page, self.pages)
+
+    def _build(self) -> None:
+        self.clear_items()
+        page_rows = self._page_rows()
+        if not page_rows:
+            return
+        # 融資できるのは、会社債を募集中の会社だけ（出資は新規受付を終了している）
+        lendable = [r for r in page_rows if r["bond_remaining"] > 0]
+        if lendable:
+            self._add_select(lendable)
+        buttons = [
+            ("💴 融資", discord.ButtonStyle.primary, self._on_lend, not lendable, 1),
+            ("◀ 前へ", discord.ButtonStyle.secondary, self._on_prev, self.page <= 0, 1),
+            ("次へ ▶", discord.ButtonStyle.secondary, self._on_next, self.page >= self.pages - 1, 1),
+        ]
+        for label, style, cb, disabled, row in buttons:
+            b = discord.ui.Button(label=label, style=style, disabled=disabled, row=row)
+            b.callback = cb
+            self.add_item(b)
+
+    def _add_select(self, page_rows: list[CompanyListRow]) -> None:
+        select = discord.ui.Select(
+            placeholder="融資する会社を選ぶ",
+            options=[
+                discord.SelectOption(
+                    label=r["name"],
+                    value=str(r["owner_id"]),
+                    description=f"Lv{r['level']}・社長 {owner_name(self.guild, r['owner_id'])}"[:100],
+                    default=r["owner_id"] == self.picked,
+                )
+                for r in page_rows
+            ],
+            row=0,
+        )
+        select.callback = self._on_pick
+        self.add_item(select)
+
+    async def _on_pick(self, interaction: discord.Interaction) -> None:
+        values = ui.selected_values(interaction)
+        self.picked = int(values[0]) if values else None
+        self._build()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    async def _flip(self, interaction: discord.Interaction, step: int) -> None:
+        # 開いてから変わった会社（設立・倒産・募集）を反映するため、ページを動かすたびに取り直す
+        self.rows = self.company.company_list(ui.guild_id_of(interaction))
+        self.page = max(0, min(self.pages - 1, self.page + step))
+        self.picked = None
+        self._build()
+        await interaction.response.edit_message(embed=self.embed(), view=self)
+
+    async def _on_prev(self, interaction: discord.Interaction) -> None:
+        await self._flip(interaction, -1)
+
+    async def _on_next(self, interaction: discord.Interaction) -> None:
+        await self._flip(interaction, 1)
+
+    def _picked_row(self) -> CompanyListRow | None:
+        return next((r for r in self.rows if r["owner_id"] == self.picked), None)
+
+    async def _on_lend(self, interaction: discord.Interaction) -> None:
+        row = self._picked_row()
+        if row is None:
+            await ui.reply_error(interaction, "先に、一覧から会社を選んでください。", title="会社を選んでいません")
+            return
+        await interaction.response.send_modal(
+            AmountModal(
+                title=f"{row['name']} に融資する"[:45],
+                label=f"金額（{company_mod.BOND_MIN_AMOUNT:,}ペリカから）",
+                required=True,
+                on_amount=partial(self._lend, row["owner_id"]),
+            )
+        )
+
+    async def _lend(self, owner_id: int, interaction: discord.Interaction, amount: int | None) -> None:
+        await lend_to(self.company, interaction, owner_id, amount or 0)
 
 
 class KindView(ui.OwnerView):
