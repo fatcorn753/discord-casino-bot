@@ -9,7 +9,6 @@ import manage
 from domain import market, recall, shop
 from infra.db.repositories import open_repositories
 from infra.db.schema.recall import RecallRunner
-from services.admin import AdminService
 from tests.support import insert_test_loan, set_test_balance
 
 pytestmark = pytest.mark.real_scope
@@ -44,15 +43,14 @@ def db(tmp_path):
 
 
 def _runner(repos):
-    admin = AdminService(repos.wallet, repos.rtp, repos.pachinko, repos.shop)
-    return RecallRunner(repos, admin.grant_named_title)
+    return RecallRunner(repos)
 
 
 def _balance(conn, gid, uid):
     return conn.execute("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (gid, uid)).fetchone()[0]
 
 
-def test_run_compresses_money_by_each_users_ratio_and_grants_titles(db):
+def test_run_compresses_money_by_each_users_ratio(db):
     repos = open_repositories(db, strict=True)
     try:
         runner = _runner(repos)
@@ -76,18 +74,14 @@ def test_run_compresses_money_by_each_users_ratio_and_grants_titles(db):
         )
         # 全サーバーに同じ式をかける
         assert _balance(conn, G2, OTHER) == recall.scale(300_000, by_user[(G2, OTHER)].ratio)
-        # 回収額 10 万以上の人だけに記念称号
-        assert rich.titled and rich.recalled >= recall.TITLE_MIN_RECALLED
-        assert repos.inventory.has(G, RICH, shop.NAMED_TITLE)
-        assert not repos.inventory.has(G, POOR, shop.NAMED_TITLE)
-        assert by_user[(G2, OTHER)].titled
+        # 記念称号は配らない
+        assert not repos.inventory.has(G, RICH, shop.NAMED_TITLE)
         # 実行履歴
         assert runner.already_applied()
         assert conn.execute("SELECT COUNT(*) FROM recall_users").fetchone()[0] == 4
         snap = report.guilds[G]
         assert snap["before"]["cash_total"] == sum(CASH.values())
         assert snap["after"]["cash_total"] < snap["before"]["cash_total"]
-        assert snap["after"]["titled"] == 1
     finally:
         repos.close()
 

@@ -38,7 +38,6 @@ from infra.db.schema import CURRENT_SCHEMA_VERSION, MigrationReport, initialize_
 from infra.db.schema.recall import RecallError, RecallReport, RecallRunner  # noqa: E402
 from infra.paths import CONFIG_PATH as _CONFIG_PATH  # noqa: E402
 from infra.paths import DB_PATH as _DB_PATH  # noqa: E402
-from services.admin import AdminService  # noqa: E402
 
 CONFIG_PATH = str(_CONFIG_PATH)
 DB_PATH = str(_DB_PATH)
@@ -143,8 +142,7 @@ def _copy_db(src_path: str, dst_path: str) -> None:
 
 
 def _recall_runner(repos: RepositoryBundle) -> RecallRunner:
-    admin = AdminService(repos.wallet, repos.rtp, repos.pachinko, repos.shop)
-    return RecallRunner(repos, admin.grant_named_title)
+    return RecallRunner(repos)
 
 
 def _ratio_text(v: float | None) -> str:
@@ -174,19 +172,16 @@ def _print_recall(report: RecallReport, show_users: bool) -> None:
         )
         print(f"  プレイヤーのお金の縮小率（機関の残高に使う）: {a['money_factor']:.4f}")
         print(f"  圧縮率: 最小 {a['ratio_min']:.3f} / 中央値 {a['ratio_median']:.3f} / 最大 {a['ratio_max']:.3f}")
-        print(f"  回収額の分布（人数）: {a['recalled_buckets']}  記念称号: {a['titled']} 人")
+        print(f"  回収額の分布（人数）: {a['recalled_buckets']}")
         moved = {t: f"{b['rows'][t]}→{a['rows'][t]}" for t in b["rows"] if b["rows"][t] != a["rows"][t]}
         print(f"  行数の変化: {moved or 'なし'}")
     s = report.summary()
-    print(
-        f"合計: {s['users']} 人、回収額 {s['recalled_total']:,}、記念称号 {s['titled']} 人、"
-        f"売れなかった証券 {s['unsold']} 件"
-    )
+    print(f"合計: {s['users']} 人、回収額 {s['recalled_total']:,}、売れなかった証券 {s['unsold']} 件")
     if show_users:
         for u in sorted(report.users, key=lambda u: (u.guild_id, -u.recalled)):
             print(
                 f"  {u.guild_id} {u.user_id}: ×{u.ratio:.4f} 純資産 {u.net_before:,} → {u.net_after:,}"
-                f"（回収 {u.recalled:,}）{' 🎈' if u.titled else ''}"
+                f"（回収 {u.recalled:,}）"
             )
 
 
