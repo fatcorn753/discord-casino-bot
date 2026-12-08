@@ -9,7 +9,6 @@ import math
 
 K = 6_000  # 圧縮の折れ目（計画書 4.1 の実測で決定）
 TAU = 0.01  # 大きい額に残す傾き
-TITLE_MIN_RECALLED = 100_000  # 回収額がこれ以上の人に、記念称号を贈る（計画書 4.2）
 
 
 def compress(x: float, k: float = K, tau: float = TAU) -> float:

@@ -5,8 +5,7 @@
 2. 証券（現物・信用取引・オプション）を強制売却して現金に戻す（譲渡益は非課税。手数料・スプレッド・未払い金利も取らない）。
 3. 現金・預金・稼ぎ・預かり金・会社の資金を rᵤ 倍して切り捨てる（1 以上だった額は最低 1）。
 4. プレイヤーへお金が流れ出る経路がある機関の残高を縮める（_compress_institutions）。
-5. 回収額（純資産の減った額。証券を売ったあと）が TITLE_MIN_RECALLED 以上の人に、記念称号を贈る。
-6. 換算の前後で、各行の期待値と行数を確かめる。合わなければ例外を投げる（呼び出し側がロールバックする）。
+5. 換算の前後で、各行の期待値と行数を確かめる。合わなければ例外を投げる（呼び出し側がロールバックする）。
 
 貸し借り・会社債・帝愛の借金・帝愛債券（CCP ノベーションが要る）、Lv2 以上の会社（floor_lv1 が要る）、
 バフのストック、強制決済で不足分が出る建玉は、いま対象が 0 件なので換算の規則を入れていない。
@@ -17,15 +16,12 @@
 
 import json
 import statistics
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from domain import market, recall
 from domain.types import asset_groups
 from infra.db.repositories import RepositoryBundle
-
-GrantTitle = Callable[[int, int], bool]
 
 REASON = "資産の回収（インフレの巻き戻し）"
 KIND = "recall"
@@ -42,7 +38,7 @@ STABLE_TABLES = (
     "horse_ownership",
     "labor_upgrades",
 )
-# 前後の行数を報告だけする表（売却・称号で減る・増える）
+# 前後の行数を報告だけする表（売却で減る）
 REPORTED_TABLES = ("crypto", "margin_positions", "inventory")
 
 # 換算の規則をまだ入れていないもの（1 件でもあれば --apply しない）
@@ -85,7 +81,6 @@ class UserRecall:
     ratio: float
     net_before: int
     net_after: int
-    titled: bool = False
 
     @property
     def recalled(self) -> int:
@@ -105,7 +100,6 @@ class RecallReport:
         return {
             "guilds": {str(g): v for g, v in self.guilds.items()},
             "users": len(self.users),
-            "titled": sum(u.titled for u in self.users),
             "recalled_total": sum(u.recalled for u in self.users),
             "unsold": self.unsold,
         }
@@ -118,12 +112,9 @@ class RecallError(RuntimeError):
 class RecallRunner:
     """回収を 1 回流す。repos の接続の上で動き、COMMIT は呼び出し側に任せる。"""
 
-    def __init__(
-        self, repos: RepositoryBundle, grant_title: GrantTitle, k: float = recall.K, tau: float = recall.TAU
-    ) -> None:
+    def __init__(self, repos: RepositoryBundle, k: float = recall.K, tau: float = recall.TAU) -> None:
         self._r = repos
         self._conn = repos.db.conn
-        self._grant_title = grant_title
         self._k = k
         self._tau = tau
         self._expected: list[tuple[str, tuple[int, ...], int, str]] = []
@@ -187,11 +178,7 @@ class RecallRunner:
             nets_after = self._nets(gid, now)[0]
             guild_users = []
             for uid, r in ratios.items():
-                user = UserRecall(gid, uid, r, nets_before[uid], nets_after.get(uid, 0))
-                if user.recalled >= recall.TITLE_MIN_RECALLED:
-                    self._grant_title(gid, uid)
-                    user = UserRecall(gid, uid, r, user.net_before, user.net_after, titled=True)
-                guild_users.append(user)
+                guild_users.append(UserRecall(gid, uid, r, nets_before[uid], nets_after.get(uid, 0)))
             report.users.extend(guild_users)
             after = self._snapshot(gid, now)
             self._check_rows(gid, before, after)
@@ -200,7 +187,6 @@ class RecallRunner:
             after["ratio_median"] = statistics.median(ratio_list)
             after["ratio_max"] = max(ratio_list)
             after["recalled_buckets"] = _buckets([u.recalled for u in guild_users])
-            after["titled"] = sum(u.titled for u in guild_users)
             after["money_factor"] = factor
             report.guilds[gid] = {"before": before, "after": after}
         self._check_values()
@@ -214,12 +200,9 @@ class RecallRunner:
         )
         run_id = int(cur.lastrowid or 0)
         self._conn.executemany(
-            "INSERT INTO recall_users (run_id, guild_id, user_id, ratio, net_before, net_after, recalled, titled) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                (run_id, u.guild_id, u.user_id, u.ratio, u.net_before, u.net_after, u.recalled, int(u.titled))
-                for u in report.users
-            ],
+            "INSERT INTO recall_users (run_id, guild_id, user_id, ratio, net_before, net_after, recalled) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [(run_id, u.guild_id, u.user_id, u.ratio, u.net_before, u.net_after, u.recalled) for u in report.users],
         )
         return run_id
 
