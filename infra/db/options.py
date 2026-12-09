@@ -359,8 +359,16 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         ]
 
     def option_close_locked_for(
-        self, guild_id: int, user_id: int, option_id: int, now: float, *, taxable: bool = False
+        self,
+        guild_id: int,
+        user_id: int,
+        option_id: int,
+        now: float,
+        *,
+        taxable: bool = False,
+        fee_free: bool = False,
     ) -> Outcome[int]:
+        """fee_free=True は資産の回収の強制決済用で、銀行（とサーモスタット）を通さずに公正な価格で決済する。"""
         row = self._one(
             sql("options", "get_active_option"),
             (option_id, guild_id, user_id),
@@ -372,7 +380,8 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         if row["side"] == "short":
             cost = self.option_close_cost(row, now, prices)
             back = row["margin"] - cost
-            self._bank.bank_income_for(guild_id, cost, now)  # 買い戻しの費用は、銀行に入る
+            if not fee_free:
+                self._bank.bank_income_for(guild_id, cost, now)  # 買い戻しの費用は、銀行に入る
             # 先に決済済みにする（超えた分の支払いで差し押さえが走っても、同じ建玉を、もう一度買い戻そうとしない）
             self._conn.execute(sql("options", "mark_sold"), (max(0, back), option_id))
             if back > 0:
@@ -384,7 +393,10 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             self._tax(guild_id, user_id, row["premium"] + back - row["margin"], opt_taxable, f"{name_of(row)}買い戻し")
             return True, back
         value = self.option_value(row, now, prices)
-        paid = self._bank.bank_pay_for(guild_id, value, now) if value > 0 else 0
+        if fee_free:
+            paid = max(0, value)
+        else:
+            paid = self._bank.bank_pay_for(guild_id, value, now) if value > 0 else 0
         if paid:
             self._account.apply(
                 guild_id,
