@@ -27,6 +27,13 @@ UPGRADE_COST = _CFG.upgrade_cost
 
 MAX_CLICKS_PER_DAY = _CFG.max_clicks_per_day
 OVER_CAP_PAY = _CFG.over_cap_pay
+CLICKS_PER_GLOVE_LEVEL = _CFG.clicks_per_glove_level
+
+
+def max_clicks(glove: int) -> int:
+    """1日に押せる「働く」の上限。手袋を強化するほど増える（#357）。"""
+    return MAX_CLICKS_PER_DAY + CLICKS_PER_GLOVE_LEVEL * glove
+
 
 BASE_PAY = _CFG.base_pay
 PAY_PER_LEVEL = _CFG.pay_per_level

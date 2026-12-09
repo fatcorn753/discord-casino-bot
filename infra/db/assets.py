@@ -11,7 +11,7 @@ from collections.abc import Callable
 from domain import horse as horse_mod
 from domain import labor as labor_mod
 from domain import loans as loans_mod
-from domain import shop
+from domain import shop, teiai
 from domain.ports.bridges import (
     AddAssetPart,
     AssetCollector,
@@ -34,11 +34,19 @@ from infra.db.base import EcoDb, ScopedRepo, fetch_all, fetch_one
 
 
 def _item_worth(item_id: str) -> tuple[int, bool]:
-    """(持ち物の1個あたりの価値, 発掘品か)。値段のない限定品は 0。"""
+    """(持ち物の1個あたりの価値, 発掘品か)。値段のない限定品は 0。
+
+    称号・コレクションは売れず、お金になるのは自己破産の差し押さえ（定価 × SEIZE_RATE）だけなので、その額で数える（#333）。
+    破産でも没収しない名前を変えられる称号は 0。
+    """
     if item_id in shop.RELIC_VALUE:
         return shop.RELIC_VALUE[item_id], True
     item = shop.BY_ID.get(item_id)
-    return (item.price if item else 0), False
+    if item is None or shop.kept_on_seizure(item_id):
+        return 0, False
+    if item.kind in (shop.TITLE, shop.COLLECTION):
+        return int(item.price * teiai.SEIZE_RATE), False
+    return item.price, False
 
 
 def _add_item_value(add: AddAssetPart, uid: int, item_id: str, qty: int) -> None:

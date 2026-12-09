@@ -397,7 +397,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 "fatigue": min(labor_mod.FATIGUE_MAX, row["fatigue"] + gain),
             }
             pay = max(1, relics_mod.chance_round(out["pay"] * (1 + row["_buffs"].get("click", 0.0))))
-            room = labor_mod.MAX_CLICKS_PER_DAY - row["day_click"]
+            room = labor_mod.max_clicks(row["glove"]) - row["day_click"]
             hour = int(now // 3600)
             since = now - labor_mod.SUSPECT_HOURS * 3600
             suspected = labor_mod.auto_click_suspected(self.labor_click_hours(user_id, since), hour)

@@ -95,6 +95,7 @@ class LaborCatalogContract:
     upgrade_cost: tuple[int, ...]
     max_clicks_per_day: int
     over_cap_pay: int
+    clicks_per_glove_level: int
     base_pay: int
     pay_per_level: int
     fatigue_max: float
