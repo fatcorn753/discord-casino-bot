@@ -43,13 +43,14 @@ def test_every_relic_has_one_percent_buff_and_a_description():
     assert len({name for name, _ in relics.BUFFS.values()}) == len(relics.BUFFS)  # 効果は、種類ごとに別
     assert relics.BUFF_RATE == 0.01
     for item_id in relics.BUFFS:
-        assert "+1%" in relics.buff_text(item_id) and "+1%" in shop.BY_ID[item_id].desc
+        assert "+1.0%" in relics.buff_text(item_id) and "最大 +30%" in shop.BY_ID[item_id].desc
 
 
 def test_buffs_stack_per_item_and_unknown_items_are_ignored():
     got = relics.buffs_of(["relic_fossil", "relic_fossil", "relic_crown", "carrot"])
-    assert got == {"click": 0.02, "daily": 0.01}
-    assert relics.buffs_of({"relic_bone": 3, "relic_tear": 0, "carrot": 5}) == {"wage": 0.03}
+    c = relics.capped
+    assert got == {"click": round(c(0.02), 6), "daily": round(c(0.01), 6)}
+    assert relics.buffs_of({"relic_bone": 3, "relic_tear": 0, "carrot": 5}) == {"wage": round(c(0.03), 6)}
     assert relics.buffs_of([]) == {}
 
 
@@ -152,17 +153,18 @@ def test_tear_adds_one_percent_to_the_owners_prize(eco):
 
 def test_listed_relics_do_not_give_their_buff_and_the_buff_returns_after_cancelling(eco):
     give(eco, "relic_bone")
-    assert eco.relics._relic_buffs(U) == {"wage": 0.01}
+    one = round(relics.capped(0.01), 6)
+    assert eco.relics._relic_buffs(U) == {"wage": one}
     ok, lid = eco.p2p.p2p_list(U, "item", "relic_bone", 1, "fixed", shop.RELIC_VALUE["relic_bone"], None, T0)
     assert ok and eco.relics._relic_buffs(U) == {}  # 出品中は、持ち物にない
-    assert eco.p2p.p2p_cancel(U, lid, T0 + 1)[0] and eco.relics._relic_buffs(U) == {"wage": 0.01}
+    assert eco.p2p.p2p_cancel(U, lid, T0 + 1)[0] and eco.relics._relic_buffs(U) == {"wage": one}
     assert p2p.tradable("relic_bone")
 
 
 def test_all_six_buffs_can_be_held_together_and_stack_by_count(eco):
     for item_id in relics.BUFFS:
         give(eco, item_id, 3)
-    assert eco.relics._relic_buffs(U) == {name: 0.03 for name, _ in relics.BUFFS.values()}
+    assert eco.relics._relic_buffs(U) == {name: round(relics.capped(0.03), 6) for name, _ in relics.BUFFS.values()}
 
 
 def test_star_ids_buffs_and_values():
@@ -171,11 +173,11 @@ def test_star_ids_buffs_and_values():
         0,
     )
     assert relics.buffs_of({"relic_fossil_s1": 1, "relic_fossil": 3, "relic_bone_s2": 1}) == {
-        "click": 0.13,
-        "wage": 1.0,
+        "click": round(relics.capped(0.15 + 0.03), 6),  # ★1 は素の効果 1% × 15
+        "wage": round(relics.capped(2.25), 6),  # ★2 は 1% × 15²。上限 30% の手前で止まる
     }
     assert shop.BY_ID["relic_fossil_s2"].name == "三葉虫の化石★★" and shop.RELIC_VALUE["relic_fossil_s2"] == 150_000
-    assert "+10%" in relics.buff_text("relic_fossil_s1")
+    assert "+11.8%" in relics.buff_text("relic_fossil_s1")
 
 
 def test_merge_ten_into_one_star_and_stack_further(eco):
@@ -186,7 +188,7 @@ def test_merge_ten_into_one_star_and_stack_further(eco):
     assert (
         eco.relics.relic_merge(U, "relic_fossil")[0] and eco.relics.relic_merge(U, "relic_fossil")[0] is False
     )  # 5個では足りない
-    assert abs(eco.relics._relic_buffs(U)["click"] - 0.25) < 1e-9  # 残り5個 ×1% + ★1 が2個 ×10%
+    assert abs(eco.relics._relic_buffs(U)["click"] - relics.capped(0.35)) < 1e-6  # 残り5個 ×1% + ★1 が2個 ×15%
     give(eco, "relic_fossil_s1", 8)  # ★1 が10個になる
     assert eco.relics.relic_merge(U, "relic_fossil_s1") == (True, "relic_fossil_s2")
 
@@ -196,3 +198,12 @@ def test_max_star_and_non_relics_cannot_merge(eco):
     ok, reason = eco.relics.relic_merge(U, "relic_tear_s3")
     assert not ok and reason.code == "relic_max_star"
     assert not eco.relics.relic_merge(U, "carrot")[0]
+
+
+def test_merging_raises_the_buff_but_it_never_passes_the_cap():
+    """合体すると効果が上がる（合体したくなる）。どれだけ集めても上限を超えない（インフレの元にならない。#358）。"""
+    ten = relics.buffs_of({"relic_fossil": 10})["click"]
+    star = relics.buffs_of({"relic_fossil_s1": 1})["click"]
+    assert star > ten
+    assert relics.buffs_of({"relic_fossil_s3": 100, "relic_fossil": 999})["click"] <= relics.BUFF_CAP
+    assert relics.capped(0.0) == 0.0 and relics.capped(0.001) == pytest.approx(0.001, rel=0.01)

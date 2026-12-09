@@ -114,5 +114,7 @@ class RelicBuffContract:
 class RelicsCatalogContract:
     buff_rate: float
     merge_count: int
+    star_mult: float
+    buff_cap: float
     star_max: int
     buffs: Mapping[str, RelicBuffContract]
