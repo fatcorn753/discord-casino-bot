@@ -2,13 +2,17 @@
 
 決定は docs/denomination-plan.md（1・3・4）。順番:
 1. 人ごとの圧縮率 rᵤ を、いまの B/S（総資産 G・純資産 N）から決める。
-2. 証券（現物・信用取引・オプション）を強制売却して現金に戻す（譲渡益は非課税。手数料・スプレッド・未払い金利も取らない）。
+2. 証券（現物・信用取引・オプション）は口数割りにする（#351）。口数を rᵤ 倍して切り捨て、取得額・建値・担保・
+   未払い金利・掛け金も同じ実際の比率で縮める（株価は据え置きなので、単価・損益率・維持率は変わらない）。
+   口数が 0 になる小口だけは、いまの価格で決済して現金に戻す（譲渡益は非課税。手数料・スプレッド・未払い金利も取らない）。
 3. 現金・預金・稼ぎ・預かり金・会社の資金を rᵤ 倍して切り捨てる（1 以上だった額は最低 1）。
+   あわせて、お金に換わる・お金で数える記録（会社の在庫・出資額・稼ぎの内訳・未精算の課税損益と繰越損失）も同じ rᵤ 倍にする。
 4. プレイヤーへお金が流れ出る経路がある機関の残高を縮める（_compress_institutions）。
 5. 換算の前後で、各行の期待値と行数を確かめる。合わなければ例外を投げる（呼び出し側がロールバックする）。
 
 貸し借り・会社債・帝愛の借金・帝愛債券（CCP ノベーションが要る）、Lv2 以上の会社（floor_lv1 が要る）、
-バフのストック、強制決済で不足分が出る建玉は、いま対象が 0 件なので換算の規則を入れていない。
+CDX トランチ、強制決済で不足分が出る建玉は、いま対象が 0 件なので換算の規則を入れていない。
+バフのストックは持ち物なので縮めない（告知どおり。#352）。
 1 件でもあれば unsupported() が数え、--apply を止める（計画書 4.0 の PR C）。
 
 トランザクションは呼び出し側が `repos.db.tx()` で 1 つにまとめる。ここでは COMMIT しない。
@@ -48,7 +52,7 @@ UNSUPPORTED = (
     ("帝愛の借金", "SELECT COUNT(*) FROM teiai_debts WHERE debt > 0"),
     ("帝愛債券（保有中）", "SELECT COUNT(*) FROM bonds WHERE status = 'active'"),
     ("Lv2 以上の会社", "SELECT COUNT(*) FROM companies WHERE level >= 2"),
-    ("バフのストック", "SELECT COUNT(*) FROM user_buffs WHERE charges > 0"),
+    ("CDX トランチ（保有中）", "SELECT COUNT(*) FROM cdx_positions WHERE status = 'active'"),
 )
 
 # B/S に載らない進行中のお金（決着を待ってから流す）
@@ -93,7 +97,7 @@ class RecallReport:
 
     guilds: dict[int, dict[str, dict[str, Any]]] = field(default_factory=dict)
     users: list[UserRecall] = field(default_factory=list)
-    unsold: int = 0  # 価格がなく売れなかった証券の件数（圧縮しないまま残る）
+    unsold: int = 0  # 口数が 0 になる小口のうち、価格がなく決済できなかった件数（圧縮しないまま残る）
 
     def summary(self) -> dict[str, Any]:
         """JSON にできる要約（recall_runs.summary に残す）。人ごとの値は入れない。"""
@@ -117,7 +121,7 @@ class RecallRunner:
         self._conn = repos.db.conn
         self._k = k
         self._tau = tau
-        self._expected: list[tuple[str, tuple[int, ...], int, str]] = []
+        self._expected: list[tuple[str, tuple[int | str, ...], int | float, str]] = []
 
     # ------------------------------------------------------------------ #
     # 前提の確認
@@ -131,21 +135,39 @@ class RecallRunner:
         return out
 
     def unsupported(self) -> list[str]:
-        """換算の規則をまだ入れていないもの（貸し借り・会社債・帝愛の借金と債券・Lv2 以上の会社・バフ）と、
+        """換算の規則をまだ入れていないもの（貸し借り・会社債・帝愛の借金と債券・Lv2 以上の会社・CDX）と、
         強制決済で不足分（帝愛の借金）が出る建玉の件数。"""
         return self._count(UNSUPPORTED) + self._shortfalls()
 
     def _shortfalls(self) -> list[str]:
-        """いまの価格で強制決済すると、担保が足りずに借金が生まれる建玉（信用取引・オプションの売り）。"""
+        """口数が 0 になって決済する小口のうち、担保が足りずに借金が生まれる建玉（信用取引・オプションの売り）。
+
+        口数割りで残る建玉は、担保も同じ比率で縮むので、ここでは数えない。
+        """
         prices = self._r.market.latest_prices()
+        now = self._r.db.now_ts()
+        ratios: dict[int, dict[int, float]] = {}
+
+        def closes(gid: int, uid: int, units: int) -> bool:
+            if gid not in ratios:
+                ratios[gid] = self._ratios(gid, now)[1]
+            return int(units * ratios[gid].get(uid, 1.0)) < 1
+
         margin_n = 0
         option_n = 0
         for gid, uid in self._conn.execute("SELECT DISTINCT guild_id, user_id FROM margin_positions").fetchall():
             for side, symbol, units, entry_value, margin in self._r.margin.margin_positions_for(gid, uid):
-                if symbol in prices and margin + market.margin_pnl(side, units, entry_value, prices[symbol]) < 0:
+                if (
+                    closes(gid, uid, units)
+                    and symbol in prices
+                    and margin + market.margin_pnl(side, units, entry_value, prices[symbol]) < 0
+                ):
                     margin_n += 1
         for row in self._conn.execute("SELECT * FROM options WHERE status='active' AND side='short'").fetchall():
-            if self._r.options.option_close_cost(row, self._r.db.now_ts(), prices) > row["margin"]:
+            if (
+                closes(row["guild_id"], row["user_id"], row["units"])
+                and self._r.options.option_close_cost(row, now, prices) > row["margin"]
+            ):
                 option_n += 1
         out = []
         if margin_n:
@@ -171,8 +193,9 @@ class RecallRunner:
         for gid in guild_ids:
             before = self._snapshot(gid, now)
             nets_before, ratios = self._ratios(gid, now)
-            report.unsold += self._sell_securities(gid, ratios, now)
+            report.unsold += self._scale_securities(gid, ratios, now)
             money_before, money_after = self._compress_money(gid, ratios)
+            self._compress_records(gid, ratios)
             factor = money_after / money_before if money_before > 0 else 1.0
             self._compress_institutions(gid, factor, before["reserve_ratio"], now)
             nets_after = self._nets(gid, now)[0]
@@ -223,30 +246,84 @@ class RecallRunner:
         return nets, {uid: recall.ratio(nets[uid], grosses[uid], self._k, self._tau) for uid in nets}
 
     # ------------------------------------------------------------------ #
-    # 2. 証券の強制売却（譲渡益は非課税: taxable=False。手数料・スプレッド・未払い金利も取らない）
+    # 2. 証券の口数割り（#351）
     # ------------------------------------------------------------------ #
-    def _sell_securities(self, gid: int, ratios: dict[int, float], now: float) -> int:
+    def _scale_securities(self, gid: int, ratios: dict[int, float], now: float) -> int:
+        """証券の口数を rᵤ 倍にする。口数が 0 になる小口だけ決済する。決済できなかった件数を返す。
+
+        小口の決済は、現金の圧縮（_compress_money）より前に行う。受け取った現金も、ほかの現金と一緒に縮むようにするため。
+        """
         prices = self._r.market.latest_prices()
         unsold = 0
-        for uid in ratios:
-            for symbol, _units, _cost in self._r.crypto.holdings_for(gid, uid):
-                if symbol in prices:
-                    self._r.crypto.crypto_sell_locked_for(gid, uid, None, prices[symbol], symbol, fee_free=True)
-                else:
-                    unsold += 1
-            for side, symbol, *_ in self._r.margin.margin_positions_for(gid, uid):
-                if symbol in prices:
-                    # 不足分が出る建玉は unsupported() が先に止めるので、ここでは借金を作らない
-                    label = f"{REASON}:{self._r.margin.SIDE_NAME[side]}決済"
-                    self._r.margin.margin_close_locked_for(
-                        gid, uid, side, None, prices[symbol], label, symbol, owe=False, fee_free=True
-                    )
-                else:
-                    unsold += 1
-            for option_id in self._r.options.active_option_ids_for(gid, uid):
+        for row in self._conn.execute(
+            "SELECT user_id, symbol, units, cost FROM crypto WHERE guild_id=? AND units > 0", (gid,)
+        ).fetchall():
+            uid, symbol, units = row["user_id"], row["symbol"], int(row["units"])
+            new = int(units * ratios.get(uid, 1.0))
+            if new >= 1:
+                keys = (gid, uid, symbol)
+                cost = int(int(row["cost"]) * new / units)
+                self._conn.execute(
+                    "UPDATE crypto SET units=?, cost=? WHERE guild_id=? AND user_id=? AND symbol=?", (new, cost, *keys)
+                )
+                self._expect(
+                    "SELECT units FROM crypto WHERE guild_id=? AND user_id=? AND symbol=?", keys, new, "crypto"
+                )
+            elif symbol in prices:
+                self._r.crypto.crypto_sell_locked_for(gid, uid, None, prices[symbol], symbol, fee_free=True)
+            else:
+                unsold += 1
+        for row in self._conn.execute(
+            "SELECT user_id, symbol, side, units FROM margin_positions WHERE guild_id=?", (gid,)
+        ).fetchall():
+            uid, symbol, side, units = row["user_id"], row["symbol"], row["side"], int(row["units"])
+            new = int(units * ratios.get(uid, 1.0))
+            if new >= 1:
+                eff = new / units
+                keys = (gid, uid, symbol, side)
+                self._conn.execute(
+                    "UPDATE margin_positions SET units=?, entry_value=entry_value*?, margin=CAST(margin*? AS INTEGER), "
+                    "accrued=accrued*?, unpaid_fee=unpaid_fee*? "
+                    "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+                    (new, eff, eff, eff, eff, *keys),
+                )
+                self._expect(
+                    "SELECT units FROM margin_positions WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
+                    keys,
+                    new,
+                    "margin_positions",
+                )
+            elif symbol in prices:
+                # 不足分が出る小口は unsupported() が先に止めるので、ここでは借金を作らない
+                label = f"{REASON}:{self._r.margin.SIDE_NAME[side]}決済"
+                self._r.margin.margin_close_locked_for(
+                    gid, uid, side, None, prices[symbol], label, symbol, owe=False, fee_free=True
+                )
+            else:
+                unsold += 1
+        for row in self._conn.execute(
+            "SELECT id, user_id, units FROM options WHERE guild_id=? AND status='active'", (gid,)
+        ).fetchall():
+            option_id, uid, units = row["id"], row["user_id"], int(row["units"])
+            new = int(units * ratios.get(uid, 1.0))
+            if new >= 1:
+                eff = new / units
+                self._conn.execute(
+                    "UPDATE options SET units=?, premium=CAST(premium*? AS INTEGER) WHERE id=?", (new, eff, option_id)
+                )
+                # 売りの証拠金は 1 以上（CHECK）
+                self._conn.execute(
+                    "UPDATE option_short_margins SET margin=MAX(1, CAST(margin*? AS INTEGER)) WHERE option_id=?",
+                    (eff, option_id),
+                )
+                self._expect("SELECT units FROM options WHERE id=?", (option_id,), new, "options")
+            else:
                 ok, _ = self._r.options.option_close_locked_for(gid, uid, option_id, now)
                 unsold += 0 if ok else 1
         return unsold
+
+    def _expect(self, query: str, keys: tuple[int | str, ...], value: int | float, label: str) -> None:
+        self._expected.append((query, keys, value, label))
 
     # ------------------------------------------------------------------ #
     # 3. お金の圧縮
@@ -307,6 +384,54 @@ class RecallRunner:
                         (row["unseasoned_amount"] * ratios.get(row["user_id"], 1.0), gid, row["user_id"]),
                     )
         return total_before, total_after
+
+    def _compress_records(self, gid: int, ratios: dict[int, float]) -> None:
+        """お金ではないが、お金に換わる・お金で数える記録を rᵤ 倍にする（#352）。お金の合計には入れない。
+
+        - 稼ぎの内訳（labor_pot.pot_workers）: pot と同じ rᵤ で縮め、pot を超えないようにする
+        - 出資額（company_stakes.amount）: 出資者の rᵤ（出資者の持ち分なので、預金と同じ扱い）
+        - 会社の在庫（companies.stock）: 社長の rᵤ（出荷すると会社の資金になる）
+        - 未精算の週の実現損益（tax_realized_pnl.pnl）: 本人の rᵤ。損失（負）も縮める。精算済みの週は履歴なので据え置く
+        - 繰越損失（tax_loss_carry.remaining）: 本人の rᵤ（旧い額のまま残すと、回収後の非課税枠が大きすぎる）
+        """
+        self._scale_column("labor_pot", "pot_workers", ("guild_id", "user_id"), "user_id", gid, ratios)
+        self._scale_column(
+            "company_stakes", "amount", ("guild_id", "owner_id", "investor_id"), "investor_id", gid, ratios
+        )
+        self._scale_column("tax_loss_carry", "remaining", ("guild_id", "user_id", "week"), "user_id", gid, ratios)
+        for row in self._conn.execute(
+            "SELECT user_id, stock FROM companies WHERE guild_id=? AND stock > 0", (gid,)
+        ).fetchall():
+            new_stock = float(row["stock"]) * ratios.get(row["user_id"], 1.0)
+            self._conn.execute(
+                "UPDATE companies SET stock=? WHERE guild_id=? AND user_id=?", (new_stock, gid, row["user_id"])
+            )
+            self._expected.append(
+                (
+                    "SELECT stock FROM companies WHERE guild_id=? AND user_id=?",
+                    (gid, row["user_id"]),
+                    new_stock,
+                    "companies.stock",
+                )
+            )
+        for row in self._conn.execute(
+            "SELECT user_id, week, pnl FROM tax_realized_pnl p WHERE guild_id=? AND pnl != 0 AND NOT EXISTS "
+            "(SELECT 1 FROM tax_settlements s WHERE s.guild_id=p.guild_id AND s.week=p.week)",
+            (gid,),
+        ).fetchall():
+            new_pnl = int(int(row["pnl"]) * ratios.get(row["user_id"], 1.0))  # 0 に向けて切り捨て
+            keys = (gid, row["user_id"], row["week"])
+            self._conn.execute(
+                "UPDATE tax_realized_pnl SET pnl=? WHERE guild_id=? AND user_id=? AND week=?", (new_pnl, *keys)
+            )
+            self._expected.append(
+                (
+                    "SELECT pnl FROM tax_realized_pnl WHERE guild_id=? AND user_id=? AND week=?",
+                    keys,
+                    new_pnl,
+                    "tax_realized_pnl.pnl",
+                )
+            )
 
     # ------------------------------------------------------------------ #
     # 4. 機関の残高

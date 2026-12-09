@@ -86,7 +86,7 @@ def test_run_compresses_money_by_each_users_ratio(db):
         repos.close()
 
 
-def test_unsupported_counts_contracts_debts_bonds_companies_and_buffs(db):
+def test_unsupported_counts_contracts_debts_and_cdx_but_not_buffs(db):
     repos = open_repositories(db, strict=True)
     try:
         conn = repos.db.conn
@@ -95,10 +95,70 @@ def test_unsupported_counts_contracts_debts_bonds_companies_and_buffs(db):
             "INSERT INTO user_buffs (guild_id, user_id, buff, charges) VALUES (?, ?, 'insurance', 2)", (G, MID)
         )
         conn.execute("INSERT INTO teiai_debts (guild_id, user_id, debt, principal) VALUES (?, ?, 100, 100)", (G, POOR))
+        epoch = conn.execute(
+            "INSERT INTO cdx_epochs (guild_id, started_at, ends_at, attach_point, detach_point) VALUES (?, 0, 1, 0, 10)",
+            (G,),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO cdx_positions (guild_id, epoch_id, buyer_id, cost, notional, ts) VALUES (?, ?, ?, 10, 100, 0)",
+            (G, epoch, MID),
+        )
         found = _runner(repos).unsupported()
         assert any("貸し借り: 1 件" in f for f in found)
-        assert any("バフのストック: 1 件" in f for f in found)
         assert any("帝愛の借金: 1 件" in f for f in found)
+        assert any("CDX トランチ（保有中）: 1 件" in f for f in found)
+        assert not any("バフ" in f for f in found)  # バフは持ち物なので縮めず、止めもしない
+    finally:
+        repos.close()
+
+
+def test_run_compresses_records_tied_to_money(db):
+    """会社の在庫・出資額・稼ぎの内訳・未精算の課税損益と繰越損失も、本人の rᵤ で縮める（#352）。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        conn.execute(
+            "INSERT INTO companies (guild_id, user_id, name, kind, funds, stock, stock_ts, upkeep_day, created) "
+            "VALUES (?, ?, 'c', 'fishery', 100000, 300.0, 0, '', 0)",
+            (G, RICH),
+        )
+        conn.execute(
+            "INSERT INTO company_stakes (guild_id, owner_id, investor_id, amount) VALUES (?, ?, ?, 40000)",
+            (G, RICH, MID),
+        )
+        conn.execute("UPDATE labor_pot SET pot_workers=400 WHERE guild_id=? AND user_id=?", (G, POOR))
+        conn.execute("INSERT INTO tax_settlements (guild_id, week, settled_at) VALUES (?, '2026-11-30', 0)", (G,))
+        for week, pnl in (("2026-11-30", 90_000), ("2026-12-07", 90_000)):
+            conn.execute(
+                "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, ?, ?)", (G, RICH, week, pnl)
+            )
+        conn.execute(
+            "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, '2026-12-07', -5000)", (G, MID)
+        )
+        conn.execute(
+            "INSERT INTO tax_loss_carry (guild_id, user_id, week, remaining) VALUES (?, ?, '2026-11-30', 8000)",
+            (G, MID),
+        )
+        runner = _runner(repos)
+        assert runner.unsupported() == []
+        with repos.db.tx():
+            report = runner.run(repos.db.now_ts())
+        by_user = {u.user_id: u.ratio for u in report.users if u.guild_id == G}
+        r_rich, r_mid, r_poor = by_user[RICH], by_user[MID], by_user[POOR]
+        assert r_rich < 1 and r_mid < 1
+        assert conn.execute("SELECT stock FROM companies WHERE user_id=?", (RICH,)).fetchone()[0] == pytest.approx(
+            300.0 * r_rich
+        )
+        # 出資額は出資者（MID）の rᵤ
+        assert conn.execute("SELECT amount FROM company_stakes").fetchone()[0] == recall.scale(40_000, r_mid)
+        pot, workers = conn.execute("SELECT pot, pot_workers FROM labor_pot WHERE user_id=?", (POOR,)).fetchone()
+        assert workers == recall.scale(400, r_poor) and workers <= pot
+        pnl = dict(conn.execute("SELECT week, pnl FROM tax_realized_pnl WHERE user_id=?", (RICH,)).fetchall())
+        assert pnl == {"2026-11-30": 90_000, "2026-12-07": int(90_000 * r_rich)}  # 精算済みの週は据え置く
+        assert conn.execute("SELECT pnl FROM tax_realized_pnl WHERE user_id=?", (MID,)).fetchone()[0] == int(
+            -5000 * r_mid
+        )
+        assert conn.execute("SELECT remaining FROM tax_loss_carry").fetchone()[0] == recall.scale(8000, r_mid)
     finally:
         repos.close()
 
@@ -123,7 +183,7 @@ def test_manage_preview_keeps_db_and_apply_backs_up_once(db, capsys):
 
 def test_manage_apply_stops_when_unsupported_rows_exist(db, capsys):
     conn = sqlite3.connect(db)
-    conn.execute("INSERT INTO user_buffs (guild_id, user_id, buff, charges) VALUES (?, ?, 'daily_boost', 1)", (G, MID))
+    conn.execute("INSERT INTO teiai_debts (guild_id, user_id, debt, principal) VALUES (?, ?, 100, 100)", (G, POOR))
     conn.commit()
     before = conn.execute("SELECT SUM(balance) FROM accounts").fetchone()[0]
     assert manage.main(["recall", "--db", db]) == 0
@@ -202,15 +262,73 @@ def test_forced_sale_takes_no_fee_spread_or_interest(db, monkeypatch):
         repos.close()
 
 
+def test_run_scales_securities_by_units_and_settles_only_tiny_lots(db):
+    """証券は口数割り（#351）。単価・建値・損益率は変わらず、口数が 0 になる小口だけ決済する。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        unit = market.UNIT
+        repos.market.market_set(now, 1_000, symbol="cs")
+        conn.execute(
+            "INSERT INTO crypto (guild_id, user_id, symbol, units, cost) VALUES (?, ?, 'cs', ?, 90000)",
+            (G, RICH, 100 * unit),
+        )
+        conn.execute("INSERT INTO crypto (guild_id, user_id, symbol, units, cost) VALUES (?, ?, 'cs', 1, 1)", (G, MID))
+        conn.execute(
+            "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin, accrued, "
+            "unpaid_fee) VALUES (?, ?, 'cs', 'long', ?, 40000, 20000, 50, 300)",
+            (G, RICH, 50 * unit),
+        )
+        opt = conn.execute(
+            "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
+            "VALUES (?, ?, 'call', 'cs', 1050, ?, 6000, ?, 1000, ?, 'short')",
+            (G, RICH, 20 * unit, now + 86400, now),
+        ).lastrowid
+        conn.execute("INSERT INTO option_short_margins (option_id, margin) VALUES (?, 30000)", (opt,))
+        runner = _runner(repos)
+        assert runner.unsupported() == []
+        with repos.db.tx():
+            report = runner.run(now)
+        r = next(u.ratio for u in report.users if (u.guild_id, u.user_id) == (G, RICH))
+        units, cost = conn.execute("SELECT units, cost FROM crypto WHERE user_id=?", (RICH,)).fetchone()
+        assert units == int(100 * unit * r) and cost == int(90000 * units / (100 * unit))
+        m = conn.execute(
+            "SELECT units, entry_value, margin, accrued, unpaid_fee FROM margin_positions WHERE user_id=?", (RICH,)
+        ).fetchone()
+        eff = m[0] / (50 * unit)
+        assert m[0] == int(50 * unit * r)
+        assert m[1] == pytest.approx(40000 * eff) and m[2] == int(20000 * eff)
+        assert m[3] == pytest.approx(50 * eff) and m[4] == pytest.approx(300 * eff)
+        o_units, premium = conn.execute("SELECT units, premium FROM options WHERE id=?", (opt,)).fetchone()
+        o_eff = o_units / (20 * unit)
+        assert o_units == int(20 * unit * r) and premium == int(6000 * o_eff)
+        assert conn.execute("SELECT margin FROM option_short_margins WHERE option_id=?", (opt,)).fetchone()[0] == int(
+            30000 * o_eff
+        )
+        # 口数が 0 になる小口だけ決済して、行がなくなる
+        assert conn.execute("SELECT units FROM crypto WHERE user_id=?", (MID,)).fetchone() in (None, (0,))
+        assert report.unsold == 0
+    finally:
+        repos.close()
+
+
 def test_margin_shortfall_and_live_auction_bids_stop_apply(db):
     repos = open_repositories(db, strict=True)
     try:
         conn = repos.db.conn
         now = repos.db.now_ts()
         repos.market.market_set(now, 100, symbol="cs")
+        # 口数が 0 になる小口（決済する）で、担保が足りないもの
         conn.execute(
             "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
-            "VALUES (?, ?, 'cs', 'long', ?, 10000, 1000)",
+            "VALUES (?, ?, 'cs', 'long', 1, 10000, 1000)",
+            (G, RICH),
+        )
+        # 口数割りで残る建玉は、担保も同じ比率で縮むので止めない
+        conn.execute(
+            "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
+            "VALUES (?, ?, 'cs', 'short', ?, 100, 1000)",
             (G, RICH, 10 * market.UNIT),
         )
         cur = conn.execute(
