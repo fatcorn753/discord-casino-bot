@@ -262,15 +262,73 @@ def test_forced_sale_takes_no_fee_spread_or_interest(db, monkeypatch):
         repos.close()
 
 
+def test_run_scales_securities_by_units_and_settles_only_tiny_lots(db):
+    """証券は口数割り（#351）。単価・建値・損益率は変わらず、口数が 0 になる小口だけ決済する。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        unit = market.UNIT
+        repos.market.market_set(now, 1_000, symbol="cs")
+        conn.execute(
+            "INSERT INTO crypto (guild_id, user_id, symbol, units, cost) VALUES (?, ?, 'cs', ?, 90000)",
+            (G, RICH, 100 * unit),
+        )
+        conn.execute("INSERT INTO crypto (guild_id, user_id, symbol, units, cost) VALUES (?, ?, 'cs', 1, 1)", (G, MID))
+        conn.execute(
+            "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin, accrued, "
+            "unpaid_fee) VALUES (?, ?, 'cs', 'long', ?, 40000, 20000, 50, 300)",
+            (G, RICH, 50 * unit),
+        )
+        opt = conn.execute(
+            "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
+            "VALUES (?, ?, 'call', 'cs', 1050, ?, 6000, ?, 1000, ?, 'short')",
+            (G, RICH, 20 * unit, now + 86400, now),
+        ).lastrowid
+        conn.execute("INSERT INTO option_short_margins (option_id, margin) VALUES (?, 30000)", (opt,))
+        runner = _runner(repos)
+        assert runner.unsupported() == []
+        with repos.db.tx():
+            report = runner.run(now)
+        r = next(u.ratio for u in report.users if (u.guild_id, u.user_id) == (G, RICH))
+        units, cost = conn.execute("SELECT units, cost FROM crypto WHERE user_id=?", (RICH,)).fetchone()
+        assert units == int(100 * unit * r) and cost == int(90000 * units / (100 * unit))
+        m = conn.execute(
+            "SELECT units, entry_value, margin, accrued, unpaid_fee FROM margin_positions WHERE user_id=?", (RICH,)
+        ).fetchone()
+        eff = m[0] / (50 * unit)
+        assert m[0] == int(50 * unit * r)
+        assert m[1] == pytest.approx(40000 * eff) and m[2] == int(20000 * eff)
+        assert m[3] == pytest.approx(50 * eff) and m[4] == pytest.approx(300 * eff)
+        o_units, premium = conn.execute("SELECT units, premium FROM options WHERE id=?", (opt,)).fetchone()
+        o_eff = o_units / (20 * unit)
+        assert o_units == int(20 * unit * r) and premium == int(6000 * o_eff)
+        assert conn.execute("SELECT margin FROM option_short_margins WHERE option_id=?", (opt,)).fetchone()[0] == int(
+            30000 * o_eff
+        )
+        # 口数が 0 になる小口だけ決済して、行がなくなる
+        assert conn.execute("SELECT units FROM crypto WHERE user_id=?", (MID,)).fetchone() in (None, (0,))
+        assert report.unsold == 0
+    finally:
+        repos.close()
+
+
 def test_margin_shortfall_and_live_auction_bids_stop_apply(db):
     repos = open_repositories(db, strict=True)
     try:
         conn = repos.db.conn
         now = repos.db.now_ts()
         repos.market.market_set(now, 100, symbol="cs")
+        # 口数が 0 になる小口（決済する）で、担保が足りないもの
         conn.execute(
             "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
-            "VALUES (?, ?, 'cs', 'long', ?, 10000, 1000)",
+            "VALUES (?, ?, 'cs', 'long', 1, 10000, 1000)",
+            (G, RICH),
+        )
+        # 口数割りで残る建玉は、担保も同じ比率で縮むので止めない
+        conn.execute(
+            "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
+            "VALUES (?, ?, 'cs', 'short', ?, 100, 1000)",
             (G, RICH, 10 * market.UNIT),
         )
         cur = conn.execute(

@@ -176,7 +176,7 @@ def _print_recall(report: RecallReport, show_users: bool) -> None:
         moved = {t: f"{b['rows'][t]}→{a['rows'][t]}" for t in b["rows"] if b["rows"][t] != a["rows"][t]}
         print(f"  行数の変化: {moved or 'なし'}")
     s = report.summary()
-    print(f"合計: {s['users']} 人、回収額 {s['recalled_total']:,}、売れなかった証券 {s['unsold']} 件")
+    print(f"合計: {s['users']} 人、回収額 {s['recalled_total']:,}、決済できなかった小口の証券 {s['unsold']} 件")
     if show_users:
         for u in sorted(report.users, key=lambda u: (u.guild_id, -u.recalled)):
             print(
