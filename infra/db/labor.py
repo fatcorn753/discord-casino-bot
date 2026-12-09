@@ -147,6 +147,11 @@ class LaborRepo(ScopedRepo, ILaborRepo):
         self._idle_settle(guild_id, user_id, row, now, buffs, rng)
         return row
 
+    def labor_settle_for(self, guild_id: int, user_id: int, now: float, day: str) -> None:
+        """作業員の稼ぎと契約を now まで決算して保存する（回収の前に使う）。呼び出し側のトランザクション内で使う。"""
+        row = self._labor_row(guild_id, user_id, now, day)
+        self._labor_save(guild_id, user_id, row)
+
     def labor_donated_total(self) -> int:
         """このサーバーの全員の、慈善団体への寄付（帝愛のピンハネ）の合計。"""
         with self._lock:
