@@ -454,3 +454,100 @@ def test_active_cds_and_kyosai_auction_bids_stop_apply(db):
         assert any("帝愛の持ち口の競りの入札（預かり金つき）: 1 件" in f for f in runner.blockers())
     finally:
         repos.close()
+
+
+def test_open_user_quiz_race_entry_and_loan_offer_stop_apply(db):
+    """旧い桁のまま回収後に動くお金（#373）: 出題者の後払い報酬・出走料・承諾待ちの貸し借り。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        q = conn.execute(
+            "INSERT INTO quiz_questions (question, reward, expires, created) VALUES ('q', 5000, ?, ?)",
+            (now + 86400 * 365, now),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO quiz_user_submissions (question_id, guild_id, author_id) VALUES (?, ?, ?)", (q, G, MID)
+        )
+        old = conn.execute(
+            "INSERT INTO quiz_questions (question, reward, expires, created) VALUES ('old', 5000, 1, 0)"
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO quiz_user_submissions (question_id, guild_id, author_id) VALUES (?, ?, ?)", (old, G, MID)
+        )
+        race = conn.execute(
+            "INSERT INTO horse_races (guild_id, kind, start_at, entry_close, bet_close, status, created) "
+            "VALUES (?, 'regular', ?, ?, ?, 'entry', ?)",
+            (G, now + 7200, now + 3600, now + 7000, now),
+        ).lastrowid
+        horse = conn.execute(
+            "INSERT INTO horses (guild_id, name, coat, silks, speed, stamina, power, guts, created) "
+            "VALUES (?, 'h', 'c', 's', 50, 50, 50, 50, ?)",
+            (G, now),
+        ).lastrowid
+        conn.execute(
+            "INSERT INTO horse_race_registrations (race_id, horse_id, owner_id, name, coat, silks) "
+            "VALUES (?, ?, ?, 'h', 'c', 's')",
+            (race, horse, MID),
+        )
+        loan = insert_test_loan(repos, RICH, POOR, 1_000, guild_id=G, accepted_at=0.0)
+        conn.execute("UPDATE loans SET status='offer' WHERE id=?", (loan,))
+        found = _runner(repos).blockers()
+        assert any("締め切り前のユーザー出題クイズ: 1 件" in f for f in found)  # 期限切れの問題は数えない
+        assert any("締め切り前の競馬の出走申し込み: 1 件" in f for f in found)
+        assert any("承諾待ちの貸し借りの申し出: 1 件" in f for f in found)
+    finally:
+        repos.close()
+
+
+def test_run_scales_consumable_charges_by_owners_ratio(db):
+    """旧い値段で買い込んだ消耗品を、回収後に現金へ戻せないよう、残り回数も rᵤ 倍にする（#373）。最低 1 回は残る。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        conn.execute(
+            "INSERT INTO user_buffs (guild_id, user_id, buff, charges) VALUES (?, ?, 'insurance', 500)", (G, RICH)
+        )
+        conn.execute(
+            "INSERT INTO user_buffs (guild_id, user_id, buff, charges) VALUES (?, ?, 'insurance', 1)", (G, POOR)
+        )
+        with repos.db.tx():
+            report = _runner(repos).run(repos.db.now_ts())
+        r = next(u.ratio for u in report.users if (u.guild_id, u.user_id) == (G, RICH))
+        rich = conn.execute("SELECT charges FROM user_buffs WHERE user_id=?", (RICH,)).fetchone()[0]
+        assert rich == recall.scale(500, r) < 500
+        assert conn.execute("SELECT charges FROM user_buffs WHERE user_id=?", (POOR,)).fetchone()[0] == 1
+    finally:
+        repos.close()
+
+
+def test_forced_option_close_skips_the_bank(db):
+    """回収で決済する小口オプションは、現物・信用と同じく銀行とサーモスタットを動かさない（#373）。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        repos.market.market_set(now, 1_000, symbol="cs")
+        long_opt = conn.execute(
+            "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
+            "VALUES (?, ?, 'call', 'cs', 900, ?, 100, ?, 1000, ?, 'long')",
+            (G, MID, market.UNIT, now + 86400, now),
+        ).lastrowid
+        short_opt = conn.execute(
+            "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
+            "VALUES (?, ?, 'call', 'cs', 900, ?, 100, ?, 1000, ?, 'short')",
+            (G, POOR, market.UNIT, now + 86400, now),
+        ).lastrowid
+        assert long_opt is not None and short_opt is not None
+        conn.execute("INSERT INTO option_short_margins (option_id, margin) VALUES (?, 5000)", (short_opt,))
+        row = conn.execute("SELECT * FROM options WHERE id=?", (long_opt,)).fetchone()
+        value = repos.options.option_value(row, now, repos.market.latest_prices())
+        cash_before = _bank_cash(conn, G)
+        mid_before = _balance(conn, G, MID)
+        with repos.db.tx():
+            assert repos.options.option_close_locked_for(G, MID, long_opt, now, fee_free=True) == (True, value)
+            assert repos.options.option_close_locked_for(G, POOR, short_opt, now, fee_free=True)[0]
+        assert value > 0 and _balance(conn, G, MID) == mid_before + value
+        assert _bank_cash(conn, G) == cash_before  # 帝愛の手元は動かない
+    finally:
+        repos.close()

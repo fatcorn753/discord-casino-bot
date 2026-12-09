@@ -81,6 +81,16 @@ IN_FLIGHT = (
         "帝愛の持ち口の競りの入札（預かり金つき）",
         "SELECT COUNT(*) FROM kyosai_auctions WHERE status='open' AND top_bid > 0",
     ),
+    # 報酬は正解の瞬間に出題者から払うので、旧い桁の報酬が回収後に動く（#373）
+    (
+        "締め切り前のユーザー出題クイズ",
+        "SELECT COUNT(*) FROM quiz_user_submissions s JOIN quiz_questions q ON q.id=s.question_id "
+        "WHERE s.settled=0 AND (q.expires IS NULL OR q.expires > CAST(strftime('%s', 'now') AS REAL))",
+    ),
+    # 取り下げると出走料が縮めずに戻る（#373）
+    ("締め切り前の競馬の出走申し込み", "SELECT COUNT(*) FROM horse_race_registrations"),
+    # 回収後に承諾されると、旧い桁の額で貸し借りが始まる（#373）
+    ("承諾待ちの貸し借りの申し出", "SELECT COUNT(*) FROM loans WHERE status IN ('offer', 'request')"),
 )
 
 
@@ -354,7 +364,8 @@ class RecallRunner:
                 )
                 self._expect("SELECT units FROM options WHERE id=?", (option_id,), new, "options")
             else:
-                ok, _ = self._r.options.option_close_locked_for(gid, uid, option_id, now)
+                # 現物・信用と同じく、公正な価格で決済し、銀行とサーモスタットを動かさない（#373）
+                ok, _ = self._r.options.option_close_locked_for(gid, uid, option_id, now, fee_free=True)
                 unsold += 0 if ok else 1
         return unsold
 
@@ -429,10 +440,13 @@ class RecallRunner:
         - 会社の在庫（companies.stock）: 社長の rᵤ（出荷すると会社の資金になる）
         - 未精算の週の実現損益（tax_realized_pnl.pnl）: 本人の rᵤ。損失（負）も縮める。精算済みの週は履歴なので据え置く
         - 繰越損失（tax_loss_carry.remaining）: 本人の rᵤ（旧い額のまま残すと、回収後の非課税枠が大きすぎる）
+        - 消耗品の残り回数（user_buffs.charges）: 本人の rᵤ。旧い値段で買い込んで、回収後に使うと現金に戻せるため（#373）。
+          最低 1 回は残る（1 回で戻る額には上限がある）
         """
         self._scale_column("labor_pot", "pot_workers", ("guild_id", "user_id"), "user_id", gid, ratios)
         self._scale_column("company_stakes", "amount", ("guild_id", "owner_id", "investor_id"), "owner_id", gid, ratios)
         self._scale_column("tax_loss_carry", "remaining", ("guild_id", "user_id", "week"), "user_id", gid, ratios)
+        self._scale_column("user_buffs", "charges", ("guild_id", "user_id", "buff"), "user_id", gid, ratios)
         for row in self._conn.execute(
             "SELECT user_id, stock FROM companies WHERE guild_id=? AND stock > 0", (gid,)
         ).fetchall():
