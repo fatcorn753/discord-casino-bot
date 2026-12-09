@@ -1,8 +1,10 @@
-"""発掘品の効果（バフ）。持ち物に入っている間だけ、1個ごとに +1% の効果がつく（同じ種類を複数持てば、その分だけ重なる）。
+"""発掘品の効果（バフ）。持ち物に入っている間だけ効く。1個ごとに素の効果 +1%（★が1つ増えるごとに STAR_MULT 倍）を足し、
+効果ごとに BUFF_CAP へなだらかに頭打ちさせる（#358）。
 
 出品中（預かり中）の品は、持ち物から出ているので、効かない。Discord と DB に依存しない純粋なロジック。
 """
 
+import math
 import random
 from collections.abc import Iterable
 
@@ -11,7 +13,11 @@ from domain.ports import get_catalogs
 _CFG = get_catalogs().relics()
 BUFF_RATE = _CFG.buff_rate  # ★なしの発掘品1個ぶんの効果の大きさ
 MERGE_COUNT = _CFG.merge_count  # 同じ発掘品をこの個数集めると、★が1つ増えた1個に合体できる
-STAR_MAX = _CFG.star_max  # ★の最大。★が1つ増えるごとに、効果と目安の価値が MERGE_COUNT 倍（個数ぶんと同じ）
+STAR_MAX = _CFG.star_max  # ★の最大。★が1つ増えるごとに、目安の価値は MERGE_COUNT 倍（個数ぶんと同じ）
+STAR_MULT = (
+    _CFG.star_mult
+)  # ★が1つ増えるごとに、素の効果が何倍になるか（MERGE_COUNT より大きいので、合体すると効果が増える）
+BUFF_CAP = _CFG.buff_cap  # 効果ごとの上限（なだらかに近づき、超えない）
 # 品のID → (効果の名前, 効果の説明)。効果の名前は、処理側が見分ける
 BUFFS = {k: (v.effect, v.description) for k, v in _CFG.buffs.items()}
 
@@ -34,7 +40,9 @@ def stars(star: int) -> str:
 
 
 def buffs_of(held: dict[str, int] | Iterable[str]) -> dict[str, float]:
-    """持っている発掘品から、効果ごとの上がり幅 {効果の名前: 0.01 × 個数}。持っていない効果は入らない。
+    """持っている発掘品から、効果ごとの上がり幅 {効果の名前: 実際の効果}。持っていない効果は入らない。
+
+    素の効果（1個 BUFF_RATE × STAR_MULT^★ の合計）を capped で頭打ちさせる。インフレの元にならないよう、どれだけ集めても BUFF_CAP を超えない。
 
     held は {品のID: 個数}、または品のIDの並び（同じIDが複数あれば、その個数）。
     """
@@ -42,20 +50,30 @@ def buffs_of(held: dict[str, int] | Iterable[str]) -> dict[str, float]:
     if not isinstance(held, dict):
         for i in held:
             counts[i] = counts.get(i, 0) + 1
-    out: dict[str, float] = {}
+    raw: dict[str, float] = {}
     for item_id, qty in counts.items():
         base, star = split_id(item_id)
         if base in BUFFS and qty > 0:
             name = BUFFS[base][0]
-            out[name] = round(out.get(name, 0.0) + BUFF_RATE * MERGE_COUNT**star * qty, 6)
-    return out
+            raw[name] = raw.get(name, 0.0) + raw_buff(star) * qty
+    return {name: round(capped(v), 6) for name, v in raw.items()}
+
+
+def raw_buff(star: int) -> float:
+    """★の数の発掘品 1個ぶんの、素の効果。"""
+    return BUFF_RATE * STAR_MULT**star
+
+
+def capped(raw: float) -> float:
+    """素の効果 → 実際の効果。小さいうちはほぼそのまま、大きくなると BUFF_CAP に近づく。"""
+    return BUFF_CAP * -math.expm1(-raw / BUFF_CAP)
 
 
 def buff_text(item_id: str) -> str:
     """その発掘品の効果の説明（品の説明に付ける）。"""
     base, star = split_id(item_id)
     name, what = BUFFS[base]
-    return f"持っている間、{what}が 1個ごとに +{BUFF_RATE * MERGE_COUNT**star:.0%}"
+    return f"持っている間、{what}が上がる（1個で +{capped(raw_buff(star)):.1%}。たくさん持つほど伸びはゆるやかになり、同じ効果の合計は最大 +{BUFF_CAP:.0%}）"
 
 
 def chance_round(x: float, rng=None) -> int:

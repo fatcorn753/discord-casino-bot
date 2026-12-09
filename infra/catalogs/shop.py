@@ -192,6 +192,8 @@ class RelicBuffConfig(RelicBuffContract):
 class RelicsCatalog(RelicsCatalogContract):
     buff_rate: float = Field(gt=0)
     merge_count: int = Field(ge=2)
+    star_mult: float = Field(gt=1)
+    buff_cap: float = Field(gt=0)
     star_max: int = Field(ge=1)
     buffs: Mapping[str, RelicBuffConfig]
 
