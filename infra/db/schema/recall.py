@@ -18,12 +18,13 @@ CDX トランチ、強制決済で不足分が出る建玉は、いま対象が 
 トランザクションは呼び出し側が `repos.db.tx()` で 1 つにまとめる。ここでは COMMIT しない。
 """
 
+import datetime
 import json
 import statistics
 from dataclasses import dataclass, field
 from typing import Any
 
-from domain import market, recall
+from domain import market, recall, thermostat
 from domain.types import asset_groups
 from infra.db.repositories import RepositoryBundle
 
@@ -53,6 +54,7 @@ UNSUPPORTED = (
     ("帝愛債券（保有中）", "SELECT COUNT(*) FROM bonds WHERE status = 'active'"),
     ("Lv2 以上の会社", "SELECT COUNT(*) FROM companies WHERE level >= 2"),
     ("CDX トランチ（保有中）", "SELECT COUNT(*) FROM cdx_positions WHERE status = 'active'"),
+    ("CDS（保有中）", "SELECT COUNT(*) FROM cds WHERE status = 'active'"),
 )
 
 # B/S に載らない進行中のお金（決着を待ってから流す）
@@ -74,6 +76,10 @@ IN_FLIGHT = (
         "進行中の P2P の競りの入札",
         "SELECT COUNT(*) FROM market_auction_bids b JOIN market_listings l ON l.id=b.listing_id "
         "WHERE l.status='active'",
+    ),
+    (
+        "帝愛の持ち口の競りの入札（預かり金つき）",
+        "SELECT COUNT(*) FROM kyosai_auctions WHERE status='open' AND top_bid > 0",
     ),
 )
 
@@ -163,7 +169,11 @@ class RecallRunner:
                     and margin + market.margin_pnl(side, units, entry_value, prices[symbol]) < 0
                 ):
                     margin_n += 1
-        for row in self._conn.execute("SELECT * FROM options WHERE status='active' AND side='short'").fetchall():
+        # 売りの証拠金は子表 option_short_margins にある
+        for row in self._conn.execute(
+            "SELECT o.*, COALESCE(m.margin, 0) AS margin FROM options o "
+            "LEFT JOIN option_short_margins m ON m.option_id = o.id WHERE o.status='active' AND o.side='short'"
+        ).fetchall():
             if (
                 closes(row["guild_id"], row["user_id"], row["units"])
                 and self._r.options.option_close_cost(row, now, prices) > row["margin"]
@@ -191,6 +201,7 @@ class RecallRunner:
         self._expected = []
         guild_ids = [int(r[0]) for r in self._conn.execute("SELECT DISTINCT guild_id FROM accounts ORDER BY guild_id")]
         for gid in guild_ids:
+            self._settle_pending(gid, now)
             before = self._snapshot(gid, now)
             nets_before, ratios = self._ratios(gid, now)
             report.unsold += self._scale_securities(gid, ratios, now)
@@ -228,6 +239,26 @@ class RecallRunner:
             [(run_id, u.guild_id, u.user_id, u.ratio, u.net_before, u.net_after, u.recalled) for u in report.users],
         )
         return run_id
+
+    # ------------------------------------------------------------------ #
+    # 0. 未精算の分を締める（#360）
+    # ------------------------------------------------------------------ #
+    def _settle_pending(self, gid: int, now: float) -> None:
+        """時間で増える未精算の分（作業員の稼ぎ・会社の生産）を now まで締める。
+
+        締めずに縮めると、回収の前に生まれた分が、回収のあと初めて開いたときに縮まずに入るため。
+        契約の更新・維持費・倒産も、次に開いたときと同じように起きる。行数が変わりうるので、回収前の記録より先に行う。
+        """
+        offset = datetime.timedelta(hours=self._r.db.clock.offset_hours())
+        day = datetime.datetime.fromtimestamp(now, datetime.timezone(offset)).date().isoformat()
+        for (uid,) in self._conn.execute(
+            "SELECT DISTINCT user_id FROM labor_workers WHERE guild_id=? ORDER BY user_id", (gid,)
+        ).fetchall():
+            self._r.labor.labor_settle_for(gid, int(uid), now, day)
+        for (uid,) in self._conn.execute(
+            "SELECT user_id FROM companies WHERE guild_id=? ORDER BY user_id", (gid,)
+        ).fetchall():
+            self._r.company.company_settle_for(gid, int(uid), now)
 
     # ------------------------------------------------------------------ #
     # 1. 圧縮率
@@ -282,7 +313,9 @@ class RecallRunner:
                 eff = new / units
                 keys = (gid, uid, symbol, side)
                 self._conn.execute(
-                    "UPDATE margin_positions SET units=?, entry_value=entry_value*?, margin=CAST(margin*? AS INTEGER), "
+                    # 担保が 0 に落ちると、次の値動きですぐ強制決済されるので、元が正なら 1 以上に残す
+                    "UPDATE margin_positions SET units=?, entry_value=entry_value*?, "
+                    "margin=CASE WHEN margin > 0 THEN MAX(1, CAST(margin*? AS INTEGER)) ELSE 0 END, "
                     "accrued=accrued*?, unpaid_fee=unpaid_fee*? "
                     "WHERE guild_id=? AND user_id=? AND symbol=? AND side=?",
                     (new, eff, eff, eff, eff, *keys),
@@ -308,8 +341,11 @@ class RecallRunner:
             new = int(units * ratios.get(uid, 1.0))
             if new >= 1:
                 eff = new / units
+                # 払い戻しの上限は premium の倍数なので、premium が 0 に落ちると価値が 0 になる。元が正なら 1 以上に残す
                 self._conn.execute(
-                    "UPDATE options SET units=?, premium=CAST(premium*? AS INTEGER) WHERE id=?", (new, eff, option_id)
+                    "UPDATE options SET units=?, "
+                    "premium=CASE WHEN premium > 0 THEN MAX(1, CAST(premium*? AS INTEGER)) ELSE 0 END WHERE id=?",
+                    (new, eff, option_id),
                 )
                 # 売りの証拠金は 1 以上（CHECK）
                 self._conn.execute(
@@ -389,15 +425,13 @@ class RecallRunner:
         """お金ではないが、お金に換わる・お金で数える記録を rᵤ 倍にする（#352）。お金の合計には入れない。
 
         - 稼ぎの内訳（labor_pot.pot_workers）: pot と同じ rᵤ で縮め、pot を超えないようにする
-        - 出資額（company_stakes.amount）: 出資者の rᵤ（出資者の持ち分なので、預金と同じ扱い）
+        - 出資額（company_stakes.amount）: 社長の rᵤ。会社の資金と同じ比率で縮め、出資者どうしの持ち分の比を保つ（#360）
         - 会社の在庫（companies.stock）: 社長の rᵤ（出荷すると会社の資金になる）
         - 未精算の週の実現損益（tax_realized_pnl.pnl）: 本人の rᵤ。損失（負）も縮める。精算済みの週は履歴なので据え置く
         - 繰越損失（tax_loss_carry.remaining）: 本人の rᵤ（旧い額のまま残すと、回収後の非課税枠が大きすぎる）
         """
         self._scale_column("labor_pot", "pot_workers", ("guild_id", "user_id"), "user_id", gid, ratios)
-        self._scale_column(
-            "company_stakes", "amount", ("guild_id", "owner_id", "investor_id"), "investor_id", gid, ratios
-        )
+        self._scale_column("company_stakes", "amount", ("guild_id", "owner_id", "investor_id"), "owner_id", gid, ratios)
         self._scale_column("tax_loss_carry", "remaining", ("guild_id", "user_id", "week"), "user_id", gid, ratios)
         for row in self._conn.execute(
             "SELECT user_id, stock FROM companies WHERE guild_id=? AND stock > 0", (gid,)
@@ -462,6 +496,26 @@ class RecallRunner:
             )
             cash = min(state["cash"], self._r.bank.bank_locks_for(gid, now) + reserve_before * liabilities)
         self._r.bank.bank_set_for(gid, cash, loaned)
+        self._compress_thermostat(gid, factor, now)
+
+    def _compress_thermostat(self, gid: int, factor: float, now: float) -> None:
+        """サーモスタットの熱量（load）と器（capacity）を factor 倍にする（#360）。
+
+        旧い額のまま残すと、回収後の小さな銀行に対して、損失の肩代わり・流入の焼却が数週間ずれて効く。
+        """
+        row = self._conn.execute("SELECT load, capacity, ts FROM teiai_thermostat WHERE guild_id=?", (gid,)).fetchone()
+        if row is None:
+            return
+        state = thermostat.State(load=row["load"], capacity=max(row["capacity"], thermostat.E_MIN))
+        state = thermostat.decay(state, max(now - row["ts"], 0.0) / 86400)
+        load = state.load * factor
+        capacity = max(thermostat.E_MIN, state.capacity * factor)
+        self._conn.execute(
+            "UPDATE teiai_thermostat SET load=?, capacity=?, ts=? WHERE guild_id=?", (load, capacity, now, gid)
+        )
+        self._expected.append(
+            ("SELECT load FROM teiai_thermostat WHERE guild_id=?", (gid,), load, "teiai_thermostat.load")
+        )
 
     # ------------------------------------------------------------------ #
     # 6. 検証

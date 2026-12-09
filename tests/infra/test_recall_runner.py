@@ -113,19 +113,22 @@ def test_unsupported_counts_contracts_debts_and_cdx_but_not_buffs(db):
 
 
 def test_run_compresses_records_tied_to_money(db):
-    """会社の在庫・出資額・稼ぎの内訳・未精算の課税損益と繰越損失も、本人の rᵤ で縮める（#352）。"""
+    """会社の在庫・出資額・稼ぎの内訳・未精算の課税損益と繰越損失も縮める（#352）。出資額は社長の rᵤ（#360）。"""
     repos = open_repositories(db, strict=True)
     try:
         conn = repos.db.conn
+        now = repos.db.now_ts()
+        today = repos.db.clock.today().isoformat()
         conn.execute(
             "INSERT INTO companies (guild_id, user_id, name, kind, funds, stock, stock_ts, upkeep_day, created) "
-            "VALUES (?, ?, 'c', 'fishery', 100000, 300.0, 0, '', 0)",
-            (G, RICH),
+            "VALUES (?, ?, 'c', 'fishery', 100000, 300.0, ?, ?, 0)",
+            (G, RICH, now, today),
         )
-        conn.execute(
-            "INSERT INTO company_stakes (guild_id, owner_id, investor_id, amount) VALUES (?, ?, ?, 40000)",
-            (G, RICH, MID),
-        )
+        for investor, amount in ((MID, 40_000), (POOR, 40_000)):
+            conn.execute(
+                "INSERT INTO company_stakes (guild_id, owner_id, investor_id, amount) VALUES (?, ?, ?, ?)",
+                (G, RICH, investor, amount),
+            )
         conn.execute("UPDATE labor_pot SET pot_workers=400 WHERE guild_id=? AND user_id=?", (G, POOR))
         conn.execute("INSERT INTO tax_settlements (guild_id, week, settled_at) VALUES (?, '2026-11-30', 0)", (G,))
         for week, pnl in (("2026-11-30", 90_000), ("2026-12-07", 90_000)):
@@ -142,15 +145,16 @@ def test_run_compresses_records_tied_to_money(db):
         runner = _runner(repos)
         assert runner.unsupported() == []
         with repos.db.tx():
-            report = runner.run(repos.db.now_ts())
+            report = runner.run(now)
         by_user = {u.user_id: u.ratio for u in report.users if u.guild_id == G}
         r_rich, r_mid, r_poor = by_user[RICH], by_user[MID], by_user[POOR]
-        assert r_rich < 1 and r_mid < 1
+        assert r_rich < 1 and r_mid < 1 and r_poor > r_rich
         assert conn.execute("SELECT stock FROM companies WHERE user_id=?", (RICH,)).fetchone()[0] == pytest.approx(
             300.0 * r_rich
         )
-        # 出資額は出資者（MID）の rᵤ
-        assert conn.execute("SELECT amount FROM company_stakes").fetchone()[0] == recall.scale(40_000, r_mid)
+        # 出資額は社長（RICH）の rᵤ で揃えて縮め、出資者どうしの持ち分の比を保つ
+        stakes = dict(conn.execute("SELECT investor_id, amount FROM company_stakes").fetchall())
+        assert stakes == {MID: recall.scale(40_000, r_rich), POOR: recall.scale(40_000, r_rich)}
         pot, workers = conn.execute("SELECT pot, pot_workers FROM labor_pot WHERE user_id=?", (POOR,)).fetchone()
         assert workers == recall.scale(400, r_poor) and workers <= pot
         pnl = dict(conn.execute("SELECT week, pnl FROM tax_realized_pnl WHERE user_id=?", (RICH,)).fetchall())
@@ -342,5 +346,111 @@ def test_margin_shortfall_and_live_auction_bids_stop_apply(db):
         runner = _runner(repos)
         assert any("不足分が出る信用取引: 1 件" in f for f in runner.unsupported())
         assert any("進行中の P2P の競りの入札: 1 件" in f for f in runner.blockers())
+    finally:
+        repos.close()
+
+
+def test_run_settles_pending_worker_wages_and_production_before_compressing(db):
+    """回収の前に生まれた作業員の稼ぎ・会社の生産は、締めてから縮める（#360）。回収後に縮まずに入らない。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        today = repos.db.clock.today().isoformat()
+        conn.execute(
+            "INSERT INTO companies (guild_id, user_id, name, kind, funds, stock, stock_ts, upkeep_day, created) "
+            "VALUES (?, ?, 'c', 'fishery', 100000, 0.0, ?, ?, 0)",
+            (G, RICH, now - 6 * 3600, today),
+        )
+        conn.execute(
+            "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (?, ?, 'craftsman', ?)",
+            (G, RICH, now + 86400),
+        )
+        conn.execute(
+            "INSERT INTO labor_pot (guild_id, user_id, pot, idle_at) VALUES (?, ?, 0, ?)", (G, RICH, now - 6 * 3600)
+        )
+        runner = _runner(repos)
+        with repos.db.tx():
+            runner.run(now)
+        stock, stock_ts = conn.execute("SELECT stock, stock_ts FROM companies WHERE user_id=?", (RICH,)).fetchone()
+        assert stock > 0 and stock_ts == now
+        pot, idle_at = conn.execute("SELECT pot, idle_at FROM labor_pot WHERE user_id=?", (RICH,)).fetchone()
+        assert pot > 0 and idle_at == now
+        # 回収のあとに開いても、回収前の分は増えない
+        assert repos.labor.for_guild(G).labor_state(RICH, now, today)["idle_pending"] == 0
+    finally:
+        repos.close()
+
+
+def test_run_compresses_thermostat_and_keeps_tiny_premium_and_margin(db):
+    """サーモスタットは factor 倍（#360）。口数割りで掛け金・担保が 0 に落ちず、元が正なら 1 以上残る。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        repos.market.market_set(now, 1_000, symbol="cs")
+        repos.bank.for_guild(G).bank_sync_for(G, now)
+        conn.execute(
+            "INSERT INTO teiai_thermostat (guild_id, load, capacity, ts) VALUES (?, 50000, 400000, ?) "
+            "ON CONFLICT(guild_id) DO UPDATE SET load=excluded.load, capacity=excluded.capacity, ts=excluded.ts",
+            (G, now),
+        )
+        conn.execute(
+            "INSERT INTO margin_positions (guild_id, user_id, symbol, side, units, entry_value, margin) "
+            "VALUES (?, ?, 'cs', 'long', ?, 1000, 1)",
+            (G, RICH, 10 * market.UNIT),
+        )
+        conn.execute(
+            "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
+            "VALUES (?, ?, 'call', 'cs', 1050, ?, 1, ?, 1000, ?, 'long')",
+            (G, RICH, 10 * market.UNIT, now + 86400, now),
+        )
+        runner = _runner(repos)
+        with repos.db.tx():
+            report = runner.run(now)
+        factor = report.guilds[G]["after"]["money_factor"]
+        assert factor < 1
+        load, capacity = conn.execute("SELECT load, capacity FROM teiai_thermostat WHERE guild_id=?", (G,)).fetchone()
+        assert load == pytest.approx(50_000 * factor) and capacity < 400_000
+        assert conn.execute("SELECT margin FROM margin_positions WHERE user_id=?", (RICH,)).fetchone()[0] == 1
+        assert conn.execute("SELECT premium FROM options WHERE user_id=?", (RICH,)).fetchone()[0] == 1
+    finally:
+        repos.close()
+
+
+def test_tiny_short_option_shortfall_reads_margin_from_child_table(db):
+    """口数が 0 になる売りオプションの不足判定は、証拠金を子表から読む（#360。以前は存在しない列で落ちた）。"""
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        repos.market.market_set(now, 1_000, symbol="cs")
+        opt = conn.execute(
+            "INSERT INTO options (guild_id, user_id, kind, symbol, strike, units, premium, expiry, spot, ts, side) "
+            "VALUES (?, ?, 'call', 'cs', 500, 20, 10, ?, 1000, ?, 'short')",
+            (G, RICH, now + 86400, now),
+        ).lastrowid
+        conn.execute("INSERT INTO option_short_margins (option_id, margin) VALUES (?, 1)", (opt,))
+        assert any("買い戻しで不足分が出るオプションの売り: 1 件" in f for f in _runner(repos).unsupported())
+    finally:
+        repos.close()
+
+
+def test_active_cds_and_kyosai_auction_bids_stop_apply(db):
+    repos = open_repositories(db, strict=True)
+    try:
+        conn = repos.db.conn
+        now = repos.db.now_ts()
+        conn.execute(
+            "INSERT INTO cds (guild_id, buyer_id, target_id, stake, odds, ts, expires) VALUES (?, ?, ?, 100, 2.0, ?, ?)",
+            (G, MID, POOR, now, now + 86400),
+        )
+        conn.execute(
+            "INSERT INTO kyosai_auctions (guild_id, units, top_bid, top_bidder, ends) VALUES (?, 1, 500, ?, ?)",
+            (G, MID, now + 3600),
+        )
+        runner = _runner(repos)
+        assert any("CDS（保有中）: 1 件" in f for f in runner.unsupported())
+        assert any("帝愛の持ち口の競りの入札（預かり金つき）: 1 件" in f for f in runner.blockers())
     finally:
         repos.close()

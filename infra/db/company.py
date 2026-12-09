@@ -290,6 +290,10 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         self._save(c)
         return True
 
+    def company_settle_for(self, guild_id: int, user_id: int, now: float) -> bool:
+        """会社を now まで精算する（回収の前に使う）。倒産したら False。呼び出し側のトランザクション内で使う。"""
+        return self._current(guild_id, user_id, now) is not None
+
     def _current(self, guild_id: int, user_id: int, now: float) -> dict[str, Any] | None:
         """精算済みの会社（無い・倒産したなら None）。トランザクションの中で呼ぶ。"""
         c = self._load(guild_id, user_id)
