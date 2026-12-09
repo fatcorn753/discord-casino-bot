@@ -7,12 +7,13 @@ tools:
   - key: glove
     name: "手袋"
     mark: "🧤"
-    effect: "疲れにくくなる"
+    effect: "疲れにくくなり、1日に働ける回数が増える"
 
 max_level: 10
 upgrade_cost: [150, 400, 900, 1800, 3500, 7000, 14000, 28000, 56000, 112000]
 
 max_clicks_per_day: 50
+clicks_per_glove_level: 5   # 手袋のレベル 1 ごとに、1日の上限が増える回数（#357）
 over_cap_pay: 0
 
 base_pay: 10

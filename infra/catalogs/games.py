@@ -140,6 +140,7 @@ class LaborCatalog(LaborCatalogContract):
     upgrade_cost: tuple[int, ...] = Field(min_length=1)
     max_clicks_per_day: int = Field(gt=0)
     over_cap_pay: int = Field(ge=0)
+    clicks_per_glove_level: int = Field(ge=0)
     base_pay: int = Field(gt=0)
     pay_per_level: int = Field(ge=0)
     fatigue_max: float = Field(gt=0)

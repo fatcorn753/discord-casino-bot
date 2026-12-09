@@ -1235,3 +1235,14 @@ def test_combo_flag_is_reported_on_the_tenth_click(eco, monkeypatch):
     monkeypatch.setattr(lab, "crit_chance", lambda *a, **k: 0.0)
     pays = [eco.labor.labor_click(U, T0 + k * 2000, DAY) for k in range(10)]
     assert not any(p["combo"] for p in pays[:9]) and pays[9]["combo"]
+
+
+def test_glove_level_raises_the_daily_click_cap(eco):
+    """手袋のレベル 1 ごとに、1日の上限が CLICKS_PER_GLOVE_LEVEL 回増える。上限を超えた分は 0（#357）。"""
+    assert lab.max_clicks(0) == lab.MAX_CLICKS_PER_DAY
+    assert lab.max_clicks(10) == lab.MAX_CLICKS_PER_DAY + 10 * lab.CLICKS_PER_GLOVE_LEVEL
+    eco.db.conn.execute("INSERT INTO labor_upgrades (guild_id, user_id, glove) VALUES (0, ?, 2)", (U,))
+    limit = lab.max_clicks(2)
+    assert limit > lab.MAX_CLICKS_PER_DAY
+    pays = [must(eco.labor.labor_click(U, T0 + i * 1.5, DAY))["pay"] for i in range(limit + 1)]
+    assert all(p > 0 for p in pays[:limit]) and pays[limit] == lab.OVER_CAP_PAY == 0
