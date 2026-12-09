@@ -207,3 +207,12 @@ def test_merging_raises_the_buff_but_it_never_passes_the_cap():
     assert star > ten
     assert relics.buffs_of({"relic_fossil_s3": 100, "relic_fossil": 999})["click"] <= relics.BUFF_CAP
     assert relics.capped(0.0) == 0.0 and relics.capped(0.001) == pytest.approx(0.001, rel=0.01)
+
+
+def test_labor_panel_shows_the_actual_capped_effect():
+    """画面には、上限で頭打ちにしたあとの実際の効果を出す（素の効果ではない）。"""
+    from cogs.labor.embeds import relic_effect_text
+
+    text = relic_effect_text({"relic_fossil": 10, "relic_bone_s3": 1})
+    assert "+8.5%" in text and "+30.0%" in text and "3375" not in text
+    assert relic_effect_text({}) == ""

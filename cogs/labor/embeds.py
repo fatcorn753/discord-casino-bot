@@ -55,6 +55,13 @@ def over_cap_note() -> str:
     return f"{lab.OVER_CAP_PAY}ペリカずつ"
 
 
+def relic_effect_text(held: dict[str, int]) -> str:
+    """持っている発掘品の、いまの実際の効果（上限で頭打ちにしたあとの値）。"""
+    labels = dict(relics.BUFFS.values())
+    parts = [f"{labels[name]} +{v:.1%}" for name, v in relics.buffs_of(held).items()]
+    return "✨ いまの効果: " + "・".join(parts) if parts else ""
+
+
 def panel_embed(state: LaborState, note: str = "") -> discord.Embed:
     """作業の画面。上に、直前の結果。つぎに、お金と疲労。"""
     fat = state["fatigue"]
@@ -102,7 +109,8 @@ def panel_embed(state: LaborState, note: str = "") -> discord.Embed:
         e.add_field(
             name="🎒 持っている発掘品",
             value=relic_text(state["held_relics"])
-            + f"\n（同じ品を{relics.MERGE_COUNT}個集めると、★が1つ増えた1個に合体できます。合体すると効果が{relics.STAR_MULT / relics.MERGE_COUNT:g}倍に増えます）",
+            + f"\n{relic_effect_text(state['held_relics'])}"
+            + f"\n（同じ品を{relics.MERGE_COUNT}個集めると、★が1つ増えた1個に合体できます。合体すると効果が上がります。ただし同じ効果の合計は最大 +{relics.BUFF_CAP:.0%} で、上限に近いほど上がり幅は小さくなります）",
             inline=False,
         )
     if state.get("finds"):
