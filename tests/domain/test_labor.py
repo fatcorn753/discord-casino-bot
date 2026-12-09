@@ -8,7 +8,7 @@ import pytest
 
 from cogs.labor import cog as labor_cog
 from domain import labor as lab
-from domain import teiai
+from domain import relics, teiai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction, button, buttons, freeze_time, invoke, must
 from tests.support import make_labor_cog, make_test_bot, set_test_balance, set_test_debt
@@ -564,7 +564,9 @@ def test_ore_numbers_are_a_losing_bet_on_average(monkeypatch):
     for kind in ("apprentice", "miner", "craftsman"):
         week_hours = lab.STOCK_HOURS * lab.CONTRACT_DAYS  # 毎日1回受け取る人の、契約の期間の働き
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * week_hours
-        assert 0.8 * lab.CONTRACT_FEE[kind] < mean < lab.CONTRACT_FEE[kind]  # 平均は赤字（ただし、遠くはない）
+        assert 0.65 * lab.CONTRACT_FEE[kind] < mean < 0.8 * lab.CONTRACT_FEE[kind]  # 平均は赤字（ただし、遠くはない）
+        # 発掘品の効果を上限（+30%）まで積んでも、作業員はお金を生む機械にならない（#365）
+        assert mean * (1 + relics.BUFF_CAP) < lab.CONTRACT_FEE[kind]
         base_only = lab.WORKER_RATE[kind] * week_hours
         assert base_only < 0.7 * lab.CONTRACT_FEE[kind]  # 作業員の稼ぎだけでは、はっきり赤字
 
@@ -601,9 +603,10 @@ def test_ores_pile_up_until_collected_and_are_reported(eco, monkeypatch):
     eco.labor.labor_click(U, T0 + H, DAY)  # 触れると決算される
     s2 = eco.labor.labor_state(U, T0 + H, DAY)
     assert s2["ores"] == {"copper": 2, "diamond": 1}
-    assert s2["pot_total"] >= 3_040 + int(7.5)
+    ores = 2 * lab.ORE_VALUE["copper"] + lab.ORE_VALUE["diamond"]
+    assert s2["pot_total"] >= ores + int(7.5)
     got = eco.labor.labor_collect(U, T0 + H, DAY, detail=True)
-    assert got["ores"] == {"copper": 2, "diamond": 1} and got["amount"] >= 3_040
+    assert got["ores"] == {"copper": 2, "diamond": 1} and got["amount"] >= ores
     assert eco.labor.labor_state(U, T0 + H, DAY)["ores"] == {}
 
 
@@ -858,9 +861,9 @@ def test_click_log_keeps_working_across_hours(eco):
 def test_contract_is_one_day_and_the_ore_numbers_scale_to_one_day(monkeypatch):
     monkeypatch.undo()  # 本物の作業員の稼ぎ・鉱石の数字で確かめる
     assert lab.CONTRACT_DAYS == 1 and lab.STOCK_HOURS == 24.0
-    for kind in ("apprentice", "miner", "craftsman"):  # 1日の平均は、契約料の8割台（運の勝負）
+    for kind in ("apprentice", "miner", "craftsman"):  # 1日の平均は、契約料の7割台（#365 でレア鉱石を 1/10 にした）
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * 24
-        assert 0.8 * lab.CONTRACT_FEE[kind] < mean < lab.CONTRACT_FEE[kind], kind
+        assert 0.65 * lab.CONTRACT_FEE[kind] < mean < 0.8 * lab.CONTRACT_FEE[kind], kind
 
 
 def test_ordinary_workers_find_relics_by_chance_and_the_foreman_does_not_dig():
