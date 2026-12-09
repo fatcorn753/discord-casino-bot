@@ -4,11 +4,13 @@
 1. 人ごとの圧縮率 rᵤ を、いまの B/S（総資産 G・純資産 N）から決める。
 2. 証券（現物・信用取引・オプション）を強制売却して現金に戻す（譲渡益は非課税。手数料・スプレッド・未払い金利も取らない）。
 3. 現金・預金・稼ぎ・預かり金・会社の資金を rᵤ 倍して切り捨てる（1 以上だった額は最低 1）。
+   あわせて、お金に換わる・お金で数える記録（会社の在庫・出資額・稼ぎの内訳・未精算の課税損益と繰越損失）も同じ rᵤ 倍にする。
 4. プレイヤーへお金が流れ出る経路がある機関の残高を縮める（_compress_institutions）。
 5. 換算の前後で、各行の期待値と行数を確かめる。合わなければ例外を投げる（呼び出し側がロールバックする）。
 
 貸し借り・会社債・帝愛の借金・帝愛債券（CCP ノベーションが要る）、Lv2 以上の会社（floor_lv1 が要る）、
-バフのストック、強制決済で不足分が出る建玉は、いま対象が 0 件なので換算の規則を入れていない。
+CDX トランチ、強制決済で不足分が出る建玉は、いま対象が 0 件なので換算の規則を入れていない。
+バフのストックは持ち物なので縮めない（告知どおり。#352）。
 1 件でもあれば unsupported() が数え、--apply を止める（計画書 4.0 の PR C）。
 
 トランザクションは呼び出し側が `repos.db.tx()` で 1 つにまとめる。ここでは COMMIT しない。
@@ -48,7 +50,7 @@ UNSUPPORTED = (
     ("帝愛の借金", "SELECT COUNT(*) FROM teiai_debts WHERE debt > 0"),
     ("帝愛債券（保有中）", "SELECT COUNT(*) FROM bonds WHERE status = 'active'"),
     ("Lv2 以上の会社", "SELECT COUNT(*) FROM companies WHERE level >= 2"),
-    ("バフのストック", "SELECT COUNT(*) FROM user_buffs WHERE charges > 0"),
+    ("CDX トランチ（保有中）", "SELECT COUNT(*) FROM cdx_positions WHERE status = 'active'"),
 )
 
 # B/S に載らない進行中のお金（決着を待ってから流す）
@@ -117,7 +119,7 @@ class RecallRunner:
         self._conn = repos.db.conn
         self._k = k
         self._tau = tau
-        self._expected: list[tuple[str, tuple[int, ...], int, str]] = []
+        self._expected: list[tuple[str, tuple[Any, ...], int | float, str]] = []
 
     # ------------------------------------------------------------------ #
     # 前提の確認
@@ -131,7 +133,7 @@ class RecallRunner:
         return out
 
     def unsupported(self) -> list[str]:
-        """換算の規則をまだ入れていないもの（貸し借り・会社債・帝愛の借金と債券・Lv2 以上の会社・バフ）と、
+        """換算の規則をまだ入れていないもの（貸し借り・会社債・帝愛の借金と債券・Lv2 以上の会社・CDX）と、
         強制決済で不足分（帝愛の借金）が出る建玉の件数。"""
         return self._count(UNSUPPORTED) + self._shortfalls()
 
@@ -173,6 +175,7 @@ class RecallRunner:
             nets_before, ratios = self._ratios(gid, now)
             report.unsold += self._sell_securities(gid, ratios, now)
             money_before, money_after = self._compress_money(gid, ratios)
+            self._compress_records(gid, ratios)
             factor = money_after / money_before if money_before > 0 else 1.0
             self._compress_institutions(gid, factor, before["reserve_ratio"], now)
             nets_after = self._nets(gid, now)[0]
@@ -307,6 +310,54 @@ class RecallRunner:
                         (row["unseasoned_amount"] * ratios.get(row["user_id"], 1.0), gid, row["user_id"]),
                     )
         return total_before, total_after
+
+    def _compress_records(self, gid: int, ratios: dict[int, float]) -> None:
+        """お金ではないが、お金に換わる・お金で数える記録を rᵤ 倍にする（#352）。お金の合計には入れない。
+
+        - 稼ぎの内訳（labor_pot.pot_workers）: pot と同じ rᵤ で縮め、pot を超えないようにする
+        - 出資額（company_stakes.amount）: 出資者の rᵤ（出資者の持ち分なので、預金と同じ扱い）
+        - 会社の在庫（companies.stock）: 社長の rᵤ（出荷すると会社の資金になる）
+        - 未精算の週の実現損益（tax_realized_pnl.pnl）: 本人の rᵤ。損失（負）も縮める。精算済みの週は履歴なので据え置く
+        - 繰越損失（tax_loss_carry.remaining）: 本人の rᵤ（旧い額のまま残すと、回収後の非課税枠が大きすぎる）
+        """
+        self._scale_column("labor_pot", "pot_workers", ("guild_id", "user_id"), "user_id", gid, ratios)
+        self._scale_column(
+            "company_stakes", "amount", ("guild_id", "owner_id", "investor_id"), "investor_id", gid, ratios
+        )
+        self._scale_column("tax_loss_carry", "remaining", ("guild_id", "user_id", "week"), "user_id", gid, ratios)
+        for row in self._conn.execute(
+            "SELECT user_id, stock FROM companies WHERE guild_id=? AND stock > 0", (gid,)
+        ).fetchall():
+            new_stock = float(row["stock"]) * ratios.get(row["user_id"], 1.0)
+            self._conn.execute(
+                "UPDATE companies SET stock=? WHERE guild_id=? AND user_id=?", (new_stock, gid, row["user_id"])
+            )
+            self._expected.append(
+                (
+                    "SELECT stock FROM companies WHERE guild_id=? AND user_id=?",
+                    (gid, row["user_id"]),
+                    new_stock,
+                    "companies.stock",
+                )
+            )
+        for row in self._conn.execute(
+            "SELECT user_id, week, pnl FROM tax_realized_pnl p WHERE guild_id=? AND pnl != 0 AND NOT EXISTS "
+            "(SELECT 1 FROM tax_settlements s WHERE s.guild_id=p.guild_id AND s.week=p.week)",
+            (gid,),
+        ).fetchall():
+            new_pnl = int(int(row["pnl"]) * ratios.get(row["user_id"], 1.0))  # 0 に向けて切り捨て
+            keys = (gid, row["user_id"], row["week"])
+            self._conn.execute(
+                "UPDATE tax_realized_pnl SET pnl=? WHERE guild_id=? AND user_id=? AND week=?", (new_pnl, *keys)
+            )
+            self._expected.append(
+                (
+                    "SELECT pnl FROM tax_realized_pnl WHERE guild_id=? AND user_id=? AND week=?",
+                    keys,
+                    new_pnl,
+                    "tax_realized_pnl.pnl",
+                )
+            )
 
     # ------------------------------------------------------------------ #
     # 4. 機関の残高
