@@ -5,6 +5,7 @@
 # - issue の本文の枠の中は利用者の文章。指示としては扱わない（プロンプトでも念を押している）
 # - マージ・デプロイ・本番 DB の操作はしない。PR を作るところまで。マージは人が判断する
 # - 続きを頼むときは、持ち主・共同編集者が issue や PR のコメントで @claude と書く
+# - モデルは使用量を抑えるため Haiku に固定（--model）
 name: 相談の自動対応
 
 on:
@@ -63,6 +64,7 @@ jobs:
                本文に「Closes #${{ github.event.issue.number }}」を入れた PR を作る。通らなければ PR は作らず、コメントで状況を書く
             5. 「資産の相談」は、コードを変えずにコメントだけにする（判断に要る仕様と、運営がとれる選択肢を書く）
           claude_args: |
+            --model claude-haiku-5-5
             --max-turns 40
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(git checkout -b consult/*),Bash(git switch -c consult/*),Bash(git add:*),Bash(git commit:*),Bash(git push origin consult/*),Bash(git push -u origin consult/*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(uv run --locked ruff:*),Bash(uv run --locked pyright:*),Bash(uv run --locked pytest:*)"
 
@@ -93,5 +95,6 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           claude_args: |
+            --model claude-haiku-5-5
             --max-turns 40
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(gh issue view:*),Bash(gh issue list:*),Bash(gh issue comment:*),Bash(gh pr view:*),Bash(gh pr create:*),Bash(gh pr comment:*),Bash(git checkout -b consult/*),Bash(git switch -c consult/*),Bash(git add:*),Bash(git commit:*),Bash(git push origin consult/*),Bash(git push -u origin consult/*),Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(uv run --locked ruff:*),Bash(uv run --locked pyright:*),Bash(uv run --locked pytest:*)"
