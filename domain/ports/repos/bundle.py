@@ -24,6 +24,7 @@ from domain.ports.repos.market import (
 from domain.ports.repos.social import (
     IAuctionRepo,
     ICompanyRepo,
+    IConsultRepo,
     IEscrowRepo,
     ILaborRepo,
     IP2PRepo,
@@ -50,6 +51,7 @@ class IRepositoryBundle(IGuildScopedRepo):
     records: IRecordRepo
     raffle: IRaffleRepo
     polls: IPollRepo
+    consults: IConsultRepo
     streams: IStreamRepo
     guild: IGuildRepo
     bank: IBankRepo

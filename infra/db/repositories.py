@@ -46,6 +46,7 @@ from infra.db.company import (
     company_liquidation_step,
     company_seizure_step,
 )
+from infra.db.consult import ConsultRepo
 from infra.db.crypto import CryptoRepo
 from infra.db.debt import (
     DebtRepo,
@@ -123,6 +124,7 @@ class RepositoryBundle(IRepositoryBundle):
     records: RecordRepo
     raffle: RaffleRepo
     polls: PollRepo
+    consults: ConsultRepo
     streams: StreamRepo
     guild: GuildRepo
     bank: BankRepo
@@ -167,6 +169,7 @@ class RepositoryBundle(IRepositoryBundle):
             records=self.records.for_guild(guild_id),
             raffle=self.raffle.for_guild(guild_id),
             polls=self.polls.for_guild(guild_id),
+            consults=self.consults.for_guild(guild_id),
             streams=self.streams.for_guild(guild_id),
             guild=self.guild.for_guild(guild_id),
             bank=self.bank.for_guild(guild_id),
@@ -285,6 +288,7 @@ def open_repositories(
         strict=strict,
     )
     polls = PollRepo(db, account, bank, strict=strict)
+    consults = ConsultRepo(db, strict=strict)
     streams = StreamRepo(db, account, bank, strict=strict)
 
     loans = LoanRepo(db, account, debt, bank.grace_until_for, strict=strict)
@@ -447,6 +451,7 @@ def open_repositories(
         records=records,
         raffle=raffle,
         polls=polls,
+        consults=consults,
         streams=streams,
         guild=guild,
         bank=bank,

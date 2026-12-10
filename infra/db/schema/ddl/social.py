@@ -336,6 +336,26 @@ STREAM_BETS_DDL = """
         FOREIGN KEY (stream_id, round_no) REFERENCES stream_rounds (stream_id, round_no) ON DELETE CASCADE
     )"""
 
+CONSULT_TICKETS_DDL = """
+    CREATE TABLE IF NOT EXISTS consult_tickets (   -- 相談（/相談）の受付。だれが出したかは、この表にだけ残す（v29）
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,   -- 相談番号（S-0042 の 42）
+        guild_id     INTEGER NOT NULL,
+        user_id      INTEGER NOT NULL,
+        kind         TEXT    NOT NULL,             -- request / bug / assets / private（domain/consult.py）
+        title        TEXT    NOT NULL,
+        body         TEXT    NOT NULL,
+        created      REAL    NOT NULL,
+        issue_number INTEGER,                      -- 公開した GitHub issue（private・公開に失敗したものは NULL）
+        issue_url    TEXT    NOT NULL DEFAULT '',
+        status       TEXT    NOT NULL DEFAULT 'pending'
+                     CHECK (status IN ('pending', 'open', 'closed', 'hidden', 'rejected')),  -- 運営の判断待ち・受付中・済み・非表示・却下
+        closed       REAL                          -- 済み・非表示・却下にした時刻
+    )"""
+
+CONSULT_TICKETS_INDEX_DDL = (
+    "CREATE INDEX IF NOT EXISTS idx_consult_tickets_user ON consult_tickets (guild_id, user_id, created)"
+)
+
 STATEMENTS: tuple[str, ...] = (
     LOANS_DDL,
     LOANS_INDEX_DDL,
@@ -357,4 +377,6 @@ STATEMENTS: tuple[str, ...] = (
     STREAMS_DDL,
     STREAM_ROUNDS_DDL,
     STREAM_BETS_DDL,
+    CONSULT_TICKETS_DDL,
+    CONSULT_TICKETS_INDEX_DDL,
 )

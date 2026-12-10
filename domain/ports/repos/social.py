@@ -16,6 +16,7 @@ from domain.ports.contracts import (
     CompanyShipResult,
     CompanyValuation,
     CompanyView,
+    ConsultRow,
     LaborClick,
     LaborClickHourRow,
     LaborCollectDetail,
@@ -87,6 +88,44 @@ class IPollRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def poll_close_due(self, now: float) -> list[PollView]:
+        raise NotImplementedError
+
+
+class IConsultRepo(IGuildScopedRepo):
+    """相談（/相談）の受付記録。だれが出したかは、この表にだけ残す。"""
+
+    def consult_create(
+        self,
+        user_id: int,
+        kind: str,
+        title: str,
+        body: str,
+        now: float,
+        *,
+        status: str,
+        daily_max: int,
+        window: float,
+    ) -> Outcome[int]:
+        """受け付ける。window 秒のうちに daily_max 件出していたら断る。"""
+        raise NotImplementedError
+
+    def consult_set_issue(self, ticket_id: int, number: int, url: str) -> None:
+        raise NotImplementedError
+
+    def consult_find(self, ticket_id: int) -> ConsultRow | None:
+        """番号で引く（サーバーをまたいで探す。持ち主の照会用）。"""
+        raise NotImplementedError
+
+    def consult_recent(self, limit: int, status: str | None = None) -> list[ConsultRow]:
+        """新しい順（サーバーをまたぐ。持ち主の一覧用）。status を渡すとその状態だけ。"""
+        raise NotImplementedError
+
+    def consult_open_issues(self) -> list[ConsultRow]:
+        """このサーバーの、issue があって受付中のもの。"""
+        raise NotImplementedError
+
+    def consult_transition(self, ticket_id: int, before: str, after: str, now: float) -> bool:
+        """状態が before のときだけ after へ変える（同時に押されても 1 回だけ通る）。変えたら True。"""
         raise NotImplementedError
 
 

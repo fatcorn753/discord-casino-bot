@@ -225,6 +225,22 @@ class RaffleView(RaffleRow):
     cards: dict[int, list[int]]  # ビンゴのカード {user_id: 25 マス}。くじでは空
 
 
+class ConsultRow(TypedDict):
+    """相談（consult_tickets 表の行）。"""
+
+    id: int
+    guild_id: int
+    user_id: int
+    kind: str  # domain.consult.KINDS のキー
+    title: str
+    body: str
+    created: float
+    issue_number: int | None  # 公開した issue の番号（運営だけに送るもの・公開に失敗したものは None）
+    issue_url: str
+    status: str  # pending（運営の判断待ち）/ open / closed / hidden / rejected
+    closed: float | None
+
+
 class PollView(PollRow):
     """投票の表示用（投票の行に、本物の票数と表示する票数を足したもの）。"""
 

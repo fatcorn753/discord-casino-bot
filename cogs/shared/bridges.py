@@ -185,6 +185,20 @@ class NoOpPollButtonBridge(IPollButtonBridge):
         return None
 
 
+class IConsultButtonBridge:
+    """相談の判断ボタン（ConsultDecisionButton → ConsultCog）のブリッジ契約（ISP 分離）。"""
+
+    async def handle_button(self, interaction: discord.Interaction, act: str, ticket_id: int) -> None:
+        raise NotImplementedError
+
+
+class NoOpConsultButtonBridge(IConsultButtonBridge):
+    """ConsultCog 未ロード時の既定ボタンハンドラ（LSP 準拠）。"""
+
+    async def handle_button(self, interaction: discord.Interaction, act: str, ticket_id: int) -> None:
+        return None
+
+
 class IStreamButtonBridge:
     """配信パネルのボタン（StreamButton → StreamCog）のブリッジ契約（ISP 分離）。"""
 

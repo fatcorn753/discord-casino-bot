@@ -10,7 +10,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.admin import approval_ops, content_ops, economy_ops, feature_ops
+from cogs.admin import approval_ops, consult_ops, content_ops, economy_ops, feature_ops
 from cogs.admin.embeds import LEVEL_NAME as LEVEL_NAME
 from cogs.admin.embeds import bulk_preview_lines as bulk_preview_lines
 from cogs.admin.embeds import pachinko_stats_embed as pachinko_stats_embed
@@ -32,6 +32,7 @@ from domain import approval, events, features
 from domain.games import rtplevel
 from domain.ports.repos import IGuildRepo
 from services.admin import AdminService
+from services.consult import ConsultService
 from services.labor import LaborService
 from services.quiz import QuizService
 
@@ -57,6 +58,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         horse_bridge: IHorseAdminBridge | None = None,
         raffle_bridge: IRaffleAdminBridge | None = None,
         quiz_bridge: IQuizAdminBridge | None = None,
+        consult_svc: ConsultService | None = None,
     ):
         self.bot = bot
         self._config = config
@@ -64,6 +66,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         self._admin = admin_svc
         self._quiz = quiz_svc
         self._labor_svc = labor_svc
+        self._consult = consult_svc
         self._clock = labor_svc.clock  # 管理操作の時刻（承認依頼の催促・集計の期間）も、共有の IClock から取る
         self._event_bridge = event_bridge
         self._horse_bridge = horse_bridge
@@ -113,6 +116,9 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     )
     feature_group = app_commands.Group(
         name="機能", description="[管理者] 賭け事や仕組みを、サーバーごとに止める・再開する", parent=group
+    )
+    consult_group = app_commands.Group(
+        name="相談", description="[管理者] /相談 で届いたものを見る・判断する・非表示にする", parent=group
     )
 
     async def guild_autocomplete(self, interaction: discord.Interaction, current: str):
@@ -174,6 +180,37 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
 
     set_balance.autocomplete("guild_id")(guild_autocomplete)
     set_balance.autocomplete("user_id")(user_autocomplete)
+
+    @consult_group.command(
+        name="照会", description="[管理者] 相談を、送った人とサーバーつきで見る（判断待ちなら判断もできる）"
+    )
+    @app_commands.rename(ticket="番号")
+    @app_commands.describe(ticket="相談番号（例: S-0042）")
+    async def consult_show(self, interaction: discord.Interaction, ticket: str):
+        if await approval_ops.owner_only(self, interaction):
+            await consult_ops.show(self, interaction, ticket)
+
+    @consult_group.command(name="一覧", description="[管理者] 届いた相談を新しい順に見る")
+    @app_commands.rename(status="状態")
+    @app_commands.choices(
+        status=[
+            app_commands.Choice(name="運営の確認待ち", value="pending"),
+            app_commands.Choice(name="受付中", value="open"),
+            app_commands.Choice(name="済み", value="closed"),
+        ]
+    )
+    async def consult_list(self, interaction: discord.Interaction, status: app_commands.Choice[str] | None = None):
+        if await approval_ops.owner_only(self, interaction):
+            await consult_ops.listing(self, interaction, status.value if status else None)
+
+    @consult_group.command(
+        name="非表示", description="[管理者] 相談を非表示にする（公開済みなら issue の文面を消して閉じる）"
+    )
+    @app_commands.rename(ticket="番号")
+    @app_commands.describe(ticket="相談番号（例: S-0042）")
+    async def consult_hide(self, interaction: discord.Interaction, ticket: str):
+        if await approval_ops.owner_only(self, interaction):
+            await consult_ops.hide(self, interaction, ticket)
 
     @group.command(name="称号名リセット", description="[管理者] 指定した人の回収の記念称号の名前を、初期名に戻す")
     @app_commands.rename(guild_id="サーバー", user_id="ユーザー")
@@ -547,6 +584,7 @@ async def setup(bot: "CasinoBot"):
         admin_svc=bot.services.admin,
         quiz_svc=bot.services.quiz,
         labor_svc=bot.services.labor,
+        consult_svc=bot.services.consult,
     )
     bot.bridges.register(IApprovalBridge, cog)
     await bot.add_cog(cog)

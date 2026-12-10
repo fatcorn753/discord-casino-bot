@@ -4,5 +4,10 @@
     "test_guild_id": null,
     "allowed_guild_ids": [],
     "owner_ids": [],
-    "utc_offset_hours": 9
+    "utc_offset_hours": 9,
+    "consult": {
+        "github_repo": "",
+        "github_token": "",
+        "pseudonym_secret": ""
+    }
 }
