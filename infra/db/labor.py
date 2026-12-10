@@ -147,9 +147,14 @@ class LaborRepo(ScopedRepo, ILaborRepo):
         self._idle_settle(guild_id, user_id, row, now, buffs, rng)
         return row
 
-    def labor_settle_for(self, guild_id: int, user_id: int, now: float, day: str) -> None:
-        """作業員の稼ぎと契約を now まで決算して保存する（回収の前に使う）。呼び出し側のトランザクション内で使う。"""
-        row = self._labor_row(guild_id, user_id, now, day)
+    def labor_settle_for(
+        self, guild_id: int, user_id: int, now: float, day: str, rng: random.Random | None = None
+    ) -> None:
+        """作業員の稼ぎと契約を now まで決算して保存する（回収の前に使う）。呼び出し側のトランザクション内で使う。
+
+        rng は鉱石・発掘品の抽選（省略なら本物の乱数）。回収の補填の計算は、種を固定して渡す。
+        """
+        row = self._labor_row(guild_id, user_id, now, day, rng)
         self._labor_save(guild_id, user_id, row)
 
     def labor_donated_total(self) -> int:

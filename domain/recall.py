@@ -7,6 +7,8 @@ f(N) = τN + (1−τ)K·asinh(N/K) は、K より十分小さい額をほぼそ�
 
 import math
 
+from domain import shop
+
 K = 6_000  # 圧縮の折れ目（計画書 4.1 の実測で決定）
 TAU = 0.01  # 大きい額に残す傾き
 
@@ -30,3 +32,19 @@ def scale(amount: int, r: float) -> int:
     if amount <= 0:
         return amount
     return max(1, math.floor(amount * r))
+
+
+# 稼ぎにつながらず、お金にも換わらない買い物（称号・コレクション・スキン・色ロール・カード装飾）。
+# 回収の圧縮率をこれ込みの総資産で決めたため、これらにお金を使った人ほど現金が強く縮んだ（#377）。補填の計算で外す
+VANITY_KINDS = frozenset(
+    {
+        shop.TITLE,
+        shop.COLLECTION,
+        shop.CARD_COLOR,
+        shop.CARD_ICON,
+        shop.COLOR_ROLE,
+        shop.SKIN_DICE,
+        shop.SKIN_PACHINKO,
+        shop.SKIN_SLOT,
+    }
+)
