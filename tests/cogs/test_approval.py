@@ -373,6 +373,7 @@ def test_owner_commands_are_dm_only_and_not_in_other_groups():
         "機能",
         "パチンコ統計",
         "クリック履歴",
+        "相談",
     }
     assert app_commands  # noqa
 

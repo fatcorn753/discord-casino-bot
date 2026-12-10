@@ -4,12 +4,15 @@ from dataclasses import dataclass
 from typing import Any
 
 from domain.ports.clock import IClock
+from domain.ports.issues import DisabledIssueTracker, IIssueTracker
 from domain.ports.repos import IRepositoryBundle
 from domain.ports.session import ISessionGuard
 from infra.clock import ConfigClock
+from infra.github_issues import GitHubIssueTracker
 from services.admin import AdminService
 from services.casino import CasinoService
 from services.company import CompanyService
+from services.consult import ConsultService
 from services.economy import EconomyService
 from services.event import EventService
 from services.financials import FinancialsService
@@ -49,10 +52,18 @@ class ServiceRegistry:
     p2p: P2PService
     raffle: RaffleService
     poll: PollService
+    consult: ConsultService
     stream: StreamService
     event: EventService
     admin: AdminService
     financials: FinancialsService
+
+
+def _issue_tracker(config: dict[str, Any]) -> IIssueTracker:
+    """config.json の consult 項目（github_repo・github_token）がそろっていれば GitHub へ、無ければ公開しない。"""
+    cfg = config.get("consult") or {}
+    repo, token = str(cfg.get("github_repo") or ""), str(cfg.get("github_token") or "")
+    return GitHubIssueTracker(repo, token) if repo and token else DisabledIssueTracker()
 
 
 def build_services(
@@ -127,6 +138,12 @@ def build_services(
         p2p=P2PService(p2p=repos.p2p, horses=repos.horses, shop=repos.shop, wallet=repos.wallet, clock=clock),
         raffle=RaffleService(raffle=repos.raffle, clock=clock),
         poll=PollService(polls=repos.polls, clock=clock),
+        consult=ConsultService(
+            consults=repos.consults,
+            tracker=_issue_tracker(config),
+            clock=clock,
+            secret=str((config.get("consult") or {}).get("pseudonym_secret") or ""),
+        ),
         stream=StreamService(streams=repos.streams, wallet=repos.wallet, clock=clock),
         event=EventService(events=repos.events, clock=clock),
         admin=AdminService(wallet=repos.wallet, rtp=repos.rtp, pachinko=repos.pachinko, shop=repos.shop),

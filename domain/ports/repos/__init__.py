@@ -36,6 +36,7 @@ from domain.ports.repos.market import (
 from domain.ports.repos.social import (
     IAuctionRepo,
     ICompanyRepo,
+    IConsultRepo,
     IEscrowRepo,
     ILaborRepo,
     IP2PRepo,
@@ -86,6 +87,7 @@ __all__ = [
     "IRaceRepo",
     "IRaffleRepo",
     "IPollRepo",
+    "IConsultRepo",
     "IStreamRepo",
     "IRecordRepo",
     "IRelicRepo",

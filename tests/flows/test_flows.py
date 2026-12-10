@@ -498,6 +498,7 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "会社",
         "地下",
         "投票",
+        "相談",
         "共済",
         "配信",
     }
@@ -527,6 +528,7 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "付与",
         "残高設定",
         "称号名リセット",
+        "相談",
         "競馬開催",
         "お知らせ",
         "発言削除",

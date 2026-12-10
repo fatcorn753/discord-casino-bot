@@ -579,7 +579,7 @@ def test_fresh_db_initializes_directly_to_v1_without_backup(tmp_path):
     path = str(tmp_path / "fresh.db")
     eco = open_repositories(path, strict=True)
     try:
-        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 28
+        assert eco.db.conn.execute("PRAGMA user_version").fetchone()[0] == schema.CURRENT_SCHEMA_VERSION == 29
         assert eco.db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert eco.db.conn.execute("PRAGMA foreign_key_check").fetchall() == []
         tables = {r[0] for r in eco.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -651,7 +651,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v1")
@@ -824,13 +824,13 @@ def test_failing_migration_step_rolls_back_atomically(tmp_path):
         conn.execute("UPDATE accounts SET balance = 0")
         raise RuntimeError("boom during migration")
 
-    steps = (*schema.MIGRATIONS, schema.MigrationStep(29, "broken_v29", broken_step))
+    steps = (*schema.MIGRATIONS, schema.MigrationStep(30, "broken_v30", broken_step))
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     try:
         with pytest.raises(RuntimeError, match="boom"):
-            schema.initialize_db(conn, path, steps=steps, target_version=29)
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+            schema.initialize_db(conn, path, steps=steps, target_version=30)
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert (
             conn.execute("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (G, U1)).fetchone()[0]
             == INITIAL_BALANCE + 500
@@ -871,7 +871,7 @@ def test_v1_to_v2_splits_all_user_domains_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v1")
         assert os.path.exists(f"{path}.before-v2")
@@ -960,7 +960,7 @@ def test_v2_to_v3_splits_teiai_bank_and_house_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v2")
         assert os.path.exists(f"{path}.before-v3")
@@ -1021,7 +1021,7 @@ def test_v3_to_v4_splits_labor_and_profile_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v3")
         assert os.path.exists(f"{path}.before-v4")
@@ -1102,7 +1102,7 @@ def test_v4_to_v5_merges_margin_and_normalizes_horse_racing_losslessly(tmp_path)
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v4")
         assert os.path.exists(f"{path}.before-v5")
@@ -1238,7 +1238,7 @@ def test_v5_to_v6_normalizes_subtypes_sentinels_and_discord_ui_losslessly(tmp_pa
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert not os.path.exists(f"{path}.before-v5")
@@ -1591,7 +1591,7 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v7")
@@ -1701,13 +1701,13 @@ def test_v6_to_v7_structures_ledger_and_enforces_integrity_fks(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         assert conn2.execute("SELECT kind, COUNT(*) FROM ledger GROUP BY kind ORDER BY kind").fetchall() == kinds1
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -1805,7 +1805,7 @@ def test_v7_to_v8_migrates_surrogate_keys_to_natural_composite_keys(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v8")
@@ -1889,12 +1889,12 @@ def test_v7_to_v8_migrates_surrogate_keys_to_natural_composite_keys(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn2.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn2.execute("PRAGMA foreign_key_check").fetchall() == []
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -1932,7 +1932,7 @@ def test_v9_to_v10_migrates_kyosai_offers_to_offer_frames_and_trades(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v10")
@@ -1973,10 +1973,10 @@ def test_v9_to_v10_migrates_kyosai_offers_to_offer_frames_and_trades(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -2011,7 +2011,7 @@ def test_v10_to_v11_adds_auction_column_and_bids_table(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v11")
@@ -2042,10 +2042,10 @@ def test_v10_to_v11_adds_auction_column_and_bids_table(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -2086,7 +2086,7 @@ def test_v11_to_v12_keeps_open_raffles_as_lottery_and_allows_bingo(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert os.path.exists(f"{path}.before-v12")
         with sqlite3.connect(fresh) as f:
@@ -2144,7 +2144,7 @@ def test_v12_to_v13_moves_the_shared_table_skin_to_the_pachinko_slot(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert os.path.exists(f"{path}.before-v13")
         with sqlite3.connect(fresh) as f:
@@ -2203,7 +2203,7 @@ def test_v13_to_v15_migrates_offer_frames_to_signed_relative_bands(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v14")
@@ -2287,7 +2287,7 @@ def test_v14_to_v15_converts_frames_to_signed_relative_bands_losslessly(tmp_path
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v15")
@@ -2325,10 +2325,10 @@ def test_v14_to_v15_converts_frames_to_signed_relative_bands_losslessly(tmp_path
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -2373,7 +2373,7 @@ def test_v15_to_v16_adds_standby_status_to_offer_bids_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v16")
@@ -2417,10 +2417,10 @@ def test_v15_to_v16_adds_standby_status_to_offer_bids_losslessly(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert schema.diff_invariants(snap, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -2479,7 +2479,7 @@ def test_v16_to_v17_adds_side_and_locked_units_to_offer_bids_losslessly(tmp_path
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v17")
@@ -2542,10 +2542,10 @@ def test_v16_to_v17_adds_side_and_locked_units_to_offer_bids_losslessly(tmp_path
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert schema.diff_invariants(snap, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -2569,7 +2569,7 @@ def test_manage_migrate_check_never_modifies_source_db(tmp_path, capsys):
     assert os.path.exists(f"{path}.before-v1")
     check = sqlite3.connect(path)
     try:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 29
     finally:
         check.close()
 
@@ -2651,7 +2651,7 @@ def test_v17_to_v18_adds_band_abs_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert os.path.exists(f"{path}.before-v18")
@@ -2704,10 +2704,10 @@ def test_v17_to_v18_adds_band_abs_losslessly(tmp_path):
     eco2 = open_repositories(path, strict=True)
     try:
         conn2 = eco2.db.conn
-        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn2.execute("PRAGMA user_version").fetchone()[0] == 29
         assert schema.diff_invariants(snap1, schema.capture_invariants(conn2)) == []
         report = schema.initialize_db(conn2, path)
-        assert report.applied == () and report.end_version == 28
+        assert report.applied == () and report.end_version == 29
     finally:
         eco2.close()
 
@@ -2736,7 +2736,7 @@ def test_v19_to_v20_grants_initial_capital_once_and_notifies(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         row = conn.execute(
             "SELECT funds, capital_grant_notified FROM companies WHERE guild_id=? AND user_id=?", (G, U1)
         ).fetchone()
@@ -2778,7 +2778,7 @@ def test_v20_to_v21_adds_company_bond_tables(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         assert {"company_bond_offers", "company_bonds"} <= tables
     finally:
@@ -2808,7 +2808,7 @@ def test_v21_to_v22_adds_cdx_tables_and_voids_legacy_cds(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
         assert {"cdx_epochs", "cdx_positions"} <= tables
         assert conn.execute("SELECT COUNT(*) FROM cds WHERE status='active'").fetchone()[0] == 0
@@ -2865,7 +2865,7 @@ def test_v22_to_v23_allows_band_abs_auction_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         rows = conn.execute("SELECT id, side, min_delta, max_delta, auction FROM kyosai_offer_frames").fetchall()
         assert [tuple(r) for r in rows] == [(1, "band_abs", 100, 300, 0)]
         # v23 移行後は band_abs で auction=1 を INSERT できる
@@ -2912,7 +2912,7 @@ def test_v23_to_v24_adds_company_ir_and_flash_columns_losslessly(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         row = conn.execute(
             "SELECT name, kind, level, funds, stock, upkeep_day, sold_total, day_sales, day_costs, close_day, "
             "close_sales, close_profit, ir_day, flash_on, flash_posted_day FROM companies WHERE guild_id=?",
@@ -2983,7 +2983,7 @@ def test_v24_to_v25_refunds_open_arena_bets_then_drops_arena_tables(tmp_path):
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         refund = {(G, U1): 800, (G, U2): 600, (G2, U1): 250}  # U2 は 200 + 400
         for key, bal in before.items():
@@ -3030,7 +3030,7 @@ def test_v25_to_v26_adds_event_bonus_used_without_touching_other_tables(tmp_path
     eco = open_repositories(path, strict=True)
     try:
         conn = eco.db.conn
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 28
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 29
         assert os.path.exists(f"{path}.before-v26")
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert [r[1] for r in conn.execute("PRAGMA table_info(event_bonus_used)")] == [

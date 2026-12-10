@@ -30,7 +30,7 @@
 | `data/` | 実行時のデータ。`casino.db`（SQLite 本体）と `bot.lock`（二重起動の防止）。**Git に入れない** |
 | `README.md` | 概要・コマンド一覧・導入手順・運用・docs への案内 |
 | `CONTRIBUTING.md` | 開発環境の構築・検証コマンド・4 層アーキテクチャ規約・PR の出し方 |
-| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表の集計 #185 ＋財務 3 表の画面 #186）） |
+| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表の集計 #185 ＋財務 3 表の画面 #186）・`consult.md`（`/相談` と GitHub issue・自動対応）） |
 | `STRUCTURE.md` | このファイル |
 | `pyproject.toml` / `uv.lock` | Python のプロジェクト設定・ruff・pyright・pytest 設定と、依存の固定（uv） |
 | `requirements.txt` / `requirements-dev.txt` | 実行に必要な依存 / 開発（テスト・lint・型検査）に必要な依存 |
@@ -38,7 +38,7 @@
 | `.gitignore` | Git に入れないものの一覧（設定・DB・ログ・キャッシュなど） |
 | `tests/` | 自動テスト（`domain/`・`infra/`・`cogs/`・`flows/`） |
 | `web/activity/` | Discord Activity のフロントエンド（TypeScript + Vite。チンチロ卓の UI）。くわしくは下の「`web/activity/`」 |
-| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`）・GitHub Actions CI（`workflows/ci.yml`。main への push/PR で ruff・pyright・pytest と `web/activity/` の `npm run check` / `npm run build` を実行） |
+| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`）・GitHub Actions CI（`workflows/ci.yml`。main への push/PR で ruff・pyright・pytest と `web/activity/` の `npm run check` / `npm run build` を実行。`workflows/consult.yml` は `/相談` から公開した issue を Claude が下調べ・返信案・修正 PR まで進める。マージはしない） |
 
 ## `cogs/` — コマンドと画面
 
@@ -53,6 +53,7 @@
 | `teiai/` | `/ペリカ 帝愛` のパネル（`panel.py`）と海外逃亡の演出（`escape.py`）、静的 AA・状態文言（`texts.py`） |
 | `kyosai/` | `/共済`。帝愛共済（#34・#193・#194・#255・#253・#239）の持ち口のオファー枠（売り/買い/バンド）売買・枠競り・逆競り・帝愛競り・動議と配当。`cog.py`（`状況`・`板`・`オファー`・`動議` のコマンド・毎分の見回り（事後交差スキャン #251 を含む）・動議ボタンのブリッジ）・`panel.py`（`/共済 状況` の口座・ガバナンスのパネル（譲渡可能口数とロック内訳の表示 #239・最良気配サマリと `/共済 板` への案内・帝愛競り入札ボタン/モーダル・動議の投票 Select と投票画面）と動議・オファー競り・逆競りの告知整形 #239）・`board_panel.py`（`/共済 板` の P2P 市場パネル（気配板 #252 と選択中半板の併置・1 ステップ売買/逆競り売り入札モーダル #237・#239・row 2 の待機入札（standby。買い/売り両対応）取消 Select #255））・`offer_panel.py`（`/共済 オファー` の Composite オファー枠ツリー管理 UI（売り/買い/バンド3種の向きピッカー・定価/競り切替（買いの競り=逆競り #239）・追加・編集・削除・対象選択・3欄モーダル・公開競り/逆競り開始告知 #239）） |
 | `poll/` | `/投票`。誰でも作れる賛成・反対の二択投票（`cog.py`・`views.py`） |
+| `consult/` | `/相談`。運営への相談の受付（`cog.py`: 送る前のプレビュー・持ち主への DM・判断ボタン・issue が閉じたときの DM。`views.py`: フォーム・プレビュー・判断ボタン・表示） |
 | `shop/` | `/ショップ`。`cog.py`・`actions.py`・`embeds.py`・`texts.py`・`views.py`・`discord_ops.py`（ロール・ニックネーム反映） |
 | `horse/` | `/競馬`。`cog.py`・`cards.py`・`betting.py`・`stable.py`・`views.py`（ファサード） |
 | `market/` | `/証券` と債券定期処理。`cog.py`・`feed.py`・`bond_cog.py`・`embeds.py`・`bond_embeds.py`・`orders/`（注文フローのパッケージ: `common.py`（確認・セッション・口数計算）・`spot.py`・`margin.py`・`option.py`・`bond.py`、`__init__.py` で従来どおり全シンボルを再エクスポート）・`views.py` |
@@ -64,7 +65,7 @@
 | `raffle/` | 抽選（くじ・ビンゴ）。毎日の自動開催、参加費の預かり、締切の精算、ビンゴの実況（1 つの投稿を書き換える）（`cog.py`・`embeds.py`・`views.py`） |
 | `event/` | 突発イベントの告知（`cog.py`・`texts.py`、1 日 1 回、30 分だけ勝ち分が増える） |
 | `weekly/` | 週間ランキングの自動発表（毎週月曜 0 時）と限定称号の付与（`cog.py`・`embeds.py`） |
-| `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（お知らせの一斉送信は `broadcast.py` で、`manage.py announce` と共有。ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`） |
+| `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（お知らせの一斉送信は `broadcast.py` で、`manage.py announce` と共有。ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`、`/運営 相談` は `consult_ops.py`） |
 | `help/` | `/help`。カテゴリ別の案内（`cog.py`・`texts.py`） |
 | `stream/` | `/配信`。誰かの配信へのスパチャ（送金と同じ規則）と、配信者の勝敗への山分け賭け（`cog.py`・`views.py`） |
 | `activity/` | Discord Activity（アプリ内で開く Web 画面）のサーバー。コマンドは持たず、`config.json` に `activity` 項目があるときだけ起動（`cog.py`・`server.py`・`auth.py`）。同じチャンネルのチンチロ卓を `web/activity/` の画面と共有する |
@@ -93,6 +94,7 @@
 | `raffle.py` | `RaffleService`。抽選の募集・参加・中止・締切の精算と、自動開催の判定（`scheduled_due`） |
 | `p2p.py` | `P2PService`。プレイヤー間の出品・購入・入札・取り消し・締切の精算 |
 | `poll.py` | `PollService`。投票（/投票）の作成・投票・票数の書き換え・締切の精算 |
+| `consult.py` | `ConsultService`。相談（/相談）の受付・持ち主の判断（公開すると GitHub issue）・非表示・閉じた issue の見回り |
 | `event.py` | `EventService`。突発イベントの告知状態と、持ち主が開く特別イベント |
 | `admin.py` | `AdminService`。運営の付与・残高の設定・還元率・パチンコの集計 |
 | `financials.py` | `FinancialsService`。台帳（ledger）の期間を切った P/L・C/F（財務 3 表）の集計（#185。集計ルールは `domain/financials.py` の純粋ロジック） |
@@ -109,6 +111,7 @@
 |---|---|
 | `catalogs.py` / `catalog_types/` | `ICatalogs` カタログ取得契約と責務別公称データ契約（`shop`・`economy`・`market`・`games`・`company`） |
 | `clock.py` | `IClock`（現在時刻・日付・UTCオフセット・タイムスタンプの抽象契約） |
+| `issues.py` | `IIssueTracker`（相談を公開の issue にする・閉じたものを見つける契約）と、設定が無いときの `DisabledIssueTracker` |
 | `session.py` | `ISessionGuard`（二重プレイ防止セッション管理の契約） |
 | `repos/` | 領域別 DB リポジトリ用名目的基底クラス群（`base.py`・`economy.py`・`teiai.py`・`market.py`・`social.py`・`games.py`・`bundle.py` / `__init__.py` で `IRepositoryBundle` 等を集約再エクスポート）。全リポジトリポートの引数・戻り値の辞書契約は `contracts/` の `TypedDict` または正確な組み込み型で型付け済み（`dict[str, Any]` は 0 件。`tests/infra/test_architecture_ports.py::test_ports_repos_no_dict_any` が AST で恒久検証） |
 | `contracts/` | ポートの戻り値に使う型付きの値型・行モデル（catalogs 非依存）。責務別サブモジュール（`core.py`（値型とジェネリックな `HoldingBook[RowT]`・`LoanBook[RowT]`）・`social.py`（出品/抽選/投票/クイズ/労働等の行）・`games.py`（馬/レースの行）・`market.py`（現物/建玉/オプション/債券/決算/市場イベント/チャートの行と派生ペイロード）・`teiai.py`（共済の競り/オファー枠/動議・貸付・CDS の行と値型・派生ペイロード））に分割し、`__init__.py` で全シンボルを再エクスポート。`from domain.ports.contracts import X` は従来どおり使える。`ports/repos/` の全リポジトリメソッドの辞書引数・戻り値はここの `TypedDict` で表され、`dict[str, Any]` は使わない |
@@ -153,6 +156,7 @@
 | `loans.py` | 貸し借りの利息計算（日割りの単利） |
 | `p2p.py` | プレイヤー間取引のルール（値段幅・手数料・入札幅・延長） |
 | `poll.py` | 投票（/投票）の数字と、表示する票数の計算（書き換えの上限など） |
+| `consult.py` | 相談（/相談）の種類・上限、利用者の文字の無害化（`clean`）、相談番号・仮名（HMAC）、公開する issue の題名と本文 |
 | `raffle.py` | 抽選の形式（くじ・ビンゴ）と、毎日の自動開催の時刻・日替わりの形式の計算 |
 | `bingo.py` | ビンゴ（75 球・5×5・中央 FREE）のカード作成、球を引いて最初のビンゴまで進める計算、賞金の山分け |
 | `shop.py` | ショップの商品カタログ |
@@ -169,6 +173,7 @@
 | `paths.py` | ルート・`catalogs/`・`config.json`・`data/casino.db` の基準パス解決 |
 | `catalogs/` | `catalogs/*.yaml` を責務別に読み込み・Pydantic 型検証・キャッシュするパッケージ（`loader.py`・`shop.py`・`economy.py`・`games.py`・`market.py`・`company.py`、`YamlCatalogs(ICatalogs)`） |
 | `clock.py` | `ConfigClock(IClock)` とタイムゾーンに基づく現在時刻・日付の取得 |
+| `github_issues.py` | `GitHubIssueTracker(IIssueTracker)`。GitHub REST API で相談の issue を作る・閉じたものを探す・非表示にする（aiohttp。トークンはログに出さない） |
 | `version.py` | `read_version()`。デプロイ時にタグから書き出す `VERSION` を読む（無ければ `dev`）。`main.py` が `CasinoBot.version` へ渡し、`/help` と起動ログに出す |
 
 ### `infra/db/` — SQLite 永続化・独立リポジトリ群
@@ -182,7 +187,7 @@
 | `lazy_bridges.py` | 初期化時の循環参照を 1 パスの Constructor DI へ解決する遅延デリゲート。複数メソッドの名目的契約（`IDebtLifecycleHook`・`IStatusReader`・`IMarginCollateralGuard`・`IOverdueLoanCollector`）は `LazyBridgeBase[T]` 多重継承の `Lazy*` クラス（全メソッド明示で Pyright の完全な型検証を維持）、単一メソッドの `Callable` 契約は `lazy_*` ファクトリ関数（解決した束縛メソッドを呼ぶクロージャを返す。例: `lazy_excess_sink(lambda: kyosai.charge_excess_for)`） |
 | `account.py` / `inventory.py` / `profile.py` / `discord_posts.py` | 複数リポジトリが共有する単一所有プリミティブ。`AccountCore`（口座残高・台帳記帳・借金ライフサイクルフック）、`InventoryCore`（`inventory` 所持数の読み書き）、`ProfileCore`（`user_equipment` / `user_buffs` 装備・消耗バフの読み書き）、`discord_posts.py`（全 9 ドメインの Discord 投稿メタデータ単一書込ヘルパー） |
 | `escrow.py` / `wallet.py` | 賭け金預かり・精算（`EscrowRepo`）と残高・デイリー・ランキング・統計・送金（`WalletRepo`）。`WalletRepo` は台帳の期間読み出し（`ledger_rows_between`・`balance_at`。財務 3 表の集計用・#185）も持つ |
-| `assets.py` / `auction.py` / `bonds.py` / `company.py` / `crypto.py` / `earnings.py` / `events.py` / `guild.py` / `horse.py` / `labor.py` / `loans.py` / `margin.py` / `market.py` / `market_events.py` / `notices.py` / `options.py` / `p2p.py` / `pachinko.py` / `poll.py` / `quiz.py` / `race.py` / `raffle.py` / `records.py` / `relics.py` / `rtp.py` / `shop.py` / `stream.py` | 機能別の独立リポジトリ群。`assets.py` の資産コレクタと `debt/`・`company.py` の差し押さえ/換金/競売ステップは、単一メソッドのラッパークラスではなく `AssetCollector` / `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数（各 `domain/ports/repos/` 契約を実装するリポジトリの束縛メソッドもそのまま渡せる） |
+| `assets.py` / `auction.py` / `bonds.py` / `company.py` / `crypto.py` / `earnings.py` / `events.py` / `guild.py` / `horse.py` / `labor.py` / `loans.py` / `margin.py` / `market.py` / `market_events.py` / `notices.py` / `options.py` / `p2p.py` / `pachinko.py` / `poll.py` / `consult.py` / `quiz.py` / `race.py` / `raffle.py` / `records.py` / `relics.py` / `rtp.py` / `shop.py` / `stream.py` | 機能別の独立リポジトリ群。`assets.py` の資産コレクタと `debt/`・`company.py` の差し押さえ/換金/競売ステップは、単一メソッドのラッパークラスではなく `AssetCollector` / `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数（各 `domain/ports/repos/` 契約を実装するリポジトリの束縛メソッドもそのまま渡せる） |
 | `bank/` | `BankRepo`（帝愛銀行・破産猶予・CDS）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・手元現金の同期）→ `thermostat.py`（熱浴の内部状態）→ `deposits.py`（信託預金の読取・利率・入出金）→ `reserve.py`（準備率・ロック・`bank_status`）→ `flow.py`（入出金ウォーターフォール）→ `interest.py`（金利遷移・信託利息・利得税）→ `house.py`（胴元口座）→ `grace.py`（破産猶予）→ `cds.py`（CDS）。`__init__.py` が最終クラス `BankRepo` を再エクスポートし、`from infra.db.bank import BankRepo` は従来どおり使える |
 | `debt/` | `DebtRepo`（借金・身分・強制執行・種銭・自己破産・海外逃亡）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・身分と借金の読み取り）→ `lifecycle.py`（利息・後始末・天引き）→ `ops.py`（強制執行と借金の発生）→ `repay.py`（返済）→ `escape.py`（海外逃亡）→ `bankrupt.py`（自己破産）。差し押さえ `seizure.py`・換金 `liquidation.py`・競売査定 `seizure_value.py` は `AssetSeizureStep` / `LiquidationStep` / `SeizureValueStep`（Callable）を返すファクトリ関数群。`__init__.py` が最終クラス `DebtRepo` と戦略ステップ群を再エクスポートし、`from infra.db.debt import DebtRepo` は従来どおり使える |
 | `kyosai/` | `KyosaiRepo`（帝愛共済 #34・#193・#194・#255・#251・#239。口・配当・超過損失の請求・回収と帝愛の持ち口の競り・ネスト可能な符号付き相対バンドのオファー枠・枠競り・逆競り・両建て band 競り盤・動議・事後交差スキャン `kyosai_post_cross_scan`）の責務別パッケージ。逐次継承チェーンで `base.py`（コンストラクタ・口の管理と引き戻し・`DAY`）→ `excess.py`（超過損失の請求）→ `daily.py`（毎日の配当と休眠回収）→ `offers.py`（オファー枠・分割購入・事後交差スキャン #251・譲渡可能口数による売り側実効の制限 #239）→ `auction.py`（帝愛競り）→ `offer_auctions.py`（オファー枠競りの入札・押し出しの standby 降格と全額返金・締切の active 優先＋standby 遅延評価の動的調節精算・待機入札の一覧と手動取消 #255。および逆競り（buy 枠の競り）の売り入札（譲渡ロック locked_units）・安い順優先の押し出し・締切配分と精算 #239 Phase A。さらに両建て band 競り盤の両サイド入札・押し出しと締切の同時ネッティング精算 #239 Phase B）→ `motions.py`（動議と投票）→ `status.py`（表示用まとめ）。`__init__.py` が最終クラス `KyosaiRepo` と `DAY` を再エクスポートし、`from infra.db.kyosai import KyosaiRepo` は従来どおり使える |
