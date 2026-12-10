@@ -20,6 +20,11 @@ def _ticket(text: str) -> int | None:
     return consult.parse_ticket(text)
 
 
+def _hidden(interaction: discord.Interaction) -> bool:
+    """サーバーでは本人だけに見せる（送った人が出るため）。DM ではほかに見る人がいないので、残る形で出す。"""
+    return interaction.guild is not None
+
+
 async def show(cog: "ApprovalCog", interaction: discord.Interaction, ticket: str) -> None:
     """1 件を、送った人とサーバーつきで見せる。判断待ちなら判断ボタンも出す。"""
     ticket_id = _ticket(ticket)
@@ -30,9 +35,9 @@ async def show(cog: "ApprovalCog", interaction: discord.Interaction, ticket: str
     embed = ticket_embed(row, guild_name=guild.name if guild else "", show_user=True)
     view = decision_view(row, cog._consult.publishable()) if cog._consult else None
     if view is None:
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await interaction.response.send_message(embed=embed, ephemeral=_hidden(interaction))
     else:
-        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+        await interaction.response.send_message(embed=embed, view=view, ephemeral=_hidden(interaction))
 
 
 async def listing(cog: "ApprovalCog", interaction: discord.Interaction, status: str | None) -> None:
@@ -44,7 +49,11 @@ async def listing(cog: "ApprovalCog", interaction: discord.Interaction, status: 
         f"{consult.KINDS.get(r['kind'], r['kind'])}・<@{r['user_id']}>・{safe(r['title'])}"
         for r in rows
     ]
-    await ui.reply_embed(interaction, ui.embed(f"📮 相談の一覧（新しい順・{len(rows)}件）", "\n".join(lines)))
+    await ui.reply_embed(
+        interaction,
+        ui.embed(f"📮 相談の一覧（新しい順・{len(rows)}件）", "\n".join(lines)),
+        ephemeral=_hidden(interaction),
+    )
 
 
 async def hide(cog: "ApprovalCog", interaction: discord.Interaction, ticket: str) -> None:
