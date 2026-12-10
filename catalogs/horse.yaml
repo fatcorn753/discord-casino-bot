@@ -85,18 +85,18 @@ styles:
 pace_factor: 0.05
 
 takeout: 0.15
-odds_sims: 600           # オッズ用に、同じ出走馬を走らせる回数
-odds_sim_weight: 0.7     # オッズに混ぜる「実際の勝率（上の試走）」の重み。残りは戦績。0 なら戦績だけ
+odds_sims: 12000         # オッズ用に、同じ出走馬を走らせる回数（少ないと数え誤差で期待値 100% 超えの馬券ができる。#367）
+odds_safety_z: 1.5       # 試走の数え誤差の何倍ぶん、確率を高めに見積もるか（期待値が 100% を超える馬券を作らないため）
 max_odds: 99.9
 min_stake: 100
-max_stake: 50000
-max_race_stake: 150000
+max_stake: 5000          # 回収でお金の量が約 1/10 になったのに合わせる（#367）
+max_race_stake: 15000
 
 entry_fee: 1000
 prizes: [12000, 5000, 2000]
 major_hour: 20
 major_prizes: [24000, 10000, 4000]
-major_house_topup: 10000
+major_house_topup: 1000  # 帝愛の手元から賞金を補う上限。固定額の入口なので、回収に合わせて 1/10（#367）
 
 ticks: 60
 max_ticks: 140

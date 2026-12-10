@@ -307,7 +307,9 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
                 logthrottle.warn(("horse-retire", channel.id), f"競馬の古い投稿を書き換えられません: {exc!r}")
 
     async def _close_entries(self, guild: discord.Guild, desk: HorseDesk, race: RaceRow) -> None:
-        updated = self._horse_svc.close_entries_and_set_odds(guild.id, race["id"])
+        # オッズは同じ出走馬を何千回も走らせて出すので、数秒かかる。その間もほかの操作に応えられるよう、別スレッドで計算する
+        # （DB は EcoDb のロックを通るので、別スレッドから触っても安全）
+        updated = await asyncio.to_thread(self._horse_svc.close_entries_and_set_odds, guild.id, race["id"])
         if updated is None:
             return
         await self._retire(guild, desk, race)  # 申し込みの投稿（race は、まだ entry のときの値）

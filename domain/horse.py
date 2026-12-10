@@ -48,7 +48,7 @@ FORM_MULT = {f.value: f.mult for f in _CFG.forms}
 
 TAKEOUT = _CFG.takeout
 ODDS_SIMS = _CFG.odds_sims
-ODDS_SIM_WEIGHT = _CFG.odds_sim_weight
+ODDS_SAFETY_Z = _CFG.odds_safety_z
 MAX_ODDS = _CFG.max_odds
 MIN_STAKE, MAX_STAKE = _CFG.min_stake, _CFG.max_stake
 MAX_RACE_STAKE = _CFG.max_race_stake
@@ -396,33 +396,50 @@ def _odds(prob: float, takeout: float, cap: float) -> float:
     return max(1.0, min(cap, math.floor((1 - takeout) / prob * 10) / 10))
 
 
-def _blended_probs(runners: list[Runner], track: Track | None) -> tuple[list[float], list[float]]:
-    """(勝つ確率の並び, 3着以内率の並び)。戦績の見積もりに、このコースでの試走の結果を ODDS_SIM_WEIGHT だけ混ぜる。
+def _shaded(prob: float, sims: int) -> float:
+    """試走で数えた確率を、数えた回数の少なさのぶんだけ高めに見積もる。
 
-    戦績だけだと、距離・馬場・脚質の相性を読める人の期待値が大きくなりすぎる（賭け金の3倍を超える）。
-    試走を混ぜて、読みの余地は残しつつ、払い戻しが賭け金を大きく超えないようにする。track が無ければ戦績だけ。
+    試走の数え誤差で確率を低く見積もった馬券は、オッズが高すぎて期待値が 100% を超える。
+    出馬表と計算式は公開しているので、手元で多く走らせれば、その馬券を狙える。
+    誤差の ODDS_SAFETY_Z 倍（と、1回も出なかった組み合わせのための 1/sims）を足して、それを防ぐ。
     """
-    win, place = _win_weights(runners), _place_probs(runners)
-    if track is None or ODDS_SIM_WEIGHT <= 0:
-        return win, place
-    sim_win, sim_place = estimate(runners, track, ODDS_SIMS)
-    w = ODDS_SIM_WEIGHT
-    return (
-        [w * s + (1 - w) * r for s, r in zip(sim_win, win, strict=True)],
-        [min(PLACE_CAP, w * s + (1 - w) * r) for s, r in zip(sim_place, place, strict=True)],
-    )
+    return prob + ODDS_SAFETY_Z * math.sqrt(prob * (1 - prob) / sims) + 1 / sims
+
+
+def _odds_from_trials(runners: list[Runner], track: Track) -> dict[str, dict[str, float]]:
+    """このコースで同じ出走馬を ODDS_SIMS 回走らせ、どの馬券も、当たった回数から直接オッズを出す。"""
+    probs = estimate_all(runners, track, ODDS_SIMS)
+    lanes = [r.lane for r in runners]
+    pairs = [(a, b) for a in lanes for b in lanes if a < b]
+    keys = {
+        "win": [str(x) for x in lanes],
+        "place": [str(x) for x in lanes],
+        "quinella": [combo_key("quinella", p) for p in pairs],
+        "wide": [combo_key("wide", p) for p in pairs],
+        "exacta": [combo_key("exacta", (a, b)) for a in lanes for b in lanes if a != b],
+        "trio": [combo_key("trio", t) for t in itertools.combinations(lanes, 3)],
+    }
+    out: dict[str, dict[str, float]] = {}
+    for kind, ks in keys.items():
+        single = kind in ("win", "place")
+        takeout, cap = (TAKEOUT, MAX_ODDS) if single else (COMBO_TAKEOUT, MAX_COMBO_ODDS)
+        out[kind] = {k: _odds(_shaded(probs[kind].get(k, 0.0), ODDS_SIMS), takeout, cap) for k in ks}
+    return out
 
 
 def make_all_odds(runners: list[Runner], track: Track | None = None) -> dict[str, dict[str, float]]:
     """全部の馬券のオッズ。{"win": {枠: オッズ}, "place": {枠: オッズ}, "quinella": {キー: オッズ}, …}。
 
-    単勝は勝つ確率の見積もり、複勝は3着以内率の見積もり（戦績と、track があればそのコースでの試走を混ぜる）。
-    組み合わせの馬券は、勝つ確率から、着順の確率（強い馬ほど先に決まる）を計算して出す。
+    track があれば（本番の締切はいつもこちら）、そのコースでの試走の当たった回数から、どの馬券も直接出す。
+    戦績は混ぜない。戦績を混ぜたり、勝つ確率から組み合わせを近似したりすると、強い馬が絡む馬券のオッズが
+    高すぎて、公開の計算式で選べば期待値が 100% を超えていた（#367）。
+    track が無ければ、戦績の見積もりだけで出す（勝つ確率から、着順の確率を計算する）。
     """
+    if track is not None:
+        return _odds_from_trials(runners, track)
     lanes = [r.lane for r in runners]
-    win_probs, place_probs = _blended_probs(runners, track)
-    win = dict(zip(lanes, win_probs, strict=True))
-    place = dict(zip(lanes, place_probs, strict=True))
+    win = dict(zip(lanes, _win_weights(runners), strict=True))
+    place = dict(zip(lanes, _place_probs(runners), strict=True))
 
     def first_two(a: int, b: int) -> float:  # a が1着・b が2着
         return win[a] * win[b] / (1 - win[a])

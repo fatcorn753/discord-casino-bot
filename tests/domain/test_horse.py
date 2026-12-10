@@ -145,18 +145,35 @@ def test_form_moves_the_odds_but_stats_do_not():
     assert h.make_all_odds(strong)["win"]["1"] == flat  # ステータスは、オッズに入らない
 
 
-def test_odds_mix_in_trial_runs_on_the_track_so_a_strong_horse_pays_less(monkeypatch):
+def test_odds_on_a_track_come_from_trial_runs_not_the_record(monkeypatch):
     monkeypatch.setattr(h, "ODDS_SIMS", 300)
     base = [_record_runner(i, 8, 1, 3) for i in range(1, 9)]
     strong = [_record_runner(1, 8, 1, 3, speed=80, stamina=40, power=40, guts=40)] + base[1:]
+    proven = [_record_runner(1, 10, 10, 10, speed=80, stamina=40, power=40, guts=40)] + base[1:]
     track = h.Track(h.DISTANCES[0], h.GOINGS[0])
     by_record = h.make_all_odds(strong)
-    mixed = h.make_all_odds(strong, track)
-    assert mixed["win"]["1"] < by_record["win"]["1"]  # このコースで強い馬は、試走の分だけオッズが下がる
-    assert mixed["win"]["2"] > by_record["win"]["2"]  # そのぶん、ほかの馬は上がる
-    assert set(mixed) == set(by_record) and set(mixed["trio"]) == set(by_record["trio"])  # 馬券の種類は同じ
-    monkeypatch.setattr(h, "ODDS_SIM_WEIGHT", 0.0)
-    assert h.make_all_odds(strong, track) == by_record  # 重み 0 なら、戦績だけ
+    trials = h.make_all_odds(strong, track)
+    assert trials["win"]["1"] < by_record["win"]["1"]  # このコースで強い馬は、オッズが下がる
+    assert set(trials) == set(by_record) and set(trials["trio"]) == set(by_record["trio"])  # 馬券の種類は同じ
+    assert h.make_all_odds(proven, track) == trials  # 戦績は、オッズに入らない
+
+
+def test_trial_odds_never_pay_more_than_the_counted_chance_allows(monkeypatch):
+    monkeypatch.setattr(h, "ODDS_SIMS", 300)
+    rng = random.Random(5)
+    runners, track = field(rng), h.random_track(rng)
+    probs = h.estimate_all(runners, track, 300)
+    odds = h.make_all_odds(runners, track)
+    for kind, table in odds.items():
+        takeout = h.TAKEOUT if kind in ("win", "place") else h.COMBO_TAKEOUT
+        for key, o in table.items():
+            # 数えた確率で見ても、期待値は控除ぶん下回る（数え誤差の分は、さらに低く見積もる）
+            assert o * probs[kind].get(key, 0.0) <= 1 - takeout + 1e-9
+    never = [k for k in odds["trio"] if k not in probs["trio"]]
+    assert never and all(odds["trio"][k] == h.MAX_COMBO_ODDS for k in never)  # 1回も出ない組み合わせは最高倍率
+    monkeypatch.setattr(h, "ODDS_SAFETY_Z", 0.0)
+    looser = h.make_all_odds(runners, track)
+    assert all(looser["win"][k] >= odds["win"][k] for k in odds["win"])  # 寄せを外すと、オッズは下がらない
 
 
 def test_npc_records_are_plausible():
