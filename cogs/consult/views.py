@@ -105,7 +105,8 @@ class PreviewView(discord.ui.View):
 
 
 class ConsultDecisionButton(
-    discord.ui.DynamicItem[discord.ui.Button], template=r"consult:(?P<act>publish|keep|reject):(?P<id>\d+)"
+    discord.ui.DynamicItem[discord.ui.Button],
+    template=r"consult:(?P<act>publish|keep|reject|reply|replyclose):(?P<id>\d+)",
 ):
     """持ち主の DM に出す判断ボタン。再起動しても動くよう、相談番号を custom_id に入れている。"""
 
@@ -113,6 +114,8 @@ class ConsultDecisionButton(
         "publish": ("公開する", "🌐", discord.ButtonStyle.success),
         "keep": ("運営だけに残す", "🔒", discord.ButtonStyle.primary),
         "reject": ("却下", "🚫", discord.ButtonStyle.danger),
+        "reply": ("返答する", "💬", discord.ButtonStyle.secondary),
+        "replyclose": ("返答して閉じる", "✅", discord.ButtonStyle.secondary),
     }
 
     def __init__(self, act: str, ticket_id: int):
@@ -133,11 +136,34 @@ class ConsultDecisionButton(
 
 
 def decision_view(row: ConsultRow, publishable: bool) -> discord.ui.View | None:
-    """判断待ちの相談のボタン。運営だけに送る相談は読むだけなので、ボタンを出さない。"""
-    if row["status"] != "pending":
+    """持ち主のボタン。判断待ちなら判断と返答、受付中なら返答だけ。済み・非表示などはボタンを出さない。
+
+    公開済み（issue あり）の相談は GitHub で閉じるので、「返答して閉じる」は出さない。
+    """
+    if row["status"] == "pending":
+        acts: tuple[str, ...] = ("publish", "keep", "reject") if publishable else ("keep", "reject")
+        acts += ("reply", "replyclose")
+    elif row["status"] == "open":
+        acts = ("reply",) if row["issue_number"] is not None else ("reply", "replyclose")
+    else:
         return None
     view = discord.ui.View(timeout=None)
-    acts = ("publish", "keep", "reject") if publishable else ("keep", "reject")
     for act in acts:
         view.add_item(ConsultDecisionButton(act, row["id"]))
     return view
+
+
+class ReplyModal(discord.ui.Modal):
+    """持ち主の返答を書くフォーム。送ると、送った人へ DM で届く。"""
+
+    def __init__(self, cog: "ConsultCog", ticket_id: int, close: bool):
+        code = consult.ticket_code(ticket_id)
+        super().__init__(title=f"相談 {code} に返答" + ("して閉じる" if close else ""))
+        self._cog, self.ticket_id, self.close = cog, ticket_id, close
+        self.text = discord.ui.TextInput(
+            label="返答", style=discord.TextStyle.paragraph, min_length=1, max_length=consult.REPLY_MAX
+        )
+        self.add_item(self.text)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self._cog.reply(interaction, self.ticket_id, self.text.value, self.close)

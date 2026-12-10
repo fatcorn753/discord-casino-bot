@@ -190,3 +190,16 @@ def test_sync_closed_marks_done_once_and_only_in_that_guild(env):
     assert [(r["id"], reason) for r, reason in done] == [(mine["id"], "completed")]
     assert _status(svc, mine["id"]) == "closed" and _status(svc, other["id"]) == "open"
     assert asyncio.run(svc.sync_closed(G)) == []  # 2 回目は知らせない
+
+
+def test_close_marks_done_only_when_not_on_github(env):
+    svc, _, _ = env
+    pending = _submit(svc, user=1)
+    private = _submit(svc, kind=consult.PRIVATE, user=2)
+    published = _submit(svc, user=3)
+    _row(asyncio.run(svc.decide(published["id"], "publish")))
+    assert _row(svc.close(pending["id"]))["status"] == "closed"
+    assert _row(svc.close(private["id"]))["status"] == "closed"
+    assert _code(svc.close(pending["id"])) == "consult_already"  # 2 回目は通らない
+    assert _code(svc.close(published["id"])) == "consult_close_on_github"  # GitHub で閉じる
+    assert _code(svc.close(9999)) == "consult_not_found"
