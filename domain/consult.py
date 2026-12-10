@@ -36,6 +36,8 @@ _LINE_BREAKS = ("\r\n", "\r", chr(0x2028), chr(0x2029), "\x85", "\x0b", "\x0c")
 _MAX_COMBINING = 2  # 1文字に重ねられる結合文字の数（重ねすぎて行をはみ出す文字化け対策）
 _BACKTICK_RUN = re.compile(r"`+")
 
+REPLY_MAX = 1500  # 持ち主の返答の文字数の上限（DM の embed に収まる長さ）
+
 
 def clean(text: str, limit: int, *, multiline: bool) -> str:
     """利用者の書いた文字を、表示を壊さない形に整える。

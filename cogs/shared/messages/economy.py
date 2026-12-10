@@ -164,6 +164,9 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "consult_private": lambda p: "「運営だけに送る」相談は公開できません。",
     "consult_no_github": lambda p: "GitHub への公開の設定（config.json の consult）がまだありません。",
     "consult_already": lambda p: f"この相談は、もう判断済みです（いまの状態: {p['status']}）。",
+    "consult_close_on_github": lambda p: (
+        "公開済みの相談は、GitHub の issue を閉じてください（閉じると済みになり、送った人へ知らせます）。"
+    ),
     "consult_publish_failed": lambda p: "GitHub へ送れませんでした。少し待ってから、もう一度押してください。",
     "poll_bad_title": lambda p: f"議題は 1〜{p['max']}文字 で書いてください。",
     "poll_bad_duration": lambda p: f"期限は 1分〜{p['max_minutes'] // 1440}日 で指定してください。",

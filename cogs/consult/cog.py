@@ -18,8 +18,10 @@ from cogs.consult.views import (
     ConsultDecisionButton,
     ConsultModal,
     PreviewView,
+    ReplyModal,
     decision_view,
     preview_embed,
+    safe,
     ticket_embed,
 )
 from cogs.shared import ui
@@ -27,7 +29,7 @@ from cogs.shared.bridges import BotBridges, IConsultButtonBridge
 from cogs.shared.messages import format_failure
 from cogs.shared.tasks import run_for_allowed_guilds
 from domain import approval, consult
-from domain.errors import Failure
+from domain.errors import Failure, fail
 from domain.ports.contracts import ConsultRow
 from domain.ports.repos import IGuildRepo
 from services.consult import ConsultService, Decision
@@ -117,12 +119,14 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
             except discord.HTTPException as exc:
                 _log.warning("相談 %s を持ち主へ知らせられませんでした: %r", row["id"], exc)
 
-    async def _dm(self, user_id: int, text: str) -> None:
+    async def _dm(self, user_id: int, text: str) -> bool:
+        """送った人への DM。届いたか（DM を閉じている人には届かない。相談の記録は残る）。"""
         try:
             user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
             await user.send(embed=ui.embed("📮 相談", text), allowed_mentions=discord.AllowedMentions.none())
         except discord.HTTPException:
-            pass  # DM を閉じている人には届かない（相談の記録は残る）
+            return False
+        return True
 
     async def decide(self, ticket_id: int, decision: Decision) -> tuple[bool, str, ConsultRow | None]:
         """持ち主の判断（DM のボタンと `/運営 相談 判断` で共有）。(成功か, 説明, 判断後の行)。"""
@@ -139,6 +143,9 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
             return await ui.reply_error(
                 interaction, "この操作は Bot の持ち主だけができます。", title="権限がありません"
             )
+        if act in ("reply", "replyclose"):
+            await interaction.response.send_modal(ReplyModal(self, ticket_id, act == "replyclose"))
+            return
         await interaction.response.defer()  # GitHub への送信が 3 秒を超えることがある
         decision: Decision = "publish" if act == "publish" else "keep" if act == "keep" else "reject"
         ok, text, row = await self.decide(ticket_id, decision)
@@ -147,6 +154,33 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
         guild = self.bot.get_guild(row["guild_id"])
         embed = ticket_embed(row, guild_name=guild.name if guild else "", show_user=True)
         await interaction.edit_original_response(embed=embed, view=None)
+
+    async def reply(self, interaction: discord.Interaction, ticket_id: int, text: str, close: bool) -> None:
+        """持ち主の返答を、送った人へ DM で届ける。close なら済みにする。返答文は持ち主の DM のカードに残す。"""
+        row = self._consult.find(ticket_id)
+        if row is None:
+            return await ui.reply_error(interaction, format_failure(fail("consult_not_found")))
+        text = consult.clean(text, consult.REPLY_MAX, multiline=True)
+        if not text:
+            return await ui.reply_error(interaction, "返答が空です。", title="送れません")
+        if close:
+            ok, result = self._consult.close(ticket_id)
+            if not ok:
+                return await ui.reply_error(interaction, format_failure(result))
+            assert not isinstance(result, Failure)
+            row = result
+        code = consult.ticket_code(ticket_id)
+        head = f"相談 **{code}**「{safe(row['title'])}」に、運営から返答がありました。"
+        tail = "\nこの相談は、これで済みにしました。" if close else ""
+        delivered = await self._dm(row["user_id"], f"{head}\n\n{safe(text)}{tail}")
+        guild = self.bot.get_guild(row["guild_id"])
+        embed = ticket_embed(row, guild_name=guild.name if guild else "", show_user=True)
+        embed.add_field(
+            name="返答" + ("（DM で届けました）" if delivered else "（⚠️ DM が届きませんでした）"),
+            value=safe(text)[:1024],
+            inline=False,
+        )
+        await interaction.response.edit_message(embed=embed, view=decision_view(row, self._consult.publishable()))
 
     @tasks.loop(minutes=10)
     async def tick(self) -> None:

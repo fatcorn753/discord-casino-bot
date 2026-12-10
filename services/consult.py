@@ -93,6 +93,21 @@ class ConsultService:
         assert updated is not None
         return True, updated
 
+    def close(self, ticket_id: int) -> Outcome[ConsultRow]:
+        """返答して閉じる（済みにする）。公開済みの相談は、issue を閉じれば見回りで済みになるので、ここでは閉じない。"""
+        row = self._consults.consult_find(ticket_id)
+        if row is None:
+            return False, fail("consult_not_found")
+        if row["issue_number"] is not None:
+            return False, fail("consult_close_on_github")
+        if row["status"] not in ("pending", "open") or not self._consults.consult_transition(
+            ticket_id, row["status"], "closed", self._clock.now_ts()
+        ):
+            return False, fail("consult_already", status=row["status"])
+        updated = self._consults.consult_find(ticket_id)
+        assert updated is not None
+        return True, updated
+
     async def hide(self, ticket_id: int) -> Outcome[ConsultRow]:
         """運営による非表示。公開済みなら issue の題名と本文を差し替えて閉じる。"""
         row = self._consults.consult_find(ticket_id)
