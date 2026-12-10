@@ -34,7 +34,12 @@ from domain.ports.repos import IGuildRepo, IWalletRepo  # noqa: E402
 from infra.clock import offset_hours  # noqa: E402
 from infra.db import flows_reader  # noqa: E402
 from infra.db.repositories import RepositoryBundle, open_repositories  # noqa: E402
-from infra.db.schema import CURRENT_SCHEMA_VERSION, MigrationReport, initialize_db  # noqa: E402
+from infra.db.schema import (  # noqa: E402
+    CURRENT_SCHEMA_VERSION,
+    MigrationReport,
+    initialize_db,
+    recall_relief,
+)
 from infra.db.schema.recall import RecallError, RecallReport, RecallRunner  # noqa: E402
 from infra.paths import CONFIG_PATH as _CONFIG_PATH  # noqa: E402
 from infra.paths import DB_PATH as _DB_PATH  # noqa: E402
@@ -243,6 +248,66 @@ def cmd_recall(args: argparse.Namespace, target_db: str) -> int:
         return 1
 
 
+def _print_relief(amounts: dict[tuple[int, int], int], show_users: bool) -> None:
+    values = sorted(amounts.values())
+    print(f"補填の対象: {len(values)} 人、合計 {sum(values):,}")
+    if values:
+        print(f"  1 人あたり: 最小 {values[0]:,} / 中央値 {values[len(values) // 2]:,} / 最大 {values[-1]:,}")
+        for gid in sorted({g for g, _ in amounts}):
+            mine = [v for (g, _), v in amounts.items() if g == gid]
+            print(f"  サーバー {gid}: {len(mine)} 人、{sum(mine):,}")
+    if show_users:
+        for (gid, uid), v in sorted(amounts.items(), key=lambda kv: (kv[0][0], -kv[1])):
+            print(f"  {gid} {uid}: {v:,}")
+
+
+def cmd_recall_relief(args: argparse.Namespace, target_db: str) -> int:
+    """回収の補填（#377）。--apply なしは額を計算して見せるだけ（元の DB は変えない）。"""
+    try:
+        src = sqlite3.connect(f"file:{os.path.abspath(target_db)}?mode=ro", uri=True)
+        try:
+            row = src.execute("SELECT applied_at, backup FROM recall_runs ORDER BY id LIMIT 1").fetchone()
+            applied = row is not None and recall_relief.already_applied(src)
+        finally:
+            src.close()
+        if row is None:
+            print("エラー: この DB では、資産の回収をまだ流していません。", file=sys.stderr)
+            return 2
+        if applied:
+            print("エラー: 補填はもう払っています（台帳に記録があります）。", file=sys.stderr)
+            return 2
+        applied_at, recorded_backup = row
+        backup = args.backup or recorded_backup
+        if not backup or not os.path.exists(backup):
+            print(
+                f"エラー: 回収前のバックアップ {backup!r} が見つかりません。--backup で指定してください。",
+                file=sys.stderr,
+            )
+            return 2
+        with tempfile.TemporaryDirectory() as tmpdir:
+            amounts = recall_relief.relief_amounts(backup, applied_at, tmpdir)
+        if not args.apply:
+            print("プレビュー（回収前のバックアップの写しで計算した額。DB は変えていません）")
+            _print_relief(amounts, args.users)
+            return 0
+        tag = time.strftime("%Y%m%d-%H%M%S")
+        safety = f"{target_db}.bak-pre-relief-{tag}"
+        _copy_db(target_db, safety)
+        repos = open_repositories(target_db, strict=True)
+        try:
+            with repos.db.tx():
+                total = recall_relief.apply_relief(repos, amounts)
+            _assert_integrity(repos.db.conn)
+        finally:
+            repos.close()
+        print(f"補填しました（合計 {total:,}、バックアップ {safety}）")
+        _print_relief(amounts, args.users)
+        return 0
+    except (recall_relief.ReliefError, RecallError, RuntimeError, sqlite3.Error) as exc:
+        print(f"エラー: 補填に失敗しました（変更は取り消しました）: {exc}", file=sys.stderr)
+        return 1
+
+
 ANNOUNCE_BODY_MAX = 4000  # 埋め込みの本文の上限 4096 字に収める
 
 
@@ -425,6 +490,11 @@ def main(argv=None) -> int:
     r.add_argument("--tag", default="", help="実行の名前（バックアップのファイル名にも使う。既定は日時）")
     r.add_argument("--users", action="store_true", help="人ごとの圧縮率と回収額も出す（ユーザーID）")
     r.add_argument("--json", default="", help="要約を JSON で書き出す先")
+    rr = sub.add_parser("recall-relief", help="資産の回収の補填（一回きり、#377）。--apply なしはプレビュー")
+    rr.add_argument("--db", default=None, help="対象の SQLite DB ファイルパス")
+    rr.add_argument("--apply", action="store_true", help="本当に払う（Bot を止めてから）。なしは額を見せるだけ")
+    rr.add_argument("--backup", default="", help="回収前のバックアップ（既定は recall_runs に記録した場所）")
+    rr.add_argument("--users", action="store_true", help="人ごとの補填額も出す（ユーザーID）")
     f = sub.add_parser("flows", help="経済の蛇口と吐き口の集計（読み取り専用）")
     f.add_argument("--db", default=None, help="対象の SQLite DB ファイルパス")
     f.add_argument("--days", type=int, default=7, help="集計する日数（既定 7）")
@@ -433,13 +503,15 @@ def main(argv=None) -> int:
     if args.command == "flows" and args.days <= 0:
         print("エラー: --days は 1 以上にしてください。", file=sys.stderr)
         return 2
-    if args.command in ("migrate", "recall", "flows"):
+    if args.command in ("migrate", "recall", "flows", "recall-relief"):
         target_db = args.db or DB_PATH
         if not os.path.exists(target_db):
             print(f"エラー: {target_db} が見つかりません。", file=sys.stderr)
             return 2
         if args.command == "flows":
             return cmd_flows(args, target_db)
+        if args.command == "recall-relief":
+            return cmd_recall_relief(args, target_db)
         return cmd_migrate(args, target_db) if args.command == "migrate" else cmd_recall(args, target_db)
     if args.command == "grant" and not (0 < args.amount <= 10_000_000 and args.guild_id > 0 and args.user_id > 0):
         print("エラー: サーバーID・ユーザーIDは正の数、金額は 1〜10,000,000 にしてください。", file=sys.stderr)

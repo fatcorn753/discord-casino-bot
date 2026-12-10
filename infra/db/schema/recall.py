@@ -20,12 +20,14 @@ CDX トランチ、強制決済で不足分が出る建玉は、いま対象が 
 
 import datetime
 import json
+import random
 import statistics
 from dataclasses import dataclass, field
 from typing import Any
 
-from domain import market, recall, thermostat
+from domain import market, recall, shop, thermostat
 from domain.types import asset_groups
+from infra.db.assets import _item_worth
 from infra.db.repositories import RepositoryBundle
 
 REASON = "資産の回収（インフレの巻き戻し）"
@@ -253,7 +255,7 @@ class RecallRunner:
     # ------------------------------------------------------------------ #
     # 0. 未精算の分を締める（#360）
     # ------------------------------------------------------------------ #
-    def _settle_pending(self, gid: int, now: float) -> None:
+    def _settle_pending(self, gid: int, now: float, rng: random.Random | None = None) -> None:
         """時間で増える未精算の分（作業員の稼ぎ・会社の生産）を now まで締める。
 
         締めずに縮めると、回収の前に生まれた分が、回収のあと初めて開いたときに縮まずに入るため。
@@ -264,7 +266,7 @@ class RecallRunner:
         for (uid,) in self._conn.execute(
             "SELECT DISTINCT user_id FROM labor_workers WHERE guild_id=? ORDER BY user_id", (gid,)
         ).fetchall():
-            self._r.labor.labor_settle_for(gid, int(uid), now, day)
+            self._r.labor.labor_settle_for(gid, int(uid), now, day, rng)
         for (uid,) in self._conn.execute(
             "SELECT user_id FROM companies WHERE guild_id=? ORDER BY user_id", (gid,)
         ).fetchall():
@@ -281,6 +283,33 @@ class RecallRunner:
             nets[uid] = g["net"]
             grosses[uid] = g["gross"]
         return nets, grosses
+
+    def relief_inputs(self, gid: int, now: float) -> dict[int, tuple[int, float, float]]:
+        """補填の計算用（recall_relief）。{ユーザー: (回収直前の流動資産, 実際の圧縮率, 装飾品を外した圧縮率)}。
+
+        未精算の分を締めてから数える（回収と同じ）。締めの鉱石の抽選は、種を固定して、何度計算しても同じ額にする。
+        """
+        self._settle_pending(gid, now, random.Random(gid))
+        vanity = self._vanity_worth(gid)
+        out: dict[int, tuple[int, float, float]] = {}
+        for uid, p in self._r.assets.for_guild(gid).asset_parts(now).items():
+            g = asset_groups(p)
+            v = vanity.get(uid, 0)
+            real = recall.ratio(g["net"], g["gross"], self._k, self._tau)
+            fixed = recall.ratio(g["net"] - v, g["gross"] - v, self._k, self._tau)
+            out[uid] = (g["liquid"], real, fixed)
+        return out
+
+    def _vanity_worth(self, gid: int) -> dict[int, int]:
+        """{ユーザー: 持っている装飾品（recall.VANITY_KINDS）の、B/S での評価額の合計}。"""
+        out: dict[int, int] = {}
+        for row in self._conn.execute(
+            "SELECT user_id, item_id, qty FROM inventory WHERE guild_id=? AND qty>0", (gid,)
+        ).fetchall():
+            item = shop.BY_ID.get(row["item_id"])
+            if item is not None and item.kind in recall.VANITY_KINDS:
+                out[row["user_id"]] = out.get(row["user_id"], 0) + _item_worth(row["item_id"])[0] * row["qty"]
+        return out
 
     def _ratios(self, gid: int, now: float) -> tuple[dict[int, int], dict[int, float]]:
         nets, grosses = self._nets(gid, now)
