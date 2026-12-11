@@ -168,6 +168,7 @@ class LaborCatalog(LaborCatalogContract):
     workers: tuple[WorkerConfig, ...] = Field(min_length=1)
     contract_days: int = Field(gt=0)
     foreman_luck: float = Field(ge=0)
+    luck_cap: float = Field(ge=0)
     coal_p: float = Field(gt=0, le=1)
     ores: tuple[OreConfig, ...] = Field(min_length=1)
     flat_ores: tuple[str, ...]

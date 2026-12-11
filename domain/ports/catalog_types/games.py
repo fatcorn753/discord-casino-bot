@@ -123,6 +123,7 @@ class LaborCatalogContract:
     workers: tuple[WorkerContract, ...]
     contract_days: int
     foreman_luck: float
+    luck_cap: float
     coal_p: float
     ores: tuple[OreContract, ...]
     flat_ores: tuple[str, ...]
