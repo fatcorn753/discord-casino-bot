@@ -118,15 +118,14 @@ def panel_embed(state: LaborState, note: str = "") -> discord.Embed:
             name="🎒 持っている発掘品",
             value=relic_text(state["held_relics"])
             + f"\n{relic_effect_text(state['held_relics'])}"
-            + f"\n（同じ品を{relics.MERGE_COUNT}個集めると、★が1つ増えた1個に合体できます。合体すると効果が上がります。ただし同じ効果の合計は最大 +{relics.BUFF_CAP:.0%} で、上限に近いほど上がり幅は小さくなります）",
+            + f"\n（同じ品を{relics.MERGE_COUNT}個集めると、★が1つ増えた1個に合体できます。合体すると効果が上がります）",
             inline=False,
         )
     if state.get("finds"):
         e.add_field(name="📜 最近の掘り出し", value=finds_text(state["finds"]), inline=False)
     e.set_footer(
         text=f"🪨 今日の地層: {lab.terrain_label(state['terrain'])}\n"
-        f"疲労は時間で回復します（満タンから約{lab.FATIGUE_MAX / lab.RECOVER_PER_SEC / 60:.0f}分で全快）。満タンだと稼げません。"
-        f"今日たくさん押すほど、1回の疲労が重くなります（{lab.LOAD_DOUBLE_CLICKS:.0f}回ごとに2倍。日本時間の0時に戻ります）。\n"
+        "疲労は時間で回復します。疲れたら少し休んで、また掘ろう。\n"
         f"「受け取る」で、貯まった分をまとめて手元に移します。\n"
         f"総寄付金額：{state.get('donated_all', 0):,}ペリカ"
     )
@@ -146,7 +145,7 @@ def hire_embed(state: LaborState, note: str = "") -> discord.Embed:
     )
     e.add_field(name="💴 手元", value=ui.pelica(state["balance"]), inline=True)
     e.add_field(name="🎒 未受け取り", value=pot_text(state), inline=True)
-    e.add_field(name="📈 作業員の稼ぎ（平均）", value=f"**{state['rate']:,.1f}/時**", inline=True)
+    e.add_field(name="📈 作業員の稼ぎ（目安）", value=f"**{state['rate']:,.1f}/時**", inline=True)
     e.add_field(
         name="🏠 人数",
         value=f"**{state['workers']} / {state['slots']}人**（寮 Lv{state['dorm']}/{lab.DORM_MAX}）",
@@ -159,7 +158,7 @@ def hire_embed(state: LaborState, note: str = "") -> discord.Embed:
     )
     for k in lab.WORKERS:
         if k == "foreman":
-            gain = f"レア鉱石・発掘品が出やすい +{lab.FOREMAN_LUCK:.0%}（運の合計は最大 +{lab.LUCK_CAP:.0%}）"
+            gain = f"レア鉱石・発掘品が出やすい +{lab.FOREMAN_LUCK:.0%}（{round(lab.LUCK_CAP / lab.FOREMAN_LUCK)}人で効果が最大に）"
         else:
             gain = f"稼ぎ {lab.WORKER_RATE[k]:g}/時 ＋ 鉱石 ＋ まれに発掘品"
         until = f"\n契約が切れる: <t:{int(state['expires'][k])}:R>" if state["expires"].get(k) else ""
@@ -169,7 +168,7 @@ def hire_embed(state: LaborState, note: str = "") -> discord.Embed:
             inline=True,
         )
     e.set_footer(
-        text=f"契約は{lab.CONTRACT_DAYS}日ごと。平均では契約料に届かず赤字です。🌋大鉱脈を当てれば大儲け。貯まるのは最大{lab.STOCK_HOURS:.0f}時間分。"
+        text=f"契約は{lab.CONTRACT_DAYS}日ごと。🌋大鉱脈を当てれば大儲け！貯まるのは最大{lab.STOCK_HOURS:.0f}時間分。"
     )
     return e
 

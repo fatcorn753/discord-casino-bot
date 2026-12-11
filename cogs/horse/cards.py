@@ -120,9 +120,7 @@ def card_embed(desk: HorseDesk, race: RaceRow, closed: bool = False) -> discord.
             for e in entries
         ]
         e = ui.embed(f"{title}　{'発売終了' if closed else '発売中'}", "\n".join(head + [""] + rows), ui.GOLD)
-        e.set_footer(
-            text=f"調子 ◎好調 ○普通 △不調　控除 {horse_mod.TAKEOUT:.0%}　スピードは短距離、スタミナは長距離、パワーは重い馬場に効く"
-        )
+        e.set_footer(text="調子 ◎好調 ○普通 △不調　スピードは短距離、スタミナは長距離、パワーは重い馬場に効く")
         return e
     order = sorted(entries, key=lambda x: x["finish"])
 
