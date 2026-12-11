@@ -61,11 +61,12 @@ def click(eco, n, start=T0, step=1.5):
 
 def test_pure_numbers():
     assert lab.pay_per_click(0) == 5 and lab.pay_per_click(5) == 15 and lab.pay_per_click(99) == 25
-    assert lab.pay_rate(0) == 1.0 and abs(lab.pay_rate(100) - lab.MIN_PAY_RATE) < 1e-9
+    assert lab.pay_rate(0) == 1.0 and lab.pay_rate(100) == 0.0  # 満タンで稼ぎ 0（#375）
     assert lab.fatigue_gain(5) == 1.0
-    assert lab.fatigue_now(50, 0, 100) == 40 and lab.fatigue_now(10, 0, 1000) == 0
+    assert lab.fatigue_now(50, 0, 100) == pytest.approx(50 - 100 * lab.RECOVER_PER_SEC)
+    assert lab.fatigue_now(10, 0, 1000) == 0
     assert lab.upgrade_cost(0) == 150 and lab.upgrade_cost(10) is None
-    assert lab.click_pay(0, 100) == 1 and lab.click_pay(0, 0) == 5
+    assert lab.click_pay(0, 100) == 0 and lab.click_pay(0, 99) == 0 and lab.click_pay(0, 0) == 5
 
 
 def test_click_outcome_has_no_accident():
@@ -84,7 +85,7 @@ def test_works_from_zero_balance_and_pot_flushes_into_balance(eco):
 
 def test_earnings_stay_in_the_pot_until_collected_all_at_once(eco):
     total = 0
-    for i in range(lab.MAX_CLICKS_PER_DAY):  # 押しても、自動では手元に入らない（上限回数まで。超えると稼ぎは 0）
+    for i in range(20):  # 押しても、自動では手元に入らない（疲労が満タンになる前まで。満タンなら稼ぎは 0）
         r = eco.labor.labor_click(U, T0 + i * 1.5, DAY)
         assert r["ok"] and "collected" not in r and "accident" not in r and r["pay"] > 0
         total += r["pay"]
@@ -114,11 +115,9 @@ def test_fatigue_reduces_pay_and_recovers_over_time(eco):
 
 def test_no_balance_limit_and_today_total_resets(eco):
     eco.wallet.set_balance(U, 1_000_000, "テスト")  # 金持ちも、働ける
-    for i in range(300):  # 残高に上限はない（MAX_CLICKS_PER_DAY・疲労で、稼ぎの速さが頭打ちになるだけ）
+    for i in range(300):  # 残高に上限はない（疲労で、稼ぎの速さが頭打ちになるだけ）
         assert eco.labor.labor_click(U, T0 + i * 1.5, DAY)["ok"]
-    assert (
-        eco.labor.labor_state(U, T0 + 500, DAY)["day_earned"] > lab.MAX_CLICKS_PER_DAY * 2
-    )  # 上限回数ぶんは稼げている
+    assert eco.labor.labor_state(U, T0 + 500, DAY)["day_earned"] > 50  # 疲労が満タンになるまでの分は稼げている
     assert eco.labor.labor_state(U, T0 + 500, "2026-11-11")["day_earned"] == 0  # 日が変われば、「今日の稼ぎ」は戻る
 
 
@@ -1124,16 +1123,70 @@ def test_donation_total_is_the_sum_of_everyone_in_the_server(eco, monkeypatch):
     assert eco.labor.labor_state(U, T0 + 202, DAY)["donated_all"] == a["donated"] + b["donated"]
 
 
-def test_click_count_is_capped_per_day_and_workers_are_not(eco, monkeypatch):
-    monkeypatch.setattr(lab, "MAX_CLICKS_PER_DAY", 4)
-    monkeypatch.setattr(lab, "click_pay", lambda pick, fatigue: 30)
-    monkeypatch.setattr(lab, "pay_per_click", lambda pick: 30)
-    no_crit = SimpleNamespace(random=lambda: 0.99)
-    pays = [eco.labor.labor_click(U, T0 + i * 2, DAY, rng=no_crit)["pay"] for i in range(8)]
-    assert pays[:4] == [30] * 4  # 上限（回数）までは、ふつうに稼げる
-    assert pays[4:] == [lab.OVER_CAP_PAY] * 4  # 上限を超えたら、1ペリカずつ
-    assert eco.labor.labor_state(U, T0 + 20, DAY)["day_click"] == 8
-    assert eco.labor.labor_click(U, T0 + 100_000, "2026-11-20")["pay"] > lab.OVER_CAP_PAY  # 日が変われば、また稼げる
+def test_exhausted_click_pays_nothing_and_resets_next_day(eco, monkeypatch):
+    """疲労が満タンなら、押しても 0（鉱脈ヒットもコンボも起きない）。負荷にも数えない。日が変われば、また稼げる（#375）。"""
+    monkeypatch.setattr(lab, "crit_chance", lambda *a, **k: 1.0)
+    eco.db.conn.execute(
+        "INSERT INTO labor_fatigue (guild_id, user_id, fatigue, fatigue_at, last_click) VALUES (0, ?, 100, ?, 0)",
+        (U, T0),
+    )
+    r = must(eco.labor.labor_click(U, T0, DAY, rng=_AlwaysCrit()))
+    assert r["pay"] == 0 and not r["crit"] and r["ore"] is None and not r["combo"]
+    s = eco.labor.labor_state(U, T0, DAY)
+    assert s["day_click"] == 0 and s["fatigue"] == lab.FATIGUE_MAX  # 空振りは、負荷に数えない
+    assert eco.labor.labor_click(U, T0 + 100_000, "2026-11-20")["pay"] > 0  # 休めば、また稼げる
+
+
+def test_clicking_every_second_near_full_fatigue_earns_almost_nothing(eco, monkeypatch):
+    """満タン近くで毎秒押しても、回復した分しか稼げない（「少なくとも 1」の下駄をはかせない。#375）。"""
+    monkeypatch.setattr(lab, "crit_chance", lambda *a, **k: 0.0)
+    eco.db.conn.execute(
+        "INSERT INTO labor_fatigue (guild_id, user_id, fatigue, fatigue_at, last_click) VALUES (0, ?, 100, ?, 0)",
+        (U, T0),
+    )
+    total = sum(must(eco.labor.labor_click(U, T0 + 1 + i, DAY))["pay"] for i in range(200))
+    # 200秒で回復するのは疲労 3.7 ぶん。稼ぎの期待値は 1 に届かない（以前は、毎回少なくとも 1 で 200 になった）
+    assert total <= 3
+
+
+def test_daily_load_makes_each_click_heavier_and_resets_by_day():
+    """その日に押した回数が LOAD_DOUBLE_CLICKS 回増えるごとに、1回の疲労が2倍（#375）。"""
+    base = lab.fatigue_gain(0)
+    assert lab.load_mult(0) == 1.0
+    assert lab.fatigue_gain(0, int(lab.LOAD_DOUBLE_CLICKS)) == pytest.approx(2 * base)
+    assert lab.fatigue_gain(10, int(lab.LOAD_DOUBLE_CLICKS)) == pytest.approx(2 * lab.fatigue_gain(10))  # 手袋も効く
+    assert lab.fatigue_gain(0, 10**9) == lab.FATIGUE_MAX  # 溢れず、1回で満タンまでで止まる
+
+
+def test_daily_load_is_read_from_todays_clicks(eco, monkeypatch):
+    monkeypatch.setattr(lab, "crit_chance", lambda *a, **k: 0.0)
+    monkeypatch.setattr(lab, "terrain_today", lambda day: "none")
+    n = int(lab.LOAD_DOUBLE_CLICKS)
+    for k in range(n):  # 間をあけて、疲労は毎回 0 に戻す
+        eco.labor.labor_click(U, T0 + k * 10_000, DAY)
+    t = T0 + n * 10_000
+    eco.labor.labor_click(U, t, DAY)
+    assert eco.labor.labor_state(U, t, DAY)["fatigue"] == pytest.approx(2 * lab.FATIGUE_GAIN)
+    eco.labor.labor_click(U, t + 10_000, "2026-11-20")  # 日が替われば、負荷は戻る
+    assert eco.labor.labor_state(U, t + 10_000, "2026-11-20")["fatigue"] == pytest.approx(lab.FATIGUE_GAIN)
+
+
+def test_drink_lets_an_exhausted_worker_earn_again(eco):
+    eco.db.conn.execute(
+        "INSERT INTO labor_fatigue (guild_id, user_id, fatigue, fatigue_at, last_click) VALUES (0, ?, 100, ?, 0)",
+        (U, T0),
+    )
+    assert must(eco.labor.labor_click(U, T0, DAY))["pay"] == 0
+    eco.wallet.credit(U, 1_000, "テスト")
+    assert buy_drink(eco, 1).ok
+    ok, _ = eco.labor.labor_drink(U, T0 + 1, DAY)
+    assert ok and eco.labor.labor_state(U, T0 + 1, DAY)["fatigue"] < lab.FATIGUE_MAX - lab.DRINK_RECOVER + 1
+    assert must(eco.labor.labor_click(U, T0 + 2, DAY))["pay"] > 0
+
+
+def test_full_recovery_takes_one_to_two_hours():
+    assert 3600 <= lab.full_recover_seconds(lab.FATIGUE_MAX) <= 7200
+    assert lab.full_recover_seconds(lab.FATIGUE_MAX, 0.3) < lab.full_recover_seconds(lab.FATIGUE_MAX)  # 🏺壺で速くなる
 
 
 # ----------------------------- 自動操作の疑いがあるときの、早めの打ち止め ----------------------------- #
@@ -1168,8 +1221,7 @@ def test_labor_click_stops_early_after_three_mechanical_hours(eco):
                 (eco.labor.guild_id, U, h, *mech[:1], *mech[1:]),
             )
     r = eco.labor.labor_click(U, T0, DAY)
-    assert r["ok"] and r["pay"] == lab.OVER_CAP_PAY  # 上限にはまだ届いていないのに、早めに打ち止め
-    assert eco.labor.labor_state(U, T0 + 1, DAY)["day_click"] < lab.MAX_CLICKS_PER_DAY
+    assert r["ok"] and r["pay"] == 0  # 疲れていないのに、早めに打ち止め
 
 
 # ----------------------------- 鉱脈ヒット・コンボ・今日の地層（#40） ----------------------------- #
@@ -1252,12 +1304,6 @@ def test_combo_flag_is_reported_on_the_tenth_click(eco, monkeypatch):
     assert not any(p["combo"] for p in pays[:9]) and pays[9]["combo"]
 
 
-def test_glove_level_raises_the_daily_click_cap(eco):
-    """手袋のレベル 1 ごとに、1日の上限が CLICKS_PER_GLOVE_LEVEL 回増える。上限を超えた分は 0（#357）。"""
-    assert lab.max_clicks(0) == lab.MAX_CLICKS_PER_DAY
-    assert lab.max_clicks(10) == lab.MAX_CLICKS_PER_DAY + 10 * lab.CLICKS_PER_GLOVE_LEVEL
-    eco.db.conn.execute("INSERT INTO labor_upgrades (guild_id, user_id, glove) VALUES (0, ?, 2)", (U,))
-    limit = lab.max_clicks(2)
-    assert limit > lab.MAX_CLICKS_PER_DAY
-    pays = [must(eco.labor.labor_click(U, T0 + i * 1.5, DAY))["pay"] for i in range(limit + 1)]
-    assert all(p > 0 for p in pays[:limit]) and pays[limit] == lab.OVER_CAP_PAY == 0
+def test_daily_click_cap_is_gone():
+    """1日のクリック上限（#357）は、疲労の累積負荷に置き換えた（#375）。"""
+    assert not hasattr(lab, "max_clicks") and not hasattr(lab, "MAX_CLICKS_PER_DAY")
