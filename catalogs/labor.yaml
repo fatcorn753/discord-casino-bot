@@ -16,8 +16,8 @@ max_clicks_per_day: 50
 clicks_per_glove_level: 5   # 手袋のレベル 1 ごとに、1日の上限が増える回数（#357）
 over_cap_pay: 0
 
-base_pay: 10
-pay_per_level: 4
+base_pay: 5   # 回収後に半分へ（#365。手掘りが一番の蛇口だった）
+pay_per_level: 2
 fatigue_max: 100.0
 fatigue_gain: 3.0
 gain_cut_per_level: 0.4
@@ -133,37 +133,37 @@ ores:
 flat_ores: ["coal"]
 ore_big: ["diamond", "legend"]
 
-relics:
+relics:   # 回収後に、目安の価値を約 1/3・出る確率を 1/2 にした（#365）
   - id: fossil
     name: "三葉虫の化石"
     mark: "🐚"
-    prob: 0.0033
-    value: 1500
+    prob: 0.00165
+    value: 500
   - id: bone
     name: "恐竜の骨"
     mark: "🦴"
-    prob: 0.0017
-    value: 4000
+    prob: 0.00085
+    value: 1300
   - id: meteor
     name: "隕石の欠片"
     mark: "☄️"
-    prob: 0.00067
-    value: 10000
+    prob: 0.000335
+    value: 3300
   - id: vase
     name: "古代文明の壺"
     mark: "🏺"
-    prob: 0.00027
-    value: 25000
+    prob: 0.000135
+    value: 8000
   - id: crown
     name: "王家の黄金冠"
     mark: "👑"
-    prob: 0.000067
-    value: 60000
+    prob: 0.0000335
+    value: 20000
   - id: tear
     name: "竜の涙"
     mark: "🔮"
-    prob: 0.000017
-    value: 100000
+    prob: 0.0000085
+    value: 33000
 
 relic_big: ["crown", "tear"]
 

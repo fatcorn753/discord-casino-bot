@@ -58,25 +58,25 @@ def click(eco, n, start=T0, step=1.5):
 
 
 def test_pure_numbers():
-    assert lab.pay_per_click(0) == 10 and lab.pay_per_click(5) == 30 and lab.pay_per_click(99) == 50
+    assert lab.pay_per_click(0) == 5 and lab.pay_per_click(5) == 15 and lab.pay_per_click(99) == 25
     assert lab.pay_rate(0) == 1.0 and abs(lab.pay_rate(100) - lab.MIN_PAY_RATE) < 1e-9
     assert lab.fatigue_gain(5) == 1.0
     assert lab.fatigue_now(50, 0, 100) == 40 and lab.fatigue_now(10, 0, 1000) == 0
     assert lab.upgrade_cost(0) == 150 and lab.upgrade_cost(10) is None
-    assert lab.click_pay(0, 100) == 2 and lab.click_pay(0, 0) == 10
+    assert lab.click_pay(0, 100) == 1 and lab.click_pay(0, 0) == 5
 
 
 def test_click_outcome_has_no_accident():
     out = lab.click_outcome(0, 0, 0.0)
-    assert out == {"pay": 10, "fatigue": lab.FATIGUE_GAIN}
+    assert out == {"pay": 5, "fatigue": lab.FATIGUE_GAIN}
     assert not hasattr(lab, "accident_chance") and not hasattr(lab, "REST_SECONDS")
 
 
 def test_works_from_zero_balance_and_pot_flushes_into_balance(eco):
     r = click(eco, 1)
-    assert must(r)["ok"] and must(r)["pay"] == 10 and eco.wallet.balance(U) == 0  # まだ受け取る前の稼ぎ
-    assert eco.labor.labor_state(U, T0 + 2, DAY)["pot"] == 10
-    assert eco.labor.labor_collect(U, T0 + 3, DAY) == 10 and eco.wallet.balance(U) == 10
+    assert must(r)["ok"] and must(r)["pay"] == 5 and eco.wallet.balance(U) == 0  # まだ受け取る前の稼ぎ
+    assert eco.labor.labor_state(U, T0 + 2, DAY)["pot"] == 5
+    assert eco.labor.labor_collect(U, T0 + 3, DAY) == 5 and eco.wallet.balance(U) == 5
     assert eco.labor.labor_state(U, T0 + 4, DAY)["pot"] == 0
 
 
@@ -97,7 +97,7 @@ def test_click_interval(eco):
     fast = eco.labor.labor_click(U, T0 + 0.2, DAY)
     assert not fast["ok"] and fast["quiet"]
     assert eco.labor.labor_click(U, T0 + 5, DAY)["pay"] > 0  # 事故はなく、毎回稼ぐ
-    assert eco.labor.labor_state(U, T0 + 5, DAY)["pot"] > 10
+    assert eco.labor.labor_state(U, T0 + 5, DAY)["pot"] > 5
 
 
 def test_fatigue_reduces_pay_and_recovers_over_time(eco):
@@ -115,7 +115,7 @@ def test_no_balance_limit_and_today_total_resets(eco):
     for i in range(300):  # 残高に上限はない（MAX_CLICKS_PER_DAY・疲労で、稼ぎの速さが頭打ちになるだけ）
         assert eco.labor.labor_click(U, T0 + i * 1.5, DAY)["ok"]
     assert (
-        eco.labor.labor_state(U, T0 + 500, DAY)["day_earned"] > lab.MAX_CLICKS_PER_DAY * 4
+        eco.labor.labor_state(U, T0 + 500, DAY)["day_earned"] > lab.MAX_CLICKS_PER_DAY * 2
     )  # 上限回数ぶんは稼げている
     assert eco.labor.labor_state(U, T0 + 500, "2026-11-11")["day_earned"] == 0  # 日が変われば、「今日の稼ぎ」は戻る
 
@@ -123,7 +123,7 @@ def test_no_balance_limit_and_today_total_resets(eco):
 def test_income_is_withheld_for_debt(eco):
     eco.wallet.set_balance(U, -4_000, "テスト")
     eco.labor.labor_click(U, T0, DAY)
-    assert eco.labor.labor_collect(U, T0 + 2, DAY) == 10
+    assert eco.labor.labor_collect(U, T0 + 2, DAY) == 5
     assert eco.debt.debt(U) < 4_000 and eco.wallet.balance(U) < 10  # 収入なので、借金の返済へ天引きされた
 
 
@@ -133,7 +133,7 @@ def test_upgrade_costs_pelica_and_changes_numbers(eco):
     eco.wallet.credit(U, 5_000, "テスト")
     assert eco.labor.labor_upgrade(U, "pick", T0, DAY) == (True, "")
     assert eco.wallet.balance(U) == 5_000 - 150 and eco.labor.labor_state(U, T0, DAY)["pick"] == 1
-    assert eco.labor.labor_click(U, T0 + 2, DAY, rng=SimpleNamespace(random=lambda: 0.99))["pay"] == 14
+    assert eco.labor.labor_click(U, T0 + 2, DAY, rng=SimpleNamespace(random=lambda: 0.99))["pay"] == 7
     assert eco.labor.labor_upgrade(U, "bogus", T0, DAY)[0] is False
     for _ in range(10):
         eco.labor.labor_upgrade(U, "glove", T0, DAY)
@@ -195,9 +195,9 @@ def test_panel_work_and_collect_update_message(eco):
     asyncio.run(view._work(as_interaction(it)))
     assert it.response.edits and it.response.edits[-1]["embed"].title.startswith("⛏")
     day = view._svc.today_key()
-    assert eco.labor.labor_state(U, 0, day)["pot"] == 10 and eco.wallet.balance(U) == 0
+    assert eco.labor.labor_state(U, 0, day)["pot"] == 5 and eco.wallet.balance(U) == 0
     asyncio.run(view._collect(as_interaction(it)))
-    assert eco.wallet.balance(U) == 10 and eco.labor.labor_state(U, 0, day)["pot"] == 0
+    assert eco.wallet.balance(U) == 5 and eco.labor.labor_state(U, 0, day)["pot"] == 0
     embed = labor_cog.panel_embed(view.state)
     assert "疲労" in text(embed) and "今日の稼ぎ" in text(embed)
 
@@ -876,7 +876,7 @@ def test_ordinary_workers_find_relics_by_chance_and_the_foreman_does_not_dig():
     total = {k: sum(_REAL_RELICS(k, 60000, 0.0, rng).values()) for k in ("apprentice", "miner", "craftsman")}
     assert total["apprentice"] < total["miner"] < total["craftsman"]  # 上位の作業員ほど、見つけやすい
     per_hour = sum(r[3] for r in lab.RELICS) * lab.RELIC_POWER["craftsman"]
-    assert 0.004 < per_hour < 0.01  # 職人1人で、1週間に1つほど
+    assert 0.002 < per_hour < 0.005  # 職人1人で、2週間に1つほど
 
 
 def test_relic_table_is_ordered_by_rarity_and_price_range_is_the_list_band():
@@ -1093,7 +1093,7 @@ def test_merge_select_appears_only_with_ten_and_merges(eco):
 
 def test_tools_go_up_to_level_ten_with_doubling_costs():
     assert lab.MAX_LEVEL == 10 and len(lab.UPGRADE_COST) == 10
-    assert lab.pay_per_click(10) == 50 and lab.pay_per_click(5) == 30  # 伸びは今までと同じ
+    assert lab.pay_per_click(10) == 25 and lab.pay_per_click(5) == 15
     assert lab.fatigue_gain(5) == 1.0 and lab.fatigue_gain(10) == 0.5  # 手袋は Lv6 から緩やかに（0 以下にならない）
     assert all(lab.fatigue_gain(a) > lab.fatigue_gain(a + 1) > 0 for a in range(10) if a + 1 <= 10)
     assert lab.upgrade_cost(5) == 7_000 and lab.upgrade_cost(9) == 112_000 and lab.upgrade_cost(10) is None
@@ -1178,7 +1178,7 @@ def test_crit_multiplies_pay_and_can_add_an_ore(eco, monkeypatch):
     monkeypatch.setattr(lab, "crit_chance", lambda *a, **k: 1.0)  # 必ずヒットさせる
     r = eco.labor.labor_click(U, T0, DAY, rng=_AlwaysCrit())
     assert r["crit"] and r["ore"] == "coal"
-    assert r["pay"] == 10 * lab.CRIT_MULT + lab.ORE_VALUE["coal"]  # Lv0・疲労なしの通常10が5倍、鉱石の売値も乗る
+    assert r["pay"] == 5 * lab.CRIT_MULT + lab.ORE_VALUE["coal"]  # Lv0・疲労なしの通常5が5倍、鉱石の売値も乗る
     state = eco.labor.labor_state(U, T0 + 1, DAY)
     assert state["ores"]["coal"] == 1
 
@@ -1193,7 +1193,7 @@ def test_crit_chance_rises_with_pick_level_and_workers():
 def test_combo_bonus_applies_every_tenth_click(eco, monkeypatch):
     monkeypatch.setattr(lab, "crit_chance", lambda *a: 0.0)  # ヒットを混ぜない
     pays = [eco.labor.labor_click(U, T0 + k * 2000, DAY)["pay"] for k in range(10)]  # 疲労が回復するほど間をあける
-    assert pays[9] == round(10 * (1 + lab.COMBO_BONUS)) and all(p == 10 for p in pays[:9])
+    assert pays[9] == round(5 * (1 + lab.COMBO_BONUS)) and all(p == 5 for p in pays[:9])
 
 
 def test_terrain_is_shared_and_stable_for_the_same_day():

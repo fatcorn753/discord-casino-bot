@@ -83,8 +83,8 @@ def test_fossil_raises_click_pay_by_one_percent_on_average(eco, monkeypatch):
     buffed = sum(
         cast("LaborClickOk", other.labor.labor_click(2, T0 + k * 2000, DAY, rng=_NoCrit()))["pay"] for k in range(1000)
     )
-    assert plain == 10 * 1000  # 工具なし・疲労なしで、1回10
-    assert 10_020 < buffed < 10_200  # 平均で +1%（確率で切り上げる）
+    assert plain == 5 * 1000  # 工具なし・疲労なしで、1回5
+    assert 5_010 < buffed < 5_100  # 平均で +1%（確率で切り上げる）
 
 
 def test_bone_raises_worker_wage_and_meteor_raises_ore_luck():
@@ -176,7 +176,7 @@ def test_star_ids_buffs_and_values():
         "click": round(relics.capped(0.15 + 0.03), 6),  # ★1 は素の効果 1% × 15
         "wage": round(relics.capped(2.25), 6),  # ★2 は 1% × 15²。上限 30% の手前で止まる
     }
-    assert shop.BY_ID["relic_fossil_s2"].name == "三葉虫の化石★★" and shop.RELIC_VALUE["relic_fossil_s2"] == 150_000
+    assert shop.BY_ID["relic_fossil_s2"].name == "三葉虫の化石★★" and shop.RELIC_VALUE["relic_fossil_s2"] == 50_000
     assert "+11.8%" in relics.buff_text("relic_fossil_s1")
 
 
