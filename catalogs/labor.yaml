@@ -68,21 +68,21 @@ workers:
   - key: apprentice
     name: "見習い"
     mark: "🧒"
-    rate: 1.8
+    rate: 3.2  # 平均の還元率（運なし・時給＋鉱石）が契約料の 100.5% になる値（#365）
     contract_fee: 150
     ore_power: 0.12
     relic_power: 0.5
   - key: miner
     name: "坑夫"
     mark: "👷"
-    rate: 10.05
+    rate: 14.08  # 同上
     contract_fee: 520
     ore_power: 0.415
     relic_power: 0.8
   - key: craftsman
     name: "職人"
     mark: "🧑‍🔧"
-    rate: 23.55
+    rate: 32.51  # 同上
     contract_fee: 1160
     ore_power: 0.95
     relic_power: 1.0
@@ -129,7 +129,7 @@ ores:
     name: "大鉱脈"
     mark: "🌋"
     prob: 0.0000825
-    value: 50000  # まれな大当たり。時給を戻したので、確率は 1/4（運が上限でも、平均は契約料に届かない）（#365）
+    value: 50000  # まれな大当たり（#365）
   - id: coal
     name: "石炭"
     mark: "⚫"

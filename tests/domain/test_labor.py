@@ -570,11 +570,9 @@ def test_ore_numbers_are_a_losing_bet_on_average(monkeypatch):
     for kind in ("apprentice", "miner", "craftsman"):
         week_hours = lab.STOCK_HOURS * lab.CONTRACT_DAYS  # 毎日1回受け取る人の、契約の期間の働き
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * week_hours
-        assert 0.7 * lab.CONTRACT_FEE[kind] < mean < 0.85 * lab.CONTRACT_FEE[kind]  # 平均は赤字（ただし、遠くはない）
+        assert 1.0 * lab.CONTRACT_FEE[kind] < mean < 1.01 * lab.CONTRACT_FEE[kind]  # 平均の還元率は 100.5%（#365）
         best = lab.expected_rate({kind: 1}, lab.LUCK_CAP) * week_hours
-        assert (
-            best < lab.CONTRACT_FEE[kind]
-        )  # 運（監督・隕石の欠片・恐竜の骨）を上限まで積んでも、平均は契約料に届かない
+        assert best < 1.2 * lab.CONTRACT_FEE[kind]  # 運（監督・隕石の欠片・恐竜の骨）は上限 +50% で止まる
         base_only = lab.WORKER_RATE[kind] * week_hours
         assert base_only < 0.7 * lab.CONTRACT_FEE[kind]  # 作業員の稼ぎだけでは、はっきり赤字
 
@@ -875,9 +873,9 @@ def test_contract_is_one_day_and_the_ore_numbers_scale_to_one_day(monkeypatch):
         "apprentice",
         "miner",
         "craftsman",
-    ):  # 1日の平均は、契約料の8割前後（#365）
+    ):  # 1日の平均は、契約料の 100.5%（#365）
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * 24
-        assert 0.7 * lab.CONTRACT_FEE[kind] < mean < 0.85 * lab.CONTRACT_FEE[kind], kind
+        assert 1.0 * lab.CONTRACT_FEE[kind] < mean < 1.01 * lab.CONTRACT_FEE[kind], kind
 
 
 def test_ordinary_workers_find_relics_by_chance_and_the_foreman_does_not_dig():
