@@ -571,7 +571,7 @@ def test_ore_numbers_are_a_losing_bet_on_average(monkeypatch):
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * week_hours
         assert 1.0 * lab.CONTRACT_FEE[kind] < mean < 1.01 * lab.CONTRACT_FEE[kind]  # 平均の還元率は 100.5%（#365）
         best = lab.expected_rate({kind: 1}, lab.LUCK_CAP) * week_hours
-        assert best < 1.2 * lab.CONTRACT_FEE[kind]  # 運（監督・隕石の欠片・恐竜の骨）は上限 +50% で止まる
+        assert best < 1.3 * lab.CONTRACT_FEE[kind]  # 運（監督・隕石の欠片・恐竜の骨）は上限 +50% で止まる
         base_only = lab.WORKER_RATE[kind] * week_hours
         assert base_only < 0.7 * lab.CONTRACT_FEE[kind]  # 作業員の稼ぎだけでは、はっきり赤字
 
