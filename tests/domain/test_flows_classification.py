@@ -84,3 +84,13 @@ def test_house_grant_is_extra_faucet():
     assert flows.HOUSE_GRANT_KIND in [t.kind for t in s.faucets]
     assert flows.HOUSE_GRANT_KIND not in flows.FLOW_CLASS  # 台帳の kind ではない
     assert flows.summarize([], house_grant=0).faucets == ()
+
+
+def test_labor_earn_and_contracts_are_netted_as_one_group():
+    rows = [
+        FlowRow("labor_earn", "地下作業:稼ぎ", 64_705, 0, 20),
+        FlowRow("labor_renew", "地下作業:契約の更新", 0, -38_209, 10),
+        FlowRow("labor_contract", "", 0, -1_160, 1),
+    ]
+    s = flows.summarize(rows)
+    assert dict(s.group_nets) == {"地下作業（稼ぎ−契約料）": 64_705 - 38_209 - 1_160}

@@ -159,6 +159,8 @@ PAIR_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("CDX", ("cdx_buy", "cdx_sell", "cdx_payout")),
     ("くじ・ビンゴ", ("raffle_fee", "raffle_prize", "raffle_refund")),
     ("ジャックポット", ("jackpot",)),
+    # 地下作業の稼ぎ（受け取り）と契約料。ポットから払った更新料は台帳に出ないが、受け取る額がその分減るので、純額は合う（#365）
+    ("地下作業（稼ぎ−契約料）", ("labor_earn", "labor_contract", "labor_renew")),
 )
 
 # reason が「ラベル:ゲーム名」の形で残る、カジノのゲームの kind
