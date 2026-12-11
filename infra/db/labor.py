@@ -337,7 +337,10 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             _set_counts(row, stay)
             row["workers"] = len(stay)
             row["slots"] = labor_mod.slots(row["dorm"])
-            row["rate"] = labor_mod.idle_rate(_counts(row))
+            row["rate"] = labor_mod.expected_rate(
+                _counts(row),
+                labor_mod.total_luck(row["foreman"], buffs.get("luck", 0.0) + buffs.get("wage", 0.0)),
+            )  # 鉱石を含めた見込み（時給はなく、当たり次第でぶれる）
             row["idle_pending"] = plan["gain"]  # まだ数えていない、作業員の稼ぎ（見込み）
             row["pot_total"] = row["pot"] + plan["gain"] - plan["pot_spent"]
             row["pot_workers_total"] = min(

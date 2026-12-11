@@ -11,7 +11,7 @@ buffs:
     description: "地下作業の「働く」1回の稼ぎ"
   relic_bone:
     effect: wage
-    description: "作業員の稼ぎ"
+    description: "作業員の鉱石の稼ぎ（監督・隕石の欠片と合わせて最大 +50%）"
   relic_meteor:
     effect: luck
     description: "作業員の鉱石・発掘品の出やすさ"

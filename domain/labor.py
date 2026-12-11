@@ -159,6 +159,7 @@ WORKER_RATE = {w.key: w.rate for w in _CFG.workers}
 CONTRACT_DAYS = _CFG.contract_days
 CONTRACT_FEE = {w.key: w.contract_fee for w in _CFG.workers}
 FOREMAN_LUCK = _CFG.foreman_luck
+LUCK_CAP = _CFG.luck_cap
 
 COAL_P = _CFG.coal_p
 
@@ -208,6 +209,16 @@ def dorm_spent(level: int) -> int:
 
 def foreman_luck(foremen: int) -> float:
     return FOREMAN_LUCK * max(0, foremen)
+
+
+def total_luck(foremen: int, bonus: float = 0.0) -> float:
+    """監督の運と発掘品（☄️隕石の欠片・🦴恐竜の骨）の運の合計。LUCK_CAP で止める（稼ぎが鉱石だけなので、運を積むほど黒字にならないように）。"""
+    return min(LUCK_CAP, foreman_luck(foremen) + max(0.0, bonus))
+
+
+def expected_rate(counts: dict[str, int], luck: float = 0.0) -> float:
+    """作業員たちの、1時間あたりの稼ぎの期待値（時給＋鉱石）。luck は total_luck() の値。"""
+    return idle_rate(counts) + sum(ore_ev(k, luck) * counts.get(k, 0) for k in WORKERS)
 
 
 def idle_rate(counts: dict[str, int]) -> float:
@@ -326,7 +337,8 @@ def settle_plan(
     renewed_ids = {i for i, _ in renewed}
     staying = active + [w for w in expired if w["id"] in renewed_ids]
     gain = idle_rate(counts_of(staying)) * (1 + wage_bonus) * hours
-    luck = foreman_luck(counts_of(staying)["foreman"]) + luck_bonus  # 発掘品（隕石の欠片）の効果が、出やすさに足される
+    # 発掘品（☄️隕石の欠片・🦴恐竜の骨）の効果は、運に足す。監督と合わせて LUCK_CAP まで（時給がないので、🦴も鉱石の稼ぎに効かせる）
+    luck = total_luck(counts_of(staying)["foreman"], luck_bonus + wage_bonus)
     ores: dict[str, int] = {}
     relics: dict[str, int] = {}  # 作業員が見つけた発掘品 {ショップの品のID: 個数}
     finds: list[
