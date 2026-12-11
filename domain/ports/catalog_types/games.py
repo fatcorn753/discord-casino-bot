@@ -93,9 +93,6 @@ class LaborCatalogContract:
     tools: tuple[ToolContract, ...]
     max_level: int
     upgrade_cost: tuple[int, ...]
-    max_clicks_per_day: int
-    over_cap_pay: int
-    clicks_per_glove_level: int
     base_pay: int
     pay_per_level: int
     fatigue_max: float
@@ -103,8 +100,8 @@ class LaborCatalogContract:
     gain_cut_per_level: float
     late_gain_cut_per_level: float
     early_levels: int
-    min_pay_rate: float
     recover_per_sec: float
+    load_double_clicks: float
     drink_recover: float
     click_interval: float
     crit_base: float

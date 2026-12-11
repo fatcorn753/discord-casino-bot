@@ -1,9 +1,10 @@
 """地下作業（クリッカー）の数字と計算。DB にも Discord にも触らない（処理は infra/db/labor.py、画面は cogs/labor/cog.py）。
 
 ペリカが尽きた人の救済。元手は 0。「働く」ボタンを押すとペリカが貯まる。
-- 疲労: 押すたびに溜まり、溜まるほど1回の稼ぎが減る。時間で自然に回復する（事故も、休憩もない）
+- 疲労: 押すたびに溜まり、溜まるほど1回の稼ぎが減る（満タンで 0）。時間で自然に回復する（事故も、休憩もない）
 - 工具: ツルハシ（稼ぎ）・手袋（疲労の溜まりにくさ）を、稼いだペリカで強化する
-「働く」クリックには、1日の押せる回数の上限がある（MAX_CLICKS_PER_DAY）。手元の制限はない。稼ぎの速さは、疲労で自然に頭打ちになる。
+1日に押せる回数の上限はない。代わりに、その日に押した回数が増えるほど1回の疲労が重くなる（LOAD_DOUBLE_CLICKS 回ごとに2倍。#375）。
+稼げるのは回復した疲労の分だけなので、24時間押し続けても1日の稼ぎは頭打ちになる。
 作業員は、1日の契約で雇う（自動更新）。作業員の稼ぎだけでは契約料に届かず（赤字）、働いた1時間ごとに鉱石を掘り、
 レア鉱石を引けば大きく黒字になる。期待値は、契約料の100%未満（運の勝負）。1日で結果が分かる。
 """
@@ -25,16 +26,6 @@ TOOL_EFFECT = {t.key: t.effect for t in _CFG.tools}
 MAX_LEVEL = _CFG.max_level
 UPGRADE_COST = _CFG.upgrade_cost
 
-MAX_CLICKS_PER_DAY = _CFG.max_clicks_per_day
-OVER_CAP_PAY = _CFG.over_cap_pay
-CLICKS_PER_GLOVE_LEVEL = _CFG.clicks_per_glove_level
-
-
-def max_clicks(glove: int) -> int:
-    """1日に押せる「働く」の上限。手袋を強化するほど増える（#357）。"""
-    return MAX_CLICKS_PER_DAY + CLICKS_PER_GLOVE_LEVEL * glove
-
-
 BASE_PAY = _CFG.base_pay
 PAY_PER_LEVEL = _CFG.pay_per_level
 FATIGUE_MAX = _CFG.fatigue_max
@@ -42,8 +33,8 @@ FATIGUE_GAIN = _CFG.fatigue_gain
 GAIN_CUT_PER_LEVEL = _CFG.gain_cut_per_level
 LATE_GAIN_CUT_PER_LEVEL = _CFG.late_gain_cut_per_level
 EARLY_LEVELS = _CFG.early_levels
-MIN_PAY_RATE = _CFG.min_pay_rate
 RECOVER_PER_SEC = _CFG.recover_per_sec
+LOAD_DOUBLE_CLICKS = _CFG.load_double_clicks
 
 DRINK_RECOVER = _CFG.drink_recover
 CLICK_INTERVAL = _CFG.click_interval
@@ -57,10 +48,18 @@ def pay_per_click(pick: int) -> int:
     return BASE_PAY + PAY_PER_LEVEL * clamp_level(pick)
 
 
-def fatigue_gain(glove: int) -> float:
+def fatigue_gain(glove: int, day_click: int = 0) -> float:
+    """1回押したときの疲労の増え方。手袋で軽くなり、その日に押した回数 day_click で重くなる（#375）。"""
     level = clamp_level(glove)
     early = min(level, EARLY_LEVELS)
-    return FATIGUE_GAIN - GAIN_CUT_PER_LEVEL * early - LATE_GAIN_CUT_PER_LEVEL * (level - early)
+    base = FATIGUE_GAIN - GAIN_CUT_PER_LEVEL * early - LATE_GAIN_CUT_PER_LEVEL * (level - early)
+    return min(FATIGUE_MAX, base * load_mult(day_click))
+
+
+def load_mult(day_click: int) -> float:
+    """その日の累積負荷による、1回の疲労の倍率。LOAD_DOUBLE_CLICKS 回ごとに2倍（日付が替わると 1 に戻る）。"""
+    # 指数は 2**1000 あたりで溢れるので止める（そこまで来れば、1回で満タンになる）
+    return 2.0 ** min(1000.0, max(0, day_click) / LOAD_DOUBLE_CLICKS)
 
 
 def fatigue_now(fatigue: float, since: float, now: float, recovery: float = 0.0) -> float:
@@ -69,13 +68,36 @@ def fatigue_now(fatigue: float, since: float, now: float, recovery: float = 0.0)
 
 
 def pay_rate(fatigue: float) -> float:
-    """疲労に応じた、稼ぎの割合（1.0 〜 MIN_PAY_RATE）。"""
-    return 1.0 - (1.0 - MIN_PAY_RATE) * max(0.0, min(FATIGUE_MAX, fatigue)) / FATIGUE_MAX
+    """疲労に応じた、稼ぎの割合（1.0 〜 0）。満タンで 0（#375）。"""
+    return 1.0 - max(0.0, min(FATIGUE_MAX, fatigue)) / FATIGUE_MAX
+
+
+def exhausted(fatigue: float) -> bool:
+    """疲労が満タン（画面で 100%）で、押しても稼げない（鉱脈ヒット・コンボも起きない）。
+
+    押す間隔（1秒）のあいだにも少し回復するので、ぴったり FATIGUE_MAX ではなく、1 手前から満タンとみなす。
+    """
+    return fatigue >= FATIGUE_MAX - 1
+
+
+def click_pay_exact(pick: int, fatigue: float) -> float:
+    """いまの疲労での、1回の稼ぎ（端数つき）。満タンなら 0。
+
+    少なくとも 1 にはしない。満タン近くで毎秒押すと、回復した分より多く稼げてしまうため（#375）。
+    """
+    if exhausted(fatigue):
+        return 0.0
+    return pay_per_click(pick) * pay_rate(fatigue)
 
 
 def click_pay(pick: int, fatigue: float) -> int:
-    """いまの疲労での、1回の稼ぎ。少なくとも 1。"""
-    return max(1, round(pay_per_click(pick) * pay_rate(fatigue)))
+    """いまの疲労での、1回の稼ぎ（画面用に丸めた値）。満タンなら 0。"""
+    return round(click_pay_exact(pick, fatigue))
+
+
+def full_recover_seconds(fatigue: float, recovery: float = 0.0) -> float:
+    """いまの疲労から全快するまでの秒数（画面の案内用）。"""
+    return max(0.0, min(FATIGUE_MAX, fatigue)) / (RECOVER_PER_SEC * (1 + recovery))
 
 
 def upgrade_cost(level: int):
@@ -94,9 +116,9 @@ def bar(fatigue: float, width: int = 10) -> str:
     return "🟥" * n + "⬜" * (width - n)
 
 
-def click_outcome(pick: int, glove: int, fatigue: float) -> dict[str, Any]:
+def click_outcome(pick: int, glove: int, fatigue: float, day_click: int = 0) -> dict[str, Any]:
     """1回押した結果（残高などは見ない）。{pay, fatigue}。fatigue は押したあとの疲労。"""
-    return {"pay": click_pay(pick, fatigue), "fatigue": min(FATIGUE_MAX, fatigue + fatigue_gain(glove))}
+    return {"pay": click_pay(pick, fatigue), "fatigue": min(FATIGUE_MAX, fatigue + fatigue_gain(glove, day_click))}
 
 
 # ---------------------------------------------------------------- #

@@ -7,14 +7,10 @@ tools:
   - key: glove
     name: "手袋"
     mark: "🧤"
-    effect: "疲れにくくなり、1日に働ける回数が増える"
+    effect: "疲れにくくなる"
 
 max_level: 10
 upgrade_cost: [150, 400, 900, 1800, 3500, 7000, 14000, 28000, 56000, 112000]
-
-max_clicks_per_day: 50
-clicks_per_glove_level: 5   # 手袋のレベル 1 ごとに、1日の上限が増える回数（#357）
-over_cap_pay: 0
 
 base_pay: 5   # 回収後に半分へ（#365。手掘りが一番の蛇口だった）
 pay_per_level: 2
@@ -23,8 +19,8 @@ fatigue_gain: 3.0
 gain_cut_per_level: 0.4
 late_gain_cut_per_level: 0.1
 early_levels: 5
-min_pay_rate: 0.2
-recover_per_sec: 0.1
+recover_per_sec: 0.0185   # 満タンから約 90 分で全快（#375）。疲労 100% で稼ぎ 0 なので、回復した分しか稼げない
+load_double_clicks: 30    # その日に押した回数が 30 回増えるごとに、1 回の疲労が 2 倍（#375）。24 時間押し続けても稼ぎが頭打ちになる
 drink_recover: 60.0
 click_interval: 1.0
 

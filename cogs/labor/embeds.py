@@ -48,11 +48,19 @@ def pot_text(state: LaborState) -> str:
     return text
 
 
-def over_cap_note() -> str:
-    """1日の上限を超えたあとの稼ぎの説明。OVER_CAP_PAY が 0 なら「明日まで稼げない」と伝える。"""
-    if lab.OVER_CAP_PAY <= 0:
-        return "今日はもう稼げません。明日また働けます"
-    return f"{lab.OVER_CAP_PAY}ペリカずつ"
+def click_gain(state: LaborState) -> float:
+    """いまの1回の疲労（手袋・その日の累積負荷・今日の地層を入れた値）。"""
+    gain = lab.fatigue_gain(state["glove"], state["day_click"])
+    if state["terrain"] == "fatigue":
+        gain *= 1 - lab.TERRAIN_FATIGUE_CUT
+    return min(lab.FATIGUE_MAX, gain)
+
+
+def exhausted_note(state: LaborState) -> str:
+    """疲労が満タンのときの説明。全快までの目安も添える。"""
+    recovery = relics.buffs_of(state.get("held_relics") or {}).get("recovery", 0.0)
+    minutes = max(1, round(lab.full_recover_seconds(state["fatigue"], recovery) / 60))
+    return f"疲労が満タンで、稼げません。休むと回復します（全快まで約{minutes}分）"
 
 
 def relic_effect_text(held: dict[str, int]) -> str:
@@ -68,22 +76,22 @@ def panel_embed(state: LaborState, note: str = "") -> discord.Embed:
     e = ui.embed("⛏ 地下作業", note or "「働く」を押すと、ペリカが貯まります。", ui.DARK)
     e.add_field(name="💴 手元", value=ui.pelica(state["balance"]), inline=True)
     e.add_field(name="🎒 未受け取り", value=pot_text(state), inline=True)
-    limit = lab.max_clicks(state["glove"])
-    capped = state["day_click"] >= limit
+    tired = lab.exhausted(fat)
     e.add_field(
         name="📅 今日の稼ぎ",
-        value=f"{ui.pelica(state['day_earned'])}\n（クリック {state['day_click']:,}/{limit:,}回）",
+        value=f"{ui.pelica(state['day_earned'])}\n（クリック {state['day_click']:,}回）",
         inline=True,
     )
     e.add_field(
         name="⛏ 1回の稼ぎ",
-        value=f"**{ui.pelica(lab.OVER_CAP_PAY if capped else lab.click_pay(state['pick'], fat))}**"
-        + (f"\n（上限に達しました。{over_cap_note()}）" if capped else ""),
+        value=f"**{ui.pelica(lab.click_pay(state['pick'], fat))}**"
+        + (f"\n（{exhausted_note(state)}）" if tired else ""),
         inline=True,
     )
     e.add_field(
         name=f"😮\u200d💨 疲労（{fatigue_label(fat)}）",
-        value=f"{lab.bar(fat)}\n{fat:.0f}%　稼ぎ {lab.pay_rate(fat):.0%}",
+        value=f"{lab.bar(fat)}\n{fat:.0f}%　稼ぎ {lab.pay_rate(fat):.0%}\n"
+        f"1回の疲労 {click_gain(state):.1f}（今日の負荷 ×{lab.load_mult(state['day_click']):.1f}）",
         inline=True,
     )
     e.add_field(
@@ -117,7 +125,9 @@ def panel_embed(state: LaborState, note: str = "") -> discord.Embed:
         e.add_field(name="📜 最近の掘り出し", value=finds_text(state["finds"]), inline=False)
     e.set_footer(
         text=f"🪨 今日の地層: {lab.terrain_label(state['terrain'])}\n"
-        f"疲労は時間で回復します。「受け取る」で、貯まった分をまとめて手元に移します。\n"
+        f"疲労は時間で回復します（満タンから約{lab.FATIGUE_MAX / lab.RECOVER_PER_SEC / 60:.0f}分で全快）。満タンだと稼げません。"
+        f"今日たくさん押すほど、1回の疲労が重くなります（{lab.LOAD_DOUBLE_CLICKS:.0f}回ごとに2倍。日本時間の0時に戻ります）。\n"
+        f"「受け取る」で、貯まった分をまとめて手元に移します。\n"
         f"総寄付金額：{state.get('donated_all', 0):,}ペリカ"
     )
     return e

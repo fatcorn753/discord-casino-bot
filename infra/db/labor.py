@@ -1,7 +1,7 @@
 """地下作業（クリッカー）。数字と計算は domain/labor.py、表は infra/db/schema/ddl/labor.py。
 
 稼ぎは、まず「受け取る前の稼ぎ（pot）」に貯まる。受け取りを押すと、まとめて残高に移る（収入なので、借金があれば天引き）。
-「働く」クリックには、1日に押せる回数の上限がある（MAX_CLICKS_PER_DAY。day_click で数える。超えたら1回 OVER_CAP_PAY）。day_earned は、画面に出す「今日の稼ぎ」。
+「働く」クリックに1日の上限はない。疲労が満タンなら稼ぎ 0 で、その日に押した回数（day_click）が増えるほど1回の疲労が重くなる（#375）。day_earned は、画面に出す「今日の稼ぎ」。
 """
 
 import random
@@ -397,34 +397,34 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 early: LaborClickFail = {"ok": False, "reason": "押すのが早すぎます。", "quiet": True}
                 return early
             terrain = labor_mod.terrain_today(day)
-            gain = labor_mod.fatigue_gain(row["glove"])
+            gain = labor_mod.fatigue_gain(row["glove"], row["day_click"])
             if terrain == "fatigue":
                 gain *= 1 - labor_mod.TERRAIN_FATIGUE_CUT  # 今日の地層: 疲労の溜まりが軽い
+            capped_by_fatigue = labor_mod.exhausted(row["fatigue"])
             out = {
-                "pay": labor_mod.click_pay(row["pick"], row["fatigue"]),
-                "fatigue": min(labor_mod.FATIGUE_MAX, row["fatigue"] + gain),
+                "pay": labor_mod.click_pay_exact(row["pick"], row["fatigue"]),
+                "fatigue": row["fatigue"] if capped_by_fatigue else min(labor_mod.FATIGUE_MAX, row["fatigue"] + gain),
             }
-            pay = max(1, relics_mod.chance_round(out["pay"] * (1 + row["_buffs"].get("click", 0.0))))
-            room = labor_mod.max_clicks(row["glove"]) - row["day_click"]
+            pay = relics_mod.chance_round(out["pay"] * (1 + row["_buffs"].get("click", 0.0)))
             hour = int(now // 3600)
             since = now - labor_mod.SUSPECT_HOURS * 3600
             suspected = labor_mod.auto_click_suspected(self.labor_click_hours(user_id, since), hour)
-            capped = room <= 0 or suspected
+            capped = capped_by_fatigue or suspected  # 疲労が満タン・自動操作の疑い: 稼ぎ 0
             crit, ore, combo = False, None, False
             if not capped:
                 workers = len(self._workers_of(gid, user_id))
                 crit = rng.random() < labor_mod.crit_chance(row["pick"], workers, terrain)
                 if crit:
                     pay *= labor_mod.CRIT_MULT
-                if crit and rng.random() < labor_mod.CRIT_ORE_CHANCE:
+                # 手掘りの鉱石は売値が決まっているので、疲労で稼ぎが減る分だけ、出る確率を下げる（稼ぎを回復した疲労の範囲に収める）
+                if crit and rng.random() < labor_mod.CRIT_ORE_CHANCE * labor_mod.pay_rate(row["fatigue"]):
                     ore = labor_mod.roll_crit_ore(rng, terrain)
                     pay += labor_mod.ORE_VALUE[ore]
                 combo = (row["clicks"] + 1) % labor_mod.COMBO_SIZE == 0
                 if combo:
                     pay = round(pay * (1 + labor_mod.COMBO_BONUS))
-            pay = labor_mod.OVER_CAP_PAY if capped else pay
             if capped:
-                crit, ore, combo = False, None, False
+                pay = 0
             gap = now - row["last_click"]
             row.update(
                 fatigue=out["fatigue"],
@@ -432,7 +432,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 clicks=row["clicks"] + 1,
                 pot=row["pot"] + pay,
                 day_earned=row["day_earned"] + pay,
-                day_click=row["day_click"] + 1,
+                day_click=row["day_click"] + (0 if capped_by_fatigue else 1),  # 満タンで空振りした分は、負荷に数えない
                 earned_total=row["earned_total"] + pay,
             )
             if ore:

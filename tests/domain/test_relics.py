@@ -71,7 +71,7 @@ class _NoCrit(random.Random):  # 鉱脈ヒットを起こさない（random() �
 
 def test_fossil_raises_click_pay_by_one_percent_on_average(eco, monkeypatch):
     monkeypatch.setattr(lab, "COMBO_SIZE", 10**9)  # コンボ（10回ごとの上乗せ）で平均がずれないようにする
-    monkeypatch.setattr(lab, "MAX_CLICKS_PER_DAY", 10**9)  # 1日の上限で頭打ちにならないようにする
+    monkeypatch.setattr(lab, "LOAD_DOUBLE_CLICKS", 10**9)  # その日の累積負荷で疲労が重くならないようにする
     plain = 0
     for k in range(1000):
         r = eco.labor.labor_click(U, T0 + k * 2000, DAY, rng=_NoCrit())  # 疲労が回復するほど、間をあける
