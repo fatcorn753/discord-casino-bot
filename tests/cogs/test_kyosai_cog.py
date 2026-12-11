@@ -817,7 +817,11 @@ def test_offer_panel_adds_absolute_band_root_frame_and_shows_holdings_in_tree(tm
     it_pub = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
     modal = it_pub.response.modals[-1]
-    assert "H_min" in modal.lower.label and "H_max" in modal.upper.label and not hasattr(modal, "unit_price")
+    assert (
+        "最小の保有口数" in modal.lower.label
+        and "最大の保有口数" in modal.upper.label
+        and not hasattr(modal, "unit_price")
+    )
     modal.lower._value = "100"
     modal.upper._value = "300"
     modal.duration._value = ""
@@ -887,7 +891,7 @@ def test_offer_panel_absolute_band_point_spec_shows_zero_effective_highlight(tmp
     it_keep = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(edit_view) if b.label == "✏️ 対象そのまま編集"), as_interaction(it_keep)))
     modal = it_keep.response.modals[-1]
-    assert "H_min" in modal.lower.label and modal.lower._value == "300" and modal.upper._value == "300"
+    assert "最小の保有口数" in modal.lower.label and modal.lower._value == "300" and modal.upper._value == "300"
     modal.lower._value = "200"
     modal.upper._value = "400"
     modal.duration._value = ""

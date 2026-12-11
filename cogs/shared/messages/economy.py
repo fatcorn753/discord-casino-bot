@@ -105,15 +105,15 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_frame_not_auction": lambda p: "この枠は定価オファーです。「🛒 購入する」から購入してください。",
     "kyosai_frame_has_bids": lambda p: "すでに入札が付いている競り枠のため、条件の編集・手動削除はできません。",
     "kyosai_frame_price_required": lambda p: (
-        "この枠は単価の指定が必要です（ルート枠、または同じ向きの祖先がいない・直接の親が逆向きの子枠です）。"
+        "この枠は単価の指定が必要です（いちばん上の枠か、上に同じ向きの枠がない枠です）。"
     ),
-    "kyosai_frame_band_required": lambda p: "バンド枠は下限 L と上限 U の両方を指定してください。",
+    "kyosai_frame_band_required": lambda p: "バンド枠は、下限と上限の両方を指定してください。",
     "kyosai_bad_band": lambda p: (
         f"バンドの範囲は -{p['total']:,}..{p['total']:,} の中で、下限 L <= 上限 U にしてください。"
     ),
-    "kyosai_frame_abs_band_required": lambda p: "絶対バンド枠は下限 H_min と上限 H_max の両方を指定してください。",
+    "kyosai_frame_abs_band_required": lambda p: "絶対バンド枠は、最小と最大の保有口数の両方を指定してください。",
     "kyosai_bad_abs_band": lambda p: (
-        f"絶対バンドの範囲は 0..{p['total']:,} 口の中で、下限 H_min <= 上限 H_max にしてください（点指定も可）。"
+        f"絶対バンドの範囲は 0..{p['total']:,} 口の中で、最小 ≦ 最大にしてください（同じ数にもできます）。"
     ),
     "kyosai_frame_bad_expiration": lambda p: "有効期限は現在時刻より先を指定してください。",
     "kyosai_frame_expiration_too_long": lambda p: f"有効期限は最長 {p['max_days']}日 までです。",
@@ -128,7 +128,7 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
         "この買いオファーは、いま買える口が残っていません（買い手の残高不足や、カタギでなくなった場合を含みます）。"
     ),
     "kyosai_buy_no_auction": lambda p: (
-        "買いオファーを競り（逆競り）にできるのは単独のルート枠か、定価バンド・band 競り盤の子枠だけです"
+        "買いオファーを競り（逆競り）にできるのはいちばん上の枠か、定価のバンド・競りのバンドの下の枠だけです"
         "（売りの競り枠の直下には買い枠を作れません）。"
     ),
     "kyosai_sell_no_auction": lambda p: (
@@ -147,7 +147,7 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     ),
     "kyosai_offer_bid_outbid": lambda p: f"この競り枠では単価 {p['need']:,}ペリカ/口 以上の入札が必要です。",
     "kyosai_bid_not_found": lambda p: "その入札は見つかりません（締切済みか、取り消されたか、他人の入札です）。",
-    "kyosai_bid_not_standby": lambda p: "その入札は待機中（standby）ではないため、この操作はできません。",
+    "kyosai_bid_not_standby": lambda p: "その入札は待機中ではないため、この操作はできません。",
     "kyosai_bad_premium": lambda p: f"上乗せ金利は 0%/日 より大きく、{p['max_pct']:g}%/日 以下で指定してください。",
     "kyosai_no_units": lambda p: "共済の口を持っている人だけができます。",
     "kyosai_motion_units": lambda p: (

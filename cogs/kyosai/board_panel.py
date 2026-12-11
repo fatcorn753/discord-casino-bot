@@ -651,7 +651,7 @@ class BoardPanel(ui.OwnerView):
             return await ui.reply_error(interaction, format_failure(result), title="売り入札できません")
         assert not isinstance(result, Failure)
         pruned_note = (
-            f"\n押し出された {result['pruned_count']}件 の高い希望売却単価の入札は待機中（standby）に移りました。"
+            f"\n押し出された {result['pruned_count']}件 の高い希望売却単価の入札は待機中に移りました。"
             if result["pruned_count"]
             else ""
         )

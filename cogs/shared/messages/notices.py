@@ -126,7 +126,7 @@ NOTICE_FORMATTERS: dict[str, NoticeFormatter] = {
         f"（手数料 {p['fee']:,}ペリカ・受け取り {p['net']:,}ペリカ）。"
     ),
     "kyosai_offer_band_auction_settled": lambda p: (
-        f"⇄ バンド競り盤 #{p['frame_id']} が締切となり、同時ネッティングで売り **{p['sold_units']:,}口** ・買い **{p['bought_units']:,}口**"
+        f"⇄ バンドの競り #{p['frame_id']} が締め切られ、売りと買いをまとめて売り **{p['sold_units']:,}口** ・買い **{p['bought_units']:,}口**"
         f"（合計 {p['units']:,}口・総額 {p['total']:,}ペリカ・手数料 {p['fee']:,}ペリカ）が約定しました。"
     ),
     "kyosai_offer_bought": lambda p: (

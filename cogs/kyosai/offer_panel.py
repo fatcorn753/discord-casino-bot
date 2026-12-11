@@ -41,9 +41,10 @@ def format_target(target: OfferTarget) -> str:
 
 
 def _format_target_short(target: OfferTarget) -> str:
+    """選択肢の文字（メンションが効かないので、相手の ID は出さない）。"""
     if target.kind == kyosai.TARGET_PUBLIC:
         return "🌐全員"
-    return f"🎯ユーザー({target.user_id})"
+    return "🎯1人向け"
 
 
 def side_label(side: OfferSide) -> str:
@@ -206,7 +207,7 @@ def offer_panel_embed(svc: KyosaiService, guild_id: int, uid: int, selected_id: 
     frames = svc.offer_frames(guild_id, uid)
     statuses = svc.offer_board_statuses(guild_id, uid)
     now = svc.now_ts()
-    sel_text = "🌳 ルート（新規ルート枠）" if selected_id is None else f"枠 **#{selected_id}**"
+    sel_text = "🌳 いちばん上（新しい枠を作る）" if selected_id is None else f"枠 **#{selected_id}**"
     lock_note = f"（🔒 売り入札ロック中 {s['locked_units']:,}口）" if s["locked_units"] > 0 else ""
     header = [
         f"保有口数: **{s['units']:,}口**　譲渡可能 **{s['transferable']:,}口**{lock_note}　現在の操作対象: {sel_text}",
@@ -224,15 +225,14 @@ def offer_panel_embed(svc: KyosaiService, guild_id: int, uid: int, selected_id: 
         body = [
             *header,
             "",
-            "まだオファー枠はありません。「➕ 追加」から、売り（📤）・買い（📥）・バンド（⇄）・絶対バンド（📍）のルート枠を作成できます。",
+            "まだオファー枠はありません。「➕ 追加」から、売り（📤）・買い（📥）・バンド（⇄）・絶対バンド（📍）の枠を作れます。",
         ]
     embed = ui.embed("📋 共済オファー枠の管理", "\n".join(body))
     embed.set_footer(
-        text="保有口数も残高もロックされません（完全競争型）。枠は符号付き相対バンド [L, U] と累積 net_delta で管理し、"
-        "実効口数はチェーン全祖先の区間と保有口数・残高で動的に縮みます。📍 絶対バンド [H_min, H_max] は保有口数 H を直接制約し、"
-        "バンド外に出ると戻す方向だけが自動で開きます（点指定 [T..T] は自動リバランス）。買いオファーは定価または逆競り（売り手が希望売却単価を付けて競う）です。"
+        text="枠を出しても、口も残高も押さえません。売買できる口数は、上の枠の範囲・いまの保有口数・残高で決まります。"
+        "📍 絶対バンドは保有口数を決めた範囲に保ち、外れると戻す向きの売買だけが開きます。"
         "全員公開の定価どうしで買い単価が売り単価以上になると、先に出ていた枠の単価で自動で約定します。"
-        "1件でも入札が付いた競り枠は編集・手動削除できません。"
+        "入札が1件でも付いた競り枠は、編集・削除できません。"
     )
     return embed
 
@@ -293,7 +293,7 @@ def fills_note(fills: Sequence[KyosaiOfferFill]) -> str:
         for f in fills
     ]
     return (
-        "\n⚡ 交差した公開の枠と自動で約定しました（作成・編集時の即時交差は先の枠の単価・事後交差は幾何平均）:\n"
+        "\n⚡ 交差した公開の枠と自動で約定しました（作ったとき・編集したときは先の枠の単価、あとから重なったときは両方の単価の中間）:\n"
         + "\n".join(lines)
     )
 
@@ -311,16 +311,16 @@ def _saved_tag(frame: OfferFrame) -> str:
 def _frame_result_note(frame: OfferFrame) -> str:
     """作成・編集の結果画面での枠の設定上限の説明（残口数ではなく設定上限を出す）。"""
     if frame.side == kyosai.SIDE_BAND:
-        return f"バンド {_band_setting(frame)}（累積 {_signed(frame.net_delta)}口）"
+        return f"バンド {_band_setting(frame)}（これまでの売買 {_signed(frame.net_delta)}口）"
     if frame.side == kyosai.SIDE_BAND_ABS:
-        return f"絶対バンド {_band_setting(frame)}（保有口数をこの範囲に保つ。点指定 [T..T] なら自動リバランス）"
+        return f"絶対バンド {_band_setting(frame)}（保有口数をこの範囲に保つ）"
     if frame.side == kyosai.SIDE_BUY:
-        cap = "親委譲" if frame.max_delta is None else f"+{frame.max_delta:,}口まで"
+        cap = "上の枠に従う" if frame.max_delta is None else f"+{frame.max_delta:,}口まで"
         head = "買い提示上限単価" if frame.auction else "単価"
-        return f"買い上限 {cap}（累積 {_signed(frame.net_delta)}口）・{head} {ui.pelica(frame.unit_price or 0)}"
-    cap = "親委譲" if frame.min_delta is None else f"-{(-frame.min_delta):,}口まで"
+        return f"買い上限 {cap}（これまで {_signed(frame.net_delta)}口）・{head} {ui.pelica(frame.unit_price or 0)}"
+    cap = "上の枠に従う" if frame.min_delta is None else f"-{(-frame.min_delta):,}口まで"
     head = "最低開始単価" if frame.auction else "単価"
-    return f"売り上限 {cap}（累積 {_signed(frame.net_delta)}口）・{head} {ui.pelica(frame.unit_price or 0)}"
+    return f"売り上限 {cap}（これまで {_signed(frame.net_delta)}口）・{head} {ui.pelica(frame.unit_price or 0)}"
 
 
 class OfferFrameModal(discord.ui.Modal):
@@ -345,7 +345,7 @@ class OfferFrameModal(discord.ui.Modal):
         resolved_side = side if side is not None else (parent.side if parent is not None else kyosai.SIDE_SELL)
         resolved_auc = parent.auction if auction is None and parent is not None else bool(auction)
         title = (
-            f"➕ {side_label(resolved_side)}ルート枠を追加"
+            f"➕ {side_label(resolved_side)}枠を追加"
             if parent is None
             else f"➕ 枠 #{parent.id} に{side_label(resolved_side)}子枠を追加"
         )
@@ -365,8 +365,8 @@ class OfferFrameModal(discord.ui.Modal):
         )
         if resolved_side in (kyosai.SIDE_BAND, kyosai.SIDE_BAND_ABS):
             if resolved_side == kyosai.SIDE_BAND_ABS:
-                lower_label = "下限 H_min（0以上の整数。例: 100。必須）"
-                upper_label = f"上限 H_max（H_min 以上・{kyosai.TOTAL_UNITS:,}以下。必須）"
+                lower_label = "最小の保有口数（0以上。例: 100。必須）"
+                upper_label = f"最大の保有口数（最小以上・{kyosai.TOTAL_UNITS:,}以下。必須）"
             else:
                 lower_label = "下限 L（符号付き整数。例: -20・0・+10。必須）"
                 upper_label = "上限 U（符号付き整数。L 以上。必須）"
@@ -381,9 +381,9 @@ class OfferFrameModal(discord.ui.Modal):
         else:
             buy = resolved_side == kyosai.SIDE_BUY
             units_label = (
-                "買い口数（空欄で親委譲）"
+                "買い口数（空欄で上の枠に従う）"
                 if buy and parent is not None
-                else ("買い口数（空欄で総口数いっぱい）" if buy else "売り口数（空欄で上限／親委譲）")
+                else ("買い口数（空欄で総口数いっぱい）" if buy else "売り口数（空欄で上限か上の枠に従う）")
             )
             self.units: discord.ui.TextInput[OfferFrameModal] = discord.ui.TextInput(
                 label=units_label, required=False, max_length=10
@@ -488,8 +488,8 @@ class OfferEditModal(discord.ui.Modal):
         )
         if frame.side in (kyosai.SIDE_BAND, kyosai.SIDE_BAND_ABS):
             if frame.side == kyosai.SIDE_BAND_ABS:
-                lower_label = "下限 H_min（0以上の整数。空欄でそのまま）"
-                upper_label = f"上限 H_max（H_min 以上・{kyosai.TOTAL_UNITS:,}以下。空欄でそのまま）"
+                lower_label = "最小の保有口数（0以上。空欄でそのまま）"
+                upper_label = f"最大の保有口数（最小以上・{kyosai.TOTAL_UNITS:,}以下。空欄でそのまま）"
             else:
                 lower_label = "下限 L（符号付き整数。空欄でそのまま）"
                 upper_label = "上限 U（符号付き整数。空欄でそのまま）"
@@ -697,23 +697,23 @@ class OfferTargetPickerView(ui.OwnerView):
 def target_picker_embed(svc: KyosaiService, guild_id: int, uid: int, parent: OfferFrame | None, side: OfferSide):
     """枠を追加するときの画面（対象・方式の選び方と、反対側の今の枠＝半板）。"""
     if parent is None:
-        heading = f"🌳 新しい{side_label(side)}ルート枠の対象・方式を選んでください"
+        heading = f"🌳 新しい{side_label(side)}枠の相手と方式を選んでください"
         if side == kyosai.SIDE_BAND:
             desc = (
                 "特定ユーザー1名か「全員公開」を選び、方式（🏷️ 定価 / 🔨 競り）も選びます。"
-                "バンドは単価を持たない親コンテナで直接約定しません。🔨 競りにすると両建ての band 競り盤になり、"
-                "配下に売り競り子・逆競り子・バイアウト子を並べられます（#239 Phase B）。"
+                "バンドは単価を持たないまとめ枠で、それ自体では約定しません。🔨 競りにすると売り買い両方の競りになり、"
+                "下に売りの競り・逆競り・即決の枠を並べられます。"
             )
         elif side == kyosai.SIDE_BAND_ABS:
             desc = (
                 "特定ユーザー1名か「全員公開」を選び、方式（🏷️ 定価 / 🔨 競り）も選びます。"
-                "絶対バンドは保有口数 H の絶対区間 [H_min, H_max] を制約する単価なしの親コンテナで直接約定しません。"
-                "🔨 競りにすると両建ての絶対バンド競り盤になり、配下に売り競り子・逆競り子・バイアウト子を並べられます（#302）。"
+                "絶対バンドは保有口数を決めた範囲に保つまとめ枠で、単価を持たず、それ自体では約定しません。"
+                "🔨 競りにすると売り買い両方の競りになり、下に売りの競り・逆競り・即決の枠を並べられます。"
             )
         elif side == kyosai.SIDE_BUY:
             desc = (
                 "特定ユーザー1名か「全員公開」を選び、方式（🏷️ 定価 / 🔨 競り）も選びます。"
-                "🔨 競りにすると逆競りになり、売り手が希望売却単価を付けて競います（#239）。"
+                "🔨 競りにすると逆競りになり、売り手が希望売却単価を付けて競います。"
             )
         else:
             desc = "特定ユーザー1名か「全員公開」を選び、方式（🏷️ 定価 / 🔨 競り）も選びます。"
@@ -746,10 +746,10 @@ class OfferSidePickerView(ui.OwnerView):
         choices: tuple[tuple[OfferSide, str, discord.ButtonStyle], ...] = (
             (kyosai.SIDE_SELL, "📤 売りオファー（口を売る）", discord.ButtonStyle.primary),
             (kyosai.SIDE_BUY, "📥 買いオファー（口を買う）", discord.ButtonStyle.success),
-            (kyosai.SIDE_BAND, "⇄ バンド（符号付き相対区間の親コンテナ）", discord.ButtonStyle.secondary),
+            (kyosai.SIDE_BAND, "⇄ バンド（売買の口数の範囲を決めるまとめ枠）", discord.ButtonStyle.secondary),
             (
                 kyosai.SIDE_BAND_ABS,
-                "📍 絶対バンド（保有口数の絶対区間 [H_min, H_max] の親コンテナ）",
+                "📍 絶対バンド（保有口数の範囲を決めるまとめ枠）",
                 discord.ButtonStyle.secondary,
             ),
         )
@@ -873,7 +873,7 @@ class OfferFramePanel(ui.OwnerView):
 
         options = [
             discord.SelectOption(
-                label="🌳 ルート（新しいルート枠を作る）",
+                label="🌳 いちばん上（新しい枠を作る）",
                 value="root",
                 default=self.selected_id is None,
             )
@@ -897,7 +897,7 @@ class OfferFramePanel(ui.OwnerView):
                 )
             )
         select: discord.ui.Select[Any] = discord.ui.Select(
-            placeholder="操作対象の枠（またはルート）を選ぶ",
+            placeholder="操作する枠を選ぶ",
             options=options,
             row=0,
         )
@@ -931,14 +931,14 @@ class OfferFramePanel(ui.OwnerView):
         if frame.side in (kyosai.SIDE_BAND, kyosai.SIDE_BAND_ABS):
             cap_note = f"バンド {_band_setting(frame)}"
             price_note = ""
-            head = f"<@{frame.seller}> が共済の口の両建てバンド競り盤を出しました（枠 **#{frame.id}**・{cap_note}・"
+            head = f"<@{frame.seller}> が共済の口の売り買い両方の競り（バンド）を出しました（枠 **#{frame.id}**・{cap_note}・"
             action = (
-                "`/共済 状況` の「📥 買う板」の売り競り子から「単価 × 希望口数」で買い入札、"
-                "「📤 売る板」の逆競り子から「希望売却単価 × 希望口数」で売り入札できます（#239 Phase B）。"
+                "`/共済 板` の「📥 買う板」の売りの競りから「単価 × 希望口数」で買い入札、"
+                "「📤 売る板」の逆競りから「希望売却単価 × 希望口数」で売り入札できます。"
             )
         elif frame.side == kyosai.SIDE_BUY:  # 逆競り（#239）: 売り手が希望売却単価を付けて競う
             cap = frame.max_delta
-            cap_note = f"**{cap:,}口** を買い上げ" if cap is not None else "親委譲の口数を買い上げ"
+            cap_note = f"**{cap:,}口** を買い上げ" if cap is not None else "上の枠に従う口数を買い上げ"
             price_note = f"買い提示上限単価 {ui.pelica(frame.unit_price or 0)}・"
             head = f"<@{frame.seller}> が共済の口の買い上げを逆競りに出しました（枠 **#{frame.id}**・{cap_note}・"
             action = (
@@ -947,7 +947,7 @@ class OfferFramePanel(ui.OwnerView):
             )
         else:
             cap = -frame.min_delta if frame.min_delta is not None else None
-            cap_note = f"**{cap:,}口**" if cap is not None else "親委譲の口数"
+            cap_note = f"**{cap:,}口**" if cap is not None else "上の枠に従う口数"
             price_note = f"最低開始単価 {ui.pelica(frame.unit_price or 0)}・"
             head = f"<@{frame.seller}> が共済の口を競りに出しました（枠 **#{frame.id}**・{cap_note}・"
             action = "`/共済 板` の「📥 買う板」で競り枠を選ぶと開く入札画面から「単価 × 希望口数」で入札できます。"
@@ -1008,14 +1008,14 @@ class OfferFramePanel(ui.OwnerView):
         await interaction.response.defer()  # パネルは変えず、枠を作ったあとで元のパネルを描き直せるようにする
         # ルートでも子枠でも、まず向き（売り / 買い / バンド）の3択ピッカーを出す
         heading = (
-            "🌳 新しいルート枠の向きを選んでください"
+            "🌳 新しい枠の向きを選んでください"
             if parent is None
             else f"➕ 枠 #{parent.id} に追加する子枠の向きを選んでください"
         )
         desc = (
             "📤 売りは口を売る枠（定価 / 競り）、📥 買いは口を買う枠（定価 / 🔨 逆競り）、"
-            "⇄ バンドは符号付き相対区間 [L, U] の親コンテナ、📍 絶対バンドは保有口数の絶対区間 [H_min, H_max] の親コンテナ"
-            "（ともに単価なし・直接約定しない）です。\n"
+            "⇄ バンドは売買の口数の範囲、📍 絶対バンドは保有口数の範囲を決めるまとめ枠"
+            "（どちらも単価を持たず、それ自体では約定しません）です。\n"
             "選ぶと、反対側でいま出ている枠（半板）を参考に見ながら、対象を選べます。"
         )
         await interaction.followup.send(
