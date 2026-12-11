@@ -64,21 +64,21 @@ workers:
   - key: apprentice
     name: "見習い"
     mark: "🧒"
-    rate: 3.2  # 平均の還元率（運なし・時給＋鉱石）が契約料の 100.5% になる値（#365）
+    rate: 2.1  # 平均の還元率（運なし・時給＋鉱石）が契約料の 100.5% になる値（#365）
     contract_fee: 150
     ore_power: 0.12
     relic_power: 0.5
   - key: miner
     name: "坑夫"
     mark: "👷"
-    rate: 14.08  # 同上
+    rate: 10.27  # 同上
     contract_fee: 520
     ore_power: 0.415
     relic_power: 0.8
   - key: craftsman
     name: "職人"
     mark: "🧑‍🔧"
-    rate: 32.51  # 同上
+    rate: 23.79  # 同上
     contract_fee: 1160
     ore_power: 0.95
     relic_power: 1.0
@@ -111,16 +111,31 @@ ores:
     mark: "🟡"
     prob: 0.003
     value: 1200
+  - id: iron  # 鉱石の種類を増やす（#365）。抽選は表の順に区間を重ねるだけなので、並びは期待値に関係しない
+    name: "鉄"
+    mark: "⚙️"
+    prob: 0.08
+    value: 20
+  - id: crystal
+    name: "水晶"
+    mark: "💠"
+    prob: 0.006
+    value: 500
+  - id: ruby
+    name: "ルビー"
+    mark: "🔴"
+    prob: 0.001
+    value: 2500
   - id: diamond
     name: "ダイヤ"
     mark: "💎"
     prob: 0.0004
-    value: 900  # 回収後の規模に合わせて 1/10（#365）
+    value: 5000  # 金より上の位置づけに戻す（#365）
   - id: legend
     name: "伝説の鉱石"
     mark: "🌟"
     prob: 0.00004
-    value: 9000  # 回収後の規模に合わせて 1/10。旧 90,000 は回収後のサーバーの現金合計を超えた（#365）
+    value: 20000  # 回収後の規模に合わせて下げたあと、当たりの手応えのため 20,000 に上げた（#365）
   - id: vein
     name: "大鉱脈"
     mark: "🌋"
