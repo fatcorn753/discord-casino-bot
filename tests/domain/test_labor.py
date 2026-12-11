@@ -8,7 +8,7 @@ import pytest
 
 from cogs.labor import cog as labor_cog
 from domain import labor as lab
-from domain import relics, teiai
+from domain import teiai
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction, button, buttons, freeze_time, invoke, must
 from tests.support import make_labor_cog, make_test_bot, set_test_balance, set_test_debt
@@ -304,7 +304,7 @@ def test_foreman_raises_rare_ore_chance_up_to_the_luck_cap(eco, monkeypatch):
     eco.labor.labor_hire(U, "craftsman", T0, DAY)
     base = eco.labor.labor_state(U, T0, DAY)["rate"]
     eco.labor.labor_hire(U, "foreman", T0, DAY)
-    assert eco.labor.labor_state(U, T0, DAY)["rate"] > base  # 時給はないが、鉱石の見込みが上がる
+    assert eco.labor.labor_state(U, T0, DAY)["rate"] > base  # 時給は変わらないが、鉱石の見込みが上がる
     coal = lab.COAL_P * lab.ORE_VALUE["coal"]  # 石炭は、監督の運に関係ない
     assert lab.ore_ev("craftsman", lab.foreman_luck(1)) - coal == pytest.approx((lab.ore_ev("craftsman") - coal) * 1.25)
     # 運（監督＋発掘品）は LUCK_CAP で止まる。監督を積むほど黒字、にはならない
@@ -343,7 +343,7 @@ def test_hire_embed_shows_prices_slots_and_pending(eco):
         "1 / 5人" in d
         and "見習い" in d
         and str(lab.CONTRACT_FEE["apprentice"]) in d
-        and "時給なし" in d
+        and "稼ぎ 1/時" in d
         and "自動更新" in d
     )
     assert state["pot_total"] == 3 and "3" in text(labor_cog.panel_embed(state))
@@ -569,13 +569,9 @@ def test_ore_numbers_are_a_losing_bet_on_average(monkeypatch):
     for kind in ("apprentice", "miner", "craftsman"):
         week_hours = lab.STOCK_HOURS * lab.CONTRACT_DAYS  # 毎日1回受け取る人の、契約の期間の働き
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * week_hours
-        assert (
-            0.5 * lab.CONTRACT_FEE[kind] < mean < 0.7 * lab.CONTRACT_FEE[kind]
-        )  # 平均は赤字（#365 で時給をなくし、稼ぎは鉱石だけ）
+        assert 1.0 * lab.CONTRACT_FEE[kind] < mean < 1.01 * lab.CONTRACT_FEE[kind]  # 平均の還元率は 100.5%（#365）
         best = lab.expected_rate({kind: 1}, lab.LUCK_CAP) * week_hours
-        assert best < 0.9 * lab.CONTRACT_FEE[kind]  # 運を上限まで積んでも、平均は契約料に届かない
-        # 発掘品の効果を上限（+30%）まで積んでも、作業員はお金を生む機械にならない（#365）
-        assert mean * (1 + relics.BUFF_CAP) < lab.CONTRACT_FEE[kind]
+        assert best < 1.2 * lab.CONTRACT_FEE[kind]  # 運（監督・隕石の欠片・恐竜の骨）は上限 +50% で止まる
         base_only = lab.WORKER_RATE[kind] * week_hours
         assert base_only < 0.7 * lab.CONTRACT_FEE[kind]  # 作業員の稼ぎだけでは、はっきり赤字
 
@@ -876,9 +872,9 @@ def test_contract_is_one_day_and_the_ore_numbers_scale_to_one_day(monkeypatch):
         "apprentice",
         "miner",
         "craftsman",
-    ):  # 1日の平均は、契約料の6割前後（#365 で時給をなくし、稼ぎは鉱石だけ）
+    ):  # 1日の平均は、契約料の 100.5%（#365）
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * 24
-        assert 0.5 * lab.CONTRACT_FEE[kind] < mean < 0.7 * lab.CONTRACT_FEE[kind], kind
+        assert 1.0 * lab.CONTRACT_FEE[kind] < mean < 1.01 * lab.CONTRACT_FEE[kind], kind
 
 
 def test_ordinary_workers_find_relics_by_chance_and_the_foreman_does_not_dig():

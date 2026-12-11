@@ -64,21 +64,21 @@ workers:
   - key: apprentice
     name: "見習い"
     mark: "🧒"
-    rate: 0  # 時給はなし。稼ぎは鉱石だけ（#365）
-    contract_fee: 175  # 石炭（どの作業員も同じだけ掘る）の分、見習いだけ割がよくなるので上げる（#365）
+    rate: 3.2  # 平均の還元率（運なし・時給＋鉱石）が契約料の 100.5% になる値（#365）
+    contract_fee: 150
     ore_power: 0.12
     relic_power: 0.5
   - key: miner
     name: "坑夫"
     mark: "👷"
-    rate: 0  # 時給はなし。稼ぎは鉱石だけ（#365）
+    rate: 14.08  # 同上
     contract_fee: 520
     ore_power: 0.415
     relic_power: 0.8
   - key: craftsman
     name: "職人"
     mark: "🧑‍🔧"
-    rate: 0  # 時給はなし。稼ぎは鉱石だけ（#365）
+    rate: 32.51  # 同上
     contract_fee: 1160
     ore_power: 0.95
     relic_power: 1.0
@@ -92,7 +92,7 @@ workers:
 
 contract_days: 1
 foreman_luck: 0.25
-luck_cap: 0.5  # 運（監督＋隕石の欠片）の合計の上限。時給をなくすと運が稼ぎ全体に効くので、監督を積むほど黒字にならないよう止める（#365）
+luck_cap: 0.5  # 運（監督・隕石の欠片・恐竜の骨）の合計の上限。監督を積むほど黒字にならないよう止める（#365）
 coal_p: 0.40
 
 ores:
@@ -124,8 +124,8 @@ ores:
   - id: vein
     name: "大鉱脈"
     mark: "🌋"
-    prob: 0.00033
-    value: 50000  # 時給をなくした分を、まれな大当たりに回す。ふだんは赤字、当たれば大儲け（#365）
+    prob: 0.0000825
+    value: 50000  # まれな大当たり（#365）
   - id: coal
     name: "石炭"
     mark: "⚫"

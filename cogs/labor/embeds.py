@@ -161,7 +161,7 @@ def hire_embed(state: LaborState, note: str = "") -> discord.Embed:
         if k == "foreman":
             gain = f"レア鉱石・発掘品が出やすい +{lab.FOREMAN_LUCK:.0%}（運の合計は最大 +{lab.LUCK_CAP:.0%}）"
         else:
-            gain = "鉱石を掘る ＋ まれに発掘品（時給なし）"
+            gain = f"稼ぎ {lab.WORKER_RATE[k]:g}/時 ＋ 鉱石 ＋ まれに発掘品"
         until = f"\n契約が切れる: <t:{int(state['expires'][k])}:R>" if state["expires"].get(k) else ""
         e.add_field(
             name=f"{lab.WORKER_MARK[k]} {lab.WORKER_NAME[k]} ×{state[k]}",
@@ -169,7 +169,7 @@ def hire_embed(state: LaborState, note: str = "") -> discord.Embed:
             inline=True,
         )
     e.set_footer(
-        text=f"契約は{lab.CONTRACT_DAYS}日ごと。稼ぎは鉱石だけで、ふだんは赤字です。🌋大鉱脈を当てれば大儲け。貯まるのは最大{lab.STOCK_HOURS:.0f}時間分。"
+        text=f"契約は{lab.CONTRACT_DAYS}日ごと。平均では契約料に届かず赤字です。🌋大鉱脈を当てれば大儲け。貯まるのは最大{lab.STOCK_HOURS:.0f}時間分。"
     )
     return e
 

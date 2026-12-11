@@ -249,7 +249,7 @@ def test_empty_table_folds(bot, monkeypatch):
 
 # --------------------- 卓の進め方（Discord に依存しない） --------------------- #
 def engine_table(deps, host=1, bet=1_000):
-    """Discord の投稿なしで卓を立てる（Activity の画面から立てるときと同じ形）。"""
+    """Discord の投稿なしで卓を立てる。"""
     table = chinchiro_engine.ChinchiroTable(deps, G, bet, host, 0)
     ctx = common.begin_context(deps, G, host, f"u{host}", bet, chinchiro_engine.GAME)
     assert isinstance(ctx, common.GameContext)
