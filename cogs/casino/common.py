@@ -127,7 +127,7 @@ class GameContext:
 
 @dataclass(frozen=True)
 class BeginFailure:
-    """ゲームを始められなかった理由（返信のタイトルと本文）。Discord の返信にも、Activity の画面にも使う。"""
+    """ゲームを始められなかった理由（返信のタイトルと本文）。Discord の返信に使う。"""
 
     title: str
     text: str
