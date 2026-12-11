@@ -761,7 +761,7 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
         assert parts["bonds"] == 3_000
         assert parts["options"] == 1_200
         assert parts["items"] == 8_000
-        assert parts["relics"] == 1_500
+        assert parts["relics"] == 500
         assert parts["horses"] == 30_000
         assert parts["tools"] == 2_300
         assert parts["company"] > 40_000

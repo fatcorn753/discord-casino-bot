@@ -442,9 +442,9 @@ def test_p2p_pair_limit_also_counts_kyosai_offer_trades_per_direction(eco):
         eco.db.conn.execute(
             "INSERT INTO inventory (guild_id, user_id, item_id, qty) VALUES (?, ?, ?, 1) "
             "ON CONFLICT(guild_id, user_id, item_id) DO UPDATE SET qty=qty+1",
-            (G, A, "relic_vase"),  # 目安 25,000 → 100,000 まで出品できる
+            (G, A, "relic_tear"),  # 目安 33,000 → 165,000 まで出品できる
         )
-    ok, lid = eco.p2p.p2p_list(A, "item", "relic_vase", 1, "fixed", 100_000, None, NOW)
+    ok, lid = eco.p2p.p2p_list(A, "item", "relic_tear", 1, "fixed", 100_000, None, NOW)
     assert ok
     ok, why = eco.p2p.p2p_buy(B, lid, NOW)
     assert not ok and why.code == "p2p_pair_limit" and why.params["used"] == 150_000  # 同じ方向 B→A に合算

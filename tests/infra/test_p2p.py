@@ -563,9 +563,9 @@ def test_price_range_is_the_list_price_band_without_a_fixed_pair_cap(eco):
 
 def test_listing_over_100k_is_allowed_and_rejected_only_by_the_payers_dynamic_limit(eco):
     """10万超の出品も作成でき、買うときに支払う側の運転資本ベースの上限でのみ拒否される。"""
-    give(eco, S, "relic_vase", 1)  # 目安 25,000 → 定価の5倍 = 125,000 まで出せる
+    give(eco, S, "relic_tear", 1)  # 目安 33,000 → 定価の5倍 = 165,000 まで出せる
     price = 125_000
-    ok, lid = eco.p2p.p2p_list(S, "item", "relic_vase", 1, "fixed", price, None, NOW)
+    ok, lid = eco.p2p.p2p_list(S, "item", "relic_tear", 1, "fixed", price, None, NOW)
     assert ok and price > 100_000
     # C は運転資本 500,000 → 上限 100,000 なので 125,000 は買えない
     with eco.db.tx():

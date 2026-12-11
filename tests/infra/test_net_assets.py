@@ -269,7 +269,7 @@ def test_balance_card_shows_bs_groups_and_net_rank(tmp_path):
 
     repos = open_repositories(str(tmp_path / "t.db"), strict=True)
     a = repos.for_guild(G)
-    for uid, bal, debt in ((A, 1900, 900), (B, 1500, 0)):
+    for uid, bal, debt in ((A, 1900, 900), (B, 1600, 0)):
         a.wallet.balance(uid)
         set_test_balance(a, uid, bal, guild_id=G)
         set_test_debt(a, uid, debt, guild_id=G)
@@ -290,7 +290,7 @@ def test_balance_card_shows_bs_groups_and_net_rank(tmp_path):
     worth = shop.RELIC_VALUE[relic]
     assert f"固定資産 {worth:,}ペリカ" in bs and f"負債 {900:,}ペリカ" in bs
     assert f"純資産 {1000 + worth:,}ペリカ" in bs
-    want_rank = 1 if 1000 + worth > 1500 else 2
+    want_rank = 1 if 1000 + worth > 1600 else 2
     assert fields["このサーバーでの順位（純資産）"] == f"{want_rank}位 / 2人"
 
 
