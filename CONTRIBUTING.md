@@ -25,16 +25,7 @@ python3 -m venv .venv
 
 Bot をローカルで起動する場合は `config.example.json` を `config.json` にコピーして設定します（`config.json` と `data/` は `.gitignore` 済みです。テスト実行のみであれば `config.json` は不要です）。
 
-### 2. Node.js 環境（Discord Activity フロントエンド）
-
-`web/activity/` を変更・検証する場合は、TypeScript / Vite の依存をインストールします。
-
-```sh
-cd web/activity
-npm ci
-```
-
-### 3. エディタ設定
+### 2. エディタ設定
 
 VS Code 向けの設定が `.vscode/settings.json` に用意されており、Python ファイル保存時に `ruff` による整形・自動修正・import 整理が有効になります。
 
@@ -52,14 +43,6 @@ uv run pyright
 
 # 3. 自動テスト（アーキテクチャ境界ガード・コマンド整合テストを含む）
 uv run pytest -q
-```
-
-`web/activity/` を変更した場合は、あわせてフロントエンドの型検査とビルドも確認してください。
-
-```sh
-cd web/activity
-npm run check
-npm run build
 ```
 
 ## アーキテクチャと設計規約

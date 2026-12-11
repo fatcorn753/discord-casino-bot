@@ -136,7 +136,6 @@ casino-bot/
 ├── catalogs/            # 静的定義（YAML）
 ├── docs/                # 機能ごとの、くわしい仕様（README から、リンクしています）
 ├── tests/               # domain/ ・ infra/ ・ cogs/ ・ flows/
-├── web/activity/        # Discord Activity のフロントエンド（TypeScript + Vite）
 ├── .github/             # PR / Issue テンプレート
 ├── pyproject.toml / uv.lock             # 依存関係・ruff・pyright・pytest 設定（uv）
 ├── requirements.txt / requirements-dev.txt  # pip 環境向け依存一覧

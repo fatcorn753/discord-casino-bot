@@ -30,15 +30,14 @@
 | `data/` | 実行時のデータ。`casino.db`（SQLite 本体）と `bot.lock`（二重起動の防止）。**Git に入れない** |
 | `README.md` | 概要・コマンド一覧・導入手順・運用・docs への案内 |
 | `CONTRIBUTING.md` | 開発環境の構築・検証コマンド・4 層アーキテクチャ規約・PR の出し方 |
-| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`activity.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表の集計 #185 ＋財務 3 表の画面 #186）・`consult.md`（`/相談` と GitHub issue・自動対応）） |
+| `docs/` | 機能ごとの、くわしい仕様（`casino.md`・`stocks.md`・`teiai.md`・`horse.md`・`labor.md`・`shop.md`・`admin.md`・`company.md`・`stream.md`・`glossary.md`（用語集の正本）・`financials.md`（台帳 kind と財務 3 表の集計 #185 ＋財務 3 表の画面 #186）・`consult.md`（`/相談` と GitHub issue・自動対応）） |
 | `STRUCTURE.md` | このファイル |
 | `pyproject.toml` / `uv.lock` | Python のプロジェクト設定・ruff・pyright・pytest 設定と、依存の固定（uv） |
 | `requirements.txt` / `requirements-dev.txt` | 実行に必要な依存 / 開発（テスト・lint・型検査）に必要な依存 |
 | `LICENSE` | ライセンス |
 | `.gitignore` | Git に入れないものの一覧（設定・DB・ログ・キャッシュなど） |
 | `tests/` | 自動テスト（`domain/`・`infra/`・`cogs/`・`flows/`） |
-| `web/activity/` | Discord Activity のフロントエンド（TypeScript + Vite。チンチロ卓の UI）。くわしくは下の「`web/activity/`」 |
-| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`）・GitHub Actions CI（`workflows/ci.yml`。main への push/PR で ruff・pyright・pytest と `web/activity/` の `npm run check` / `npm run build` を実行。`workflows/consult.yml` は `/相談` から公開した issue を Claude が下調べ・返信案・修正 PR まで進める。マージはしない） |
+| `.github/` | Issue テンプレート（`ISSUE_TEMPLATE/`）・PR テンプレート（`pull_request_template.md`）・GitHub Actions CI（`workflows/ci.yml`。main への push/PR で ruff・pyright・pytest を実行。`workflows/consult.yml` は `/相談` から公開した issue を Claude が下調べ・返信案・修正 PR まで進める。マージはしない） |
 
 ## `cogs/` — コマンドと画面
 
@@ -48,7 +47,7 @@
 |---|---|
 | `loader.py` | 読み込む Cog モジュール一覧（`COG_MODULES`）と `load_all_cogs()`（`main.py` とテストで共有） |
 | `shared/` | 共通 Discord 基盤（`bot.py` / `bridges.py` / `ui.py` / `texts.py` / `tasks.py` / `confirm.py` / `messages/` / `approval_guard.py` / `ranking.py` / `announce.py` / `amount.py` / `horse_display.py` / `logthrottle.py`）。`CasinoBot` と Cog 間ブリッジ（`bridges.py`: `BotBridges`・`resolve_bridge` / `require_bridge`・名目的基底クラス群。運営パネル操作は各機能ブリッジが自分の操作だけを宣言（ISP）し `(成功か, 説明)` 返却の契約を明示）し Service Locator なしで疎結合に連携、`tasks.py` で承認済みギルド走査を共通化、`logthrottle.py` で同じ原因の警告ログを間引く。`ui.py` の応答ヘルパ（`reply_embed` / `reply_error` / `reply_warn` / `reply_ok`）が `interaction.response.is_done()` を見て `response.send_message` / `followup.send` を振り分けるので、全 Cog のエラー応答はそれらへ統一されている。`cogs/` は `infra/` を import しない（ログは標準 `logging`） |
-| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿にも Activity の画面にも依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
+| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿に依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
 | `economy/` | `/ペリカ`。`cog.py`・`embeds.py`（残高・デイリー・返済・破産・ミッション・履歴の画面）・`boards.py`（ランキング・掲示板自動更新）・`financials.py`（財務 3 表ビュー：B/S・P/L・C/F タブと期間切替・残高の 📊財務3表 ボタン・`/ペリカ 財務`。#186） |
 | `teiai/` | `/ペリカ 帝愛` のパネル（`panel.py`）と海外逃亡の演出（`escape.py`）、静的 AA・状態文言（`texts.py`） |
 | `kyosai/` | `/共済`。帝愛共済（#34・#193・#194・#255・#253・#239）の持ち口のオファー枠（売り/買い/バンド）売買・枠競り・逆競り・帝愛競り・動議と配当。`cog.py`（`状況`・`板`・`オファー`・`動議` のコマンド・毎分の見回り（事後交差スキャン #251 を含む）・動議ボタンのブリッジ）・`panel.py`（`/共済 状況` の口座・ガバナンスのパネル（譲渡可能口数とロック内訳の表示 #239・最良気配サマリと `/共済 板` への案内・帝愛競り入札ボタン/モーダル・動議の投票 Select と投票画面）と動議・オファー競り・逆競りの告知整形 #239）・`board_panel.py`（`/共済 板` の P2P 市場パネル（気配板 #252 と選択中半板の併置・1 ステップ売買/逆競り売り入札モーダル #237・#239・row 2 の待機入札（standby。買い/売り両対応）取消 Select #255））・`offer_panel.py`（`/共済 オファー` の Composite オファー枠ツリー管理 UI（売り/買い/バンド3種の向きピッカー・定価/競り切替（買いの競り=逆競り #239）・追加・編集・削除・対象選択・3欄モーダル・公開競り/逆競り開始告知 #239）） |
@@ -68,7 +67,6 @@
 | `admin/` | サーバー承認と `/運営` コマンド。`cog.py` はコマンド宣言・ブリッジ提供・リスナの薄い入口で、ビジネスロジックとハンドラ本体は `approval_ops.py`（承認・`owner_only`・パネル操作・`handle_button`）・`economy_ops.py`・`content_ops.py`・`feature_ops.py` へ、対象ギルド解決は `targets.py` へ寄せている（お知らせの一斉送信は `broadcast.py` で、`manage.py announce` と共有。ほかに `embeds.py`・`texts.py`・`views.py`・`purge.py`、`/運営 相談` は `consult_ops.py`） |
 | `help/` | `/help`。カテゴリ別の案内（`cog.py`・`texts.py`） |
 | `stream/` | `/配信`。誰かの配信へのスパチャ（送金と同じ規則）と、配信者の勝敗への山分け賭け（`cog.py`・`views.py`） |
-| `activity/` | Discord Activity（アプリ内で開く Web 画面）のサーバー。コマンドは持たず、`config.json` に `activity` 項目があるときだけ起動（`cog.py`・`server.py`・`auth.py`）。同じチャンネルのチンチロ卓を `web/activity/` の画面と共有する |
 
 ## `services/` — アプリケーションサービス
 
@@ -213,20 +211,3 @@
 - DB の表や列を足したい: `infra/db/schema/` と対応する `infra/db/*.py`。
 - 新しい機能を足す: ルールと契約を `domain/`、永続化を `infra/db/`、コマンドと UI を `cogs/`、テストを `tests/` に置く。
 
-## `web/activity/` — Discord Activity のフロントエンド
-
-Python 側とは別に、`npm` で管理する小さな Web アプリです（`npm ci` → `npm run check` で型検査、`npm run build` でビルド）。`node_modules/` と `dist/` は Git に入れません。
-
-| パス | 内容 |
-|---|---|
-| `index.html` | エントリの HTML |
-| `package.json` / `package-lock.json` | 依存（`@discord/embedded-app-sdk`・`vite`・`typescript`）と、`dev` / `build` / `check` スクリプト |
-| `tsconfig.json` / `vite.config.ts` | TypeScript と Vite の設定 |
-| `src/main.ts` | 卓の画面。サーバーから受け取った卓の様子で、絵と一覧・ボタンを描き直す |
-| `src/net.ts` | Discord 内で開いたときの認証と WebSocket（手順は `docs/activity.md`） |
-| `src/scene.ts` | 卓の絵（ドット絵）とサイコロの動き（canvas に描く） |
-| `src/sfx.ts` | 効果音（Web Audio でその場で合成） |
-| `src/types.ts` | サーバー（`cogs/activity/server.py`）とやり取りするメッセージの型 |
-| `src/mock.ts` | Discord 外での動作確認用の模擬サーバー（`npm run dev` で URL に `?mock`） |
-| `src/app.css` | 画面固有のスタイル |
-| `src/design/` | デザイントークン（`tokens.css`）・基本スタイル（`base.css`）・部品（`components.css`） |
