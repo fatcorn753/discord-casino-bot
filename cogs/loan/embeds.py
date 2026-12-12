@@ -26,10 +26,11 @@ def terms_lines(loan: Mapping[str, Any]) -> list[str]:
 
 
 def borrower_note(credit: LoanCredit) -> str:
-    """貸す人が、貸す相手のリスクを見られるように、借りる人の信用情報を出す（資産の額は見せない）。"""
+    """貸す人が、貸す相手のリスクを見られるように、借りる人の信用情報を出す（純資産はランキング公開額）。"""
     lines = [
         f"**借りる人の信用情報**\n身分: {teiai.STATUS_LABEL[credit['status']]}"
         + (f"　帝愛への借金: {ui.pelica(credit['debt'])}" if credit["debt"] else "")
+        + f"　純資産: **{ui.pelica(credit['net_assets'])}**"
     ]
     if credit["grace_until"] is not None:
         lines.append(f"⚠️ 破産猶予中（<t:{int(credit['grace_until'])}:R> に強制破産）")
