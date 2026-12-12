@@ -43,7 +43,7 @@ def test_every_relic_has_one_percent_buff_and_a_description():
     assert len({name for name, _ in relics.BUFFS.values()}) == len(relics.BUFFS)  # 効果は、種類ごとに別
     assert relics.BUFF_RATE == 0.01
     for item_id in relics.BUFFS:
-        assert "+1.0%" in relics.buff_text(item_id) and "最大 +30%" in shop.BY_ID[item_id].desc
+        assert "+1.0%" in relics.buff_text(item_id) and "重なります" in shop.BY_ID[item_id].desc
 
 
 def test_buffs_stack_per_item_and_unknown_items_are_ignored():
@@ -87,11 +87,11 @@ def test_fossil_raises_click_pay_by_one_percent_on_average(eco, monkeypatch):
     assert 5_010 < buffed < 5_100  # 平均で +1%（確率で切り上げる）
 
 
-def test_bone_raises_worker_wage_and_meteor_raises_ore_luck():
+def test_bone_raises_ore_luck_not_the_hourly_wage():
     worker = [{"id": 1, "kind": "miner", "expires_at": 9e9}]
     base = lab.settle_plan(worker, True, 0.0, 10 * H, 0, 0, random.Random(1))
     wage = lab.settle_plan(worker, True, 0.0, 10 * H, 0, 0, random.Random(1), wage_bonus=0.01)
-    assert base["gain"] <= wage["gain"] <= base["gain"] + 2  # 作業員の稼ぎが +1%（10時間で 100.5 → 101.5）
+    assert wage["gain"] == base["gain"]  # 🦴は時給に掛けない。運（鉱石・発掘品）にだけ効く（#392）
     rng = random.Random(7)
     a = sum(lab.roll_ores("craftsman", 1, 0.0, rng).get("gold", 0) for _ in range(400000))
     b = sum(lab.roll_ores("craftsman", 1, 0.01, rng).get("gold", 0) for _ in range(400000))
@@ -104,7 +104,7 @@ def test_bone_and_meteor_flow_into_the_settlement(eco):
     plain = eco.labor.labor_state(U, T0 + 10 * H, DAY)["pot_total"]
     give(eco, "relic_bone")
     buffed = eco.labor.labor_state(U, T0 + 10 * H, DAY)["pot_total"]
-    assert buffed >= plain and buffed - plain <= 4  # 作業員の稼ぎが +1%（10時間で 235 → 237）
+    assert buffed >= plain  # 🦴は運にだけ効くので、時給の分は増えない（鉱石の運の分だけ、わずかに増えうる）
 
 
 def test_vase_speeds_up_fatigue_recovery(eco):
