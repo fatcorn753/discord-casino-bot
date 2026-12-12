@@ -325,7 +325,7 @@ class RtplevelSectionContract:
 @dataclass(frozen=True)
 class JackpotContract:
     share: float
-    pelica_per_certain: int
+    scale: int
     max_chance: float
     min_pool: int
 

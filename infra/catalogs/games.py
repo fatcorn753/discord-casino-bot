@@ -296,7 +296,7 @@ class GamesCommonSection(GamesCommonContract):
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class JackpotSection(JackpotContract):
     share: float = Field(gt=0, lt=0.5)
-    pelica_per_certain: int = Field(gt=0)
+    scale: int = Field(gt=0)
     max_chance: float = Field(gt=0, le=1)
     min_pool: int = Field(ge=0)
 
