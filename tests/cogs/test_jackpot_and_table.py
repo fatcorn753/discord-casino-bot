@@ -1,6 +1,7 @@
 """共有ジャックポットと、チンチロの卓。"""
 
 import asyncio
+import math
 import random
 from types import SimpleNamespace
 
@@ -49,12 +50,27 @@ def test_losses_feed_the_pool_without_changing_the_bank_share(bot):
 
 
 def test_chance_grows_with_the_bet_but_is_capped_and_needs_a_minimum_pool():
-    assert jackpot.chance(500, jackpot.MIN_POOL) == 500 / jackpot.PELICA_PER_CERTAIN
-    assert jackpot.chance(10**9, jackpot.MIN_POOL) == jackpot.MAX_CHANCE
+    # 指数飽和型 p = MAX_CHANCE * (1 - exp(-bet / SCALE))。小さい賭け金ではほぼ線形に立ち上がり、
+    # 大きい賭け金では MAX_CHANCE に滑らかに漸近する（かつての min による角がない）
+    assert jackpot.chance(500, jackpot.MIN_POOL) == pytest.approx(
+        jackpot.MAX_CHANCE * (1 - math.exp(-500 / jackpot.SCALE))
+    )
+    assert jackpot.chance(10**9, jackpot.MIN_POOL) == pytest.approx(jackpot.MAX_CHANCE)
+    assert 0 < jackpot.chance(500, jackpot.MIN_POOL) < jackpot.chance(10**5, jackpot.MIN_POOL) < jackpot.MAX_CHANCE
     assert jackpot.chance(500, jackpot.MIN_POOL - 1) == 0.0
     assert jackpot.chance(0, 10**9) == 0.0
     rng = random.Random(1)
     assert not any(jackpot.draw(rng, 500, jackpot.MIN_POOL - 1) for _ in range(1000))
+
+
+def test_chance_is_smooth_with_no_corner_at_the_cap():
+    # どの賭け金でも単調増加・上に凸で、折れ曲がり（微分不可能な角）がないことを確認する
+    xs = list(range(1, 100_000, 100))
+    ps = [jackpot.chance(x, jackpot.MIN_POOL) for x in xs]
+    first = [b - a for a, b in zip(ps, ps[1:])]
+    second = [b - a for a, b in zip(first, first[1:])]
+    assert all(d > 0 for d in first)
+    assert all(d <= 0 for d in second)
 
 
 def test_a_hit_pays_the_whole_pool_once_and_resets_it(bot, monkeypatch):
