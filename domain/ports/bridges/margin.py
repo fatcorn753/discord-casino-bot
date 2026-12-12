@@ -20,6 +20,7 @@ WealthyReader = Callable[[int], set[int]]
 ValuationSource = Callable[[int, dict[int, int]], None]
 AssetCollector = Callable[[int, AddAssetPart, float], None]
 WorkingCapitalReader = Callable[[int, int, float], int]  # (guild_id, user_id, now) -> 運転資本（流動資産−負債）
+NetAssetsReader = Callable[[int, int, float], int]  # (guild_id, user_id, now) -> 純資産（総資産 − 負債）
 
 
 def noop_margin_ratio_reader(guild_id: int, user_id: int) -> float | None:
@@ -34,6 +35,11 @@ def noop_wealthy_reader(guild_id: int) -> set[int]:
 
 def noop_working_capital_reader(guild_id: int, user_id: int, now: float) -> int:
     """運転資本リーダ未接続時に 0 を返す LSP 準拠の既定動作。"""
+    return 0
+
+
+def noop_net_assets_reader(guild_id: int, user_id: int, now: float) -> int:
+    """純資産リーダ未接続時に 0 を返す LSP 準拠の既定動作。"""
     return 0
 
 

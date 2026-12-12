@@ -25,6 +25,7 @@ from domain.ports.bridges import (
     IStatusReader,
     LiquidationStep,
     MarginRatioReader,
+    NetAssetsReader,
     SeizureValueStep,
     TaxShortfallHook,
     WealthyReader,
@@ -141,6 +142,10 @@ def lazy_wealthy_reader(resolve: Callable[[], WealthyReader]) -> WealthyReader:
 
 
 def lazy_working_capital_reader(resolve: Callable[[], WorkingCapitalReader]) -> WorkingCapitalReader:
+    return lambda guild_id, user_id, now: resolve()(guild_id, user_id, now)
+
+
+def lazy_net_assets_reader(resolve: Callable[[], NetAssetsReader]) -> NetAssetsReader:
     return lambda guild_id, user_id, now: resolve()(guild_id, user_id, now)
 
 
