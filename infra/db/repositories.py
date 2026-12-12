@@ -84,6 +84,7 @@ from infra.db.lazy_bridges import (
     lazy_grace_enter_hook,
     lazy_liquidation_step,
     lazy_margin_ratio_reader,
+    lazy_net_assets_reader,
     lazy_seizure_value_step,
     lazy_tax_shortfall_hook,
     lazy_wealthy_reader,
@@ -291,7 +292,15 @@ def open_repositories(
     consults = ConsultRepo(db, strict=strict)
     streams = StreamRepo(db, account, bank, strict=strict)
 
-    loans = LoanRepo(db, account, debt, bank.grace_until_for, strict=strict)
+    # 純資産は assets（B/S）が後で組み立てられるので遅延解決
+    loans = LoanRepo(
+        db,
+        account,
+        debt,
+        bank.grace_until_for,
+        net_assets_reader=lazy_net_assets_reader(lambda: assets.net_assets_for),
+        strict=strict,
+    )
     shop = ShopRepo(db, account, debt, strict=strict, inventory=inventory, profile=profile)
     auction = AuctionRepo(db, account, debt, bank, strict=strict, inventory=inventory)
     escrow = EscrowRepo(db, account, bank, debt, strict=strict, profile=profile)

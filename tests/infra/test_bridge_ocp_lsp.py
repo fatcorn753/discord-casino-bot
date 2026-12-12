@@ -111,6 +111,7 @@ def test_standalone_repos_run_with_default_noop_bridges_satisfying_lsp():
 
         assert loans.loan_due_soon(1000.0) == []
         assert isinstance(loans.loan_credit(U, 1000.0)["status"], str)
+        assert loans.loan_credit(U, 1000.0)["net_assets"] == 0  # net_assets_reader 未接続時は noop で 0
         assert bonds.bond_values() == {}
         assert crypto.crypto_values() == {}
         assert crypto.crypto_sell(U, 1, 100.0).ok is False

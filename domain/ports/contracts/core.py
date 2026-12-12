@@ -135,7 +135,7 @@ class MarginRateQuote(TypedDict):
 
 
 class LoanCredit(TypedDict):
-    """借りる人の信用情報（資産の額は含めない）。"""
+    """借りる人の信用情報。純資産はランキングで公開されている額なので載せる。"""
 
     status: str
     debt: int
@@ -146,6 +146,7 @@ class LoanCredit(TypedDict):
     active: int
     owed: int
     bankrupt_at: float | None
+    net_assets: int  # 純資産（総資産 − 負債）。/ペリカ ランキングと同じ額
 
 
 class LoanBook(TypedDict, Generic[RowT]):

@@ -247,3 +247,7 @@ class IAssetRepo(IGuildScopedRepo):
 
     def working_capital_for(self, guild_id: int, user_id: int, now: float) -> int:
         raise NotImplementedError
+
+    def net_assets_for(self, guild_id: int, user_id: int, now: float) -> int:
+        """その人の純資産（総資産 − 負債）。未登録なら 0。貸付の信用情報などに使う。"""
+        raise NotImplementedError
