@@ -73,7 +73,7 @@ def buff_text(item_id: str) -> str:
     """その発掘品の効果の説明（品の説明に付ける）。"""
     base, star = split_id(item_id)
     name, what = BUFFS[base]
-    return f"持っている間、{what}が上がる（1個で +{capped(raw_buff(star)):.1%}。たくさん持つほど伸びはゆるやかになり、同じ効果の合計は最大 +{BUFF_CAP:.0%}）"
+    return f"持っている間、{what}が上がる（1個で +{capped(raw_buff(star)):.1%}。同じ品を集めるほど、効果が重なります）"
 
 
 def chance_round(x: float, rng=None) -> int:

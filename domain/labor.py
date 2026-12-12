@@ -5,8 +5,8 @@
 - 工具: ツルハシ（稼ぎ）・手袋（疲労の溜まりにくさ）を、稼いだペリカで強化する
 1日に押せる回数の上限はない。代わりに、その日に押した回数が増えるほど1回の疲労が重くなる（LOAD_DOUBLE_CLICKS 回ごとに2倍。#375）。
 稼げるのは回復した疲労の分だけなので、24時間押し続けても1日の稼ぎは頭打ちになる。
-作業員は、1日の契約で雇う（自動更新）。作業員の稼ぎだけでは契約料に届かず（赤字）、働いた1時間ごとに鉱石を掘り、
-レア鉱石を引けば大きく黒字になる。期待値は、契約料の100%未満（運の勝負）。1日で結果が分かる。
+作業員は、1日の契約で雇う（自動更新）。作業員は、時給と、働いた1時間ごとの鉱石で稼ぐ。運なしの期待値は、契約料の100.5%（時給と鉱石の合計）。
+レア鉱石を引けば大きく黒字になる。1日で結果が分かる。
 """
 
 import math
@@ -341,7 +341,7 @@ def settle_plan(
         return c
 
     avail_pot = pot + int(
-        idle_rate(counts_of(active)) * (1 + wage_bonus) * hours
+        idle_rate(counts_of(active)) * hours
     )  # 契約が続く人の稼ぎが入った、貯まった稼ぎ（鉱石は、決算の前は数えない）
     pot_spent = balance_spent = 0
     renewed, removed = [], []
@@ -358,8 +358,8 @@ def settle_plan(
         removed.append(w["id"])
     renewed_ids = {i for i, _ in renewed}
     staying = active + [w for w in expired if w["id"] in renewed_ids]
-    gain = idle_rate(counts_of(staying)) * (1 + wage_bonus) * hours
-    # 発掘品（☄️隕石の欠片・🦴恐竜の骨）の効果は、運に足す。監督と合わせて LUCK_CAP まで（時給がないので、🦴も鉱石の稼ぎに効かせる）
+    gain = idle_rate(counts_of(staying)) * hours
+    # 発掘品（☄️隕石の欠片・🦴恐竜の骨）の効果は、運に足す。監督と合わせて LUCK_CAP まで。🦴（wage の効果）も、時給ではなく運に足す（時給には掛けない。#392）
     luck = total_luck(counts_of(staying)["foreman"], luck_bonus + wage_bonus)
     ores: dict[str, int] = {}
     relics: dict[str, int] = {}  # 作業員が見つけた発掘品 {ショップの品のID: 個数}
@@ -386,7 +386,7 @@ def settle_plan(
     for w in expired:  # 退職する人は、切れるまでの分だけ働く
         if w["id"] in removed:
             worked = max(0.0, min(now, w["expires_at"]) - start) / 3600.0
-            gain += WORKER_RATE[w["kind"]] * (1 + wage_bonus) * worked
+            gain += WORKER_RATE[w["kind"]] * worked
             dig(w["kind"], worked, start)
     return {
         "gain": int(gain) + ore_gain(ores),
