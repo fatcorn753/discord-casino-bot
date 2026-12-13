@@ -46,7 +46,8 @@ def test_completing_missions_pays_once_and_all_three_give_a_bonus(eco, monkeypat
         ev = eco.records.record_play(U, "スロット", 1_000, 500, DAY)
         paid += sum(r for _, r in ev["completed"])
         bonus += ev["bonus"]
-    assert paid == 300 + 400 + 400 and bonus == missions.COMPLETE_BONUS  # 報酬は1回ずつ、ボーナスも1回
+    assert paid == sum(m.reward for m in fixed) and bonus == missions.COMPLETE_BONUS  # 報酬は1回ずつ、ボーナスも1回
+    assert missions.BY_ID["play5"].reward < missions.BY_ID["wager5k"].reward < missions.BY_ID["wager20k"].reward
     assert eco.wallet.balance(U) == INITIAL_BALANCE + paid + bonus
     assert all(done for _, _, done in eco.records.mission_status(U, DAY))
     ev = eco.records.record_play(U, "スロット", 1_000, 500, DAY)
