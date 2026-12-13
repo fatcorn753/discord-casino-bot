@@ -67,8 +67,8 @@ def test_chance_is_smooth_with_no_corner_at_the_cap():
     # どの賭け金でも単調増加・上に凸で、折れ曲がり（微分不可能な角）がないことを確認する
     xs = list(range(1, 100_000, 100))
     ps = [jackpot.chance(x, jackpot.MIN_POOL) for x in xs]
-    first = [b - a for a, b in zip(ps, ps[1:])]
-    second = [b - a for a, b in zip(first, first[1:])]
+    first = [b - a for a, b in zip(ps, ps[1:], strict=False)]
+    second = [b - a for a, b in zip(first, first[1:], strict=False)]
     assert all(d > 0 for d in first)
     assert all(d <= 0 for d in second)
 
