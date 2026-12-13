@@ -46,9 +46,8 @@ class SettleGameResult:
     penalty_taken: int = 0
     insured_refund: int = 0
     event_bonus: int = 0
-    # 突発イベントの1人あたりの合計上限に達した（この回で切り詰められたか、ちょうど満額になった）
-    event_capped: bool = False
-    event_user_cap: int = 0  # event_capped のときの、上限の額（表示用）
+    event_loss_cut: int = 0  # 突発イベントの負け分軽減額（#337）
+    event_cap: int = 0  # 適用された 1 回絶対上限（表示用）
     rtp_shift: int = 0
     notices: tuple[Notice, ...] = ()
     events: PlayRecord | None = None
@@ -148,17 +147,16 @@ class CasinoService:
             adjusted = self._rtp_policy.adjust(game, level, escrow_repo.escrow_amount(escrow_id), payout, rtp_kind)
             rtp_shift, payout = adjusted - payout, adjusted
         event_bonus = 0
-        event_capped = False
-        boost, event_key = events_mod.best_event(
+        event_loss_cut = 0
+        event_cap = 0
+        boost, _event_key = events_mod.best_event(
             game, events_mod.active(guild_id, current_now), event_repo.manual_event_get(current_now.timestamp())
         )
         if boost:
-            raw_bonus = events_mod.bonus(bet, payout, boost)
-            used = event_repo.event_bonus_used(user_id, event_key) if raw_bonus else 0
-            event_bonus = events_mod.clamp_bonus(raw_bonus, used)
-            event_capped = raw_bonus > 0 and used + event_bonus >= events_mod.USER_CAP
+            event_bonus, _win_bonus, event_loss_cut, event_cap = events_mod.event_adjustment(
+                game, bet, payout, boost=boost, rtp_kind=rtp_kind
+            )
             payout += event_bonus
-        cap_info = {"event_capped": event_capped, "event_user_cap": events_mod.USER_CAP if event_capped else 0}
         try:
             result = escrow_repo.settle_with_penalty(escrow_id, payout, game, penalty)
         except Exception:
@@ -168,16 +166,14 @@ class CasinoService:
             self.sessions.end(user_id)
         if result is None:
             _log.warning("精算済みの預かり金を再度精算しようとしました（%s, escrow=%s）", game, escrow_id)
-            return SettleGameResult(duplicate=True, event_bonus=event_bonus, rtp_shift=rtp_shift, **cap_info)
+            return SettleGameResult(
+                duplicate=True,
+                event_bonus=event_bonus,
+                event_loss_cut=event_loss_cut,
+                event_cap=event_cap,
+                rtp_shift=rtp_shift,
+            )
         net, penalty_taken, insured_refund = result
-        if event_bonus:
-            # 精算が成功してから加算する。失敗・重複した精算では、使用済みだけが増えないようにするため
-            try:
-                event_repo.event_bonus_add(
-                    user_id, event_key, event_bonus, current_now.timestamp(), events_mod.KEEP_DAYS
-                )
-            except Exception:
-                _log.exception("突発イベントの上乗せの記録に失敗: %s", game)
         notices = tuple(notice_repo.take_notices(user_id))
         ev_result: PlayRecord | None = None
         try:
@@ -191,8 +187,9 @@ class CasinoService:
             penalty_taken=penalty_taken,
             insured_refund=insured_refund,
             event_bonus=event_bonus,
+            event_loss_cut=event_loss_cut,
+            event_cap=event_cap,
             rtp_shift=rtp_shift,
-            **cap_info,
             notices=notices,
             events=ev_result,
             jackpot_won=won,

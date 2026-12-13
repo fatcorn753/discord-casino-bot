@@ -118,10 +118,11 @@ class EventCog(commands.Cog, IEventAdminBridge):
         title, blurb = event_copy(ev.game)
         if ended:
             return ui.embed(f"{title} は終了しました", "また次のイベントをお楽しみに！", ui.INFO)
+        c_pos, c_neg = events.caps_for(ev.game)
         text = (
             f"{blurb}\n\n**{ev.clock(ev.start_min)} 〜 {ev.clock(ev.end_min)}**（{events.DURATION_MIN}分間）の間、"
-            f"`/カジノ {ev.game}` で勝つと、**勝ち分が{1 + events.BOOST:g}倍**になります。\n"
-            f"（上乗せは1回につき最大 {ui.pelica(events.BONUS_CAP)}、1人あたりこのイベントの合計で最大 {ui.pelica(events.USER_CAP)} まで）"
+            f"`/カジノ {ev.game}` で**勝ち分 +{events.BOOST:.0%}**・**負け分 {events.LOSS_CUT:.0%}軽減**になります。\n"
+            f"（1回あたりの上限は賭け方の確率に応じて自動設定・目安: 勝ち上限 {ui.pelica(c_pos)}／負け軽減上限 {ui.pelica(c_neg)}。期間中の合計上限はありません）"
         )
         return ui.embed(f"🔥 突発イベント発生！ {title}", text, ui.GOLD)
 
@@ -129,10 +130,11 @@ class EventCog(commands.Cog, IEventAdminBridge):
         title, blurb = event_copy(m["game"])  # 廃止したゲームのイベントが残っていても落ちない
         if ended:
             return ui.embed(f"{title} は終了しました", "また次のイベントをお楽しみに！", ui.INFO)
+        c_pos, c_neg = events.caps_for(m["game"])
         text = (
             f"{blurb}\n\n<t:{int(m['starts'])}:t> 〜 <t:{int(m['ends'])}:t>（<t:{int(m['ends'])}:R>に終了）の間、"
-            f"`/カジノ {m['game']}` で勝つと、**勝ち分が{1 + m['boost'] / 100:g}倍**になります。\n"
-            f"（上乗せは1回につき最大 {ui.pelica(events.BONUS_CAP)}、1人あたりこのイベントの合計で最大 {ui.pelica(events.USER_CAP)} まで）"
+            f"`/カジノ {m['game']}` で**勝ち分 +{m['boost']}%**・**負け分 {events.LOSS_CUT:.0%}軽減**になります。\n"
+            f"（1回あたりの上限は賭け方の確率に応じて自動設定・目安: 勝ち上限 {ui.pelica(c_pos)}／負け軽減上限 {ui.pelica(c_neg)}。期間中の合計上限はありません）"
         )
         return ui.embed(f"🔥 特別イベント発生！ {title}", text, ui.GOLD)
 
