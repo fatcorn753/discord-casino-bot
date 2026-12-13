@@ -49,10 +49,12 @@ def pot_text(state: LaborState) -> str:
 
 
 def click_gain(state: LaborState) -> float:
-    """いまの1回の疲労（手袋・その日の累積負荷・今日の地層を入れた値）。"""
+    """いまの1回の疲労（手袋・その日の累積負荷・今日の地層・🏺発掘品を入れた値）。"""
     gain = lab.fatigue_gain(state["glove"], state["day_click"])
     if state["terrain"] == "fatigue":
         gain *= 1 - lab.TERRAIN_FATIGUE_CUT
+    fatigue_cut = relics.buffs_of(state.get("held_relics") or {}).get("fatigue_cut", 0.0)
+    gain *= 1 - fatigue_cut
     return min(lab.FATIGUE_MAX, gain)
 
 

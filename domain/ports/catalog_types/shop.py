@@ -108,6 +108,8 @@ class SkinsCatalogContract:
 class RelicBuffContract:
     effect: str
     description: str
+    rate: float | None = None
+    cap: float | None = None
 
 
 @dataclass(frozen=True)

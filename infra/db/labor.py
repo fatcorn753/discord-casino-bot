@@ -217,6 +217,8 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 rng,
                 wage_bonus=buffs.get("wage", 0.0),
                 luck_bonus=buffs.get("luck", 0.0),
+                relic_luck_bonus=buffs.get("relic_luck", 0.0),
+                ore_big_bonus=buffs.get("ore_big", 0.0),
             )
             if plan["balance_spent"] > 0:
                 self._account.apply(
@@ -341,6 +343,8 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 _NO_ROLL,
                 wage_bonus=buffs.get("wage", 0.0),
                 luck_bonus=buffs.get("luck", 0.0),
+                relic_luck_bonus=buffs.get("relic_luck", 0.0),
+                ore_big_bonus=buffs.get("ore_big", 0.0),
             )
             gone = set(plan["removed"])
             renewed = dict(plan["renewed"])
@@ -411,6 +415,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             gain = labor_mod.fatigue_gain(row["glove"], row["day_click"])
             if terrain == "fatigue":
                 gain *= 1 - labor_mod.TERRAIN_FATIGUE_CUT  # 今日の地層: 疲労の溜まりが軽い
+            gain *= 1 - row["_buffs"].get("fatigue_cut", 0.0)  # 🏺 古代文明の壺: 1回の疲労を軽減（#395）
             capped_by_fatigue = labor_mod.exhausted(row["fatigue"])
             out = {
                 "pay": labor_mod.click_pay_exact(row["pick"], row["fatigue"]),
@@ -425,10 +430,13 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             if not capped:
                 workers = len(self._workers_of(gid, user_id))
                 crit = rng.random() < labor_mod.crit_chance(row["pick"], workers, terrain)
+                crit_bonus = row["_buffs"].get("crit", 0.0)  # 🦴 恐竜の骨: 鉱脈ヒット倍率と鉱石率（#395）
                 if crit:
-                    pay *= labor_mod.CRIT_MULT
+                    pay = relics_mod.chance_round(pay * labor_mod.CRIT_MULT * (1 + crit_bonus))
                 # 手掘りの鉱石は売値が決まっているので、疲労で稼ぎが減る分だけ、出る確率を下げる（稼ぎを回復した疲労の範囲に収める）
-                if crit and rng.random() < labor_mod.CRIT_ORE_CHANCE * labor_mod.pay_rate(row["fatigue"]):
+                if crit and rng.random() < labor_mod.CRIT_ORE_CHANCE * (1 + crit_bonus) * labor_mod.pay_rate(
+                    row["fatigue"]
+                ):
                     ore = labor_mod.roll_crit_ore(rng, terrain)
                     pay += labor_mod.ORE_VALUE[ore]
                 combo = (row["clicks"] + 1) % labor_mod.COMBO_SIZE == 0

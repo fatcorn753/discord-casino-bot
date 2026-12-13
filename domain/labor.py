@@ -299,8 +299,14 @@ def relic_ev(kind: str, luck: float = 0.0) -> float:
     return sum(p * v * RELIC_POWER.get(kind, 0.0) * (1 + luck) for _, _, _, p, v in RELICS)
 
 
-def ore_gain(found: dict[str, int]) -> int:
-    return sum(ORE_VALUE[k] * n for k, n in found.items())
+def ore_gain(found: dict[str, int], ore_big_bonus: float = 0.0) -> int:
+    total = 0
+    for k, n in found.items():
+        unit = ORE_VALUE[k]
+        if ore_big_bonus > 0 and k in ORE_BIG:
+            unit = round(unit * (1 + ore_big_bonus))
+        total += unit * n
+    return total
 
 
 def idle_hours(since: float, now: float) -> float:
@@ -318,6 +324,8 @@ def settle_plan(
     rng: random.Random | None = None,
     wage_bonus: float = 0.0,
     luck_bonus: float = 0.0,
+    relic_luck_bonus: float = 0.0,
+    ore_big_bonus: float = 0.0,
 ) -> dict[str, Any]:
     """作業員の稼ぎと契約の決算（DB に触らない）。workers は [{id, kind, expires_at}]。
 
@@ -359,8 +367,8 @@ def settle_plan(
     renewed_ids = {i for i, _ in renewed}
     staying = active + [w for w in expired if w["id"] in renewed_ids]
     gain = idle_rate(counts_of(staying)) * hours
-    # 発掘品（☄️隕石の欠片・🦴恐竜の骨）の効果は、運に足す。監督と合わせて LUCK_CAP まで。🦴（wage の効果）も、時給ではなく運に足す（時給には掛けない。#392）
     luck = total_luck(counts_of(staying)["foreman"], luck_bonus + wage_bonus)
+    relic_luck = luck + max(0.0, relic_luck_bonus)
     ores: dict[str, int] = {}
     relics: dict[str, int] = {}  # 作業員が見つけた発掘品 {ショップの品のID: 個数}
     finds: list[
@@ -374,7 +382,7 @@ def settle_plan(
             for _ in range(n):
                 at = min(now, begin + (1 + int(rng.random() * slots)) * 3600.0)
                 finds.append((at, kind, k, 1))
-        for k, n in roll_relics(kind, h, luck, rng).items():
+        for k, n in roll_relics(kind, h, relic_luck, rng).items():
             item_id = RELIC_ID[k]
             relics[item_id] = relics.get(item_id, 0) + n
             for _ in range(n):
@@ -389,7 +397,7 @@ def settle_plan(
             gain += WORKER_RATE[w["kind"]] * worked
             dig(w["kind"], worked, start)
     return {
-        "gain": int(gain) + ore_gain(ores),
+        "gain": int(gain) + ore_gain(ores, ore_big_bonus=ore_big_bonus),
         "ores": ores,
         "relics": relics,
         "finds": finds,
