@@ -20,12 +20,14 @@ from domain.ports.bridges import (
     NoOpNoticeSink,
     NoOpStatusReader,
     TaxShortfallHook,
+    WorkingCapitalReader,
     noop_bankrupt_executor,
     noop_debtor_risk_reader,
     noop_excess_loss_sink,
     noop_grace_enter_hook,
     noop_margin_ratio_reader,
     noop_tax_shortfall_hook,
+    noop_working_capital_reader,
 )
 from domain.ports.repos import IBankRepo
 from infra.db.account import AccountCore
@@ -50,6 +52,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         excess_sink: ExcessLossSink | None = None,
         tax_shortfall_hook: TaxShortfallHook | None = None,
         debtor_risk_reader: DebtorRiskReader | None = None,
+        working_capital_reader: WorkingCapitalReader | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -63,6 +66,9 @@ class BankRepo(ScopedRepo, IBankRepo):
         self._excess_sink: ExcessLossSink = excess_sink or noop_excess_loss_sink
         self._tax_shortfall_hook: TaxShortfallHook = tax_shortfall_hook or noop_tax_shortfall_hook
         self._debtor_risk_reader: DebtorRiskReader = debtor_risk_reader or noop_debtor_risk_reader
+        self._working_capital_reader: WorkingCapitalReader = (
+            working_capital_reader if working_capital_reader is not None else noop_working_capital_reader
+        )
 
     def _ensure_bank_children(self, guild_id: int) -> None:
         self._conn.execute(sql("bank/base", "ensure_thermostat"), (guild_id,))

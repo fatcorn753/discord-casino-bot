@@ -49,6 +49,11 @@ grace_debt: 40000
 grace_hours: 24
 grace_penalty_half_life_days: 14.0
 grace_min_hours: 1.0
+# 破産猶予期間の担保余力ボーナス（#403: 運転資本 liquid_net が正のとき 10万ごとに +6h、最大 +48h、合計上限 72h）
+grace_max_hours: 72.0
+grace_collateral_unit: 100000
+grace_collateral_hours_per_unit: 6.0
+grace_collateral_max_bonus_hours: 48.0
 
 bank_min_deposit: 100
 reserve_ratio: 0.20

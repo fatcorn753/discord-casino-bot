@@ -942,6 +942,27 @@ def test_grace_penalty_accumulates_halves_duration_and_recovers_with_decay(eco, 
     assert recovered_hours == pytest.approx(12.0, abs=0.01)
 
 
+def test_grace_hours_extended_by_positive_liquid_net(eco, monkeypatch):
+    """#403: 運転資本（liquid_net）が正なら 10万ごとに +6h（最大 +48h、合計上限 72h）猶予時間が延びる。"""
+    assert teiai.effective_grace_hours(0.0, 0) == pytest.approx(24.0)
+    assert teiai.effective_grace_hours(0.0, -50_000) == pytest.approx(24.0)
+    assert teiai.effective_grace_hours(0.0, 100_000) == pytest.approx(30.0)
+    assert teiai.effective_grace_hours(1.0, 100_000) == pytest.approx(18.0)
+    assert teiai.effective_grace_hours(0.0, 2_000_000) == pytest.approx(teiai.GRACE_MAX_HOURS)
+
+    now = [1_800_000_000.0]
+    _interest_clock(monkeypatch, eco, now)
+    # 信託 250,000 + 現金 0 − 借金 50,000 = liquid_net 200,000 → 24h + 12h = 36h
+    eco.wallet.credit(U, 250_000, "テスト")
+    assert eco.bank.bank_deposit(U, 250_000, now[0])[0]
+    with eco.db.tx():
+        set_test_balance(eco, U, 0)
+        set_test_debt(eco, U, 50_000, principal=50_000)
+        eco.debt.after_debt_change(0, U)
+    hours = (must(eco.bank.grace_until(U)) - now[0]) / 3600.0
+    assert hours == pytest.approx(36.0, abs=0.01)
+
+
 def test_b2_bankrupt_and_escape_block_seed_and_credit_until_blacklist_expires(eco, monkeypatch):
     now = [1_800_000_000.0]
     _interest_clock(monkeypatch, eco, now)
