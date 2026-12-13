@@ -344,6 +344,7 @@ class ManhuntSectionContract:
     capacity_mod_max: int
     hider_burst_quota: int
     bullets: int
+    max_shots_per_turn: int
     guard_clock_seconds: int
     move_seconds: int
     raise_seconds: int
@@ -353,6 +354,7 @@ class ManhuntSectionContract:
     join_choices: tuple[int, ...]
     max_bet_rate: int
     rake: float
+    npc_eq_iters: int
     npc_temperature: float
     npc_burst_sharpness: float
     npc_burst_penalty: float

@@ -85,6 +85,15 @@ def _shot_lines(game: rules.ManhuntGame) -> list[str]:
     return [f"{'🎯 命中' if hit else '💨 外れ'}: `{uid}`" for uid, hit in latest.shots]
 
 
+def _next_rooms_lines(game: rules.ManhuntGame) -> list[str]:
+    lines: list[str] = []
+    for rid in rules.ROOM_IDS:
+        room = game.next_rooms[rid]
+        mod_note = f" ({room.capacity_mod:+d})" if room.capacity_mod else ""
+        lines.append(f"**{rid}**｜報酬 `{room.reward}`｜定員 `{room.capacity}`{mod_note}")
+    return lines
+
+
 def _jackpot_lines(match: ManhuntMatch) -> list[str]:
     lines = [
         f"# 💰 共有ジャックポット！！ 💰\n**{match.name_of(c.user_id)}** が **+{ui.pelica(c.jackpot_won)}** を総取り！"
@@ -162,6 +171,10 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
     shots = _shot_lines(game)
     if shots:
         embed.add_field(name="🔫 このターンの狙撃", value=" / ".join(shots), inline=False)
+    if game.next_rooms and game.phase == rules.PHASE_GUARD:
+        embed.add_field(
+            name="🔮 次ターン予告（定員操作の対象）", value="\n".join(_next_rooms_lines(game)), inline=False
+        )
     return embed
 
 
@@ -192,6 +205,10 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
         value="\n".join(_room_lines(match, game, highlight={stay, left, right})),
         inline=False,
     )
+    if game.next_rooms and game.phase == rules.PHASE_GUARD:
+        embed.add_field(
+            name="🔮 次ターン予告（定員操作の対象）", value="\n".join(_next_rooms_lines(game)), inline=False
+        )
     return embed
 
 
@@ -284,9 +301,19 @@ class ModifyCapacityView(discord.ui.View):
     def __init__(self, match: ManhuntMatch) -> None:
         super().__init__(timeout=45)
         self.match = match
+        next_rooms = match.game.next_rooms if match.game is not None else {}
         for rid in rules.ROOM_IDS:
-            self.add_item(ActionButton(f"{rid} +1", discord.ButtonStyle.success, 0, self._make_handler(rid, 1)))
-            self.add_item(ActionButton(f"{rid} -1", discord.ButtonStyle.danger, 1, self._make_handler(rid, -1)))
+            nr = next_rooms.get(rid)
+            if nr is not None:
+                plus_cap = min(rules.CAPACITY_MOD_MAX, nr.capacity + 1)
+                minus_cap = max(rules.CAPACITY_MOD_MIN, nr.capacity - 1)
+                plus_lbl = f"{rid} 報{nr.reward} ({nr.capacity}→{plus_cap})"
+                minus_lbl = f"{rid} 報{nr.reward} ({nr.capacity}→{minus_cap})"
+            else:
+                plus_lbl = f"{rid} +1"
+                minus_lbl = f"{rid} -1"
+            self.add_item(ActionButton(plus_lbl, discord.ButtonStyle.success, 0, self._make_handler(rid, 1)))
+            self.add_item(ActionButton(minus_lbl, discord.ButtonStyle.danger, 1, self._make_handler(rid, -1)))
 
     def _make_handler(self, room_id: str, delta: int) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def on_click(interaction: discord.Interaction) -> None:
@@ -495,7 +522,9 @@ class PublicMatchView(discord.ui.View):
         can_mod = (
             game.phase == rules.PHASE_GUARD and not game.capacity_mod_used_this_turn and game.turn < rules.MAX_TURNS
         )
-        can_shoot = game.phase == rules.PHASE_GUARD and game.bullets > 0
+        can_shoot = (
+            game.phase == rules.PHASE_GUARD and game.bullets > 0 and game.shots_this_turn < rules.MAX_SHOTS_PER_TURN
+        )
         can_raise = (
             game.phase == rules.PHASE_RAISE
             and not game.raise_used_this_turn
@@ -558,6 +587,10 @@ class PublicMatchView(discord.ui.View):
         game = self.match.game
         if game is None or game.phase != rules.PHASE_GUARD:
             return await _say(interaction, "狙撃は黒服フェーズ中のみ行えます。")
+        if game.shots_this_turn >= rules.MAX_SHOTS_PER_TURN:
+            return await _say(
+                interaction, f"このターンはすでに発砲済みです（1ターン最大{rules.MAX_SHOTS_PER_TURN}発）。"
+            )
         if game.bullets <= 0:
             return await _say(interaction, "残弾がありません。")
         await interaction.response.send_message(

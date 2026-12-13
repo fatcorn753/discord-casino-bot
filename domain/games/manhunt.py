@@ -24,6 +24,7 @@ CAPACITY_MOD_MIN = _CFG.capacity_mod_min
 CAPACITY_MOD_MAX = _CFG.capacity_mod_max
 HIDER_BURST_QUOTA = _CFG.hider_burst_quota
 BULLETS = _CFG.bullets
+MAX_SHOTS_PER_TURN = _CFG.max_shots_per_turn
 GUARD_CLOCK_SECONDS = _CFG.guard_clock_seconds
 MOVE_SECONDS = _CFG.move_seconds
 RAISE_SECONDS = _CFG.raise_seconds
@@ -33,6 +34,7 @@ JOIN_SECONDS = _CFG.join_seconds
 JOIN_CHOICES = _CFG.join_choices
 MAX_BET_RATE = _CFG.max_bet_rate
 RAKE = _CFG.rake
+NPC_EQ_ITERS = _CFG.npc_eq_iters
 NPC_TEMPERATURE = _CFG.npc_temperature
 NPC_BURST_SHARPNESS = _CFG.npc_burst_sharpness
 NPC_BURST_PENALTY = _CFG.npc_burst_penalty
@@ -162,34 +164,18 @@ def generate_rooms(
     return tuple(out)
 
 
-def _unit_prior_shares(room_id: str, rooms: Mapping[str, RoomState]) -> dict[str, float]:
-    """1 体のエージェントが近傍 3 部屋に落とす事前人流重み。"""
-    cands = adjacent_rooms(room_id)
-    scores = [rooms[r].reward / (rooms[r].capacity + 0.5) for r in cands]
-    total = sum(scores) or 1.0
-    return {r: s / total for r, s in zip(cands, scores, strict=True)}
-
-
-def npc_move_probs(
+def _unit_eq_probs(
     unit_id: str,
     positions: Mapping[str, str],
-    alive: frozenset[str],
     rooms: Mapping[str, RoomState],
+    total_pressure: Mapping[str, float],
+    prev_probs: Mapping[str, float],
 ) -> dict[str, float]:
-    """移動可能な 3 部屋に対する NPC の選択確率分布 `{room_id: prob}` を計算する。
-
-    他ユニットの事前人流から予測人数 `pred_n` を推定し、期待値 `reward / pred_n` と
-    バースト回避ペナルティを評価してソフトマックスで重み付けする。
-    """
-    total_pressure: dict[str, float] = dict.fromkeys(ROOM_IDS, 0.0)
-    for uid in alive:
-        for rid, share in _unit_prior_shares(positions[uid], rooms).items():
-            total_pressure[rid] += share
-    own_shares = _unit_prior_shares(positions[unit_id], rooms)
+    """他者の移動分布から 1 ユニットの減衰均衡更新（0.5 × prev + 0.5 × best_response）を計算する。"""
     cands = adjacent_rooms(positions[unit_id])
     utilities: list[float] = []
     for rid in cands:
-        expected_others = max(0.0, total_pressure[rid] - own_shares.get(rid, 0.0))
+        expected_others = max(0.0, total_pressure[rid] - prev_probs.get(rid, 0.0))
         pred_n = 1.0 + expected_others
         room = rooms[rid]
         ev = room.reward / pred_n
@@ -199,7 +185,45 @@ def npc_move_probs(
     max_u = max(utilities)
     weights = [math.exp((u - max_u) / NPC_TEMPERATURE) for u in utilities]
     norm = sum(weights) or 1.0
-    return {rid: w / norm for rid, w in zip(cands, weights, strict=True)}
+    return {rid: 0.5 * prev_probs.get(rid, 0.0) + 0.5 * (w / norm) for rid, w in zip(cands, weights, strict=True)}
+
+
+def _eq_step(
+    positions: Mapping[str, str],
+    alive: frozenset[str],
+    rooms: Mapping[str, RoomState],
+    probs: Mapping[str, Mapping[str, float]],
+) -> dict[str, dict[str, float]]:
+    total_pressure: dict[str, float] = dict.fromkeys(ROOM_IDS, 0.0)
+    for uid in alive:
+        for rid, share in probs[uid].items():
+            total_pressure[rid] += share
+    return {uid: _unit_eq_probs(uid, positions, rooms, total_pressure, probs[uid]) for uid in alive}
+
+
+def npc_move_probs_all(
+    positions: Mapping[str, str],
+    alive: frozenset[str],
+    rooms: Mapping[str, RoomState],
+) -> dict[str, dict[str, float]]:
+    """全生存ユニットの移動可能 3 部屋に対する減衰均衡確率分布 `{unit_id: {room_id: prob}}` を計算する。"""
+    probs: dict[str, dict[str, float]] = {}
+    for uid in alive:
+        cands = adjacent_rooms(positions[uid])
+        probs[uid] = dict.fromkeys(cands, 1.0 / len(cands))
+    for _ in range(NPC_EQ_ITERS):
+        probs = _eq_step(positions, alive, rooms, probs)
+    return probs
+
+
+def npc_move_probs(
+    unit_id: str,
+    positions: Mapping[str, str],
+    alive: frozenset[str],
+    rooms: Mapping[str, RoomState],
+) -> dict[str, float]:
+    """移動可能な 3 部屋に対する NPC の選択確率分布 `{room_id: prob}` を計算する。"""
+    return npc_move_probs_all(positions, alive, rooms)[unit_id]
 
 
 def choose_npc_move(
@@ -208,11 +232,13 @@ def choose_npc_move(
     positions: Mapping[str, str],
     alive: frozenset[str],
     rooms: Mapping[str, RoomState],
+    *,
+    probs: Mapping[str, float] | None = None,
 ) -> str:
     """NPC の思考確率分布に従って移動先の部屋 ID を 1 つ選ぶ。"""
-    probs = npc_move_probs(unit_id, positions, alive, rooms)
-    rids = tuple(probs.keys())
-    weights = tuple(probs.values())
+    dist = probs if probs is not None else npc_move_probs(unit_id, positions, alive, rooms)
+    rids = tuple(dist.keys())
+    weights = tuple(dist.values())
     return rng.choices(rids, weights=weights, k=1)[0]
 
 
@@ -236,6 +262,7 @@ class ManhuntGame:
         self.phase: str = PHASE_RAISE
         self.bet_rate: int = 1
         self.bullets: int = BULLETS
+        self.shots_this_turn: int = 0
         self.guard_clock: float = float(GUARD_CLOCK_SECONDS)
         self.hider_bursts: int = 0
         self.quota_achieved: bool = False
@@ -248,6 +275,7 @@ class ManhuntGame:
         self.pending_capacity_mod: tuple[str, int] | None = None
         self._applied_mod_this_turn: tuple[str, int] | None = None
         self.rooms: dict[str, RoomState] = {r.room_id: r for r in generate_rooms(rng)}
+        self.next_rooms: dict[str, RoomState] = {r.room_id: r for r in generate_rooms(rng)} if MAX_TURNS > 1 else {}
         self.history: list[TurnRecord] = []
 
     @property
@@ -332,6 +360,7 @@ class ManhuntGame:
             raise RuntimeError(f"resolve_moves called in invalid phase: {self.phase}")
         move = hider_move if hider_move in VALID_MOVES else MOVE_STAY
         alive_frozen = frozenset(self.alive)
+        probs_all = npc_move_probs_all(self.positions, alive_frozen, self.rooms)
         moves: list[MoveLog] = []
         next_pos: dict[str, str] = {}
         for uid in self.alive_units():
@@ -339,7 +368,7 @@ class ManhuntGame:
             if uid == self.hider_unit:
                 dst = destination_for(src, move)
             else:
-                dst = choose_npc_move(rng, uid, self.positions, alive_frozen, self.rooms)
+                dst = choose_npc_move(rng, uid, self.positions, alive_frozen, self.rooms, probs=probs_all[uid])
             moves.append(MoveLog(uid, src, dst))
             next_pos[uid] = dst
         self.positions.update(next_pos)
@@ -405,14 +434,20 @@ class ManhuntGame:
             return ActionResult(False, "定員の変更幅は +1 または -1 のみです。")
         self.capacity_mod_used_this_turn = True
         self.pending_capacity_mod = (room_id, delta)
+        if room_id in self.next_rooms:
+            base = self.next_rooms[room_id]
+            new_cap = max(CAPACITY_MOD_MIN, min(CAPACITY_MOD_MAX, base.capacity + delta))
+            self.next_rooms[room_id] = RoomState(room_id, base.reward, new_cap, delta)
         return ActionResult(True)
 
     def shoot_unit(self, unit_id: str) -> ShotResult:
-        """黒服がエージェント 1 体を狙撃する（弾薬を 1 消費）。"""
+        """黒服がエージェント 1 体を狙撃する（弾薬を 1 消費・1 ターン最大 MAX_SHOTS_PER_TURN 発）。"""
         if self.finished:
             return ShotResult(False, "すでに決着しています。")
         if self.phase != PHASE_GUARD:
             return ShotResult(False, "狙撃は黒服フェーズ中のみ実行できます。")
+        if self.shots_this_turn >= MAX_SHOTS_PER_TURN:
+            return ShotResult(False, f"1ターンに狙撃できるのは {MAX_SHOTS_PER_TURN} 発までです。")
         if self.bullets <= 0:
             return ShotResult(False, "残弾がありません。")
         if unit_id not in UNIT_IDS:
@@ -420,6 +455,7 @@ class ManhuntGame:
         if unit_id not in self.alive:
             return ShotResult(False, "そのエージェントはすでに排除済みです。")
         self.bullets -= 1
+        self.shots_this_turn += 1
         self.alive.remove(unit_id)
         hit = unit_id == self.hider_unit
         if self.history:
@@ -448,10 +484,14 @@ class ManhuntGame:
             return ActionResult(True)
         self.turn += 1
         self._applied_mod_this_turn = self.pending_capacity_mod
-        next_rooms = generate_rooms(rng, self.pending_capacity_mod)
-        self.rooms = {r.room_id: r for r in next_rooms}
+        if self.next_rooms:
+            self.rooms = self.next_rooms
+        else:
+            self.rooms = {r.room_id: r for r in generate_rooms(rng, self.pending_capacity_mod)}
+        self.next_rooms = {r.room_id: r for r in generate_rooms(rng)} if self.turn < MAX_TURNS else {}
         self.pending_capacity_mod = None
         self.capacity_mod_used_this_turn = False
+        self.shots_this_turn = 0
         self.raise_used_this_turn = False
         self.raise_by = None
         self.passed_raise.clear()
