@@ -2,7 +2,7 @@
 
 import datetime
 from collections.abc import Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from domain.ports.bridges import INoticeSink
 from domain.ports.contracts import (
@@ -166,7 +166,13 @@ class IWalletBalanceRepo(IGuildScopedRepo):
     def debit_up_to(self, user_id: int, amount: int, reason: str) -> int:
         raise NotImplementedError
 
-    def claim_daily(self, user_id: int, today: datetime.date, slot: int | None = None) -> "DailyResult":
+    def claim_daily(
+        self,
+        user_id: int,
+        today: datetime.date,
+        slot: int | None = None,
+        rng: Any = None,
+    ) -> "DailyResult":
         raise NotImplementedError
 
     def active_daily_users(self, since: datetime.date, until: datetime.date) -> set[int]:

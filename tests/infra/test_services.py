@@ -100,7 +100,7 @@ class StubWallet(IWalletRepo):
     def peek_stats(self, user_id: int) -> UserRow | None:
         return cast("UserRow", {"balance": self._balances.get(user_id, 0)}) if user_id in self._balances else None
 
-    def claim_daily(self, user_id: int, today: datetime.date, slot: int | None = None) -> DailyResult:
+    def claim_daily(self, user_id: int, today: datetime.date, slot: int | None = None, rng: Any = None) -> DailyResult:
         return DailyResult(True, 500, 1, self._balances.get(user_id, 0) + 500)
 
     def transfer(

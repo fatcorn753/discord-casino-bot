@@ -10,6 +10,7 @@ from domain.ports.catalog_types.economy import (
     BondKindContract,
     BondsCatalogContract,
     CdxSectionContract,
+    DailyLotteryTierContract,
     EconomyCatalogContract,
     KyosaiSectionContract,
     LivingCostSectionContract,
@@ -194,6 +195,13 @@ class TeiaiCatalog(TeiaiCatalogContract):
 # economy.yaml
 # ------------------------------------------------------------------ #
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class DailyLotteryTier(DailyLotteryTierContract):
+    mult: float = Field(ge=0)
+    weight: int = Field(gt=0)
+    label: str = Field(min_length=1)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class WalletSection(WalletSectionContract):
     initial_balance: int = Field(ge=0)
     daily_base: int = Field(gt=0)
@@ -201,6 +209,7 @@ class WalletSection(WalletSectionContract):
     daily_streak_cap: int = Field(ge=0)
     daily_slot_hours: int = Field(gt=0)
     max_notices: int = Field(gt=0)
+    daily_lottery: tuple[DailyLotteryTier, ...]
     consumable_effects: Mapping[str, str]
 
 

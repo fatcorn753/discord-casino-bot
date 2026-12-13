@@ -103,6 +103,19 @@ def daily_embed(
 ) -> discord.Embed:
     """デイリーボーナスの結果。季節演出の期間中は、見出しと一言がその季節のものになる（額は変わらない）。"""
     next_bonus = DAILY_BASE + DAILY_STREAK_BONUS * min(result.streak, DAILY_STREAK_CAP)
+    base_now = result.base_amount or (
+        DAILY_BASE + DAILY_STREAK_BONUS * min(max(0, result.streak - 1), DAILY_STREAK_CAP)
+    )
+    max_mult = result.max_multiplier or 1.0
+    max_payout = round(base_now * max_mult)
+    lottery_line = ""
+    if result.lottery_label:
+        if result.multiplier <= 0:
+            lottery_line = f"🎲 デイリーくじ: **{result.lottery_label}（×0）**…（連続ログインは伸びました！）\n"
+        elif result.multiplier >= max_mult and max_mult > 1.0:
+            lottery_line = f"🎉 デイリーくじ: **{result.lottery_label}（×{result.multiplier:g}）**！！\n"
+        else:
+            lottery_line = f"🎲 デイリーくじ: **{result.lottery_label}（×{result.multiplier:g}）**\n"
     boost = "🎟️ デイリー2倍券を使った！\n" if result.boosted else ""
     if result.guarded:
         boost += f"🛡️ 連続守り券を **{result.guarded}枚** 使って、連続ログインをつないだ！\n"
@@ -114,8 +127,11 @@ def daily_embed(
     if result.seed:
         debt_line += f"🕴️ 帝愛が種銭を貸し付けた: **{ui.pelica(result.seed)}**（借金に加わります）\n"
     lead = f"{season.daily_line}\n" if season and season.daily_line else ""
+    max_hint = f"（最大 ×{max_mult:g}：いまの連続日数なら最大 {ui.pelica(max_payout)}）" if max_mult > 1.0 else ""
     body = (
-        f"{lead}{boost}**+{ui.pelica(result.amount)}**\n{debt_line}連続ログイン: **{result.streak}日**（明日は {ui.pelica(next_bonus)}）\n残高: **{ui.pelica(result.balance)}**\n\n"
+        f"{lead}{lottery_line}{boost}**+{ui.pelica(result.amount)}**\n{debt_line}"
+        f"連続ログイン: **{result.streak}日**（明日の基準額 {ui.pelica(next_bonus)}）{max_hint}\n"
+        f"残高: **{ui.pelica(result.balance)}**\n\n"
         f"🕛 次のボーナスは **{next_label}**（<t:{next_ts}:R>）から。6時間ごと（0・6・12・18時）に受け取れます。"
     )
     if season and season.daily_title:  # 季節の見出しは、自前の絵文字で始まるので ✅ を付けない

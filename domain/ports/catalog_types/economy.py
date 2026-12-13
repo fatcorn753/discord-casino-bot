@@ -160,6 +160,13 @@ class TeiaiCatalogContract:
 
 
 @dataclass(frozen=True)
+class DailyLotteryTierContract:
+    mult: float
+    weight: int
+    label: str
+
+
+@dataclass(frozen=True)
 class WalletSectionContract:
     initial_balance: int
     daily_base: int
@@ -167,6 +174,7 @@ class WalletSectionContract:
     daily_streak_cap: int
     daily_slot_hours: int
     max_notices: int
+    daily_lottery: tuple[DailyLotteryTierContract, ...]
     consumable_effects: Mapping[str, str]
 
 
