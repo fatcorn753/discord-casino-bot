@@ -8,11 +8,12 @@ import random
 from typing import Any, Literal, cast, overload
 
 from domain import labor as labor_mod
+from domain import market as market_mod
 from domain import relics as relics_mod
 from domain import shop as shop_mod
 from domain import teiai
 from domain.errors import Outcome, fail
-from domain.ports.bridges import IBankCashFlow
+from domain.ports.bridges import GainsTaxCollector, IBankCashFlow, noop_gains_tax_collector
 from domain.ports.contracts import (
     LaborClick,
     LaborClickFail,
@@ -65,12 +66,14 @@ class LaborRepo(ScopedRepo, ILaborRepo):
         strict: bool = False,
         *,
         inventory: InventoryCore | None = None,
+        tax: GainsTaxCollector | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
         self._relics = relics
         self._bank = bank
         self._inventory = inventory or InventoryCore(db)
+        self._tax: GainsTaxCollector = tax or noop_gains_tax_collector
 
     def _consume_drink(self, guild_id: int, user_id: int) -> bool:
         return self._inventory.consume(guild_id, user_id, shop_mod.LABOR_DRINK, 1)
@@ -219,6 +222,13 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 self._account.apply(
                     guild_id, user_id, -plan["balance_spent"], "地下作業:契約の更新", kind="labor_renew"
                 )
+                self._tax(
+                    guild_id,
+                    user_id,
+                    -plan["balance_spent"],
+                    market_mod.is_taxable_category("labor"),
+                    "地下作業:契約の更新",
+                )
             for wid, expires in plan["renewed"]:
                 self._conn.execute("UPDATE labor_workers SET expires_at=? WHERE id=?", (expires, wid))
             for wid in plan["removed"]:
@@ -294,6 +304,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
         skimmed = teiai.labor_skim(amount)  # 地下労働なので、帝愛がピンハネする（借金の有無に関わらず）
         net = amount - skimmed
         self._account.apply(guild_id, user_id, amount, "地下作業:稼ぎ", income=net, kind="labor_earn")
+        self._tax(guild_id, user_id, net, market_mod.is_taxable_category("labor"), "地下作業:稼ぎ")
         if skimmed:
             self._account.apply(
                 guild_id,
@@ -570,6 +581,13 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 return False, fail("labor_hire_insufficient_balance", cost=cost)
             self._account.apply(
                 gid, user_id, -cost, f"地下作業:{labor_mod.WORKER_NAME[kind]}と契約", kind="labor_contract"
+            )
+            self._tax(
+                gid,
+                user_id,
+                -cost,
+                market_mod.is_taxable_category("labor"),
+                f"地下作業:{labor_mod.WORKER_NAME[kind]}と契約",
             )
             self._conn.execute(
                 "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (?, ?, ?, ?)",

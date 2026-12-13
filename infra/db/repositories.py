@@ -298,7 +298,7 @@ def open_repositories(
     quiz = QuizRepo(db, account, debt, strict=strict)
     horses = HorseRepo(db, account, debt, bank, strict=strict, inventory=inventory)
     races = RaceRepo(db, account, horses, relics, bank, strict=strict)
-    labor = LaborRepo(db, account, relics, bank, strict=strict, inventory=inventory)
+    labor = LaborRepo(db, account, relics, bank, strict=strict, inventory=inventory, tax=bank.charge_gains_tax_for)
     company = CompanyRepo(db, account, debt, bank, notices, clock.offset_hours(), strict=strict)
     earnings = EarningsRepo(db, account, bank, strict=strict)
 

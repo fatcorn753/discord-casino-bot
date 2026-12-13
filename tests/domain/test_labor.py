@@ -1307,3 +1307,62 @@ def test_combo_flag_is_reported_on_the_tenth_click(eco, monkeypatch):
 def test_daily_click_cap_is_gone():
     """1日のクリック上限（#357）は、疲労の累積負荷に置き換えた（#375）。"""
     assert not hasattr(lab, "max_clicks") and not hasattr(lab, "MAX_CLICKS_PER_DAY")
+
+
+# ----------------------------- #396: 3% ピンハネ廃止と週次超過累進課税への統合 ----------------------------- #
+def test_default_labor_skim_is_zero_and_tax_tracks_net_income_excluding_upgrades(eco, monkeypatch):
+    """#396: デフォルトで都度ピンハネ 0%、受取額と現金契約/更新料のみ週次課税へ計上され、工具・寮強化費は除外される。"""
+    monkeypatch.setattr(lab, "roll_ores", lambda *a, **k: {})
+    monkeypatch.setattr(lab, "roll_relics", lambda *a, **k: {})
+    assert teiai.LABOR_SKIM_RATE == 0.0
+    eco.wallet.credit(U, 50_000, "テスト")
+    # 1. 作業員契約 (-cost) は経費として計上される
+    ok, _ = eco.labor.labor_hire(U, "craftsman", T0, DAY)
+    assert ok
+    fee = lab.contract_fee("craftsman")
+    # 2. 工具強化・寮強化は設備投資なので課税損益に含まれない
+    assert eco.labor.labor_upgrade(U, "pick", T0 + 1, DAY)[0]
+    assert eco.labor.labor_dorm(U, T0 + 2, DAY)[0]
+    pnl_after_hire = eco.db.conn.execute(
+        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (U,)
+    ).fetchone()[0]
+    assert pnl_after_hire == -fee
+
+    # 3. 24時間後の受取額 (+gain) はピンハネ 0 で全額計上される
+    got = eco.labor.labor_collect(U, T0 + 24 * H, DAY, detail=True)
+    assert got["skimmed"] == 0
+    state = eco.labor.labor_state(U, T0 + 24 * H, DAY)
+    pnl_after_collect = eco.db.conn.execute(
+        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (U,)
+    ).fetchone()[0]
+    # 24時間ちょうどで自動更新 1 回（pot_spent + balance_spent = fee）
+    # 課税純所得 = -fee + (earned_total - pot_spent) - balance_spent = earned_total - 2*fee
+    assert pnl_after_collect == state["earned_total"] - 2 * fee
+
+
+def test_daily_collect_and_pot_auto_renew_produce_identical_weekly_taxable_income(eco, monkeypatch):
+    """#396: 毎日受取＋現金更新と、ポット自動更新＋最終受取で週次課税純所得が数学的に完全一致する。"""
+    monkeypatch.setattr(lab, "roll_ores", lambda *a, **k: {})
+    monkeypatch.setattr(lab, "roll_relics", lambda *a, **k: {})
+    u_daily, u_pot = 101, 102
+    for uid in (u_daily, u_pot):
+        eco.wallet.credit(uid, 50_000, "テスト")
+        assert eco.labor.labor_hire(uid, "craftsman", T0, DAY)[0]
+        # 両者のポットに同額 2,000（契約料 1,160 を上回る額）を入れて比較する
+        eco.db.conn.execute("UPDATE labor_pot SET pot = pot + 2000 WHERE user_id=?", (uid,))
+    eco.db.conn.commit()
+
+    # u_daily: 更新前にポット 2,000 を回収 → 24h 時点で現金から更新（balance_spent > 0）
+    eco.labor.labor_collect(u_daily, T0, DAY)
+    eco.labor.labor_collect(u_daily, T0 + 24 * H, DAY)
+
+    # u_pot: 24h 時点まで回収せず、更新料を全額ポットから相殺（balance_spent == 0）→ 残りを回収
+    eco.labor.labor_collect(u_pot, T0 + 24 * H, DAY)
+
+    pnl_daily = eco.db.conn.execute(
+        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (u_daily,)
+    ).fetchone()[0]
+    pnl_pot = eco.db.conn.execute(
+        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (u_pot,)
+    ).fetchone()[0]
+    assert pnl_daily == pnl_pot
