@@ -64,23 +64,23 @@ workers:
   - key: apprentice
     name: "見習い"
     mark: "🧒"
-    rate: 2.1  # 平均の還元率（運なし・時給＋鉱石）が契約料の 100.5% になる値（#365）
+    rate: 3.75  # 時給 60.0% 戻り + 鉱石 40.5% = 期待値 100.5%（#393）
     contract_fee: 150
-    ore_power: 0.12
+    ore_power: 0.0725
     relic_power: 0.5
   - key: miner
     name: "坑夫"
     mark: "👷"
-    rate: 10.27  # 同上
+    rate: 13.0  # 同上（時給 60.0% 戻り）
     contract_fee: 520
-    ore_power: 0.415
+    ore_power: 0.4124
     relic_power: 0.8
   - key: craftsman
     name: "職人"
     mark: "🧑‍🔧"
-    rate: 23.79  # 同上
+    rate: 29.0  # 同上（時給 60.0% 戻り）
     contract_fee: 1160
-    ore_power: 0.95
+    ore_power: 1.0
     relic_power: 1.0
   - key: foreman
     name: "監督"
@@ -99,48 +99,48 @@ ores:
   - id: copper
     name: "銅"
     mark: "🟤"
-    prob: 0.06
+    prob: 0.047
     value: 60
   - id: silver
     name: "銀"
     mark: "⚪"
-    prob: 0.015
+    prob: 0.012
     value: 240
   - id: gold
     name: "金"
     mark: "🟡"
-    prob: 0.003
+    prob: 0.0021
     value: 1200
-  - id: iron  # 鉱石の種類を増やす（#365）。抽選は表の順に区間を重ねるだけなので、並びは期待値に関係しない
+  - id: iron  # 抽選は表の順に区間を重ねるだけなので、並びは期待値に関係しない。確率は安い順に単調減少（#393）
     name: "鉄"
     mark: "⚙️"
-    prob: 0.08
+    prob: 0.085
     value: 20
   - id: crystal
     name: "水晶"
     mark: "💠"
-    prob: 0.006
+    prob: 0.0055
     value: 500
   - id: ruby
     name: "ルビー"
     mark: "🔴"
-    prob: 0.001
+    prob: 0.0008
     value: 2500
   - id: diamond
     name: "ダイヤ"
     mark: "💎"
-    prob: 0.0004
-    value: 5000  # 金より上の位置づけに戻す（#365）
+    prob: 0.00032
+    value: 5000
   - id: legend
     name: "伝説の鉱石"
     mark: "🌟"
-    prob: 0.00004
-    value: 20000  # 回収後の規模に合わせて下げたあと、当たりの手応えのため 20,000 に上げた（#365）
+    prob: 0.00006
+    value: 20000
   - id: vein
     name: "大鉱脈"
     mark: "🌋"
-    prob: 0.0000825
-    value: 50000  # まれな大当たり（#365）
+    prob: 0.000018
+    value: 50000
   - id: coal
     name: "石炭"
     mark: "⚫"
