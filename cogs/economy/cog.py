@@ -42,6 +42,7 @@ TRANSFER_DAILY_LIMIT = _TRANSFER_CFG.daily_limit  # 1日に送れる合計（送
 TRANSFER_CONFIRM_FROM = _TRANSFER_CFG.confirm_from  # この額以上は確認ボタンを挟む
 BOARD_INTERVAL_MINUTES = _TRANSFER_CFG.board_interval_minutes  # ランキング掲示板を更新する間隔
 TRANSFER_MIN_GAMES = _TRANSFER_CFG.min_games  # 送金できるのは、ゲームで3回以上遊んだ人（複数アカウントで稼ぐのを防ぐ）
+ASSET_WEIGHTS_CFG = _ECON_CFG.asset_weights
 LIVING_COST_CFG = _ECON_CFG.living_cost
 
 
@@ -280,8 +281,8 @@ class EconomyCog(commands.Cog):
                 LIVING_COST_CFG.scale_k,
                 LIVING_COST_CFG.max_rate,
                 cash_floor=LIVING_COST_CFG.cash_floor,
-                productive_fixed_weight=LIVING_COST_CFG.productive_fixed_weight,
-                items_weight=LIVING_COST_CFG.items_weight,
+                productive_fixed_weight=ASSET_WEIGHTS_CFG.productive_fixed,
+                items_weight=ASSET_WEIGHTS_CFG.items,
             )
             self._teiai.settle_weekly_gains_tax(guild.id, prev_week)
 

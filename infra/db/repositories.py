@@ -77,6 +77,7 @@ from infra.db.lazy_bridges import (
     LazyMarginCollateralGuard,
     LazyOverdueLoanCollector,
     LazyStatusReader,
+    lazy_adjusted_wealth_reader,
     lazy_asset_seizure_step,
     lazy_bankrupt_executor,
     lazy_bankrupt_prep_hook,
@@ -266,8 +267,9 @@ def open_repositories(
             )
         return out
 
-    # P2P・共済のペア上限および帝愛の種銭担保余力・破産猶予ボーナスは運転資本（B/S の liquid_net）から算定する。assets は後で組み立てるので遅延解決
+    # P2P・共済のペア上限および帝愛の種銭担保余力は運転資本（liquid_net）、破産猶予ボーナスは固定資産掛目込みの調整済み純資産（#417）から算定する。assets は後で組み立てるので遅延解決
     working_capital_reader = lazy_working_capital_reader(lambda: assets.working_capital_for)
+    adjusted_wealth_reader = lazy_adjusted_wealth_reader(lambda: assets.adjusted_wealth_for)
     bank = BankRepo(
         db,
         account,
@@ -283,7 +285,7 @@ def open_repositories(
             lambda: lambda g, u, amt, reason: debt.owe_for(g, u, amt, reason, bank_claim=amt)
         ),
         debtor_risk_reader=_read_debtor_risks,
-        working_capital_reader=working_capital_reader,
+        adjusted_wealth_reader=adjusted_wealth_reader,
         strict=strict,
     )
     debt = DebtRepo(

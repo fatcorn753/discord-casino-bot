@@ -161,14 +161,14 @@ def decay_grace_penalty(penalty: float, elapsed_days: float) -> float:
     return max(0.0, penalty) * (0.5 ** (max(0.0, elapsed_days) / GRACE_PENALTY_HALF_LIFE_DAYS))
 
 
-def effective_grace_hours(penalty: float, liquid_net: int = 0) -> float:
-    """破産猶予ペナルティと借り手の運転資本（liquid_net）に応じた猶予時間（時間）を返す（#403）。"""
+def effective_grace_hours(penalty: float, adjusted_wealth: int = 0) -> float:
+    """破産猶予ペナルティと借り手の調整済み純資産（固定資産掛目込み）に応じた猶予時間（時間）を返す（#403 / #417）。"""
     base = max(GRACE_MIN_HOURS, GRACE_HOURS * (0.5 ** max(0.0, penalty)))
-    if liquid_net <= 0:
+    if adjusted_wealth <= 0:
         return base
     bonus = min(
         GRACE_COLLATERAL_MAX_BONUS_HOURS,
-        (liquid_net / GRACE_COLLATERAL_UNIT) * GRACE_COLLATERAL_HOURS_PER_UNIT,
+        (adjusted_wealth / GRACE_COLLATERAL_UNIT) * GRACE_COLLATERAL_HOURS_PER_UNIT,
     )
     return min(GRACE_MAX_HOURS, base + bonus)
 

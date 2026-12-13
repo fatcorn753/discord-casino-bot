@@ -179,12 +179,16 @@ class WalletSectionContract:
 
 
 @dataclass(frozen=True)
+class AssetWeightsSectionContract:
+    productive_fixed: float
+    items: float
+
+
+@dataclass(frozen=True)
 class LivingCostSectionContract:
     scale_k: int
     max_rate: float
     cash_floor: int
-    productive_fixed_weight: float
-    items_weight: float
 
 
 @dataclass(frozen=True)
@@ -299,6 +303,7 @@ class StreamSectionContract:
 @dataclass(frozen=True)
 class EconomyCatalogContract:
     wallet: WalletSectionContract
+    asset_weights: AssetWeightsSectionContract
     living_cost: LivingCostSectionContract
     transfer: TransferSectionContract
     loans: LoansSectionContract

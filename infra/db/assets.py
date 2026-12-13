@@ -24,12 +24,18 @@ from domain.types import (
     FIXED_KEYS as FIXED_KEYS,
 )
 from domain.types import (
+    ITEMS_WEIGHT,
+    PART_KEYS,
+    PRODUCTIVE_FIXED_WEIGHT,
+    adjusted_wealth,
+    asset_groups,
+)
+from domain.types import (
     LIABILITY_KEYS as LIABILITY_KEYS,
 )
 from domain.types import (
     LIQUID_KEYS as LIQUID_KEYS,
 )
-from domain.types import PART_KEYS, asset_groups
 from infra.db.base import EcoDb, ScopedRepo, fetch_all, fetch_one
 
 
@@ -242,11 +248,10 @@ class AssetRepo(ScopedRepo, IAssetRepo):
                 return i + 1, total, len(ranked)
         return None
 
-    def working_capital_for(self, guild_id: int, user_id: int, now: float) -> int:
-        """その人の運転資本（流動資産 − 負債。固定資産は含まない）。未登録なら 0。P2P・共済のペア上限の算定に使う。"""
+    def _parts_for(self, guild_id: int, user_id: int, now: float) -> dict[str, int] | None:
         with self._lock:
             if self._one("SELECT 1 FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id)) is None:
-                return 0
+                return None
             parts: dict[str, int] = dict.fromkeys(PART_KEYS, 0)
 
             def add(uid: int, key: str, value: int) -> None:
@@ -254,18 +259,31 @@ class AssetRepo(ScopedRepo, IAssetRepo):
                     parts[key] += value
 
             self._collector(guild_id, add, now)
-        return asset_groups(parts)["liquid_net"]
+        return parts
+
+    def working_capital_for(self, guild_id: int, user_id: int, now: float) -> int:
+        """その人の運転資本（流動資産 − 負債。固定資産は含まない）。未登録なら 0。P2P・共済のペア上限の算定に使う。"""
+        parts = self._parts_for(guild_id, user_id, now)
+        return 0 if parts is None else asset_groups(parts)["liquid_net"]
 
     def net_assets_for(self, guild_id: int, user_id: int, now: float) -> int:
         """その人の純資産（総資産 − 負債）。未登録なら 0。貸付の信用情報などに使う。"""
-        with self._lock:
-            if self._one("SELECT 1 FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id)) is None:
-                return 0
-            parts: dict[str, int] = dict.fromkeys(PART_KEYS, 0)
+        parts = self._parts_for(guild_id, user_id, now)
+        return 0 if parts is None else sum(parts.values())
 
-            def add(uid: int, key: str, value: int) -> None:
-                if uid == user_id and value:
-                    parts[key] += value
-
-            self._collector(guild_id, add, now)
-        return sum(parts.values())
+    def adjusted_wealth_for(
+        self,
+        guild_id: int,
+        user_id: int,
+        now: float,
+        *,
+        productive_fixed_weight: float | None = None,
+        items_weight: float | None = None,
+    ) -> int:
+        """その人の固定資産掛目込み調整済み純資産（#418）。未登録なら 0。"""
+        parts = self._parts_for(guild_id, user_id, now)
+        if parts is None:
+            return 0
+        pfw = PRODUCTIVE_FIXED_WEIGHT if productive_fixed_weight is None else productive_fixed_weight
+        iw = ITEMS_WEIGHT if items_weight is None else items_weight
+        return int(adjusted_wealth(parts, productive_fixed_weight=pfw, items_weight=iw))
