@@ -1,8 +1,9 @@
 """経済・通知・履歴・ギルド設定・資産集計のリポジトリポート契約。"""
 
 import datetime
+import random
 from collections.abc import Iterable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from domain.ports.bridges import INoticeSink
 from domain.ports.contracts import (
@@ -171,7 +172,7 @@ class IWalletBalanceRepo(IGuildScopedRepo):
         user_id: int,
         today: datetime.date,
         slot: int | None = None,
-        rng: Any = None,
+        rng: random.Random | None = None,
     ) -> "DailyResult":
         raise NotImplementedError
 

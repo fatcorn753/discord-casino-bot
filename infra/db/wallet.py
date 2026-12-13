@@ -2,7 +2,7 @@
 
 import datetime
 import math
-from typing import Any
+import random
 
 from domain import teiai
 from domain import types as eco_types
@@ -145,7 +145,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
         user_id: int,
         today: datetime.date,
         slot: int | None = None,
-        rng: Any = None,
+        rng: random.Random | None = None,
     ) -> DailyResult:
         """時間帯（slot）ごとに1回のボーナス。slot が前回より進んでいれば受け取れる（省略時は1日1回）。
 
