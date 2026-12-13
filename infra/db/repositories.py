@@ -222,7 +222,7 @@ def open_repositories(
     events = EventRepo(db, strict=strict)
     pachinko = PachinkoRepo(db, strict=strict)
     relics = RelicRepo(db, account, strict=strict, inventory=inventory)
-    market = MarketDataRepo(db, strict=strict)
+    market = MarketDataRepo(db, account=account, strict=strict)
     market_events = MarketEventRepo(db, strict=strict)
     records = RecordRepo(db, account, strict=strict, inventory=inventory, profile=profile)
     raffle = RaffleRepo(db, account, strict=strict)

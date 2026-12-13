@@ -65,6 +65,10 @@ class IMarketDataRepo(IGuildScopedRepo):
     def market_prune(self, before: float) -> None:
         raise NotImplementedError
 
+    def apply_corporate_action(self, symbol: str, kind: str, ratio: int, current_price: float) -> None:
+        """株式分割（kind='split'）または株式併合（kind='merge'）を価格・履歴・保有・信用・オプションへ一括適用する（#311）。"""
+        raise NotImplementedError
+
     def swap_chart_post(
         self, channel_id: int, message_id: int, guild_id: int, period: str, ts: float, symbol: str = "cs"
     ) -> int | None:

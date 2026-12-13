@@ -36,6 +36,9 @@ class PeriodContract:
 class MarketSectionContract:
     min_price: int
     max_price: int
+    split_trigger: float
+    merge_trigger: float
+    split_ratio: int
     keep_days: int
     confirm_from: int
     event_interval_minutes: int

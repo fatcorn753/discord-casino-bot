@@ -127,8 +127,14 @@ class MarketService:
         pins = market.pin_states(new_fair, ref)
         ts = max(self.clock.now_ts(), last_ts + 0.001)
         for key, p in new.items():
+            pin = pins.get(key, 0)
             self._market.market_set(ts, p, event, key)
-            self._market.market_fair_set(key, new_fair[key], pins.get(key, 0), ts)
+            self._market.market_fair_set(key, new_fair[key], pin, ts)
+            action = market.corporate_action_for(key, p, pin)
+            if action is not None:
+                self._market.apply_corporate_action(key, action.kind, action.ratio, p)
+                new[key] = round(p * action.price_mult, 2)
+                _log.info(f"コーポレートアクション実行: {key} {action.kind} (ratio={action.ratio}) {p} -> {new[key]}")
         return new, event
 
     def histories(self, minutes: int, now: float | None = None) -> dict[str, list[PricePoint]]:
