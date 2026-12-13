@@ -760,9 +760,11 @@ def test_v0_to_v1_lossless_migration_drops_dead_schema_and_preserves_assets(tmp_
         assert parts["crypto"] == 3_540
         assert parts["bonds"] == 3_000
         assert parts["options"] == 1_200
-        assert parts["items"] == 8_000
+        from domain import shop as shop_mod
+
+        assert parts["items"] == 4 * shop_mod.BY_ID[shop_mod.INSURANCE].price
         assert parts["relics"] == 500
-        assert parts["horses"] == 30_000
+        assert parts["horses"] == shop_mod.BY_ID[shop_mod.HORSE_VOUCHER].price
         assert parts["tools"] == 2_300
         assert parts["company"] > 40_000
         assert parts["loans_lent_long"] == 5_050  # 期間7日・activeなので固定資産（長期貸付金）
