@@ -215,8 +215,11 @@ class TransferSection(TransferSectionContract):
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class LivingCostSection(LivingCostSectionContract):
-    exemption: int = Field(ge=0)
-    rate: float = Field(ge=0, le=1)
+    scale_k: int = Field(gt=0)
+    max_rate: float = Field(ge=0, le=1)
+    cash_floor: int = Field(ge=0)
+    productive_fixed_weight: float = Field(ge=0, le=1)
+    items_weight: float = Field(ge=0, le=1)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

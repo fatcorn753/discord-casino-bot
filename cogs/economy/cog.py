@@ -277,8 +277,11 @@ class EconomyCog(commands.Cog):
             self._economy_svc.collect_living_costs(
                 guild.id,
                 today,
-                LIVING_COST_CFG.exemption,
-                LIVING_COST_CFG.rate,
+                LIVING_COST_CFG.scale_k,
+                LIVING_COST_CFG.max_rate,
+                cash_floor=LIVING_COST_CFG.cash_floor,
+                productive_fixed_weight=LIVING_COST_CFG.productive_fixed_weight,
+                items_weight=LIVING_COST_CFG.items_weight,
             )
             self._teiai.settle_weekly_gains_tax(guild.id, prev_week)
 
