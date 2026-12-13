@@ -140,7 +140,7 @@ class Casino(commands.Cog):
 
     @casino.command(
         name="黒服狙撃",
-        description="🎯 1on1心理戦。7体のNPCに紛れた潜伏者を定員操作とログから90秒以内に撃ち抜く",
+        description="🎯 1on1心理戦。7体のNPCに紛れた潜伏者を定員操作とログから180秒以内に撃ち抜く",
     )
     @app_commands.rename(bet="賭け金", role="希望役職", join="募集時間")
     @app_commands.describe(

@@ -26,7 +26,7 @@ def test_initial_state_and_room_generation():
     assert game.phase == rules.PHASE_MOVE
     assert game.bet_rate == 1
     assert game.bullets == rules.BULLETS == 2
-    assert game.guard_clock == float(rules.GUARD_CLOCK_SECONDS) == 90.0
+    assert game.guard_clock == float(rules.GUARD_CLOCK_SECONDS) == 180.0
     assert rules.UNIT_IDS == ("α", "β", "γ", "δ", "ε", "ζ", "η", "θ")
     assert game.hider_unit in rules.UNIT_IDS
     assert len(game.alive) == rules.UNIT_COUNT == 8
@@ -205,9 +205,9 @@ def test_guard_clock_expiry_gives_hider_win():
     rng = random.Random(11)
     game = rules.ManhuntGame(rng)
     assert not game.consume_guard_clock(40.0)
-    assert game.guard_clock == 50.0
+    assert game.guard_clock == float(rules.GUARD_CLOCK_SECONDS) - 40.0
     assert not game.finished
-    assert game.consume_guard_clock(50.0)
+    assert game.consume_guard_clock(float(rules.GUARD_CLOCK_SECONDS) - 40.0)
     assert game.guard_clock == 0.0
     assert game.finished
     assert game.winner == rules.ROLE_HIDER
