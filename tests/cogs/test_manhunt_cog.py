@@ -179,13 +179,15 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
         assert match.guard_id == GUARD_UID and match.hider_id == HIDER_UID
         game = must(match.game)
 
-        # 潜伏者パネルには正体が出ているが、公開パネルでは 8 体が完全対称で正体も進捗も判別不能
+        # 潜伏者パネルには正体・報酬スコアが出ているが、公開パネルでは 8 体が完全対称で正体も進捗も判別不能
         hider_panel_emb = join_it.followup.sent[0]["embed"]
         assert game.hider_unit in _embed_text(hider_panel_emb)
         assert "0/2" in _embed_text(hider_panel_emb)
+        assert "💎 報酬:" in _embed_text(hider_panel_emb)
         assert "unit_0" not in _embed_text(hider_panel_emb)
         pub_text = _embed_text(pub_msg.edits[-1]["embed"])
         assert "0/2" not in pub_text
+        assert "💎 報酬:" not in pub_text
         assert "unit_0" not in pub_text
         assert "潜伏者の正体" not in pub_text
         orig_hider = game.hider_unit
@@ -206,9 +208,9 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
                     game.rooms[rid] = rules.RoomState(rid, 3, 8)
             assert await match.submit_hider_move(HIDER_UID, rules.MOVE_STAY) is None
             assert game.phase == rules.PHASE_GUARD
-            # 進行中は潜伏者の正体・途中の進捗が出ない
+            # 進行中は潜伏者の正体・途中の進捗・秘匿報酬が出ない
             cur_pub = _embed_text(pub_msg.edits[-1]["embed"])
-            assert "潜伏者の正体" not in cur_pub and "1/2" not in cur_pub
+            assert "潜伏者の正体" not in cur_pub and "1/2" not in cur_pub and "獲得報酬" not in cur_pub
             if t == 1:
                 # 狙撃ビューはギリシャ文字＋バースト履歴バッジ、定員操作ビューは現在人数を表示する
                 shoot_view = ui_mod.ShootUnitView(match)
@@ -228,11 +230,21 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
     assert match.stage == engine.STAGE_DONE
     assert must(match.game).winner == rules.ROLE_HIDER
     assert must(match.game).end_reason == rules.END_SURVIVED_QUOTA
-    # 決着後は正体が公開される
+    # 決着後は正体・獲得報酬が公開され、総ポット内で精算される
+    g_obj = must(match.game)
+    assert g_obj.hider_reward_score > 0.0
     final_text = _embed_text(pub_msg.edits[-1]["embed"])
-    assert must(match.game).hider_unit in final_text
-    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(200 * (1 - rules.RAKE))
-    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 200
+    assert g_obj.hider_unit in final_text
+    assert "潜伏者の獲得報酬" in final_text
+    win_pay, lose_pay = rules.pvp_payouts(
+        200,
+        winner=rules.ROLE_HIDER,
+        end_reason=rules.END_SURVIVED_QUOTA,
+        hider_reward_score=g_obj.hider_reward_score,
+    )
+    assert win_pay + lose_pay == 200 + int(200 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + (win_pay - 200)
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - (200 - lose_pay)
     assert_clean(bot, GUARD_UID, HIDER_UID)
 
 
@@ -265,13 +277,18 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
         return match
 
     m1 = run(snipe_scenario())
-    assert m1.stage == engine.STAGE_DONE and must(m1.game).winner == rules.ROLE_GUARD
-    assert must(m1.game).end_reason == rules.END_SNIPED
-    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE + int(300 * (1 - rules.RAKE))
-    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE - 300
+    g1 = must(m1.game)
+    assert m1.stage == engine.STAGE_DONE and g1.winner == rules.ROLE_GUARD
+    assert g1.end_reason == rules.END_SNIPED
+    w1, l1 = rules.pvp_payouts(
+        300, winner=rules.ROLE_GUARD, end_reason=rules.END_SNIPED, hider_reward_score=g1.hider_reward_score
+    )
+    assert w1 + l1 == 300 + int(300 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE + (w1 - 300)
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE - (300 - l1)
     assert_clean(bot, GUARD_UID, HIDER_UID)
 
-    # ノルマ未達で 6 ターン終了 -> 黒服勝ち
+    # ノルマ未達で 6 ターン終了 -> 黒服勝ち（潜伏者は稼いだ報酬に応じた戦利品分を持ち帰り）
     async def quota_fail_scenario():
         m = must(
             await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 100, rules.ROLE_GUARD)
@@ -289,7 +306,14 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
         return m
 
     m2 = run(quota_fail_scenario())
-    assert m2.stage == engine.STAGE_DONE and must(m2.game).end_reason == rules.END_QUOTA_FAILED
+    g2 = must(m2.game)
+    assert m2.stage == engine.STAGE_DONE and g2.end_reason == rules.END_QUOTA_FAILED
+    assert g2.hider_reward_score > 0.0
+    w2, l2 = rules.pvp_payouts(
+        100, winner=rules.ROLE_GUARD, end_reason=rules.END_QUOTA_FAILED, hider_reward_score=g2.hider_reward_score
+    )
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE + (w1 - 300) + (w2 - 100)
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE - (300 - l1) - (100 - l2)
     assert_clean(bot, GUARD_UID, HIDER_UID)
 
 
