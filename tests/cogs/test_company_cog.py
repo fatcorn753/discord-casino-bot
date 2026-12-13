@@ -165,38 +165,15 @@ def test_run_once_announces_a_bankruptcy(setup):
     assert len(chan.sent) == 1  # 同じ倒産を、二度は告知しない
 
 
-def test_stake_dividend_and_holdings_commands(setup):
-    """#71 新規出資は停止され、既存出資の配当率・持分表示は維持される。"""
-    repos, chan, guild, cog, now = setup
-    asyncio.run(cog.found.callback(cog, _It(U), "帝愛商事", SimpleNamespace(value="farm")))
-    investor = 2
-    repos.wallet.credit(investor, 500_000, "テスト")
-    owner = SimpleNamespace(id=U, mention=f"<@{U}>")
-    dep = _It(investor)
-    asyncio.run(cog.stake.callback(cog, dep, owner, 50_000))
-    assert "出資できません" in dep.sent[0]["embed"].title and "会社 融資" in dep.sent[0]["embed"].description
-    with repos.db.tx():
-        repos.db.conn.execute(
-            "INSERT INTO company_stakes (guild_id, owner_id, investor_id, amount) VALUES (0, ?, ?, ?)",
-            (U, investor, 50_000),
-        )
-        repos.db.conn.execute("UPDATE companies SET funds = funds + 50000 WHERE guild_id=0 AND user_id=?", (U,))
-    rate = _It(U)
-    asyncio.run(cog.dividend.callback(cog, rate, 30))
-    assert "30%" in rate.sent[0]["embed"].description
-    too_high = _It(U)
-    asyncio.run(cog.dividend.callback(cog, too_high, 90))
-    assert "配当率を変えられません" in too_high.sent[0]["embed"].title
-    mine = _It(investor)
-    asyncio.run(cog.holdings.callback(cog, mine))
-    text = mine.sent[0]["embed"].description
-    assert "帝愛商事" in text and "持分 100%" in text and "配当率 30%" in text
-    nothing = _It(3)
-    asyncio.run(cog.holdings.callback(cog, nothing))
-    assert "まだどの会社にも出資していません" in nothing.sent[0]["embed"].description
-    panel = views.CompanyPanel(cog._company, U, 0)
-    fields = {f.name: f.value for f in panel.embed().fields}
-    assert "🤝 出資（既存）" in fields and "出資者 1人" in must(fields["🤝 出資（既存）"])
+def test_legacy_stake_commands_are_removed(setup):
+    """#321: 旧 /会社 出資・配当率・持分 コマンドは廃止されている。"""
+    _repos, _chan, _guild, cog, _now = setup
+    assert not hasattr(cog, "stake")
+    assert not hasattr(cog, "dividend")
+    assert not hasattr(cog, "holdings")
+    names = {c.name for c in cog.group.commands}
+    assert {"出資", "配当率", "持分"}.isdisjoint(names)
+    assert {"設立", "状況", "一覧", "募集", "募集停止", "融資", "社債一覧"} <= names
 
 
 def test_company_bond_commands_flow(setup):
@@ -365,20 +342,6 @@ def test_panel_flash_toggle_and_daily_closing_flash_without_private_numbers(setu
     now[0] += DAY
     asyncio.run(cog.run_once())
     assert len(chan.sent) == sent  # オフなら、増築も決算も出さない
-
-
-def test_dividend_flash_only_when_on(setup):
-    repos, chan, guild, cog, now = setup
-    repos.company.company_found(U, "帝愛商事", "mine", now[0])
-    it = _It(U)
-    it.guild = guild
-    asyncio.run(cog.dividend.callback(cog, it, 20))
-    assert chan.sent == []
-    cog._company.set_flash(0, U, True)
-    it = _It(U)
-    it.guild = guild
-    asyncio.run(cog.dividend.callback(cog, it, 30))
-    assert "配当率変更" in chan.sent[-1]["embed"].title and "30%" in chan.sent[-1]["embed"].description
 
 
 # ------------------------------ 会社一覧（#345） ------------------------------ #
