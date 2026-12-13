@@ -174,7 +174,7 @@ manhunt:
   hider_burst_quota: 2
   bullets: 2
   max_shots_per_turn: 1
-  guard_clock_seconds: 90
+  guard_clock_seconds: 180
   move_seconds: 15
   raise_response_seconds: 20
   hider_ready_seconds: 30

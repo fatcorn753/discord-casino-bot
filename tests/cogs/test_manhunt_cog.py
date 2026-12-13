@@ -361,7 +361,7 @@ def test_guard_clock_expiry_grants_hider_victory(bot, monkeypatch):
         await m.join(HIDER_UID, "u2")
         await m.mark_hider_ready(HIDER_UID)
         await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
-        clock_now[0] += 95.0  # 持ち時間 90 秒超過
+        clock_now[0] += rules.GUARD_CLOCK_SECONDS + 5.0  # 持ち時間超過
         await m.end_turn(GUARD_UID)
         m.close()
         return m
