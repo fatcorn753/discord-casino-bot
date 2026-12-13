@@ -159,3 +159,29 @@ rtplevel:
   blackjack_rtp: 0.918
   blackjack_w: 0.412
   roulette_default_kind: "red"
+
+# 黒服狙撃（1on1 逆チューリングテスト心理戦）
+manhunt:
+  max_turns: 6
+  room_count: 4
+  unit_count: 8
+  reward_min: 1
+  reward_max: 5
+  capacity_min: 2
+  capacity_max: 4
+  capacity_mod_min: 1
+  capacity_mod_max: 5
+  hider_burst_quota: 2
+  bullets: 2
+  guard_clock_seconds: 90
+  move_seconds: 10
+  raise_seconds: 10
+  raise_response_seconds: 20
+  hider_ready_seconds: 30
+  join_seconds: 60
+  join_choices: [30, 60, 120, 180, 300]
+  max_bet_rate: 16
+  rake: 0.10
+  npc_temperature: 0.55
+  npc_burst_sharpness: 2.2
+  npc_burst_penalty: 0.85

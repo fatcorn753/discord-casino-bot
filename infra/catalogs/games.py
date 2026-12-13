@@ -21,6 +21,7 @@ from domain.ports.catalog_types.games import (
     HorseStatContract,
     JackpotContract,
     LaborCatalogContract,
+    ManhuntSectionContract,
     MissionContract,
     MissionsCatalogContract,
     OreContract,
@@ -401,6 +402,49 @@ class RtplevelSection(RtplevelSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class ManhuntSection(ManhuntSectionContract):
+    max_turns: int = Field(gt=0)
+    room_count: int = Field(ge=3)
+    unit_count: int = Field(gt=0)
+    reward_min: int = Field(gt=0)
+    reward_max: int = Field(gt=0)
+    capacity_min: int = Field(gt=0)
+    capacity_max: int = Field(gt=0)
+    capacity_mod_min: int = Field(gt=0)
+    capacity_mod_max: int = Field(gt=0)
+    hider_burst_quota: int = Field(gt=0)
+    bullets: int = Field(gt=0)
+    guard_clock_seconds: int = Field(gt=0)
+    move_seconds: int = Field(gt=0)
+    raise_seconds: int = Field(gt=0)
+    raise_response_seconds: int = Field(gt=0)
+    hider_ready_seconds: int = Field(gt=0)
+    join_seconds: int = Field(gt=0)
+    join_choices: tuple[int, ...] = Field(min_length=1)
+    max_bet_rate: int = Field(ge=1)
+    rake: float = Field(ge=0, lt=1)
+    npc_temperature: float = Field(gt=0)
+    npc_burst_sharpness: float = Field(gt=0)
+    npc_burst_penalty: float = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _validate_bounds(self) -> Self:
+        if self.reward_min > self.reward_max:
+            raise ValueError("games.yaml: manhunt.reward_min must be <= reward_max")
+        if self.capacity_min > self.capacity_max:
+            raise ValueError("games.yaml: manhunt.capacity_min must be <= capacity_max")
+        if self.capacity_mod_min > self.capacity_min:
+            raise ValueError("games.yaml: manhunt.capacity_mod_min must be <= capacity_min")
+        if self.capacity_max > self.capacity_mod_max:
+            raise ValueError("games.yaml: manhunt.capacity_max must be <= capacity_mod_max")
+        if self.unit_count < self.room_count:
+            raise ValueError("games.yaml: manhunt.unit_count must be >= room_count")
+        if self.hider_burst_quota > self.max_turns:
+            raise ValueError("games.yaml: manhunt.hider_burst_quota must be <= max_turns")
+        return self
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class GamesCatalog(GamesCatalogContract):
     common: GamesCommonSection
     jackpot: JackpotSection
@@ -410,6 +454,7 @@ class GamesCatalog(GamesCatalogContract):
     chinchiro: ChinchiroSection
     pachinko: PachinkoSection
     rtplevel: RtplevelSection
+    manhunt: ManhuntSection
 
 
 @lru_cache(maxsize=1)

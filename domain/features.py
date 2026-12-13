@@ -11,6 +11,7 @@ FEATURES: dict[str, str] = {
     "slot": "スロット",
     "blackjack": "ブラックジャック",
     "roulette": "ルーレット",
+    "manhunt": "黒服狙撃",
     "horse": "競馬",
     "market": "証券（株・信用・オプション）",
     "bonds": "債券",
@@ -33,6 +34,7 @@ CASINO_GAMES: dict[str, str] = {
     "スロット": "slot",
     "ブラックジャック": "blackjack",
     "ルーレット": "roulette",
+    "黒服狙撃": "manhunt",
 }
 
 # スラッシュコマンドの名前（親から順に空白区切り）→ 機能のキー。長い名前が優先される

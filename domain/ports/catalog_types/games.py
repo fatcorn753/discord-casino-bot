@@ -332,6 +332,33 @@ class JackpotContract:
 
 
 @dataclass(frozen=True)
+class ManhuntSectionContract:
+    max_turns: int
+    room_count: int
+    unit_count: int
+    reward_min: int
+    reward_max: int
+    capacity_min: int
+    capacity_max: int
+    capacity_mod_min: int
+    capacity_mod_max: int
+    hider_burst_quota: int
+    bullets: int
+    guard_clock_seconds: int
+    move_seconds: int
+    raise_seconds: int
+    raise_response_seconds: int
+    hider_ready_seconds: int
+    join_seconds: int
+    join_choices: tuple[int, ...]
+    max_bet_rate: int
+    rake: float
+    npc_temperature: float
+    npc_burst_sharpness: float
+    npc_burst_penalty: float
+
+
+@dataclass(frozen=True)
 class GamesCatalogContract:
     common: GamesCommonContract
     jackpot: JackpotContract
@@ -341,3 +368,4 @@ class GamesCatalogContract:
     chinchiro: ChinchiroSectionContract
     pachinko: PachinkoSectionContract
     rtplevel: RtplevelSectionContract
+    manhunt: ManhuntSectionContract
