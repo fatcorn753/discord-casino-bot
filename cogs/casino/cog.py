@@ -11,9 +11,11 @@ from cogs.casino.blackjack import play_blackjack
 from cogs.casino.chinchiro import play_chinchiro
 from cogs.casino.chinchiro_table import open_table
 from cogs.casino.common import MIN_BET, CasinoDeps
+from cogs.casino.manhunt_ui import open_match
 from cogs.casino.pachinko import play_pachinko
 from cogs.casino.simple import play_roulette, play_slot
 from cogs.shared.amount import balance_choices
+from domain.games import manhunt as manhunt_game
 from domain.games import pachinko as pachinko_game
 from domain.ports.repos import IGuildRepo
 from services.casino import CasinoService
@@ -135,6 +137,44 @@ class Casino(commands.Cog):
         number: app_commands.Range[int, 0, 36] | None = None,
     ):
         await play_roulette(interaction, self._deps, bet, kind.value, number)
+
+    @casino.command(
+        name="黒服狙撃",
+        description="🎯 1on1心理戦。7体のNPCに紛れた潜伏者を定員操作とログから90秒以内に撃ち抜く",
+    )
+    @app_commands.rename(bet="賭け金", role="希望役職", join="募集時間")
+    @app_commands.describe(
+        bet="1人あたりの賭け金（倍プッシュで最大16倍まで上昇）",
+        role="希望する役職（おまかせ／黒服／潜伏者）",
+        join="対戦相手を待つ時間（省略で1分）",
+    )
+    @app_commands.choices(
+        role=[
+            app_commands.Choice(name="おまかせ（ランダム）", value="random"),
+            app_commands.Choice(name="🕶️ 黒服（捜査・狙撃）", value=manhunt_game.ROLE_GUARD),
+            app_commands.Choice(name="🎭 潜伏者（潜伏・バースト）", value=manhunt_game.ROLE_HIDER),
+        ]
+    )
+    @app_commands.choices(
+        join=[
+            app_commands.Choice(name=f"{s}秒" if s < 60 else f"{s // 60}分", value=s) for s in manhunt_game.JOIN_CHOICES
+        ]
+    )
+    @app_commands.autocomplete(bet=_bet_autocomplete)
+    async def manhunt(
+        self,
+        interaction: discord.Interaction,
+        bet: app_commands.Range[int, MIN_BET],
+        role: app_commands.Choice[str] | None = None,
+        join: app_commands.Choice[int] | None = None,
+    ):
+        await open_match(
+            interaction,
+            self._deps,
+            bet,
+            role.value if role else "random",
+            join.value if join else None,
+        )
 
 
 async def setup(bot: "CasinoBot") -> None:
