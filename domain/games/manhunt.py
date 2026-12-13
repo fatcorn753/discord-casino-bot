@@ -33,6 +33,8 @@ JOIN_SECONDS = _CFG.join_seconds
 JOIN_CHOICES = _CFG.join_choices
 MAX_BET_RATE = _CFG.max_bet_rate
 RAKE = _CFG.rake
+LOOT_RATE_PER_POINT = _CFG.loot_rate_per_point
+LOOT_MAX_RATE = _CFG.loot_max_rate
 NPC_EQ_ITERS = _CFG.npc_eq_iters
 NPC_TEMPERATURE = _CFG.npc_temperature
 NPC_BURST_SHARPNESS = _CFG.npc_burst_sharpness
@@ -69,6 +71,7 @@ END_QUOTA_FAILED = "quota_failed"
 END_SURVIVED_QUOTA = "survived_quota"
 END_CLOCK_EXPIRED = "clock_expired"
 END_FOLDED = "folded"
+LOOT_APPLIED_REASONS: frozenset[str] = frozenset({END_SNIPED, END_QUOTA_FAILED, END_SURVIVED_QUOTA})
 
 
 @dataclass(frozen=True)
@@ -262,11 +265,44 @@ def unit_burst_counts(history: Sequence[TurnRecord]) -> dict[str, int]:
     return counts
 
 
-def pvp_payouts(stake: int, rake: float = RAKE) -> tuple[int, int]:
-    """1on1 精算の払い戻し `(勝者の受取総額, 敗者の受取総額)` を返す。"""
+def loot_ratio(
+    reward_score: float,
+    *,
+    per_point: float = LOOT_RATE_PER_POINT,
+    max_rate: float = LOOT_MAX_RATE,
+) -> float:
+    """潜伏者の累計部屋報酬スコアから戦利品スライド率（0.0〜max_rate）を返す。"""
+    if reward_score <= 0.0 or per_point <= 0.0 or max_rate <= 0.0:
+        return 0.0
+    return min(max_rate, reward_score * per_point)
+
+
+def pvp_payouts(
+    stake: int,
+    rake: float = RAKE,
+    *,
+    winner: str | None = None,
+    end_reason: str = "",
+    hider_reward_score: float = 0.0,
+    loot_per_point: float = LOOT_RATE_PER_POINT,
+    loot_max_rate: float = LOOT_MAX_RATE,
+) -> tuple[int, int]:
+    """1on1 総ポット内戦利品スライド方式の払い戻し `(勝者受取額, 敗者受取額)` を返す。"""
     if stake <= 0:
         return 0, 0
-    return stake + int(stake * (1 - rake)), 0
+    net_pot = int(stake * (1 - rake))
+    total_pool = stake + net_pot
+    if end_reason not in LOOT_APPLIED_REASONS or winner not in (ROLE_GUARD, ROLE_HIDER):
+        return total_pool, 0
+    max_loot = min(net_pot, int(stake * loot_max_rate))
+    loot = min(
+        max_loot,
+        int(stake * loot_ratio(hider_reward_score, per_point=loot_per_point, max_rate=loot_max_rate)),
+    )
+    if winner == ROLE_HIDER:
+        defense_refund = max_loot - loot
+        return total_pool - defense_refund, defense_refund
+    return total_pool - loot, loot
 
 
 class ManhuntGame:
@@ -285,6 +321,7 @@ class ManhuntGame:
         self.shots_this_turn: int = 0
         self.guard_clock: float = float(GUARD_CLOCK_SECONDS)
         self.hider_bursts: int = 0
+        self.hider_reward_score: float = 0.0
         self.quota_achieved: bool = False
         self.winner: str | None = None
         self.end_reason: str = ""
@@ -375,13 +412,16 @@ class ManhuntGame:
         self.positions.update(next_pos)
         summaries = self._summarize_rooms()
         hider_room_id = self.positions[self.hider_unit]
-        hider_burst = any(s.room_id == hider_room_id and s.burst for s in summaries)
+        hider_summary = next(s for s in summaries if s.room_id == hider_room_id)
+        hider_burst = hider_summary.burst
         quota_announced = False
         if hider_burst:
             self.hider_bursts += 1
             if not self.quota_achieved and self.hider_bursts >= HIDER_BURST_QUOTA:
                 self.quota_achieved = True
                 quota_announced = True
+        else:
+            self.hider_reward_score += hider_summary.reward_per_unit
         record = TurnRecord(
             turn=self.turn,
             rooms=tuple(self.rooms[rid] for rid in ROOM_IDS),

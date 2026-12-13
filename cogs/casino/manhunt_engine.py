@@ -530,7 +530,12 @@ class ManhuntMatch:
     def _settle_locked(self) -> None:
         assert self.game is not None
         stake = self.current_stake
-        win_payout, lose_payout = rules.pvp_payouts(stake)
+        win_payout, lose_payout = rules.pvp_payouts(
+            stake,
+            winner=self.game.winner,
+            end_reason=self.game.end_reason,
+            hider_reward_score=self.game.hider_reward_score,
+        )
         winner_role = self.game.winner
         results: list[PlayerResult] = []
         try:

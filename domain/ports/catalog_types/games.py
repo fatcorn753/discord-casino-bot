@@ -353,6 +353,8 @@ class ManhuntSectionContract:
     join_choices: tuple[int, ...]
     max_bet_rate: int
     rake: float
+    loot_rate_per_point: float
+    loot_max_rate: float
     npc_eq_iters: int
     npc_temperature: float
     npc_burst_sharpness: float
