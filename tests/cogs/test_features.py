@@ -48,6 +48,7 @@ def interaction(bot, command=None, uid=1):
 def test_commands_map_to_features():
     of = features.feature_of_command
     assert of("カジノ スロット") == "slot" and of("カジノ チンチロ") == "chinchiro"
+    assert of("カジノ 黒服狙撃") == "manhunt"
     assert of("競馬 出馬表") == "horse" and of("闘技場 大会") is None  # 闘技場は廃止
     assert of("証券 注文 株") == "market" and of("証券 注文 オプション") == "market" and of("証券 注文 債券") == "bonds"
     assert of("証券 保有") is None and of("証券 決済") is None  # 手じまいは、止めていてもできる

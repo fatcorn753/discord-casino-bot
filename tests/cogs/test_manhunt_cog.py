@@ -1,0 +1,401 @@
+"""黒服狙撃（cogs/casino/manhunt_engine.py / manhunt_ui.py）の統合テスト。"""
+
+import asyncio
+import random
+from types import SimpleNamespace
+
+import pytest
+
+from cogs.casino import manhunt_engine as engine
+from cogs.casino import manhunt_ui as ui_mod
+from domain.games import manhunt as rules
+from domain.types import INITIAL_BALANCE
+from tests.fakes import as_interaction, buttons, freeze_time, must
+from tests.support import make_casino_deps, make_test_bot
+
+G = 10
+GUARD_UID = 1
+HIDER_UID = 2
+
+
+class Message:
+    def __init__(self) -> None:
+        self.edits: list[dict] = []
+
+    async def edit(self, **kw) -> None:
+        self.edits.append(kw)
+
+
+class EphemeralMessage:
+    def __init__(self) -> None:
+        self.edits: list[dict] = []
+
+    async def edit(self, **kw) -> None:
+        self.edits.append(kw)
+
+
+class Response:
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+        self.edited: list[dict] = []
+        self.done = False
+
+    def is_done(self) -> bool:
+        return self.done
+
+    async def defer(self) -> None:
+        self.done = True
+
+    async def send_message(self, *args, **kw) -> None:
+        if args:
+            kw["content"] = args[0]
+        self.sent.append(kw)
+        self.done = True
+
+    async def edit_message(self, **kw) -> None:
+        self.edited.append(kw)
+        self.done = True
+
+
+class Followup:
+    def __init__(self) -> None:
+        self.sent: list[dict] = []
+
+    async def send(self, *args, **kw):
+        if args:
+            kw["content"] = args[0]
+        msg = EphemeralMessage()
+        kw["_msg"] = msg
+        self.sent.append(kw)
+        return msg
+
+
+def make_it(bot, uid: int, public_msg: Message | None = None):
+    msg = public_msg or Message()
+
+    async def original_response():
+        return msg
+
+    return SimpleNamespace(
+        guild_id=G,
+        channel_id=50,
+        user=SimpleNamespace(id=uid, display_name=f"u{uid}"),
+        client=bot,
+        response=Response(),
+        followup=Followup(),
+        original_response=original_response,
+    )
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def assert_clean(bot, *uids: int) -> None:
+    assert bot.repos.db.conn.execute("SELECT COUNT(*) FROM escrow").fetchone()[0] == 0
+    for uid in uids:
+        assert not bot.sessions.is_active(uid)
+        total = bot.repos.db.conn.execute("SELECT SUM(delta) FROM ledger WHERE user_id=?", (uid,)).fetchone()[0]
+        assert total == bot.repos.for_guild(G).wallet.balance(uid)
+
+
+@pytest.fixture
+def bot(tmp_path):
+    b = make_test_bot(str(tmp_path / "t.db"))
+    yield b
+    b.repos.close()
+
+
+@pytest.fixture(autouse=True)
+def patch_engine(monkeypatch):
+    monkeypatch.setattr(engine, "RNG", random.Random(42))
+    monkeypatch.setattr(engine, "_MATCHES", {})
+    monkeypatch.setattr(rules, "JOIN_SECONDS", 3600)
+    monkeypatch.setattr(rules, "HIDER_READY_SECONDS", 3600)
+    monkeypatch.setattr(rules, "RAISE_SECONDS", 3600)
+    monkeypatch.setattr(rules, "RAISE_RESPONSE_SECONDS", 3600)
+    monkeypatch.setattr(rules, "MOVE_SECONDS", 3600)
+
+
+def _embed_text(embed) -> str:
+    parts = [embed.title or "", embed.description or ""]
+    for f in embed.fields:
+        parts.append(f.name or "")
+        parts.append(f.value or "")
+    return "\n".join(parts)
+
+
+def test_lobby_cancel_and_timeout_refund_host(bot):
+    deps = make_casino_deps(bot)
+    msg = Message()
+    host_it = make_it(bot, GUARD_UID, msg)
+
+    async def scenario():
+        match = must(await ui_mod.open_match(as_interaction(host_it), deps, 200, rules.ROLE_GUARD))
+        assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 200
+        # 潜伏者希望でない他人はキャンセルできない
+        other_it = make_it(bot, HIDER_UID)
+        await buttons(host_it.response.sent[0]["view"])[1].callback(as_interaction(other_it))
+        assert "募集主だけ" in other_it.followup.sent[-1]["content"]
+        # 募集主が取り消し
+        cancel_it = make_it(bot, GUARD_UID)
+        await buttons(host_it.response.sent[0]["view"])[1].callback(as_interaction(cancel_it))
+        match.close()
+        return match
+
+    match = run(scenario())
+    assert match.stage == engine.STAGE_FOLDED
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE
+    assert_clean(bot, GUARD_UID)
+
+    # タイムアウト解散も返金
+    msg2 = Message()
+    host_it2 = make_it(bot, GUARD_UID, msg2)
+
+    async def timeout_scenario():
+        m = must(await ui_mod.open_match(as_interaction(host_it2), deps, 150, rules.ROLE_GUARD))
+        await m.fold_lobby_timeout()
+        m.close()
+        return m
+
+    m2 = run(timeout_scenario())
+    assert m2.stage == engine.STAGE_FOLDED
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE
+    assert_clean(bot, GUARD_UID)
+
+
+def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypatch):
+    clock_now = [1000.0]
+    freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
+    deps = make_casino_deps(bot)
+    pub_msg = Message()
+    host_it = make_it(bot, GUARD_UID, pub_msg)
+    join_it = make_it(bot, HIDER_UID)
+
+    async def scenario():
+        match = must(await ui_mod.open_match(as_interaction(host_it), deps, 200, rules.ROLE_GUARD))
+        lobby_view = host_it.response.sent[0]["view"]
+        await buttons(lobby_view)[0].callback(as_interaction(join_it))
+        assert match.stage == engine.STAGE_PLAYING
+        assert match.guard_id == GUARD_UID and match.hider_id == HIDER_UID
+        game = must(match.game)
+
+        # 潜伏者パネルには正体が出ているが、公開パネルでは 8 体が完全対称で正体も進捗も判別不能
+        hider_panel_emb = join_it.followup.sent[0]["embed"]
+        assert game.hider_unit in _embed_text(hider_panel_emb)
+        assert "0/2" in _embed_text(hider_panel_emb)
+        pub_text = _embed_text(pub_msg.edits[-1]["embed"])
+        assert "0/2" not in pub_text
+        assert "潜伏者の正体" not in pub_text
+        orig_hider = game.hider_unit
+        alt_hider = next(u for u in rules.UNIT_IDS if u != orig_hider)
+        game.hider_unit = alt_hider
+        alt_pub_text = _embed_text(ui_mod.public_embed(match))
+        game.hider_unit = orig_hider
+        assert pub_text == alt_pub_text
+
+        for t in range(1, rules.MAX_TURNS + 1):
+            assert await match.pass_raise(GUARD_UID) is None
+            assert await match.pass_raise(HIDER_UID) is None
+            assert game.phase == rules.PHASE_MOVE
+            if t <= 2:
+                # バーストを 2 回確実に起こさせる
+                for rid in rules.ROOM_IDS:
+                    game.rooms[rid] = rules.RoomState(rid, 3, 0)
+            else:
+                for rid in rules.ROOM_IDS:
+                    game.rooms[rid] = rules.RoomState(rid, 3, 8)
+            assert await match.submit_hider_move(HIDER_UID, rules.MOVE_STAY) is None
+            assert game.phase == rules.PHASE_GUARD
+            # 進行中は潜伏者の正体・途中の進捗が出ない
+            cur_pub = _embed_text(pub_msg.edits[-1]["embed"])
+            assert "潜伏者の正体" not in cur_pub and "1/2" not in cur_pub
+            if t == 2:
+                assert "ノルマ達成" in cur_pub
+            clock_now[0] += 5.0
+            assert await match.end_turn(GUARD_UID) is None
+        match.close()
+        return match
+
+    match = run(scenario())
+    assert match.stage == engine.STAGE_DONE
+    assert must(match.game).winner == rules.ROLE_HIDER
+    assert must(match.game).end_reason == rules.END_SURVIVED_QUOTA
+    # 決着後は正体が公開される
+    final_text = _embed_text(pub_msg.edits[-1]["embed"])
+    assert must(match.game).hider_unit in final_text
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(200 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 200
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+
+def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
+    clock_now = [2000.0]
+    freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
+    deps = make_casino_deps(bot)
+    pub_msg = Message()
+    host_it = make_it(bot, GUARD_UID, pub_msg)
+    join_it = make_it(bot, HIDER_UID)
+
+    async def snipe_scenario():
+        match = must(await ui_mod.open_match(as_interaction(host_it), deps, 300, rules.ROLE_GUARD))
+        await buttons(host_it.response.sent[0]["view"])[0].callback(as_interaction(join_it))
+        game = must(match.game)
+        npc = next(u for u in rules.UNIT_IDS if u != game.hider_unit)
+        assert await match.pass_raise(GUARD_UID) is None
+        assert await match.pass_raise(HIDER_UID) is None
+        assert await match.submit_hider_move(HIDER_UID, rules.MOVE_STAY) is None
+        # 1発目外れ、2発目命中
+        assert await match.shoot_unit(GUARD_UID, npc) is None
+        assert match.stage == engine.STAGE_PLAYING and game.bullets == 1
+        assert await match.shoot_unit(GUARD_UID, game.hider_unit) is None
+        match.close()
+        return match
+
+    m1 = run(snipe_scenario())
+    assert m1.stage == engine.STAGE_DONE and must(m1.game).winner == rules.ROLE_GUARD
+    assert must(m1.game).end_reason == rules.END_SNIPED
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE + int(300 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE - 300
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+    # ノルマ未達で 6 ターン終了 -> 黒服勝ち
+    async def quota_fail_scenario():
+        m = must(
+            await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 100, rules.ROLE_GUARD)
+        )
+        await m.join(HIDER_UID, "u2")
+        await m.mark_hider_ready(HIDER_UID)
+        game = must(m.game)
+        for _ in range(rules.MAX_TURNS):
+            await m.pass_raise(GUARD_UID)
+            await m.pass_raise(HIDER_UID)
+            for rid in rules.ROOM_IDS:
+                game.rooms[rid] = rules.RoomState(rid, 3, 8)
+            await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+            clock_now[0] += 3.0
+            await m.end_turn(GUARD_UID)
+        m.close()
+        return m
+
+    m2 = run(quota_fail_scenario())
+    assert m2.stage == engine.STAGE_DONE and must(m2.game).end_reason == rules.END_QUOTA_FAILED
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+
+def test_guard_clock_expiry_grants_hider_victory(bot, monkeypatch):
+    clock_now = [3000.0]
+    freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        m = must(
+            await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 100, rules.ROLE_GUARD)
+        )
+        await m.join(HIDER_UID, "u2")
+        await m.mark_hider_ready(HIDER_UID)
+        await m.pass_raise(GUARD_UID)
+        await m.pass_raise(HIDER_UID)
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        clock_now[0] += 95.0  # 持ち時間 90 秒超過
+        await m.end_turn(GUARD_UID)
+        m.close()
+        return m
+
+    m = run(scenario())
+    assert m.stage == engine.STAGE_DONE
+    assert must(m.game).winner == rules.ROLE_HIDER
+    assert must(m.game).end_reason == rules.END_CLOCK_EXPIRED
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(100 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 100
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+
+def test_double_bet_call_fold_and_insufficient_balance(bot, monkeypatch):
+    clock_now = [4000.0]
+    freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        m = must(
+            await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 100, rules.ROLE_GUARD)
+        )
+        await m.join(HIDER_UID, "u2")
+        await m.mark_hider_ready(HIDER_UID)
+        assert await m.declare_double_bet(GUARD_UID) is None
+        assert await m.respond_raise(HIDER_UID, True) is None
+        assert must(m.game).bet_rate == 2 and m.current_stake == 200
+        assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 200
+        assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE - 200
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        clock_now[0] += 2.0
+        await m.end_turn(GUARD_UID)
+        # 2ターン目: 潜伏者が倍プッシュ(4倍)宣言 -> 黒服フォールド（2倍レートで精算）
+        assert await m.declare_double_bet(HIDER_UID) is None
+        assert await m.respond_raise(GUARD_UID, False) is None
+        m.close()
+        return m
+
+    m = run(scenario())
+    assert m.stage == engine.STAGE_DONE
+    assert must(m.game).winner == rules.ROLE_HIDER
+    assert must(m.game).end_reason == rules.END_FOLDED
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(200 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 200
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+    # 残高不足の倍プッシュ拒否
+    async def short_balance_scenario():
+        # 賭け金 600 -> 残高 400 未満なので倍プッシュ不可
+        bot.repos.for_guild(G).wallet.credit(GUARD_UID, 200, "補充")
+        m2 = must(
+            await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 600, rules.ROLE_GUARD)
+        )
+        await m2.join(HIDER_UID, "u2")
+        await m2.mark_hider_ready(HIDER_UID)
+        err = await m2.declare_double_bet(GUARD_UID)
+        assert err is not None and "満たない" in err
+        assert must(m2.game).bet_rate == 1
+        for ctx in m2.seats.values():
+            ctx.abort()
+        m2.close()
+
+    run(short_balance_scenario())
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+
+def test_role_guard_on_buttons_and_feature_flag(bot):
+    deps = make_casino_deps(bot)
+
+    async def scenario():
+        m = must(
+            await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 100, rules.ROLE_GUARD)
+        )
+        await m.join(HIDER_UID, "u2")
+        await m.mark_hider_ready(HIDER_UID)
+        post = ui_mod.MatchPost(m)
+        pub_view = ui_mod.PublicMatchView(m, post)
+        # 潜伏者本人以外は潜伏者パネルを開けない
+        spectator_it = make_it(bot, 999)
+        await next(b for b in buttons(pub_view) if "潜伏者パネル" in (b.label or "")).callback(
+            as_interaction(spectator_it)
+        )
+        assert "潜伏者本人" in spectator_it.response.sent[-1]["content"]
+        # 黒服操作ボタンは潜伏者が押せない
+        hider_it = make_it(bot, HIDER_UID)
+        await next(b for b in buttons(pub_view) if "倍プッシュ" in (b.label or "")).callback(as_interaction(hider_it))
+        assert "黒服" in hider_it.response.sent[-1]["content"]
+        for ctx in m.seats.values():
+            ctx.abort()
+        m.close()
+
+    run(scenario())
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+    # 機能オフで開始拒否
+    bot.repos.guild.set_feature(G, "manhunt", False)
+    it_off = make_it(bot, GUARD_UID)
+    res = run(ui_mod.open_match(as_interaction(it_off), deps, 100))
+    assert res is None
+    assert "停止中" in must(it_off.response.sent[0]["embed"].title)
+    assert_clean(bot, GUARD_UID)
