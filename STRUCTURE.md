@@ -47,7 +47,7 @@
 |---|---|
 | `loader.py` | 読み込む Cog モジュール一覧（`COG_MODULES`）と `load_all_cogs()`（`main.py` とテストで共有） |
 | `shared/` | 共通 Discord 基盤（`bot.py` / `bridges.py` / `ui.py` / `texts.py` / `tasks.py` / `confirm.py` / `messages/` / `approval_guard.py` / `ranking.py` / `announce.py` / `amount.py` / `horse_display.py` / `logthrottle.py`）。`CasinoBot` と Cog 間ブリッジ（`bridges.py`: `BotBridges`・`resolve_bridge` / `require_bridge`・名目的基底クラス群。運営パネル操作は各機能ブリッジが自分の操作だけを宣言（ISP）し `(成功か, 説明)` 返却の契約を明示）し Service Locator なしで疎結合に連携、`tasks.py` で承認済みギルド走査を共通化、`logthrottle.py` で同じ原因の警告ログを間引く。`ui.py` の応答ヘルパ（`reply_embed` / `reply_error` / `reply_warn` / `reply_ok`）が `interaction.response.is_done()` を見て `response.send_message` / `followup.send` を振り分けるので、全 Cog のエラー応答はそれらへ統一されている。`cogs/` は `infra/` を import しない（ログは標準 `logging`） |
-| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿に依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`pachinko.py`・`texts.py`） |
+| `casino/` | `/カジノ`。`cog.py` と進行演出・静的台本（`common.py`・`simple.py`・`blackjack.py`・`chinchiro.py`・`chinchiro_engine.py`（チンチロの卓の進め方。Discord の投稿に依存しない）・`chinchiro_table.py`（チンチロの卓・賭け台の描画。#104）・`manhunt_engine.py`（黒服狙撃の試合進行。IClock ベース・Discord 非依存）・`manhunt_ui.py`（黒服狙撃の共有 Embed・潜伏者秘匿 UI）・`pachinko.py`・`texts.py`） |
 | `economy/` | `/ペリカ`。`cog.py`・`embeds.py`（残高・デイリー・返済・破産・ミッション・履歴の画面）・`boards.py`（ランキング・掲示板自動更新）・`financials.py`（財務 3 表ビュー：B/S・P/L・C/F タブと期間切替・残高の 📊財務3表 ボタン・`/ペリカ 財務`。#186） |
 | `teiai/` | `/ペリカ 帝愛` のパネル（`panel.py`）と海外逃亡の演出（`escape.py`）、静的 AA・状態文言（`texts.py`） |
 | `kyosai/` | `/共済`。帝愛共済（#34・#193・#194・#255・#253・#239）の持ち口のオファー枠（売り/買い/バンド）売買・枠競り・逆競り・帝愛競り・動議と配当。`cog.py`（`状況`・`板`・`オファー`・`動議` のコマンド・毎分の見回り（事後交差スキャン #251 を含む）・動議ボタンのブリッジ）・`panel.py`（`/共済 状況` の口座・ガバナンスのパネル（譲渡可能口数とロック内訳の表示 #239・最良気配サマリと `/共済 板` への案内・帝愛競り入札ボタン/モーダル・動議の投票 Select と投票画面）と動議・オファー競り・逆競りの告知整形 #239）・`board_panel.py`（`/共済 板` の P2P 市場パネル（気配板 #252 と選択中半板の併置・1 ステップ売買/逆競り売り入札モーダル #237・#239・row 2 の待機入札（standby。買い/売り両対応）取消 Select #255））・`offer_panel.py`（`/共済 オファー` の Composite オファー枠ツリー管理 UI（売り/買い/バンド3種の向きピッカー・定価/競り切替（買いの競り=逆競り #239）・追加・編集・削除・対象選択・3欄モーダル・公開競り/逆競り開始告知 #239）） |
@@ -125,6 +125,7 @@
 | `chinchiro.py` | チンチロの役と勝敗 |
 | `jackpot.py` | チンチロのジャックポット抽選と配当計算（#104） |
 | `pachinko.py` | パチンコ。当たりの確率、リーチ・予告の抽選、還元率の計算 |
+| `manhunt.py` | 黒服狙撃。環状4部屋・NPC 思考（期待値＋バースト回避重み付き抽選）・90秒チェスクロック・倍プッシュ・6ターン心理戦の純粋ルール |
 | `rtplevel.py` | 還元率のレベル（1〜6）と `MIN_BET`。RTP プロファイルは単一メソッドの純粋戦略なので `RtpProfile`（Callable エイリアス）＋ `fixed/roulette/pachinko_rtp_profile` ファクトリ関数で表す（`IRtpPolicy` は不変条件を持つため名目的基底のまま） |
 
 ### ドメインモジュール（DB・Discord 非依存）

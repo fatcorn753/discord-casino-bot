@@ -40,7 +40,7 @@ from domain import (
 from domain import (
     types as eco_types,
 )
-from domain.games import blackjack, chinchiro, pachinko, roulette, rtplevel, slot
+from domain.games import blackjack, chinchiro, manhunt, pachinko, roulette, rtplevel, slot
 from infra import catalogs
 
 
@@ -59,6 +59,8 @@ def test_all_yaml_catalogs_load_and_validate() -> None:
     assert catalogs.teiai().grace_penalty_half_life_days == teiai.GRACE_PENALTY_HALF_LIFE_DAYS == 14.0
     assert catalogs.teiai().grace_min_hours == teiai.GRACE_MIN_HOURS == 1.0
     assert len(catalogs.games().slot.symbols) == len(slot.SYMBOLS)
+    assert catalogs.games().manhunt.max_turns == manhunt.MAX_TURNS
+    assert catalogs.games().manhunt.max_shots_per_turn == manhunt.MAX_SHOTS_PER_TURN == 1
     assert len(help_cog.PAGES) > 0
 
 
