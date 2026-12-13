@@ -1366,3 +1366,27 @@ def test_daily_collect_and_pot_auto_renew_produce_identical_weekly_taxable_incom
         "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (u_pot,)
     ).fetchone()[0]
     assert pnl_daily == pnl_pot
+
+
+# ----------------------------- #393: 作業員収支 60% 時給＋鉱石グラデーション（期待値 100.5%） ----------------------------- #
+def test_worker_ev_is_60pct_wage_plus_ores_totaling_100_5pct_with_monotonic_ore_probs():
+    """#393: 全職種で時給 60% 戻り＋鉱石 40.5%＝期待値 100.5% かつ鉱石確率は価値昇順で単調減少する。"""
+    from domain.ports import get_catalogs
+
+    cfg = get_catalogs().labor()
+    flat = set(cfg.flat_ores)
+    scaled = [(o.id, o.value, o.prob) for o in cfg.ores if o.prob is not None and o.id not in flat]
+    scaled.sort(key=lambda x: x[1])
+    probs = [p for _, _, p in scaled]
+    assert probs == sorted(probs, reverse=True) and len(set(probs)) == len(probs)
+
+    base_scaled_24h = sum(v * p * 24.0 for _, v, p in scaled)
+    coal_val = next(o.value for o in cfg.ores if o.id == "coal")
+    coal_24h = cfg.coal_p * coal_val * 24.0
+    for w in cfg.workers:
+        if w.key == "foreman":
+            continue
+        wage_24h = w.rate * 24.0
+        assert wage_24h / w.contract_fee == pytest.approx(0.60, abs=0.005)
+        total_ev = wage_24h + coal_24h + base_scaled_24h * w.ore_power
+        assert total_ev / w.contract_fee == pytest.approx(1.005, abs=0.002)
