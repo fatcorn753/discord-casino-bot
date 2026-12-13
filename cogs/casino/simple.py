@@ -136,7 +136,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
                 for stopped in range(1, slot.SIZE)
             ],
             _with_legend(final, legend),
-            ReplayView(deps, ctx.user_id, bet, lambda it, b: play_slot(it, deps, b)),
+            ReplayView(deps, ctx.user_id, bet, lambda it, b: play_slot(it, deps, b), guild_id=ctx.guild_id),
             game="スロット",
         )
     except Exception:
@@ -187,7 +187,9 @@ async def play_roulette(
                 ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD),
             ],
             final,
-            ReplayView(deps, ctx.user_id, bet, lambda it, b: play_roulette(it, deps, b, kind, number)),
+            ReplayView(
+                deps, ctx.user_id, bet, lambda it, b: play_roulette(it, deps, b, kind, number), guild_id=ctx.guild_id
+            ),
             game="ルーレット",
         )
     except Exception:
