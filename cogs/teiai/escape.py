@@ -111,8 +111,8 @@ async def run_escape(
     else:
         text = (
             f"{block(FAIL_ART)}\n**失敗…！** 沿岸警備隊に捕まりました。\n"
-            f"罰金 {ui.pelica(result['fine'])} が借金に加わり、借金は {ui.pelica(result['debt'])} になりました。"
-            f"次に試せるのは、{teiai.ESCAPE_COOLDOWN_HOURS}時間後です。"
+            f"罰金 {ui.pelica(result['fine'])} が借金に加わり、借金は {ui.pelica(result['debt'])} になりました。\n"
+            "次に試すには、完済（借金・延滞・ブラックリストなし）の状態でカタギ時間を積み、回復タイマーを半分まで消化する必要があります。"
         )
         embed = ui.embed(f"🚨 {name} の海外逃亡、失敗…", text, ui.ERROR)
     await message.edit(embed=embed)

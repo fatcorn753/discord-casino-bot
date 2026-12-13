@@ -31,7 +31,7 @@ class IDebtLifecycleHook:
     def accrue_interest(self, guild_id: int, user_id: int, now: float | None = None) -> int:
         raise NotImplementedError
 
-    def after_debt_change(self, guild_id: int, user_id: int) -> None:
+    def after_debt_change(self, guild_id: int, user_id: int, now: float | None = None) -> None:
         raise NotImplementedError
 
     def withhold_income(self, guild_id: int, user_id: int, income: int) -> int:
@@ -44,7 +44,7 @@ class NoOpDebtLifecycleHook(IDebtLifecycleHook):
     def accrue_interest(self, guild_id: int, user_id: int, now: float | None = None) -> int:
         return 0
 
-    def after_debt_change(self, guild_id: int, user_id: int) -> None:
+    def after_debt_change(self, guild_id: int, user_id: int, now: float | None = None) -> None:
         return None
 
     def withhold_income(self, guild_id: int, user_id: int, income: int) -> int:
