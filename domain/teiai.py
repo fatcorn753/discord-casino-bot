@@ -65,6 +65,10 @@ GRACE_DEBT = _CFG.grace_debt  # 帝愛への借金がこの額以上になると
 GRACE_HOURS = _CFG.grace_hours  # 猶予の長さ（基本時間）
 GRACE_PENALTY_HALF_LIFE_DAYS = _CFG.grace_penalty_half_life_days  # 猶予ペナルティの指数減衰半減期（日）
 GRACE_MIN_HOURS = _CFG.grace_min_hours  # ペナルティで短縮された猶予時間の下限
+GRACE_MAX_HOURS = _CFG.grace_max_hours  # 担保余力ボーナス込みの猶予時間の上限（#403）
+GRACE_COLLATERAL_UNIT = _CFG.grace_collateral_unit  # 猶予ボーナス算定の運転資本単位
+GRACE_COLLATERAL_HOURS_PER_UNIT = _CFG.grace_collateral_hours_per_unit  # 1単位あたりの猶予延長時間
+GRACE_COLLATERAL_MAX_BONUS_HOURS = _CFG.grace_collateral_max_bonus_hours  # 担保余力ボーナスの上限時間
 
 # ---- 帝愛信託（部分準備・第一損失。#33）----
 BANK_MIN_DEPOSIT = _CFG.bank_min_deposit
@@ -157,9 +161,16 @@ def decay_grace_penalty(penalty: float, elapsed_days: float) -> float:
     return max(0.0, penalty) * (0.5 ** (max(0.0, elapsed_days) / GRACE_PENALTY_HALF_LIFE_DAYS))
 
 
-def effective_grace_hours(penalty: float) -> float:
-    """破産猶予ペナルティに応じた猶予時間（時間）を返す（下限 GRACE_MIN_HOURS）。"""
-    return max(GRACE_MIN_HOURS, GRACE_HOURS * (0.5 ** max(0.0, penalty)))
+def effective_grace_hours(penalty: float, liquid_net: int = 0) -> float:
+    """破産猶予ペナルティと借り手の運転資本（liquid_net）に応じた猶予時間（時間）を返す（#403）。"""
+    base = max(GRACE_MIN_HOURS, GRACE_HOURS * (0.5 ** max(0.0, penalty)))
+    if liquid_net <= 0:
+        return base
+    bonus = min(
+        GRACE_COLLATERAL_MAX_BONUS_HOURS,
+        (liquid_net / GRACE_COLLATERAL_UNIT) * GRACE_COLLATERAL_HOURS_PER_UNIT,
+    )
+    return min(GRACE_MAX_HOURS, base + bonus)
 
 
 def auction_rate(listed_at: float, now: float) -> float:

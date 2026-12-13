@@ -119,6 +119,10 @@ class TeiaiCatalogContract:
     grace_hours: int
     grace_penalty_half_life_days: float
     grace_min_hours: float
+    grace_max_hours: float
+    grace_collateral_unit: int
+    grace_collateral_hours_per_unit: float
+    grace_collateral_max_bonus_hours: float
     bank_min_deposit: int
     reserve_ratio: float
     loan_recovery_per_hour: float

@@ -26,7 +26,8 @@ class BankRepo(Base):
         if debt >= teiai.GRACE_DEBT and grace_until is None:
             elapsed_days = max(0.0, now - penalty_at) / 86400.0 if penalty_at > 0 else 0.0
             decayed = teiai.decay_grace_penalty(penalty, elapsed_days)
-            hours = teiai.effective_grace_hours(decayed)
+            liquid_net = self._working_capital_reader(guild_id, user_id, now)
+            hours = teiai.effective_grace_hours(decayed, liquid_net)
             until = now + hours * 3600
             self._conn.execute(
                 sql("bank/grace", "upsert_grace"),
