@@ -71,7 +71,7 @@ def status_embed(
         )
     lines += [
         "口の売買（オファー）: "
-        + ("🔒 **停止中**（準備率が低いか、破産猶予中の人がいます）" if s["locked"] else "🟢 できます"),
+        + ("🔒 **停止中**（帝愛銀行の準備率が低下しています）" if s["locked"] else "🟢 できます"),
         f"最良気配: {best_price_summary(depth or kyosai.DepthBoard())}"
         "（気配板・売買は `/共済 板` で見られます・操作できます）",
         f"帝愛信託の上乗せ金利: **1日 {s['premium']:.2%}**",

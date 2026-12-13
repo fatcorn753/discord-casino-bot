@@ -158,9 +158,9 @@ def solvency_dividend_pool(
     )
 
 
-def gate_locked(theta: float | None, grace_debtors: int) -> bool:
-    """口の売買を止めるか（流動性ゲート）。準備率が GATE_RATIO 未満か、破産猶予中の人がいるとき。"""
-    return grace_debtors > 0 or (theta is not None and theta < GATE_RATIO)
+def gate_locked(theta: float | None) -> bool:
+    """口の売買を止めるか（流動性ゲート）。帝愛銀行のコア準備率が GATE_RATIO 未満のとき（#419）。"""
+    return theta is not None and theta < GATE_RATIO
 
 
 def motion_passes(yes_units: int, no_units: int, circulating: int) -> bool:

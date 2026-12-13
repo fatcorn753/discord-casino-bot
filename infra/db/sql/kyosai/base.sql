@@ -61,8 +61,3 @@ WHERE guild_id = ?;
 UPDATE kyosai_state
 SET house_units = ?
 WHERE guild_id = ?;
-
--- name: count_grace_debtors
-SELECT COUNT(*)
-FROM teiai_grace
-WHERE guild_id = ? AND grace_until IS NOT NULL;
