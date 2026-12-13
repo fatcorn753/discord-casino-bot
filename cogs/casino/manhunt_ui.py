@@ -21,9 +21,11 @@ def _title(match: ManhuntMatch, suffix: str = "") -> str:
     return prefix + MANHUNT_TITLE + suffix
 
 
+def _short_room(room_id: str) -> str:
+    return "R" + room_id.removeprefix("room_")
+
+
 def _phase_label(game: rules.ManhuntGame) -> str:
-    if game.phase == rules.PHASE_RAISE:
-        return f"💰 レイズ判定（倍プッシュ宣言可 / レート {game.bet_rate}倍）"
     if game.phase == rules.PHASE_RAISE_RESPONSE:
         by = MANHUNT_ROLE_LABEL.get(game.raise_by or "", "")
         return f"⚡ 倍プッシュ応答待ち（{by} が {game.bet_rate * 2}倍を宣言）"
@@ -40,42 +42,43 @@ def _deadline_tag(match: ManhuntMatch) -> str:
     return f"（締切 <t:{int(match.phase_deadline)}:R>）"
 
 
-def _room_lines(match: ManhuntMatch, game: rules.ManhuntGame, *, highlight: set[str] | None = None) -> list[str]:
+def _board_block(game: rules.ManhuntGame, *, highlight: set[str] | None = None) -> str:
     latest = game.latest_turn()
     summary_by_id = {s.room_id: s for s in latest.summaries} if latest and latest.turn == game.turn else {}
-    lines: list[str] = []
+    rows = ["部屋  報  定員   状態"]
+    occ_lines: list[str] = []
     for rid in rules.ROOM_IDS:
         room = game.rooms[rid]
-        mod_note = f" ({room.capacity_mod:+d})" if room.capacity_mod else ""
-        mark = "👉 " if highlight and rid in highlight else ""
+        sr = _short_room(rid)
+        mod = "+" if room.capacity_mod > 0 else ("-" if room.capacity_mod < 0 else " ")
         summary = summary_by_id.get(rid)
         if summary is not None:
-            members = ", ".join(summary.units) if summary.units else "（無人）"
-            if summary.burst:
-                state = "💥 **バースト（報酬0）**"
-            elif summary.units:
-                state = f"✅ 生存（報酬/人 {summary.reward_per_unit:.2f}）"
-            else:
-                state = "— 空室"
-            lines.append(
-                f"{mark}**{rid}**｜報酬 `{room.reward}`｜定員 `{len(summary.units)}/{room.capacity}`{mod_note}｜{state}\n"
-                f"　滞在: `{members}`"
-            )
+            units = summary.units
+            state = "💥バースト" if summary.burst else (f"✅{summary.reward_per_unit:.2f}" if units else "— 空室")
         else:
-            occupants = tuple(uid for uid in game.alive_units() if game.positions[uid] == rid)
-            members = ", ".join(occupants) if occupants else "（無人）"
-            lines.append(
-                f"{mark}**{rid}**｜次報酬 `{room.reward}`｜定員 `{room.capacity}`{mod_note}｜現在 `{len(occupants)}体`\n"
-                f"　現在位置: `{members}`"
-            )
-    return lines
+            units = tuple(uid for uid in game.alive_units() if game.positions[uid] == rid)
+            state = "⏳待機"
+        mark = ">" if highlight and rid in highlight else " "
+        rows.append(f"{mark}{sr}   {room.reward}  {len(units)}/{room.capacity}{mod}  {state}")
+        members = ", ".join(units) if units else "無人"
+        prefix = "👉 " if highlight and rid in highlight else ""
+        occ_lines.append(f"{prefix}**{sr}** `{members}`")
+    return "```\n" + "\n".join(rows) + "\n```\n" + "\n".join(occ_lines)
+
+
+def _fmt_move(move: rules.MoveLog) -> str:
+    src, dst = _short_room(move.src), _short_room(move.dst)
+    if move.src != move.dst:
+        return f"**`{move.unit_id}:{src}→{dst}`**"
+    return f"`{move.unit_id}:{src}(留)`"
 
 
 def _recent_move_lines(game: rules.ManhuntGame) -> list[str]:
     latest = game.latest_turn()
     if latest is None:
         return ["（まだ移動ログはありません）"]
-    return [f"`{m.unit_id}: {m.src} -> {m.dst}`" for m in latest.moves]
+    formatted = [_fmt_move(m) for m in latest.moves]
+    return [" ｜ ".join(formatted[i : i + 2]) for i in range(0, len(formatted), 2)]
 
 
 def _shot_lines(game: rules.ManhuntGame) -> list[str]:
@@ -86,12 +89,12 @@ def _shot_lines(game: rules.ManhuntGame) -> list[str]:
 
 
 def _next_rooms_lines(game: rules.ManhuntGame) -> list[str]:
-    lines: list[str] = []
+    items: list[str] = []
     for rid in rules.ROOM_IDS:
         room = game.next_rooms[rid]
-        mod_note = f" ({room.capacity_mod:+d})" if room.capacity_mod else ""
-        lines.append(f"**{rid}**｜報酬 `{room.reward}`｜定員 `{room.capacity}`{mod_note}")
-    return lines
+        mod = f"({room.capacity_mod:+d})" if room.capacity_mod else ""
+        items.append(f"**{_short_room(rid)}** 報`{room.reward}` 定`{room.capacity}`{mod}")
+    return [" ｜ ".join(items[:2]), " ｜ ".join(items[2:])]
 
 
 def _jackpot_lines(match: ManhuntMatch) -> list[str]:
@@ -148,23 +151,28 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
         else "🔒 裏ノルマ: 未達成（達成時に全員へ通知）"
     )
     pending_note = (
-        f"\n🔧 次ターン定員予約: `{game.pending_capacity_mod[0]}` ({game.pending_capacity_mod[1]:+d})"
+        f"\n🔧 次ターン定員予約: `{_short_room(game.pending_capacity_mod[0])}` ({game.pending_capacity_mod[1]:+d})"
         if game.pending_capacity_mod
+        else ""
+    )
+    guard_raise_note = (
+        f"　｜　💰 黒服が次T倍プッシュ({game.bet_rate * 2}倍)予約"
+        if rules.ROLE_GUARD in game.raise_reservations
         else ""
     )
     desc = (
         f"🕶️ 黒服: **{guard_name}**　vs　🎭 潜伏者: **{hider_name}**\n"
-        f"ターン: **{game.turn} / {rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（賭け金 **{ui.pelica(match.current_stake)}**）\n"
-        f"⏱️ 黒服残り時間: **{clock_rem}秒**　｜　🔫 残弾: **{game.bullets}/{rules.BULLETS}**\n"
-        f"{quota_text}{pending_note}\n"
+        f"ターン: **{game.turn}/{rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（**{ui.pelica(match.current_stake)}**）\n"
+        f"⏱️ 黒服残時間: **{clock_rem}秒**　｜　🔫 残弾: **{game.bullets}/{rules.BULLETS}**（1T最大{rules.MAX_SHOTS_PER_TURN}発）\n"
+        f"{quota_text}{guard_raise_note}{pending_note}\n"
         f"状態: {_phase_label(game)}{_deadline_tag(match)}\n"
     )
     if match.status_line:
         desc += f"\n> {match.status_line}"
     embed = ui.embed(_title(match), desc, ui.DARK)
     embed.add_field(
-        name="🏠 4部屋の状況（環状: room_1 ↔ room_2 ↔ room_3 ↔ room_4 ↔ room_1）",
-        value="\n".join(_room_lines(match, game)),
+        name="🏠 4部屋の状況（環状: R1↔R2↔R3↔R4↔R1）",
+        value=_board_block(game),
         inline=False,
     )
     embed.add_field(name="📜 直近の移動ログ", value="\n".join(_recent_move_lines(game)), inline=False)
@@ -178,21 +186,37 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
     return embed
 
 
+def _hider_choices_block(game: rules.ManhuntGame) -> str:
+    stay, left, right = game.hider_reachable()
+    rows = ["方向  部屋  報  定  現人数"]
+    for arrow, rid in (("⬅️左", left), ("⏺️留", stay), ("➡️右", right)):
+        room = game.rooms[rid]
+        cnt = sum(1 for u in game.alive_units() if game.positions[u] == rid)
+        mod = "+" if room.capacity_mod > 0 else ("-" if room.capacity_mod < 0 else " ")
+        rows.append(f"{arrow} {_short_room(rid)}   {room.reward}  {room.capacity}{mod}  {cnt}体")
+    return "```\n" + "\n".join(rows) + "\n```"
+
+
 def hider_embed(match: ManhuntMatch) -> discord.Embed:
-    """潜伏者本人専用の秘匿 Embed（自分の番号・現在地・裏ノルマ進捗）。"""
+    """潜伏者本人専用の秘匿 Embed（自分の番号・現在地・3択比較・裏ノルマ進捗）。"""
     game = match.game
     if game is None:
         return ui.embed("🎭 潜伏者パネル", "試合開始待ちです。", ui.INFO)
     cur = game.hider_room()
     stay, left, right = game.hider_reachable()
     clock_rem = int(match.live_guard_clock())
-    quota_status = "達成済み！（最終ターン終了まで逃げ切れ！）" if game.quota_achieved else "未達成"
+    quota_status = "達成済み！（最終ターン生存で勝利）" if game.quota_achieved else "未達成"
+    reserve_note = (
+        f"\n💰 **次ターン倍プッシュ（{game.bet_rate * 2}倍）予約済み**（相手には非公開）"
+        if rules.ROLE_HIDER in game.raise_reservations
+        else ""
+    )
     desc = (
-        f"あなたの正体: **`{game.hider_unit}`**\n"
-        f"現在地: **`{cur}`**（左: `{left}` ／ 留: `{stay}` ／ 右: `{right}`）\n"
-        f"裏ノルマ進捗（バースト発生）: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**（{quota_status}）\n"
+        f"あなたの正体: **`{game.hider_unit}`**（現在地 `{_short_room(cur)}`）\n"
+        f"裏ノルマ進捗: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**（{quota_status}）\n"
         f"ターン: **{game.turn}/{rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（**{ui.pelica(match.current_stake)}**）\n"
-        f"黒服残時間: **{clock_rem}秒**　｜　残弾: **{game.bullets}/{rules.BULLETS}**\n"
+        f"黒服残時間: **{clock_rem}秒**　｜　残弾: **{game.bullets}/{rules.BULLETS}**"
+        f"{reserve_note}\n"
         f"フェーズ: {_phase_label(game)}{_deadline_tag(match)}"
     )
     if match.status_line:
@@ -201,8 +225,13 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
         "🎭 潜伏者専用パネル（あなただけに見えています）", desc, ui.GOLD if game.quota_achieved else ui.INFO
     )
     embed.add_field(
-        name="🏠 各部屋の報酬と定員（👉 が移動候補）",
-        value="\n".join(_room_lines(match, game, highlight={stay, left, right})),
+        name="🧭 移動先の3択（報酬・定員・現在人数）",
+        value=_hider_choices_block(game),
+        inline=False,
+    )
+    embed.add_field(
+        name="🏠 全体盤面（👉 が移動可能）",
+        value=_board_block(game, highlight={stay, left, right}),
         inline=False,
     )
     if game.next_rooms and game.phase == rules.PHASE_GUARD:
@@ -301,17 +330,20 @@ class ModifyCapacityView(discord.ui.View):
     def __init__(self, match: ManhuntMatch) -> None:
         super().__init__(timeout=45)
         self.match = match
-        next_rooms = match.game.next_rooms if match.game is not None else {}
+        game = match.game
+        next_rooms = game.next_rooms if game is not None else {}
         for rid in rules.ROOM_IDS:
             nr = next_rooms.get(rid)
+            sr = _short_room(rid)
+            occ = sum(1 for u in game.alive_units() if game.positions[u] == rid) if game is not None else 0
             if nr is not None:
                 plus_cap = min(rules.CAPACITY_MOD_MAX, nr.capacity + 1)
                 minus_cap = max(rules.CAPACITY_MOD_MIN, nr.capacity - 1)
-                plus_lbl = f"{rid} 報{nr.reward} ({nr.capacity}→{plus_cap})"
-                minus_lbl = f"{rid} 報{nr.reward} ({nr.capacity}→{minus_cap})"
+                plus_lbl = f"{sr} 報{nr.reward} {nr.capacity}→{plus_cap} (現{occ}体)"
+                minus_lbl = f"{sr} 報{nr.reward} {nr.capacity}→{minus_cap} (現{occ}体)"
             else:
-                plus_lbl = f"{rid} +1"
-                minus_lbl = f"{rid} -1"
+                plus_lbl = f"{sr} +1"
+                minus_lbl = f"{sr} -1"
             self.add_item(ActionButton(plus_lbl, discord.ButtonStyle.success, 0, self._make_handler(rid, 1)))
             self.add_item(ActionButton(minus_lbl, discord.ButtonStyle.danger, 1, self._make_handler(rid, -1)))
 
@@ -340,10 +372,17 @@ class ShootUnitView(discord.ui.View):
         super().__init__(timeout=45)
         self.match = match
         assert match.game is not None
+        game = match.game
+        burst_counts = rules.unit_burst_counts(game.history)
+        latest = game.latest_turn()
+        latest_burst_units = {u for s in latest.summaries if s.burst for u in s.units} if latest else set()
         for idx, uid in enumerate(rules.UNIT_IDS):
-            alive = uid in match.game.alive
-            room = match.game.positions[uid]
-            label = f"🎯 {uid} ({room})" if alive else f"💀 {uid} (済)"
+            alive = uid in game.alive
+            room = _short_room(game.positions[uid])
+            cnt = burst_counts[uid]
+            star = "★" if uid in latest_burst_units else ""
+            burst_tag = f" {star}💥{cnt}" if cnt else ""
+            label = f"🎯 {uid} {room}{burst_tag}" if alive else f"💀 {uid} (済)"
             self.add_item(
                 ActionButton(
                     label,
@@ -386,15 +425,20 @@ class HiderConsoleView(discord.ui.View):
         if self.match.finished or game is None:
             return
         stay, left, right = game.hider_reachable()
+        r_left, r_stay, r_right = game.rooms[left], game.rooms[stay], game.rooms[right]
         can_move = self.match.stage == engine.STAGE_PLAYING and game.phase == rules.PHASE_MOVE
         self.add_item(
             ActionButton(
-                f"⬅️ 左へ ({left})", discord.ButtonStyle.primary, 0, self._move(rules.MOVE_LEFT), disabled=not can_move
+                f"⬅️ 左 {_short_room(left)} (報{r_left.reward}/定{r_left.capacity})",
+                discord.ButtonStyle.primary,
+                0,
+                self._move(rules.MOVE_LEFT),
+                disabled=not can_move,
             )
         )
         self.add_item(
             ActionButton(
-                f"⏺️ 留まる ({stay})",
+                f"⏺️ 留 {_short_room(stay)} (報{r_stay.reward}/定{r_stay.capacity})",
                 discord.ButtonStyle.secondary,
                 0,
                 self._move(rules.MOVE_STAY),
@@ -403,7 +447,11 @@ class HiderConsoleView(discord.ui.View):
         )
         self.add_item(
             ActionButton(
-                f"➡️ 右へ ({right})", discord.ButtonStyle.primary, 0, self._move(rules.MOVE_RIGHT), disabled=not can_move
+                f"➡️ 右 {_short_room(right)} (報{r_right.reward}/定{r_right.capacity})",
+                discord.ButtonStyle.primary,
+                0,
+                self._move(rules.MOVE_RIGHT),
+                disabled=not can_move,
             )
         )
         if game.phase == rules.PHASE_RAISE_RESPONSE and game.raise_by == rules.ROLE_GUARD:
@@ -412,24 +460,17 @@ class HiderConsoleView(discord.ui.View):
             )
             self.add_item(ActionButton("🏳️ フォールド", discord.ButtonStyle.danger, 1, self._respond(False)))
             return
-        can_raise = (
+        reserved = rules.ROLE_HIDER in game.raise_reservations
+        can_reserve = (
             self.match.stage == engine.STAGE_PLAYING
-            and game.phase == rules.PHASE_RAISE
-            and not game.raise_used_this_turn
+            and game.phase in (rules.PHASE_MOVE, rules.PHASE_GUARD)
+            and game.turn < rules.MAX_TURNS
+            and not reserved
             and game.bet_rate * 2 <= rules.MAX_BET_RATE
         )
-        can_pass = (
-            self.match.stage == engine.STAGE_PLAYING
-            and game.phase == rules.PHASE_RAISE
-            and rules.ROLE_HIDER not in game.passed_raise
-        )
+        lbl = "✅ 倍プッシュ予約済" if reserved else f"💰 次T倍プッシュ予約 ({game.bet_rate * 2}倍)"
         self.add_item(
-            ActionButton(
-                "💰 倍プッシュ (double_bet)", discord.ButtonStyle.danger, 1, self._double_bet, disabled=not can_raise
-            )
-        )
-        self.add_item(
-            ActionButton("▶ レイズせず進む", discord.ButtonStyle.secondary, 1, self._pass_raise, disabled=not can_pass)
+            ActionButton(lbl, discord.ButtonStyle.danger, 1, self._reserve_double_bet, disabled=not can_reserve)
         )
 
     def _move(self, move_kind: str) -> Callable[[discord.Interaction], Awaitable[None]]:
@@ -441,17 +482,11 @@ class HiderConsoleView(discord.ui.View):
 
         return on_click
 
-    async def _double_bet(self, interaction: discord.Interaction) -> None:
+    async def _reserve_double_bet(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.match.hider_id:
             return await _say(interaction, "潜伏者専用の操作です。")
         await interaction.response.defer()
-        await _handle_result(interaction, await self.match.declare_double_bet(interaction.user.id))
-
-    async def _pass_raise(self, interaction: discord.Interaction) -> None:
-        if interaction.user.id != self.match.hider_id:
-            return await _say(interaction, "潜伏者専用の操作です。")
-        await interaction.response.defer()
-        await _handle_result(interaction, await self.match.pass_raise(interaction.user.id))
+        await _handle_result(interaction, await self.match.reserve_double_bet(interaction.user.id))
 
     def _respond(self, call: bool) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def on_click(interaction: discord.Interaction) -> None:
@@ -525,9 +560,11 @@ class PublicMatchView(discord.ui.View):
         can_shoot = (
             game.phase == rules.PHASE_GUARD and game.bullets > 0 and game.shots_this_turn < rules.MAX_SHOTS_PER_TURN
         )
-        can_raise = (
-            game.phase == rules.PHASE_RAISE
-            and not game.raise_used_this_turn
+        reserved = rules.ROLE_GUARD in game.raise_reservations
+        can_reserve = (
+            game.phase in (rules.PHASE_MOVE, rules.PHASE_GUARD)
+            and game.turn < rules.MAX_TURNS
+            and not reserved
             and game.bet_rate * 2 <= rules.MAX_BET_RATE
         )
         can_end = game.phase == rules.PHASE_GUARD
@@ -535,8 +572,9 @@ class PublicMatchView(discord.ui.View):
             ActionButton("🔧 定員操作", discord.ButtonStyle.primary, 0, self._open_modify_cap, disabled=not can_mod)
         )
         self.add_item(ActionButton("🎯 狙撃", discord.ButtonStyle.danger, 0, self._open_shoot, disabled=not can_shoot))
+        raise_lbl = "✅ 倍プッシュ予約済" if reserved else "💰 次T倍プッシュ予約"
         self.add_item(
-            ActionButton("💰 倍プッシュ", discord.ButtonStyle.danger, 0, self._double_bet, disabled=not can_raise)
+            ActionButton(raise_lbl, discord.ButtonStyle.danger, 0, self._reserve_double_bet, disabled=not can_reserve)
         )
         self.add_item(
             ActionButton("⏭️ ターン終了", discord.ButtonStyle.success, 0, self._end_turn, disabled=not can_end)
@@ -549,13 +587,6 @@ class PublicMatchView(discord.ui.View):
                 ActionButton(f"✅ コール（{game.bet_rate * 2}倍）", discord.ButtonStyle.success, 1, self._respond(True))
             )
             self.add_item(ActionButton("🏳️ フォールド", discord.ButtonStyle.danger, 1, self._respond(False)))
-        elif game.phase == rules.PHASE_RAISE:
-            can_pass = rules.ROLE_GUARD not in game.passed_raise
-            self.add_item(
-                ActionButton(
-                    "▶ レイズせず進む", discord.ButtonStyle.secondary, 1, self._pass_raise, disabled=not can_pass
-                )
-            )
         self.add_item(ActionButton("🕶️ 潜伏者パネル", discord.ButtonStyle.primary, 1, self._open_hider_panel))
         self.add_item(ActionButton("📜 過去ログ", discord.ButtonStyle.secondary, 1, self._show_history))
 
@@ -599,17 +630,11 @@ class PublicMatchView(discord.ui.View):
             ephemeral=True,
         )
 
-    async def _double_bet(self, interaction: discord.Interaction) -> None:
+    async def _reserve_double_bet(self, interaction: discord.Interaction) -> None:
         if not await self._require_guard(interaction):
             return
         await interaction.response.defer()
-        await _handle_result(interaction, await self.match.declare_double_bet(interaction.user.id))
-
-    async def _pass_raise(self, interaction: discord.Interaction) -> None:
-        if not await self._require_guard(interaction):
-            return
-        await interaction.response.defer()
-        await _handle_result(interaction, await self.match.pass_raise(interaction.user.id))
+        await _handle_result(interaction, await self.match.reserve_double_bet(interaction.user.id))
 
     def _respond(self, call: bool) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def on_click(interaction: discord.Interaction) -> None:

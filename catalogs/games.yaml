@@ -176,7 +176,6 @@ manhunt:
   max_shots_per_turn: 1
   guard_clock_seconds: 90
   move_seconds: 15
-  raise_seconds: 10
   raise_response_seconds: 20
   hider_ready_seconds: 30
   join_seconds: 60
