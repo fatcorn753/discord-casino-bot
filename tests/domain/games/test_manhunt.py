@@ -156,18 +156,20 @@ def test_shoot_unit_miss_hit_eliminated_and_empty_bullets():
     assert game.winner == rules.ROLE_GUARD
     assert game.end_reason == rules.END_SNIPED
 
-    # 別試合で Turn 1 と Turn 2 に 1 発ずつ外したら Turn 3 で 3 発目は撃てない
+    # 別試合で Turn 1 と Turn 2 に 1 発ずつ外したら残弾切れで即座に潜伏者勝利
     rng2 = random.Random(9)
     game2 = rules.ManhuntGame(rng2)
     npcs2 = [u for u in rules.UNIT_IDS if u != game2.hider_unit]
     game2.resolve_moves(rules.MOVE_STAY, rng2)
     assert game2.shoot_unit(npcs2[0]).ok
+    assert not game2.finished
     assert game2.end_guard_turn(rng2).ok
     game2.resolve_moves(rules.MOVE_STAY, rng2)
-    assert game2.shoot_unit(npcs2[1]).ok
-    assert game2.bullets == 0
-    assert game2.end_guard_turn(rng2).ok
-    game2.resolve_moves(rules.MOVE_STAY, rng2)
+    shot2 = game2.shoot_unit(npcs2[1])
+    assert shot2.ok and game2.bullets == 0
+    assert game2.finished
+    assert game2.winner == rules.ROLE_HIDER
+    assert game2.end_reason == rules.END_OUT_OF_AMMO
     empty = game2.shoot_unit(npcs2[2])
     assert not empty.ok
 

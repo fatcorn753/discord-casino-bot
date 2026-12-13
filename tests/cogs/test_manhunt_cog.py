@@ -293,6 +293,38 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
     assert_clean(bot, GUARD_UID, HIDER_UID)
 
 
+def test_guard_loses_immediately_when_out_of_ammo(bot, monkeypatch):
+    clock_now = [2500.0]
+    freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
+    deps = make_casino_deps(bot)
+    pub_msg = Message()
+
+    async def scenario():
+        m = must(await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, pub_msg)), deps, 250, rules.ROLE_GUARD))
+        await m.join(HIDER_UID, "u2")
+        await m.mark_hider_ready(HIDER_UID)
+        game = must(m.game)
+        npcs = [u for u in rules.UNIT_IDS if u != game.hider_unit]
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        assert await m.shoot_unit(GUARD_UID, npcs[0]) is None
+        assert not game.finished
+        clock_now[0] += 3.0
+        assert await m.end_turn(GUARD_UID) is None
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        assert await m.shoot_unit(GUARD_UID, npcs[1]) is None
+        m.close()
+        return m
+
+    m = run(scenario())
+    assert m.stage == engine.STAGE_DONE
+    assert must(m.game).winner == rules.ROLE_HIDER
+    assert must(m.game).end_reason == rules.END_OUT_OF_AMMO
+    assert "残弾を撃ち尽くした" in _embed_text(pub_msg.edits[-1]["embed"])
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(250 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 250
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+
 def test_guard_clock_expiry_grants_hider_victory(bot, monkeypatch):
     clock_now = [3000.0]
     freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
