@@ -222,7 +222,15 @@ def open_repositories(
     events = EventRepo(db, strict=strict)
     pachinko = PachinkoRepo(db, strict=strict)
     relics = RelicRepo(db, account, strict=strict, inventory=inventory)
-    market = MarketDataRepo(db, strict=strict)
+    market = MarketDataRepo(
+        db,
+        corporate_action_hooks=(
+            lambda sym, kind, ratio, price: crypto.apply_corporate_action(sym, kind, ratio, price),
+            lambda sym, kind, ratio, price: margin.apply_corporate_action(sym, kind, ratio, price),
+            lambda sym, kind, ratio, price: options.apply_corporate_action(sym, kind, ratio, price),
+        ),
+        strict=strict,
+    )
     market_events = MarketEventRepo(db, strict=strict)
     records = RecordRepo(db, account, strict=strict, inventory=inventory, profile=profile)
     raffle = RaffleRepo(db, account, strict=strict)

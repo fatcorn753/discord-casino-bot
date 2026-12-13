@@ -211,3 +211,35 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
             profit=proceeds - removed,
             tax=tax,
         )
+
+    def apply_corporate_action(self, symbol: str, kind: str, ratio: int, current_price: float) -> None:
+        """株式分割・株式併合を現物保有（crypto）へ反映する（#311）。"""
+        with self._db.tx():
+            if kind == "split":
+                self._conn.execute("UPDATE crypto SET units = units * ? WHERE symbol = ?", (ratio, symbol))
+                return
+            rows = self._all(
+                "SELECT guild_id, user_id, units, cost FROM crypto WHERE symbol = ? AND units > 0", (symbol,)
+            )
+            for r in rows:
+                self._merge_spot_row(r, symbol, ratio, current_price)
+
+    def _merge_spot_row(self, r: dict, symbol: str, ratio: int, current_price: float) -> None:
+        units, cost = int(r["units"]), int(r["cost"])
+        new_units, rem = divmod(units, ratio)
+        cash = round(current_price * rem / market_mod.UNIT) if rem > 0 else 0
+        if cash > 0:
+            self._account.apply(
+                int(r["guild_id"]), int(r["user_id"]), cash, f"株式併合端数精算:{symbol}", kind="crypto_sell"
+            )
+        if new_units == 0:
+            self._conn.execute(
+                "DELETE FROM crypto WHERE guild_id = ? AND user_id = ? AND symbol = ?",
+                (r["guild_id"], r["user_id"], symbol),
+            )
+            return
+        new_cost = cost * new_units // units
+        self._conn.execute(
+            "UPDATE crypto SET units = ?, cost = ? WHERE guild_id = ? AND user_id = ? AND symbol = ?",
+            (new_units, new_cost, r["guild_id"], r["user_id"], symbol),
+        )

@@ -18,6 +18,9 @@ BASE_RISK_FREE_PER_DAY = get_catalogs().teiai().cir_mu_per_day  # 平時の長�
 
 MIN_PRICE = _CFG.min_price
 MAX_PRICE = _CFG.max_price
+SPLIT_TRIGGER = _CFG.split_trigger  # この価格以上で 1:SPLIT_RATIO 株式分割（#311）
+MERGE_TRIGGER = _CFG.merge_trigger  # この価格以下で SPLIT_RATIO:1 株式併合（#311）
+SPLIT_RATIO = _CFG.split_ratio
 EVENT_PROB = 1.0 / _CFG.event_interval_minutes  # 1日に2回ほど、有事（全銘柄が同じ向きに動く急騰・急落）が起こる
 EVENT_RANGE = _CFG.event_range  # 有事の大きさ（CSトークンで±1.5〜3.5%。ほかの銘柄は、値動きの大きさ σ の比をかける）
 EVENT_SCALE_MAX = _CFG.event_scale_max  # 有事の大きさにかける比の上限（NUMAバイオが、動きすぎないように）
@@ -48,6 +51,28 @@ CORRELATION = {c.pair: c.value for c in _CFG.correlations}
 NAME = CS.name
 START_PRICE = CS.start
 SIGMA = CS.sigma
+
+
+@dataclass(frozen=True)
+class CorporateAction:
+    """株式分割（split）または株式併合（merge）の定義（#311）。"""
+
+    symbol: str
+    kind: str  # "split" | "merge"
+    ratio: int
+    price_mult: float
+    units_mult: float
+
+
+def corporate_action_for(symbol: str, price: float, pin: int = 0) -> CorporateAction | None:
+    """ストップ高安の張り付き中（pin != 0）を除き、分割・併合の発動条件を満たせば CorporateAction を返す。"""
+    if pin != 0:
+        return None
+    if price >= SPLIT_TRIGGER:
+        return CorporateAction(symbol, "split", SPLIT_RATIO, 1.0 / SPLIT_RATIO, float(SPLIT_RATIO))
+    if price <= MERGE_TRIGGER:
+        return CorporateAction(symbol, "merge", SPLIT_RATIO, float(SPLIT_RATIO), 1.0 / SPLIT_RATIO)
+    return None
 
 
 def drift_per_day(sym: "Symbol", risk_free_per_day: float = BASE_RISK_FREE_PER_DAY) -> float:

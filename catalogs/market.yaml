@@ -2,6 +2,9 @@
 market:
   min_price: 20
   max_price: 50000
+  split_trigger: 20000.0
+  merge_trigger: 50.0
+  split_ratio: 10
   keep_days: 30
   confirm_from: 5000
   event_interval_minutes: 720

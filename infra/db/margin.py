@@ -801,3 +801,52 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 for symbol, side, loss in self._losscut_user_locked_for(gid, user_id, prices):
                     done.append((gid, user_id, symbol, side, loss))
         return done
+
+    def apply_corporate_action(self, symbol: str, kind: str, ratio: int, current_price: float) -> None:
+        """株式分割・株式併合を信用建玉（margin_positions）へ反映する（#311）。"""
+        with self._db.tx():
+            if kind == "split":
+                self._conn.execute("UPDATE margin_positions SET units = units * ? WHERE symbol = ?", (ratio, symbol))
+                return
+            rows = self._all(
+                "SELECT guild_id, user_id, side, units, entry_value, margin FROM margin_positions WHERE symbol = ?",
+                (symbol,),
+            )
+            for r in rows:
+                self._merge_margin_row(r, symbol, ratio, current_price)
+
+    def _merge_margin_row(self, r: dict, symbol: str, ratio: int, current_price: float) -> None:
+        units = int(r["units"])
+        entry_val = float(r["entry_value"])
+        margin = int(r["margin"])
+        side = str(r["side"])
+        new_units, rem = divmod(units, ratio)
+        rem_margin = int(margin * (rem / units)) if rem > 0 else 0
+        if rem > 0:
+            rem_entry = entry_val * (rem / units)
+            rem_val = current_price * rem / market_mod.UNIT
+            pnl = (rem_val - rem_entry) if side == "long" else (rem_entry - rem_val)
+            payout = max(0, round(rem_margin + pnl))
+            if payout > 0:
+                self._account.apply(
+                    int(r["guild_id"]), int(r["user_id"]), payout, f"株式併合端数精算:{symbol}", kind="margin_close"
+                )
+        if new_units == 0:
+            self._conn.execute(
+                "DELETE FROM margin_positions WHERE guild_id = ? AND user_id = ? AND symbol = ? AND side = ?",
+                (r["guild_id"], r["user_id"], symbol, side),
+            )
+            return
+        self._conn.execute(
+            "UPDATE margin_positions SET units = ?, entry_value = ?, margin = ? "
+            "WHERE guild_id = ? AND user_id = ? AND symbol = ? AND side = ?",
+            (
+                new_units,
+                entry_val * (new_units / units),
+                max(0, margin - rem_margin),
+                r["guild_id"],
+                r["user_id"],
+                symbol,
+                side,
+            ),
+        )

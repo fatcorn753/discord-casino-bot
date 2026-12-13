@@ -57,6 +57,9 @@ class PeriodConfig(PeriodContract):
 class MarketSection(MarketSectionContract):
     min_price: int = Field(gt=0)
     max_price: int = Field(gt=0)
+    split_trigger: float = Field(gt=0)
+    merge_trigger: float = Field(gt=0)
+    split_ratio: int = Field(ge=2)
     keep_days: int = Field(gt=0)
     confirm_from: int = Field(ge=0)
     event_interval_minutes: int = Field(gt=0)

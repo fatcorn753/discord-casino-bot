@@ -1,5 +1,7 @@
 """証券の市場価格・ストップ高安・チャート掲示。"""
 
+from collections.abc import Callable, Sequence
+
 from domain import market as market_mod
 from domain.errors import Failure
 from domain.market import DEFAULT
@@ -7,12 +9,22 @@ from domain.ports.contracts import ChartBoardRow, ChartPostRow, PricePoint
 from domain.ports.repos import IMarketDataRepo
 from infra.db.base import EcoDb, ScopedRepo
 
+CorporateActionHook = Callable[[str, str, int, float], None]
+
 
 class MarketDataRepo(ScopedRepo, IMarketDataRepo):
     """銘柄の価格履歴・理論価格・張り付き状態・チャート投稿管理。"""
 
-    def __init__(self, db: EcoDb, guild_id: int = 0, strict: bool = False) -> None:
+    def __init__(
+        self,
+        db: EcoDb,
+        *,
+        corporate_action_hooks: Sequence[CorporateActionHook] = (),
+        guild_id: int = 0,
+        strict: bool = False,
+    ) -> None:
         super().__init__(db, guild_id, strict)
+        self._corporate_action_hooks = tuple(corporate_action_hooks)
 
     def market_latest(self, symbol: str = DEFAULT) -> PricePoint | None:
         """いまの価格 (時刻, 価格, 出来事)。まだ無ければ None。時計が戻っても、最後に記録した行を最新とする。"""
@@ -70,6 +82,23 @@ class MarketDataRepo(ScopedRepo, IMarketDataRepo):
     def market_prune(self, before: float) -> None:
         with self._db.tx():
             self._conn.execute("DELETE FROM market_prices WHERE ts<?", (before,))
+
+    def apply_corporate_action(self, symbol: str, kind: str, ratio: int, current_price: float) -> None:
+        """株式分割（1:ratio）または株式併合（ratio:1）を単一トランザクションで一括適用する（#311）。"""
+        if ratio < 2 or kind not in ("split", "merge"):
+            return
+        price_mult = (1.0 / ratio) if kind == "split" else float(ratio)
+        with self._db.tx():
+            self._conn.execute(
+                "UPDATE market_prices SET price = ROUND(price * ?, 2) WHERE symbol = ?",
+                (price_mult, symbol),
+            )
+            self._conn.execute(
+                "UPDATE market_fair SET fair = ROUND(fair * ?, 2) WHERE symbol = ?",
+                (price_mult, symbol),
+            )
+            for hook in self._corporate_action_hooks:
+                hook(symbol, kind, ratio, current_price)
 
     def swap_chart_post(
         self, channel_id: int, message_id: int, guild_id: int, period: str, ts: float, symbol: str = DEFAULT
