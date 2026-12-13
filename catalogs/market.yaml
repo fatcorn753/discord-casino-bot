@@ -169,7 +169,7 @@ earnings:
   shop_truth: 0.65
   shop_stock: 5
   shop_step_pct: 0.5   # 週1決算メモのオークション価格: k枚売れるごとに (1+step) 倍へ逓増
-  shop_price_cap: 100000
+  shop_price_cap: 30000
 
 # 平時の噂（非公開材料）イベントと情報漏洩度（PIN）の確率過程（#155）
 rumor:

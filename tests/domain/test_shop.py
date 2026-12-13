@@ -72,7 +72,10 @@ def test_cannot_buy_unique_item_twice_or_without_money(eco):
 def test_consumables_stack_and_charge_per_unit(eco):
     eco.wallet.credit(1, 10_000, "テスト")
     assert buy(eco, shop.INSURANCE, qty=3).ok
-    assert eco.shop.inventory(1)[shop.INSURANCE] == 3 and eco.wallet.balance(1) == INITIAL_BALANCE + 10_000 - 2_000 * 3
+    assert (
+        eco.shop.inventory(1)[shop.INSURANCE] == 3
+        and eco.wallet.balance(1) == INITIAL_BALANCE + 10_000 - shop.BY_ID[shop.INSURANCE].price * 3
+    )
     assert buy(eco, shop.INSURANCE).ok and eco.shop.inventory(1)[shop.INSURANCE] == 4
 
 
@@ -499,7 +502,7 @@ def test_streak_guard_not_used_when_nothing_missed(eco):
 
 
 def test_streak_guard_price_and_use_message(cog, eco):
-    assert shop.BY_ID[shop.STREAK_GUARD].price == 16_000
+    assert shop.BY_ID[shop.STREAK_GUARD].price == 1_500
     eco.wallet.credit(1, 100_000, "テスト")
     buy(eco, shop.STREAK_GUARD)
     it = FakeInteraction()
@@ -529,7 +532,7 @@ def test_bankruptcy_lists_seized_items_but_not_collection_or_limited(eco):
     _seized(eco)
     listed = {e["item_id"]: e for e in eco.auction.auction_list(time.time())}
     assert listed[shop.STREAK_GUARD]["qty"] == 2 and CARD in listed
-    assert listed[shop.STREAK_GUARD]["price"] == round(16_000 * teiai.AUCTION_START)
+    assert listed[shop.STREAK_GUARD]["price"] == round(shop.BY_ID[shop.STREAK_GUARD].price * teiai.AUCTION_START)
     assert not any(
         shop.BY_ID[i].kind in (shop.COLLECTION, shop.TITLE) or shop.BY_ID[i].limited for i in listed
     )  # 称号・コレクション・限定品は出ない（称号は、そのまま没収）
@@ -553,7 +556,7 @@ def test_unsold_items_stay_on_the_shelf_at_the_floor_price(eco):
     now = time.time() + month
     shelf = {e["item_id"]: e for e in eco.auction.auction_list(now)}
     assert shelf[shop.STREAK_GUARD]["qty"] == 2  # 1か月たっても、売れ残りは棚に残る
-    assert shelf[shop.STREAK_GUARD]["price"] == round(16_000 * teiai.AUCTION_FLOOR)
+    assert shelf[shop.STREAK_GUARD]["price"] == round(shop.BY_ID[shop.STREAK_GUARD].price * teiai.AUCTION_FLOOR)
 
 
 def test_auction_buy_moves_item_pays_bank_and_blocks_non_katagi(eco):
@@ -562,7 +565,9 @@ def test_auction_buy_moves_item_pays_bank_and_blocks_non_katagi(eco):
     cash_before = eco.bank.bank_status(time.time())["cash"]
     res = eco.auction.auction_buy(2, shop.STREAK_GUARD, qty=2)
     assert res.ok and eco.shop.inventory(2)[shop.STREAK_GUARD] == 2
-    assert eco.wallet.balance(2) == INITIAL_BALANCE + 100_000 - 2 * round(16_000 * teiai.AUCTION_START)
+    assert eco.wallet.balance(2) == INITIAL_BALANCE + 100_000 - 2 * round(
+        shop.BY_ID[shop.STREAK_GUARD].price * teiai.AUCTION_START
+    )
     assert not any(e["item_id"] == shop.STREAK_GUARD for e in eco.auction.auction_list(time.time()))
     assert eco.bank.bank_status(time.time())["cash"] > cash_before  # 売上は帝愛の収入
     # 破産者（カタギでない）は、買えない。持っているものは買えない
