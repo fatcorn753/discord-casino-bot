@@ -16,6 +16,18 @@ from domain.games import manhunt as rules
 _log = logging.getLogger(__name__)
 
 
+_ROOM_LABELS: dict[str, str] = {
+    "room_1": "1号室",
+    "room_2": "2号室",
+    "room_3": "3号室",
+    "room_4": "4号室",
+}
+
+
+def _room_name(rid: str) -> str:
+    return _ROOM_LABELS.get(rid, rid)
+
+
 def _title(match: ManhuntMatch, suffix: str = "") -> str:
     prefix = match.skin.title_prefix if match.skin else ""
     return prefix + MANHUNT_TITLE + suffix
@@ -34,6 +46,32 @@ def _phase_label(game: rules.ManhuntGame) -> str:
     if game.phase == rules.PHASE_GUARD:
         return "🕶️ 黒服フェーズ（定員操作・狙撃・ターン終了）"
     return "🏁 決着"
+
+
+def _next_action_line(match: ManhuntMatch, *, for_hider: bool) -> str:
+    """いま誰がどのボタンを押せばよいかを 1 行で案内する。"""
+    game = match.game
+    if game is None:
+        return "潜伏者がパネルを開くと試合開始です。"
+    if game.phase == rules.PHASE_RAISE:
+        role = rules.ROLE_HIDER if for_hider else rules.ROLE_GUARD
+        if role in game.passed_raise:
+            return "⏳ 相手のレイズ選択を待っています…"
+        return "👉 `💰 倍プッシュ` でレート2倍を挑むか、`▶ レイズせず進む` を押してください"
+    if game.phase == rules.PHASE_RAISE_RESPONSE:
+        responder = rules.ROLE_GUARD if game.raise_by == rules.ROLE_HIDER else rules.ROLE_HIDER
+        if (responder == rules.ROLE_HIDER) == for_hider:
+            return f"👉 `✅ コール（{game.bet_rate * 2}倍）` で勝負を受けるか、`🏳️ フォールド` で降りてください"
+        return "⏳ 相手のコール／フォールド応答を待っています…"
+    if game.phase == rules.PHASE_MOVE:
+        if for_hider:
+            return "👉 あなたの番！ 下の **⬅️ 左 / ⏺️ 留まる / ➡️ 右** で移動先を選んでください"
+        return "⏳ 潜伏者が移動先を選んでいます…（黒服は待機）"
+    if game.phase == rules.PHASE_GUARD:
+        if for_hider:
+            return "⏳ 黒服が推理・操作中です…（結果が出るまで待機）"
+        return "👉 黒服の番！ 必要なら `🔧 定員操作`・`🎯 狙撃` → 最後に `⏭️ ターン終了`（持ち時間が減ります！）"
+    return ""
 
 
 def _deadline_tag(match: ManhuntMatch) -> str:
@@ -97,6 +135,43 @@ def _next_rooms_lines(game: rules.ManhuntGame) -> list[str]:
     return [" ｜ ".join(items[:2]), " ｜ ".join(items[2:])]
 
 
+def guide_embed() -> discord.Embed:
+    """試合中いつでも開ける初心者向けルール＆コツのカンペ（Ephemeral）。"""
+    e = ui.embed(
+        "❓ 黒服狙撃 — ルールとコツ",
+        f"7体のNPCに紛れた**潜伏者1体**を、**黒服**が全{rules.MAX_TURNS}ターンで見破って撃ち抜く 1on1 心理戦です。\n"
+        "4つの部屋は輪のように繋がっています：**1号室 ↔ 2号室 ↔ 3号室 ↔ 4号室 ↔ 1号室**",
+        ui.INFO,
+    )
+    e.add_field(
+        name="🏆 勝ち方",
+        value=(
+            f"• **🕶️ 黒服の勝ち**: 持ち時間 **{rules.GUARD_CLOCK_SECONDS}秒**・弾 **{rules.BULLETS}発**（1ターン最大1発）で潜伏者を撃ち抜く／潜伏者が裏ノルマ未達のまま最終ターンを終える\n"
+            f"• **🎭 潜伏者の勝ち**: 自分のいる部屋で**バースト（定員超過）を{rules.HIDER_BURST_QUOTA}回**起こし、最終ターン終了まで生き残る"
+        ),
+        inline=False,
+    )
+    e.add_field(
+        name="🔄 1ターンの流れ",
+        value=(
+            "1. **💰 レイズ判定**: 両者とも「倍プッシュ（レート2倍）」か「レイズせず進む」を選ぶ\n"
+            f"2. **🏃 潜伏者の移動**: 潜伏者が専用パネルから **⬅️左 / ⏺️留まる / ➡️右** を選ぶ（{rules.MOVE_SECONDS}秒以内）→ 全8体が一斉移動\n"
+            "3. **🕶️ 黒服の操作**: 必要なら `🔧 定員操作`（次ターンの部屋定員を±1）や `🎯 狙撃` を行い、`⏭️ ターン終了` で次へ"
+        ),
+        inline=False,
+    )
+    e.add_field(
+        name="💡 初心者のコツ（NPC のクセ）",
+        value=(
+            "• NPC は**「報酬が高く、バーストしにくい部屋」**に集まりやすいです\n"
+            "• **黒服のコツ**: バーストしそうな部屋へあえて突っ込む動きや、不自然な待機を見逃さない！ `🔧 定員操作` で定員を減らすと潜伏者の狙いが見えやすくなります\n"
+            "• **潜伏者のコツ**: NPC の流れに乗りつつ、人が集まる部屋へ飛び込んでバーストを狙おう（裏ノルマ達成後は全員に通知されるので、そこから逃げ切り勝負！）"
+        ),
+        inline=False,
+    )
+    return e
+
+
 def _jackpot_lines(match: ManhuntMatch) -> list[str]:
     lines = [
         f"# 💰 共有ジャックポット！！ 💰\n**{match.name_of(c.user_id)}** が **+{ui.pelica(c.jackpot_won)}** を総取り！"
@@ -122,10 +197,10 @@ def lobby_embed(match: ManhuntMatch) -> discord.Embed:
         f"💴 初期賭け金: **{ui.pelica(match.base_bet)}**（負けた側の賭け金から場代{int(rules.RAKE * 100)}%）\n"
         f"🎭 役職希望: **{role_pref}**\n"
         f"⏱️ 締切: <t:{int(match.closes_at)}:R>\n\n"
-        f"**ルール概要**\n"
-        f"• 8体（NPC 7体 + 潜伏者 1体）が環状の4部屋を移動\n"
-        f"• 潜伏者は6ターン中に**自分の部屋でバーストを2回**起こし生存すれば勝利\n"
-        f"• 黒服は持ち時間**90秒**・弾丸**2発**・毎ターン定員±1操作で潜伏者を撃ち抜けば勝利"
+        f"**ざっくりルール**（詳しくは下の `❓ ルール` ボタン）\n"
+        f"• 8体（NPC 7体＋潜伏者 1体）が環状の4部屋（1号室〜4号室）を移動\n"
+        f"• 🎭 **潜伏者**: 自分の部屋で**定員超過バーストを{rules.HIDER_BURST_QUOTA}回**起こして生き残れば勝ち\n"
+        f"• 🕶️ **黒服**: 持ち時間**{rules.GUARD_CLOCK_SECONDS}秒**・弾**{rules.BULLETS}発**・定員±1操作で潜伏者を撃ち抜けば勝ち"
     )
     return ui.embed(_title(match, " — 対戦募集"), body, ui.DARK)
 
@@ -166,6 +241,7 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
         f"⏱️ 黒服残時間: **{clock_rem}秒**　｜　🔫 残弾: **{game.bullets}/{rules.BULLETS}**（1T最大{rules.MAX_SHOTS_PER_TURN}発）\n"
         f"{quota_text}{guard_raise_note}{pending_note}\n"
         f"状態: {_phase_label(game)}{_deadline_tag(match)}\n"
+        f"{action_guide}\n"
     )
     if match.status_line:
         desc += f"\n> {match.status_line}"
@@ -224,6 +300,7 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
     embed = ui.embed(
         "🎭 潜伏者専用パネル（あなただけに見えています）", desc, ui.GOLD if game.quota_achieved else ui.INFO
     )
+    dir_tags = {left: "⬅️", stay: "⏺️", right: "➡️"}
     embed.add_field(
         name="🧭 移動先の3択（報酬・定員・現在人数）",
         value=_hider_choices_block(game),
@@ -332,6 +409,7 @@ class ModifyCapacityView(discord.ui.View):
         game = match.game
         next_rooms = game.next_rooms if game is not None else {}
         for rid in rules.ROOM_IDS:
+            rname = _room_name(rid)
             nr = next_rooms.get(rid)
             sr = _short_room(rid)
             occ = sum(1 for u in game.alive_units() if game.positions[u] == rid) if game is not None else 0
@@ -458,6 +536,7 @@ class HiderConsoleView(discord.ui.View):
                 ActionButton(f"✅ コール（{game.bet_rate * 2}倍）", discord.ButtonStyle.success, 1, self._respond(True))
             )
             self.add_item(ActionButton("🏳️ フォールド", discord.ButtonStyle.danger, 1, self._respond(False)))
+            self.add_item(ActionButton("❓ ルール", discord.ButtonStyle.secondary, 1, self._show_guide))
             return
         reserved = rules.ROLE_HIDER in game.raise_reservations
         can_reserve = (
@@ -471,6 +550,7 @@ class HiderConsoleView(discord.ui.View):
         self.add_item(
             ActionButton(lbl, discord.ButtonStyle.danger, 1, self._reserve_double_bet, disabled=not can_reserve)
         )
+        self.add_item(ActionButton("❓ ルール", discord.ButtonStyle.secondary, 1, self._show_guide))
 
     def _move(self, move_kind: str) -> Callable[[discord.Interaction], Awaitable[None]]:
         async def on_click(interaction: discord.Interaction) -> None:
@@ -495,6 +575,9 @@ class HiderConsoleView(discord.ui.View):
             await _handle_result(interaction, await self.match.respond_raise(interaction.user.id, call))
 
         return on_click
+
+    async def _show_guide(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_message(embed=guide_embed(), ephemeral=True)
 
 
 # --------------------------- 共有チャンネル操作パネル --------------------------- #
@@ -532,6 +615,10 @@ class LobbyView(discord.ui.View):
     async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
         await interaction.response.defer()
         await _handle_result(interaction, await self.match.cancel_lobby(interaction.user.id))
+
+    @discord.ui.button(label="❓ ルール", style=discord.ButtonStyle.secondary)
+    async def guide_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        await interaction.response.send_message(embed=guide_embed(), ephemeral=True)
 
 
 class PublicMatchView(discord.ui.View):
@@ -588,6 +675,7 @@ class PublicMatchView(discord.ui.View):
             self.add_item(ActionButton("🏳️ フォールド", discord.ButtonStyle.danger, 1, self._respond(False)))
         self.add_item(ActionButton("🕶️ 潜伏者パネル", discord.ButtonStyle.primary, 1, self._open_hider_panel))
         self.add_item(ActionButton("📜 過去ログ", discord.ButtonStyle.secondary, 1, self._show_history))
+        self.add_item(ActionButton("❓ ルール", discord.ButtonStyle.secondary, 1, self._show_guide))
 
     async def _require_guard(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.match.guard_id:
@@ -668,6 +756,9 @@ class PublicMatchView(discord.ui.View):
 
     async def _show_history(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_message(embed=history_embed(self.match), ephemeral=True)
+
+    async def _show_guide(self, interaction: discord.Interaction) -> None:
+        await interaction.response.send_message(embed=guide_embed(), ephemeral=True)
 
 
 # --------------------------- 投稿管理 --------------------------- #
