@@ -16,11 +16,13 @@ from domain.ports.bridges import (
     NoOpNoticeSink,
     NoOpOverdueLoanCollector,
     SeizureValueStep,
+    WorkingCapitalReader,
     noop_asset_seizure_step,
     noop_bankrupt_prep_hook,
     noop_debt_recovery_sink,
     noop_liquidation_step,
     noop_seizure_value_step,
+    noop_working_capital_reader,
 )
 from domain.ports.repos import IDebtRepo
 from infra.db.account import AccountCore
@@ -52,6 +54,7 @@ class DebtRepo(ScopedRepo, IDebtRepo):
         liquidation_step: LiquidationStep | None = None,
         seizure_value_step: SeizureValueStep | None = None,
         bankrupt_prep_hook: BankruptPrepHook | None = None,
+        working_capital_reader: WorkingCapitalReader | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -65,6 +68,13 @@ class DebtRepo(ScopedRepo, IDebtRepo):
         self._liquidation_step: LiquidationStep = liquidation_step or noop_liquidation_step
         self._seizure_value_step: SeizureValueStep = seizure_value_step or noop_seizure_value_step
         self._bankrupt_prep_hook: BankruptPrepHook = bankrupt_prep_hook or noop_bankrupt_prep_hook
+        self._working_capital_reader: WorkingCapitalReader = (
+            working_capital_reader if working_capital_reader is not None else noop_working_capital_reader
+        )
+
+    def seed_max_debt_for(self, guild_id: int, user_id: int, now: float) -> int:
+        """その人の種銭・信用借入の貸付後借金上限（基礎上限 + 運転資本による担保余力。#401・#402）。"""
+        return teiai.seed_max_debt(self._working_capital_reader(guild_id, user_id, now))
 
     # 身分・読み取り契約（IStatusReader）
 

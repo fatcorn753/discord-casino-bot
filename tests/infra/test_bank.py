@@ -248,6 +248,53 @@ def test_seed_is_refused_at_the_seed_debt_limit_before_grace_starts(eco):
     assert eco.wallet.balance(A) == 0  # 借金が増えても、手元が空でも自動貸付はしない
 
 
+def test_seed_post_loan_debt_cap_limits_partial_loan_and_credit(eco):
+    """#402: 種銭・補充・自動貸付・信用ダブルは貸付後の借金総額が上限を超えない範囲で貸す。"""
+    with eco.db.tx():
+        eco.account.ensure(G, A)
+        eco.account.add_debt_principal(G, A, teiai.SEED_MAX_DEBT - 2_000)
+        set_test_balance(eco, A, 0, guild_id=G)
+    assert eco.debt.can_borrow_for_bet(A, 2_000) == (True, "")
+    assert eco.debt.can_borrow_for_bet(A, 2_500)[1].code == "credit_debt_limit"
+    assert eco.debt.borrow_seed(A) == (True, 2_000)
+    assert eco.debt.debt_for(G, A) == teiai.SEED_MAX_DEBT
+    assert eco.debt.borrow_seed(A)[1].code == "seed_debt_limit"
+
+    # topup_seed_for も残枠（cap - debt）で頭打ちになる
+    with eco.db.tx():
+        eco.account.ensure(G, B)
+        eco.account.add_debt_principal(G, B, teiai.SEED_MAX_DEBT - 1_200)
+        set_test_balance(eco, B, 0, guild_id=G)
+        assert eco.debt.topup_seed_for(G, B) == 1_200
+    assert eco.debt.debt_for(G, B) == teiai.SEED_MAX_DEBT
+
+    # owe_for 時の自動貸付（_seed_if_empty_for）も残枠（cap - debt）で頭打ちになる
+    with eco.db.tx():
+        eco.account.ensure(G, T)
+        set_test_balance(eco, T, 0, guild_id=G)
+    go_into_debt(eco, T, teiai.SEED_MAX_DEBT - 1_500)
+    assert eco.wallet.balance(T) == 1_500
+    assert eco.debt.debt_for(G, T) == teiai.SEED_MAX_DEBT
+
+
+def test_seed_collateral_expands_cap_from_liquid_net(eco):
+    """#401: 正の運転資本（liquid_net）の 30% が貸付上限へ上乗せされる。"""
+    assert teiai.seed_max_debt(0) == teiai.SEED_MAX_DEBT
+    assert teiai.seed_max_debt(-10_000) == teiai.SEED_MAX_DEBT
+    assert teiai.seed_max_debt(20_000) == teiai.SEED_MAX_DEBT + int(20_000 * teiai.SEED_COLLATERAL_RATE)
+
+    # 帝愛信託に 38,000 を預けたうえで借金 18,000・手元 0 → liquid_net = 20,000 → 上限 = 18,000 + 6,000 = 24,000
+    eco.wallet.credit(A, 38_000, "テスト")
+    assert eco.bank.bank_deposit(A, 38_000, NOW)[0]
+    with eco.db.tx():
+        eco.account.add_debt_principal(G, A, teiai.SEED_MAX_DEBT)
+        set_test_balance(eco, A, 0, guild_id=G)
+    cap = eco.debt.seed_max_debt_for(G, A, time.time())
+    assert cap == teiai.SEED_MAX_DEBT + int(20_000 * teiai.SEED_COLLATERAL_RATE)
+    assert eco.debt.borrow_seed(A) == (True, teiai.SEED)
+    assert eco.debt.debt_for(G, A) == teiai.SEED_MAX_DEBT + teiai.SEED
+
+
 def test_no_automatic_seed_or_topup_during_grace(eco):
     go_into_debt(eco, A, OVER)
     assert eco.bank.grace_until(A) is not None

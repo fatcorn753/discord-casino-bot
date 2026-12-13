@@ -274,6 +274,8 @@ def open_repositories(
         debtor_risk_reader=_read_debtor_risks,
         strict=strict,
     )
+    # P2P・共済のペア上限および帝愛の種銭担保余力は運転資本（B/S の liquid_net）から算定する。assets は後で組み立てるので遅延解決
+    working_capital_reader = lazy_working_capital_reader(lambda: assets.working_capital_for)
     debt = DebtRepo(
         db,
         account,
@@ -285,6 +287,7 @@ def open_repositories(
         liquidation_step=lazy_liquidation_step(lambda: liquidation_step),
         seizure_value_step=lazy_seizure_value_step(lambda: seizure_value_step),
         bankrupt_prep_hook=lazy_bankrupt_prep_hook(lambda: bankrupt_prep_hook),
+        working_capital_reader=working_capital_reader,
         strict=strict,
     )
     polls = PollRepo(db, account, bank, strict=strict)
@@ -337,8 +340,6 @@ def open_repositories(
     options = OptionRepo(
         db, account, market, market_events, earnings, bank, debt, strict=strict, tax=bank.charge_gains_tax_for
     )
-    # P2P・共済のペア上限は支払う側の運転資本（B/S の liquid_net）から算定する。assets は後で組み立てるので遅延解決
-    working_capital_reader = lazy_working_capital_reader(lambda: assets.working_capital_for)
     p2p = P2PRepo(
         db,
         account,

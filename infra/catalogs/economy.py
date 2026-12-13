@@ -146,6 +146,7 @@ class TeiaiCatalog(TeiaiCatalogContract):
     debt_interest_cap_mult: float = Field(ge=1)
     grace_debt: int = Field(gt=0)
     seed_max_debt: int = Field(gt=0)
+    seed_collateral_rate: float = Field(ge=0, le=1)
     grace_hours: int = Field(gt=0)
     grace_penalty_half_life_days: float = Field(gt=0)
     grace_min_hours: float = Field(gt=0)
