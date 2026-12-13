@@ -78,20 +78,8 @@ class DebtRepo(Base):
     def can_borrow_for_bet(self, user_id: int, need: int) -> Outcome[str]:
         return self.can_borrow_for_bet_for(self._g(), user_id, need)
 
-    def _seed_if_empty_for(self, guild_id: int, user_id: int) -> int:
-        now = self._now()
-        cap = self.seed_max_debt_for(guild_id, user_id, now)
-        if self._seed_blocked_for(guild_id, user_id, now, limit=cap):
-            return 0
-        debt = self._account.debt(guild_id, user_id)
-        if debt > 0 and self._account.raw_balance(guild_id, user_id) == 0:
-            loan = min(teiai.SEED, max(0, cap - debt))
-            if loan > 0:
-                self.seed_for(guild_id, user_id, loan)
-                return loan
-        return 0
-
     def topup_seed_for(self, guild_id: int, user_id: int) -> int:
+        """借金中で手元が種銭枠（SEED）未満なら、貸付上限の範囲で枠まで自動補充する（#421）。"""
         now = self._now()
         cap = self.seed_max_debt_for(guild_id, user_id, now)
         if self._seed_blocked_for(guild_id, user_id, now, limit=cap):
@@ -131,5 +119,5 @@ class DebtRepo(Base):
             kind="debt_incurrence_memo",
         )
         self._bank.grace_update_for(guild_id, user_id, now)  # 猶予入りの判定を先に。猶予中・大借金には種銭を貸さない
-        self._seed_if_empty_for(guild_id, user_id)
+        self.topup_seed_for(guild_id, user_id)
         return need

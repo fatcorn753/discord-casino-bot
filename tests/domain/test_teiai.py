@@ -1088,3 +1088,37 @@ def test_daily_skim_goes_to_the_bank_and_other_servers_have_their_own(eco):
     other = eco.for_guild(99)
     assert other.bank.bank_status(other.db.now_ts())["cash"] == 0  # サーバーごとに別々
     assert other.bank.house_account() == {"balance": 0, "skimmed": 0}
+
+
+def test_auto_seed_topup_after_casino_loss_and_debt_incurrence(eco):
+    """#421: 借金中のプレイヤーがカジノ精算や追加借金で種銭枠（3,000）未満になると自動で枠まで補充される。"""
+    # 1) 借金中: 3,000 から 1,000 賭けて負ける → 残高 2,000 < 3,000 のため 1,000 自動補充
+    indebt(eco, U, debt=5_000, balance=3_000)
+    eid = eco.escrow.place_bet(U, 1_000, "スロット")
+    assert eid is not None
+    assert eco.escrow.settle(eid, 0, "スロット") == -1_000
+    assert eco.wallet.balance(U) == teiai.SEED
+    assert eco.debt.debt(U) == 6_000
+
+    # 2) カタギは負けて残高 0 になっても自動で借金にならない
+    katagi = 2
+    assert eco.wallet.balance(katagi) == 1_000
+    eid_k = eco.escrow.place_bet(katagi, 1_000, "スロット")
+    assert eid_k is not None
+    assert eco.escrow.settle(eid_k, 0, "スロット") == -1_000
+    assert eco.wallet.balance(katagi) == 0 and eco.debt.debt(katagi) == 0
+
+    # 3) 借金中かつ貸付上限（SEED_MAX_DEBT）付近では上限の範囲内だけ補充される
+    near_cap = 3
+    indebt(eco, near_cap, debt=teiai.SEED_MAX_DEBT - 500, balance=3_000)
+    eid_c = eco.escrow.place_bet(near_cap, 2_000, "スロット")
+    assert eid_c is not None
+    eco.escrow.settle(eid_c, 0, "スロット")
+    assert eco.wallet.balance(near_cap) == 1_500
+    assert eco.debt.debt(near_cap) == teiai.SEED_MAX_DEBT
+
+    # 4) 返済で残高が 3,000 未満になっても自動補充は発動しない
+    repayer = 4
+    indebt(eco, repayer, debt=5_000, balance=3_500)
+    assert eco.debt.repay_debt(repayer, 2_000)[0]
+    assert eco.wallet.balance(repayer) == 1_500 and eco.debt.debt(repayer) == 3_000

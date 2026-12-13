@@ -133,6 +133,8 @@ class EscrowRepo(ScopedRepo, IEscrowRepo):
             taken = max(penalty, 0)
             net = total - amount - taken
             self._account.record_game_result(gid, user_id, total, net)
+            # #421: 借金中のプレイヤーがカジノ精算で種銭枠（SEED）未満になったら、上限の範囲で自動補充する
+            self._debt.topup_seed_for(gid, user_id)
             return net, taken, insured
 
     def jackpot_pool(self) -> int:
