@@ -89,7 +89,7 @@ def _skin_line(table: ChinchiroTable, r: engine.SeatResult, best_kind: str) -> s
 
 
 def _pot_text(table: ChinchiroTable) -> str:
-    return f"賭け金: **{ui.pelica(table.bet)}**（全員同じ）　場代: 負けた分の{int(rules.TABLE_RAKE * 100)}%"
+    return f"賭け金: **{ui.pelica(table.bet)}**（全員同じ）　場代: 合計の{int(rules.TABLE_RAKE * 100)}%"
 
 
 # --------------------------- 表示 --------------------------- #

@@ -276,46 +276,46 @@ def test_unit_burst_counts_public_history():
 
 def test_pvp_payouts_rake_and_loot_slide_zero_sum():
     win, lose = rules.pvp_payouts(1_000)
-    assert win == 1_900 and lose == 0
-    assert win + lose == 1_900
+    assert win == 1_960 and lose == 0
+    assert win + lose == 1_960
 
-    # 潜伏者勝利（6T生存）: 戦利品30%満額で +90% / 未達分は黒服へ防衛返還
+    # 潜伏者勝利（6T生存）: 戦利品30%満額で +96% / 未達分は黒服へ防衛返還
     assert rules.pvp_payouts(
         1_000, winner=rules.ROLE_HIDER, end_reason=rules.END_SURVIVED_QUOTA, hider_reward_score=0.0
-    ) == (1_600, 300)
+    ) == (1_660, 300)
     assert rules.pvp_payouts(
         1_000, winner=rules.ROLE_HIDER, end_reason=rules.END_SURVIVED_QUOTA, hider_reward_score=5.0
-    ) == (1_750, 150)
+    ) == (1_810, 150)
     assert rules.pvp_payouts(
         1_000, winner=rules.ROLE_HIDER, end_reason=rules.END_SURVIVED_QUOTA, hider_reward_score=12.0
-    ) == (1_900, 0)
+    ) == (1_960, 0)
 
     # 黒服勝利（狙撃 / ノルマ阻止）: 潜伏者が稼いだ戦利品分だけ差し引き
     assert rules.pvp_payouts(1_000, winner=rules.ROLE_GUARD, end_reason=rules.END_SNIPED, hider_reward_score=0.0) == (
-        1_900,
+        1_960,
         0,
     )
     assert rules.pvp_payouts(1_000, winner=rules.ROLE_GUARD, end_reason=rules.END_SNIPED, hider_reward_score=5.0) == (
-        1_750,
+        1_810,
         150,
     )
     assert rules.pvp_payouts(
         1_000, winner=rules.ROLE_GUARD, end_reason=rules.END_QUOTA_FAILED, hider_reward_score=10.0
-    ) == (1_600, 300)
+    ) == (1_660, 300)
 
     # 途中決着（時間切れ・残弾切れ・フォールド）は報酬スコアに関わらず満額
     for reason in (rules.END_CLOCK_EXPIRED, rules.END_OUT_OF_AMMO, rules.END_FOLDED):
         assert rules.pvp_payouts(1_000, winner=rules.ROLE_HIDER, end_reason=reason, hider_reward_score=10.0) == (
-            1_900,
+            1_960,
             0,
         )
 
-    # 全パターンで合計支払が常に 1.9 * stake に一致（錬金不可）
+    # 全パターンで合計支払が常に 1.96 * stake に一致（場代は総ポット合計の 2%・錬金不可）
     for reason in (rules.END_SNIPED, rules.END_QUOTA_FAILED, rules.END_SURVIVED_QUOTA, rules.END_FOLDED):
         for role in (rules.ROLE_GUARD, rules.ROLE_HIDER):
             for score in (0.0, 2.5, 5.0, 10.0, 15.0):
                 win_pay, lose_pay = rules.pvp_payouts(1_000, winner=role, end_reason=reason, hider_reward_score=score)
-                assert win_pay + lose_pay == 1_900
+                assert win_pay + lose_pay == 1_960
 
 
 def test_hider_reward_score_tracks_only_non_burst_turns():

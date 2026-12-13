@@ -145,9 +145,9 @@ def hand(kind, value=0):
 def test_pot_payouts_go_to_the_strongest_hand_minus_the_rake():
     bet = 1_000
     p = rules.pot_payouts({1: rules.Hand(rules.SHIGORO), 2: rules.Hand(rules.ME, 3), 3: rules.Hand(rules.HIFUMI)}, bet)
-    assert p == {1: bet + int(2 * bet * (1 - rules.TABLE_RAKE)), 2: 0, 3: 0}
+    assert p == {1: bet + (2 * bet - int(3 * bet * rules.TABLE_RAKE)), 2: 0, 3: 0}
     tie = rules.pot_payouts({1: rules.Hand(rules.ME, 5), 2: rules.Hand(rules.ME, 5), 3: rules.Hand(rules.MENASHI)}, bet)
-    assert tie[1] == tie[2] == bet + int(bet * (1 - rules.TABLE_RAKE)) // 2 and tie[3] == 0
+    assert tie[1] == tie[2] == bet + (bet - int(3 * bet * rules.TABLE_RAKE)) // 2 and tie[3] == 0
     even = rules.pot_payouts({1: rules.Hand(rules.ME, 2), 2: rules.Hand(rules.ME, 2)}, bet)
     assert even == {1: bet, 2: bet}  # 全員が同じ強さなら、全額戻る
     # 払い戻しの合計は、出した額を超えない（ペリカを作らない）
@@ -204,7 +204,7 @@ def test_table_pot_goes_to_the_strongest_roller(bot, monkeypatch):
 
     table = run(scenario())
     assert all(c.done for c in table.seats.values())
-    win = int(1_000 * (1 - rules.TABLE_RAKE))
+    win = 1_000 - int(2_000 * rules.TABLE_RAKE)
     assert eco.wallet.balance(2) == INITIAL_BALANCE + win
     assert eco.wallet.balance(1) == INITIAL_BALANCE - 1_000
     assert eco.wallet.balance(3) == INITIAL_BALANCE
@@ -303,7 +303,7 @@ def test_engine_runs_without_discord_and_tells_listeners(bot, monkeypatch):
         (e.DONE, 2, 2),
     ]
     assert table.winners == [2] and table.results[0].user_id == 2
-    assert table.results[0].net == int(1_000 * (1 - rules.TABLE_RAKE)) and table.results[1].net == -1_000
+    assert table.results[0].net == 1_000 - int(2_000 * rules.TABLE_RAKE) and table.results[1].net == -1_000
 
 
 def test_roll_order_is_shuffled_and_only_the_current_player_can_roll(bot, monkeypatch):
@@ -607,7 +607,7 @@ def test_table_skin_of_the_host_changes_title_dice_lines_but_not_the_payout(bot,
     eco = bot.repos.for_guild(G)
     # 1 が嵐（勝ち）、2 が目（負け。勝った人の役は嵐）
     plain, plain_lobby, _, plain_final = play_out(deps, monkeypatch, None, [hand(rules.ARASHI, 4), hand(rules.ME, 6)])
-    win = int(1_000 * (1 - rules.TABLE_RAKE))
+    win = 1_000 - int(2_000 * rules.TABLE_RAKE)
     assert eco.wallet.balance(1) == INITIAL_BALANCE + win
     plain_body = must(plain_final.description)
     assert "⚫" not in plain_body and kuro.win_line not in plain_body and not must(plain_final.title).startswith("🕴️")

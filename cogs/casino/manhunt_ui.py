@@ -157,7 +157,7 @@ def lobby_embed(match: ManhuntMatch) -> discord.Embed:
     body = (
         f"対戦相手を募集中です（1on1・全{rules.MAX_TURNS}ターン）。\n\n"
         f"👤 募集主: **{match.name_of(match.host_id)}**\n"
-        f"💴 初期賭け金: **{ui.pelica(match.base_bet)}**（負けた側の賭け金から場代{int(rules.RAKE * 100)}%）\n"
+        f"💴 初期賭け金: **{ui.pelica(match.base_bet)}**（場代: 合計の{rules.RAKE * 50:g}%）\n"
         f"🎭 役職希望: **{role_pref}**\n"
         f"⏱️ 締切: <t:{int(match.closes_at)}:R>\n\n"
         f"**ざっくりルール**（詳しくは下の `❓ ルール` ボタン）\n"
@@ -336,7 +336,7 @@ def result_embed(match: ManhuntMatch) -> discord.Embed:
         f"💥 裏ノルマ達成回数: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**\n"
         f"{loot_line}"
         f"🧭 移動経路: `{hider_path}`\n"
-        f"💰 最終倍率: **{game.bet_rate}倍**（賭け額 **{ui.pelica(match.current_stake)}** / 場代{int(rules.RAKE * 100)}% / 黒服残時間 {int(game.guard_clock)}秒）\n\n"
+        f"💰 最終倍率: **{game.bet_rate}倍**（賭け額 **{ui.pelica(match.current_stake)}** / 場代 合計{rules.RAKE * 50:g}% / 黒服残時間 {int(game.guard_clock)}秒）\n\n"
         + "\n".join(lines)
     )
     if jp:
