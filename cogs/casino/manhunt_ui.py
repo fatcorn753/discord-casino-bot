@@ -109,7 +109,8 @@ def guide_embed() -> discord.Embed:
         name="🏆 勝ち方",
         value=(
             f"• **🕶️ 黒服の勝ち**: 持ち時間 **{rules.GUARD_CLOCK_SECONDS}秒**・弾 **{rules.BULLETS}発**（1T最大1発・撃ち切ると即敗北）で潜伏者を撃ち抜く／裏ノルマ未達のまま最終ターンを終える\n"
-            f"• **🎭 潜伏者の勝ち**: 自分のいる部屋で**バースト（定員超過）を{rules.HIDER_BURST_QUOTA}回**起こして生存、または黒服の時間切れ・残弾切れ"
+            f"• **🎭 潜伏者の勝ち**: 自分のいる部屋で**バースト（定員超過）を{rules.HIDER_BURST_QUOTA}回**起こして生存、または黒服の時間切れ・残弾切れ\n"
+            "• 💎 **部屋報酬と精算**: 潜伏者がバーストせずに稼いだ報酬pt（1pt=3%・上限30%）に応じて、総ポット内で精算額が変動（途中自滅・降参時は満額）"
         ),
         inline=False,
     )
@@ -243,6 +244,8 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
     stay, left, right = game.hider_reachable()
     clock_rem = int(match.live_guard_clock())
     quota_status = "達成済み！（最終ターン生存で勝利）" if game.quota_achieved else "未達成"
+    loot_pct = int(round(rules.loot_ratio(game.hider_reward_score) * 100))
+    max_pct = int(round(rules.LOOT_MAX_RATE * 100))
     reserve_note = (
         f"\n💰 **次ターン倍プッシュ（{game.bet_rate * 2}倍）予約済み**（相手には非公開）"
         if rules.ROLE_HIDER in game.raise_reservations
@@ -250,7 +253,7 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
     )
     desc = (
         f"あなたの正体: **`{game.hider_unit}`**（現在地 `{_short_room(cur)}`）\n"
-        f"裏ノルマ進捗: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**（{quota_status}）\n"
+        f"裏ノルマ進捗: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**（{quota_status}）　｜　💎 報酬: **{game.hider_reward_score:.2f}pt**（戦利品 {loot_pct}%/{max_pct}%）\n"
         f"ターン: **{game.turn}/{rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（**{ui.pelica(match.current_stake)}**）\n"
         f"黒服残時間: **{clock_rem}秒**　｜　残弾: **{game.bullets}/{rules.BULLETS}**"
         f"{reserve_note}\n"
@@ -313,11 +316,25 @@ def result_embed(match: ManhuntMatch) -> discord.Embed:
         extra = "".join(f"\n　{n}" for n in r.notices)
         lines.append(f"{mark} {role_txt} **{r.name}**　**{signed(r.net)}ペリカ**{extra}")
     jp = "\n".join(_jackpot_lines(match))
+    _, lose_pay = rules.pvp_payouts(
+        match.current_stake,
+        winner=game.winner,
+        end_reason=game.end_reason,
+        hider_reward_score=game.hider_reward_score,
+    )
+    loot_pct = int(round(rules.loot_ratio(game.hider_reward_score) * 100))
+    if game.end_reason not in rules.LOOT_APPLIED_REASONS:
+        loot_line = f"💎 潜伏者の獲得報酬: **{game.hider_reward_score:.2f}pt**（途中決着のため戦利品補正なし）\n"
+    elif game.winner == rules.ROLE_HIDER:
+        loot_line = f"💎 潜伏者の獲得報酬: **{game.hider_reward_score:.2f}pt**（戦利品 {loot_pct}% / 黒服防衛返還 **{ui.pelica(lose_pay)}**）\n"
+    else:
+        loot_line = f"💎 潜伏者の獲得報酬: **{game.hider_reward_score:.2f}pt**（潜伏者戦利品回収 **{ui.pelica(lose_pay)}** = {loot_pct}%）\n"
     body = (
         f"🏆 **勝者: {winner_label}**\n"
         f"{reason}\n\n"
         f"🎭 潜伏者の正体: **`{game.hider_unit}`**（最終位置 `{_short_room(game.hider_room())}`）\n"
         f"💥 裏ノルマ達成回数: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**\n"
+        f"{loot_line}"
         f"🧭 移動経路: `{hider_path}`\n"
         f"💰 最終倍率: **{game.bet_rate}倍**（賭け額 **{ui.pelica(match.current_stake)}** / 場代{int(rules.RAKE * 100)}% / 黒服残時間 {int(game.guard_clock)}秒）\n\n"
         + "\n".join(lines)

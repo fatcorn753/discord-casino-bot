@@ -423,6 +423,8 @@ class ManhuntSection(ManhuntSectionContract):
     join_choices: tuple[int, ...] = Field(min_length=1)
     max_bet_rate: int = Field(ge=1)
     rake: float = Field(ge=0, lt=1)
+    loot_rate_per_point: float = Field(ge=0)
+    loot_max_rate: float = Field(ge=0, lt=1)
     npc_eq_iters: int = Field(ge=1)
     npc_temperature: float = Field(gt=0)
     npc_burst_sharpness: float = Field(gt=0)
@@ -444,6 +446,8 @@ class ManhuntSection(ManhuntSectionContract):
             raise ValueError("games.yaml: manhunt.hider_burst_quota must be <= max_turns")
         if self.max_shots_per_turn > self.bullets:
             raise ValueError("games.yaml: manhunt.max_shots_per_turn must be <= bullets")
+        if self.loot_max_rate > 1 - self.rake:
+            raise ValueError("games.yaml: manhunt.loot_max_rate must be <= 1 - rake")
         return self
 
 
