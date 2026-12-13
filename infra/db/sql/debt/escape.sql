@@ -12,7 +12,8 @@ WHERE guild_id = ? AND user_id = ?;
 
 -- name: update_escape_recovery
 UPDATE teiai_escapes
-SET recovery_left = ?,
+SET
+    recovery_left = ?,
     unlock_at = ?,
     katagi_since = ?
 WHERE guild_id = ? AND user_id = ?;
