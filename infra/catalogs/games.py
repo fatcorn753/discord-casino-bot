@@ -417,7 +417,6 @@ class ManhuntSection(ManhuntSectionContract):
     max_shots_per_turn: int = Field(gt=0)
     guard_clock_seconds: int = Field(gt=0)
     move_seconds: int = Field(gt=0)
-    raise_seconds: int = Field(gt=0)
     raise_response_seconds: int = Field(gt=0)
     hider_ready_seconds: int = Field(gt=0)
     join_seconds: int = Field(gt=0)

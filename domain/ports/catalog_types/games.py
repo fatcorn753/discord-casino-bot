@@ -347,7 +347,6 @@ class ManhuntSectionContract:
     max_shots_per_turn: int
     guard_clock_seconds: int
     move_seconds: int
-    raise_seconds: int
     raise_response_seconds: int
     hider_ready_seconds: int
     join_seconds: int

@@ -217,6 +217,7 @@ MANHUNT_TITLE = "🎯 黒服狙撃"
 
 MANHUNT_END_REASON: dict[str, str] = {
     "sniped": "🎯 黒服が潜伏者を正確に撃ち抜いた！",
+    "out_of_ammo": "🔫 黒服が潜伏者を仕留められず残弾を撃ち尽くした！ 潜伏者の勝利！",
     "quota_failed": "🛡️ 潜伏者が裏ノルマ（バースト2回）を達成できず、黒服の勝利！",
     "survived_quota": "🕶️ 潜伏者が裏ノルマを達成し、最終ターンまで生き延びた！",
     "clock_expired": "⏱️ 黒服の持ち時間（90秒）が尽き、潜伏者の勝利！",

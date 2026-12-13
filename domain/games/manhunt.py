@@ -6,7 +6,7 @@
 
 import math
 import random
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 
 from domain.ports import get_catalogs
@@ -27,7 +27,6 @@ BULLETS = _CFG.bullets
 MAX_SHOTS_PER_TURN = _CFG.max_shots_per_turn
 GUARD_CLOCK_SECONDS = _CFG.guard_clock_seconds
 MOVE_SECONDS = _CFG.move_seconds
-RAISE_SECONDS = _CFG.raise_seconds
 RAISE_RESPONSE_SECONDS = _CFG.raise_response_seconds
 HIDER_READY_SECONDS = _CFG.hider_ready_seconds
 JOIN_SECONDS = _CFG.join_seconds
@@ -40,7 +39,16 @@ NPC_BURST_SHARPNESS = _CFG.npc_burst_sharpness
 NPC_BURST_PENALTY = _CFG.npc_burst_penalty
 
 ROOM_IDS: tuple[str, ...] = tuple(f"room_{i}" for i in range(1, ROOM_COUNT + 1))
-UNIT_IDS: tuple[str, ...] = tuple(f"unit_{i:02d}" for i in range(1, UNIT_COUNT + 1))
+_GREEK_UNIT_NAMES: tuple[str, ...] = ("α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ")
+UNIT_IDS: tuple[str, ...] = tuple(
+    _GREEK_UNIT_NAMES[i] if i < len(_GREEK_UNIT_NAMES) else f"u{i + 1}" for i in range(UNIT_COUNT)
+)
+
+
+def short_room(room_id: str) -> str:
+    """`room_1` のような部屋 ID を公開 UI 向けの短い表記 `R1` へ変換する。"""
+    return "R" + room_id.removeprefix("room_")
+
 
 ROLE_GUARD = "guard"
 ROLE_HIDER = "hider"
@@ -50,13 +58,13 @@ MOVE_LEFT = "move_left"
 MOVE_RIGHT = "move_right"
 VALID_MOVES: tuple[str, ...] = (MOVE_STAY, MOVE_LEFT, MOVE_RIGHT)
 
-PHASE_RAISE = "raise"
 PHASE_RAISE_RESPONSE = "raise_response"
 PHASE_MOVE = "move"
 PHASE_GUARD = "guard"
 PHASE_DONE = "done"
 
 END_SNIPED = "sniped"
+END_OUT_OF_AMMO = "out_of_ammo"
 END_QUOTA_FAILED = "quota_failed"
 END_SURVIVED_QUOTA = "survived_quota"
 END_CLOCK_EXPIRED = "clock_expired"
@@ -242,6 +250,18 @@ def choose_npc_move(
     return rng.choices(rids, weights=weights, k=1)[0]
 
 
+def unit_burst_counts(history: Sequence[TurnRecord]) -> dict[str, int]:
+    """公開履歴から各ユニットがバーストした部屋に居合わせた通算回数を返す。"""
+    counts: dict[str, int] = dict.fromkeys(UNIT_IDS, 0)
+    for rec in history:
+        for summary in rec.summaries:
+            if not summary.burst:
+                continue
+            for uid in summary.units:
+                counts[uid] += 1
+    return counts
+
+
 def pvp_payouts(stake: int, rake: float = RAKE) -> tuple[int, int]:
     """1on1 精算の払い戻し `(勝者の受取総額, 敗者の受取総額)` を返す。"""
     if stake <= 0:
@@ -259,7 +279,7 @@ class ManhuntGame:
         self.alive: set[str] = set(UNIT_IDS)
         self.hider_unit: str = rng.choice(UNIT_IDS)
         self.turn: int = 1
-        self.phase: str = PHASE_RAISE
+        self.phase: str = PHASE_MOVE
         self.bet_rate: int = 1
         self.bullets: int = BULLETS
         self.shots_this_turn: int = 0
@@ -269,8 +289,8 @@ class ManhuntGame:
         self.winner: str | None = None
         self.end_reason: str = ""
         self.raise_by: str | None = None
-        self.raise_used_this_turn: bool = False
-        self.passed_raise: set[str] = set()
+        self.raise_reservations: set[str] = set()
+        self.mutual_raise_this_turn: bool = False
         self.capacity_mod_used_this_turn: bool = False
         self.pending_capacity_mod: tuple[str, int] | None = None
         self._applied_mod_this_turn: tuple[str, int] | None = None
@@ -300,22 +320,21 @@ class ManhuntGame:
     def latest_turn(self) -> TurnRecord | None:
         return self.history[-1] if self.history else None
 
-    def declare_double_bet(self, role: str) -> ActionResult:
-        """ターン開始時に倍プッシュ（double_bet）を宣言する。"""
+    def reserve_double_bet(self, role: str) -> ActionResult:
+        """次ターンの倍プッシュ（double_bet）を事前予約する。"""
         if self.finished:
             return ActionResult(False, "すでに決着しています。")
         if role not in (ROLE_GUARD, ROLE_HIDER):
             return ActionResult(False, "役職が不正です。")
-        if self.phase != PHASE_RAISE:
-            return ActionResult(False, "倍プッシュはターン開始時のレイズ判定中のみ宣言できます。")
-        if self.raise_used_this_turn:
-            return ActionResult(False, "このターンはすでにレイズ宣言済みです。")
+        if self.turn >= MAX_TURNS:
+            return ActionResult(False, "最終ターンのため、次ターンの倍プッシュは予約できません。")
+        if self.phase not in (PHASE_MOVE, PHASE_GUARD):
+            return ActionResult(False, "現在は倍プッシュ予約の受付中ではありません。")
+        if role in self.raise_reservations:
+            return ActionResult(False, "このターンはすでに倍プッシュ予約済みです。")
         if self.bet_rate * 2 > MAX_BET_RATE:
             return ActionResult(False, f"賭け金レートは最大 {MAX_BET_RATE} 倍までです。")
-        self.raise_used_this_turn = True
-        self.raise_by = role
-        self.passed_raise.clear()
-        self.phase = PHASE_RAISE_RESPONSE
+        self.raise_reservations.add(role)
         return ActionResult(True)
 
     def respond_raise(self, role: str, call: bool) -> ActionResult:
@@ -335,24 +354,6 @@ class ManhuntGame:
         self.end_reason = END_FOLDED
         self.phase = PHASE_DONE
         return ActionResult(True)
-
-    def pass_raise(self, role: str) -> ActionResult:
-        """このターンのレイズを見送る。両者が揃えば移動フェーズへ進む。"""
-        if self.finished:
-            return ActionResult(False, "すでに決着しています。")
-        if role not in (ROLE_GUARD, ROLE_HIDER):
-            return ActionResult(False, "役職が不正です。")
-        if self.phase != PHASE_RAISE:
-            return ActionResult(False, "レイズ判定フェーズではありません。")
-        self.passed_raise.add(role)
-        if len(self.passed_raise) >= 2:
-            self.phase = PHASE_MOVE
-        return ActionResult(True)
-
-    def begin_move_phase(self) -> None:
-        """レイズ判定タイムアウト時に移動フェーズへ遷移する。"""
-        if self.phase == PHASE_RAISE:
-            self.phase = PHASE_MOVE
 
     def resolve_moves(self, hider_move: str, rng: random.Random) -> TurnRecord:
         """潜伏者と生存 NPC 全員の移動を同時確定し、集計・バースト処理を行う。"""
@@ -465,10 +466,14 @@ class ManhuntGame:
             self.winner = ROLE_GUARD
             self.end_reason = END_SNIPED
             self.phase = PHASE_DONE
+        elif self.bullets <= 0:
+            self.winner = ROLE_HIDER
+            self.end_reason = END_OUT_OF_AMMO
+            self.phase = PHASE_DONE
         return ShotResult(True, target=unit_id, hit=hit, remaining_bullets=self.bullets)
 
-    def end_guard_turn(self, rng: random.Random) -> ActionResult:
-        """黒服フェーズを終了し、最終ターンなら決着、それ以外は次ターンへ進む。"""
+    def end_guard_turn(self, rng: random.Random, *, allow_raise: bool = True) -> ActionResult:
+        """黒服フェーズを終了し、最終ターンなら決着、それ以外は予約レイズを解決して次ターンへ進む。"""
         if self.finished:
             return ActionResult(False, "すでに決着しています。")
         if self.phase != PHASE_GUARD:
@@ -484,16 +489,22 @@ class ManhuntGame:
             return ActionResult(True)
         self.turn += 1
         self._applied_mod_this_turn = self.pending_capacity_mod
-        if self.next_rooms:
-            self.rooms = self.next_rooms
-        else:
-            self.rooms = {r.room_id: r for r in generate_rooms(rng, self.pending_capacity_mod)}
+        self.rooms = self.next_rooms or {r.room_id: r for r in generate_rooms(rng, self.pending_capacity_mod)}
         self.next_rooms = {r.room_id: r for r in generate_rooms(rng)} if self.turn < MAX_TURNS else {}
         self.pending_capacity_mod = None
         self.capacity_mod_used_this_turn = False
         self.shots_this_turn = 0
-        self.raise_used_this_turn = False
+        self.mutual_raise_this_turn = False
         self.raise_by = None
-        self.passed_raise.clear()
-        self.phase = PHASE_RAISE
+        reservations = set(self.raise_reservations)
+        self.raise_reservations.clear()
+        if not allow_raise or not reservations or self.bet_rate * 2 > MAX_BET_RATE:
+            self.phase = PHASE_MOVE
+        elif len(reservations) == 1:
+            self.raise_by = next(iter(reservations))
+            self.phase = PHASE_RAISE_RESPONSE
+        else:
+            self.bet_rate *= 2
+            self.mutual_raise_this_turn = True
+            self.phase = PHASE_MOVE
         return ActionResult(True)

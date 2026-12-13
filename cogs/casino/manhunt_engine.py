@@ -216,7 +216,9 @@ class ManhuntMatch:
             if self.stage != STAGE_AWAITING_HIDER or self.game is None:
                 return
             self.stage = STAGE_PLAYING
-            self.status_line = f"ターン {self.game.turn} 開始：レイズ判定（倍プッシュ宣言可）"
+            self.status_line = (
+                f"ターン {self.game.turn} 開始！ 潜伏者は {rules.MOVE_SECONDS}秒以内に移動先を選択してください。"
+            )
             self._arm_phase_timer_locked()
         await self._notify()
 
@@ -231,7 +233,9 @@ class ManhuntMatch:
             self.hider_ready = True
             if self.stage == STAGE_AWAITING_HIDER and self.game is not None:
                 self.stage = STAGE_PLAYING
-                self.status_line = f"ターン {self.game.turn} 開始：レイズ判定（倍プッシュ宣言可）"
+                self.status_line = (
+                    f"ターン {self.game.turn} 開始！ 潜伏者は {rules.MOVE_SECONDS}秒以内に移動先を選択してください。"
+                )
                 self._arm_phase_timer_locked()
                 changed = True
         if changed:
@@ -247,9 +251,7 @@ class ManhuntMatch:
             return
         turn = self.game.turn
         phase = self.game.phase
-        if phase == rules.PHASE_RAISE:
-            self._spawn_timer_locked(rules.RAISE_SECONDS, lambda: self._on_raise_timeout(turn))
-        elif phase == rules.PHASE_RAISE_RESPONSE:
+        if phase == rules.PHASE_RAISE_RESPONSE:
             self._spawn_timer_locked(rules.RAISE_RESPONSE_SECONDS, lambda: self._on_raise_response_timeout(turn))
         elif phase == rules.PHASE_MOVE:
             self._spawn_timer_locked(rules.MOVE_SECONDS, lambda: self._on_move_timeout(turn))
@@ -266,17 +268,6 @@ class ManhuntMatch:
             await callback()
 
         self._phase_task = asyncio.get_running_loop().create_task(runner())
-
-    async def _on_raise_timeout(self, turn: int) -> None:
-        async with self._lock:
-            if self.stage != STAGE_PLAYING or self.game is None:
-                return
-            if self.game.turn != turn or self.game.phase != rules.PHASE_RAISE:
-                return
-            self.game.begin_move_phase()
-            self.status_line = f"ターン {turn}：移動フェーズ（{rules.MOVE_SECONDS}秒以内に移動先を選択）"
-            self._arm_phase_timer_locked()
-        await self._notify()
 
     async def _on_raise_response_timeout(self, turn: int) -> None:
         async with self._lock:
@@ -335,7 +326,8 @@ class ManhuntMatch:
     def _both_can_afford(self, extra: int) -> bool:
         return all(self.deps.casino.balance_of(self.guild_id, uid) >= extra for uid in self.seats)
 
-    async def declare_double_bet(self, user_id: int) -> str | None:
+    async def reserve_double_bet(self, user_id: int) -> str | None:
+        """次ターンの倍プッシュを事前予約する。潜伏者の予約はターン切替まで非公開とする。"""
         async with self._lock:
             if self.stage != STAGE_PLAYING or self.game is None:
                 return "現在は操作できません。"
@@ -344,12 +336,14 @@ class ManhuntMatch:
                 return "この試合の参加者ではありません。"
             extra = self.base_bet * self.game.bet_rate
             if not self._both_can_afford(extra):
-                return f"両者のうち手持ちが {extra:,} ペリカに満たないプレイヤーがいるため、倍プッシュできません。"
-            res = self.game.declare_double_bet(role)
+                return (
+                    f"両者のうち手持ちが {extra:,} ペリカに満たないプレイヤーがいるため、倍プッシュを予約できません。"
+                )
+            res = self.game.reserve_double_bet(role)
             if not res.ok:
                 return res.reason
-            self.status_line = f"💰 **{self.name_of(user_id)}** が倍プッシュ（**{self.game.bet_rate * 2}倍**）を宣言！"
-            self._arm_phase_timer_locked()
+            if role == rules.ROLE_GUARD:
+                self.status_line = f"💰 **{self.name_of(user_id)}** が次ターンの倍プッシュ（**{self.game.bet_rate * 2}倍**）を予約しました。"
         await self._notify()
         return None
 
@@ -374,13 +368,7 @@ class ManhuntMatch:
         await self._notify()
         return None
 
-    def _execute_call_locked(self, user_id: int, role: str) -> str | None:
-        assert self.game is not None
-        if self.game.phase != rules.PHASE_RAISE_RESPONSE or self.game.raise_by is None:
-            return "レイズ返答待ちではありません。"
-        if role != self.game.other_role(self.game.raise_by):
-            return "レイズに返答できるのは相手プレイヤーのみです。"
-        extra = self.base_bet * self.game.bet_rate
+    def _charge_both_escrows_locked(self, extra: int) -> str | None:
         if not self._both_can_afford(extra):
             return "どちらかの残高が不足しているためコールできません（フォールドしてください）。"
         guard_ctx = self.seats[self.user_of[rules.ROLE_GUARD]]
@@ -390,32 +378,28 @@ class ManhuntMatch:
         if not self.deps.casino.add_to_escrow(self.guild_id, hider_ctx.escrow_id, extra):
             self._abort_all_locked("賭け金の追加預かりに失敗したため、試合を中断して返金しました。", STAGE_FAILED)
             self._cancel_timers()
-            return None
+            return "ABORTED"
         guard_ctx.bet = self.deps.casino.escrow_amount(self.guild_id, guard_ctx.escrow_id) or (guard_ctx.bet + extra)
         hider_ctx.bet = self.deps.casino.escrow_amount(self.guild_id, hider_ctx.escrow_id) or (hider_ctx.bet + extra)
+        return None
+
+    def _execute_call_locked(self, user_id: int, role: str) -> str | None:
+        assert self.game is not None
+        if self.game.phase != rules.PHASE_RAISE_RESPONSE or self.game.raise_by is None:
+            return "レイズ返答待ちではありません。"
+        if role != self.game.other_role(self.game.raise_by):
+            return "レイズに返答できるのは相手プレイヤーのみです。"
+        extra = self.base_bet * self.game.bet_rate
+        err = self._charge_both_escrows_locked(extra)
+        if err == "ABORTED":
+            return None
+        if err is not None:
+            return err
         self.game.respond_raise(role, True)
         self.status_line = (
             f"✅ **{self.name_of(user_id)}** がコール！ 賭け金レートが **{self.game.bet_rate}倍** に上昇！"
         )
         self._arm_phase_timer_locked()
-        return None
-
-    async def pass_raise(self, user_id: int) -> str | None:
-        async with self._lock:
-            if self.stage != STAGE_PLAYING or self.game is None:
-                return "現在は操作できません。"
-            role = self.role_of.get(user_id)
-            if role is None:
-                return "この試合の参加者ではありません。"
-            res = self.game.pass_raise(role)
-            if not res.ok:
-                return res.reason
-            if self.game.phase == rules.PHASE_MOVE:
-                self.status_line = f"ターン {self.game.turn}：移動フェーズ（{rules.MOVE_SECONDS}秒以内に移動先を選択）"
-                self._arm_phase_timer_locked()
-            else:
-                self.status_line = f"**{self.name_of(user_id)}** はレイズを見送りました（相手の判断待ち）。"
-        await self._notify()
         return None
 
     async def submit_hider_move(self, user_id: int, move: str) -> str | None:
@@ -454,7 +438,9 @@ class ManhuntMatch:
                 if not res.ok:
                     return res.reason
                 sign = "+1" if delta > 0 else "-1"
-                self.status_line = f"🔧 黒服が次ターンの **{room_id}** の定員を **{sign}** 操作しました。"
+                self.status_line = (
+                    f"🔧 黒服が次ターンの **{rules.short_room(room_id)}** の定員を **{sign}** 操作しました。"
+                )
         await self._notify()
         return None
 
@@ -475,6 +461,11 @@ class ManhuntMatch:
                     self.status_line = f"💥 **命中！** `{unit_id}` が潜伏者でした！ 黒服の勝利！"
                     self._settle_locked()
                     self._cancel_timers()
+                elif self.game.finished:
+                    self.guard_started_at = None
+                    self.status_line = f"💨 **外れ…！** `{unit_id}` は NPC で残弾が尽きました！ 潜伏者の勝利！"
+                    self._settle_locked()
+                    self._cancel_timers()
                 else:
                     self.status_line = f"💨 **外れ…！** `{unit_id}` は NPC でした（残弾 {shot.remaining_bullets} 発）。"
         await self._notify()
@@ -488,19 +479,51 @@ class ManhuntMatch:
                 return "ターン終了できるのは黒服だけです。"
             if self._sync_guard_clock_locked():
                 self._cancel_timers()
+            elif self.game.phase != rules.PHASE_GUARD:
+                return "いまは黒服フェーズではありません。"
             else:
-                res = self.game.end_guard_turn(RNG)
-                if not res.ok:
-                    return res.reason
-                self.guard_started_at = None
-                if self.game.finished:
-                    self.status_line = "🏁 最終ターン終了！"
-                    self._settle_locked()
-                    self._cancel_timers()
-                else:
-                    self.status_line = f"ターン {self.game.turn} 開始：レイズ判定（倍プッシュ宣言可）"
-                    self._arm_phase_timer_locked()
+                err = self._advance_turn_locked()
+                if err is not None:
+                    return err
         await self._notify()
+        return None
+
+    def _advance_turn_locked(self) -> str | None:
+        assert self.game is not None
+        self.guard_started_at = None
+        if self.game.turn >= rules.MAX_TURNS:
+            res = self.game.end_guard_turn(RNG)
+            if not res.ok:
+                return res.reason
+            self.status_line = "🏁 最終ターン終了！"
+            self._settle_locked()
+            self._cancel_timers()
+            return None
+        pending = set(self.game.raise_reservations)
+        extra = self.base_bet * self.game.bet_rate
+        if len(pending) == 2:
+            err = self._charge_both_escrows_locked(extra)
+            if err == "ABORTED":
+                return None
+            allow = err is None
+            self.game.end_guard_turn(RNG, allow_raise=allow)
+            if allow:
+                self.status_line = (
+                    f"🔥🔥 **相打ち倍プッシュ成立！** 双方が予約していたため自動で **{self.game.bet_rate}倍** に上昇！"
+                )
+            else:
+                self.status_line = f"ターン {self.game.turn}：残高不足のため倍プッシュ予約は不発。移動フェーズへ"
+        elif len(pending) == 1 and self._both_can_afford(extra):
+            self.game.end_guard_turn(RNG, allow_raise=True)
+            raiser_uid = self.user_of[self.game.raise_by or rules.ROLE_GUARD]
+            self.status_line = f"💰 **{self.name_of(raiser_uid)}** の倍プッシュ予約が発動！（**{self.game.bet_rate * 2}倍**）相手の返答待ち"
+        else:
+            self.game.end_guard_turn(RNG, allow_raise=False)
+            note = "残高不足のため倍プッシュ予約は不発。" if pending else ""
+            self.status_line = (
+                f"ターン {self.game.turn}：{note}移動フェーズ（{rules.MOVE_SECONDS}秒以内に移動先を選択）"
+            )
+        self._arm_phase_timer_locked()
         return None
 
     # --------------------------- 精算・後処理 --------------------------- #

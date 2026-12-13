@@ -112,7 +112,6 @@ def patch_engine(monkeypatch):
     monkeypatch.setattr(engine, "_MATCHES", {})
     monkeypatch.setattr(rules, "JOIN_SECONDS", 3600)
     monkeypatch.setattr(rules, "HIDER_READY_SECONDS", 3600)
-    monkeypatch.setattr(rules, "RAISE_SECONDS", 3600)
     monkeypatch.setattr(rules, "RAISE_RESPONSE_SECONDS", 3600)
     monkeypatch.setattr(rules, "MOVE_SECONDS", 3600)
 
@@ -184,8 +183,10 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
         hider_panel_emb = join_it.followup.sent[0]["embed"]
         assert game.hider_unit in _embed_text(hider_panel_emb)
         assert "0/2" in _embed_text(hider_panel_emb)
+        assert "unit_0" not in _embed_text(hider_panel_emb)
         pub_text = _embed_text(pub_msg.edits[-1]["embed"])
         assert "0/2" not in pub_text
+        assert "unit_0" not in pub_text
         assert "潜伏者の正体" not in pub_text
         orig_hider = game.hider_unit
         alt_hider = next(u for u in rules.UNIT_IDS if u != orig_hider)
@@ -195,8 +196,6 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
         assert pub_text == alt_pub_text
 
         for t in range(1, rules.MAX_TURNS + 1):
-            assert await match.pass_raise(GUARD_UID) is None
-            assert await match.pass_raise(HIDER_UID) is None
             assert game.phase == rules.PHASE_MOVE
             if t <= 2:
                 # バーストを 2 回確実に起こさせる
@@ -210,6 +209,14 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
             # 進行中は潜伏者の正体・途中の進捗が出ない
             cur_pub = _embed_text(pub_msg.edits[-1]["embed"])
             assert "潜伏者の正体" not in cur_pub and "1/2" not in cur_pub
+            if t == 1:
+                # 狙撃ビューはギリシャ文字＋バースト履歴バッジ、定員操作ビューは現在人数を表示する
+                shoot_view = ui_mod.ShootUnitView(match)
+                shoot_labels = [b.label or "" for b in buttons(shoot_view)]
+                assert all(uid in " ".join(shoot_labels) for uid in rules.UNIT_IDS)
+                assert any("💥1" in lbl for lbl in shoot_labels)
+                cap_view = ui_mod.ModifyCapacityView(match)
+                assert any("(現" in (b.label or "") for b in buttons(cap_view))
             if t == 2:
                 assert "ノルマ達成" in cur_pub
             clock_now[0] += 5.0
@@ -242,8 +249,6 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
         await buttons(host_it.response.sent[0]["view"])[0].callback(as_interaction(join_it))
         game = must(match.game)
         npc = next(u for u in rules.UNIT_IDS if u != game.hider_unit)
-        assert await match.pass_raise(GUARD_UID) is None
-        assert await match.pass_raise(HIDER_UID) is None
         assert await match.submit_hider_move(HIDER_UID, rules.MOVE_STAY) is None
         assert "次ターン予告" in _embed_text(pub_msg.edits[-1]["embed"])
         # 1ターン目: 1発目外れ、同ターンの2発目は拒否
@@ -254,8 +259,6 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
         clock_now[0] += 4.0
         assert await match.end_turn(GUARD_UID) is None
         # 2ターン目に進めて2発目で命中
-        assert await match.pass_raise(GUARD_UID) is None
-        assert await match.pass_raise(HIDER_UID) is None
         assert await match.submit_hider_move(HIDER_UID, rules.MOVE_STAY) is None
         assert await match.shoot_unit(GUARD_UID, game.hider_unit) is None
         match.close()
@@ -277,8 +280,6 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
         await m.mark_hider_ready(HIDER_UID)
         game = must(m.game)
         for _ in range(rules.MAX_TURNS):
-            await m.pass_raise(GUARD_UID)
-            await m.pass_raise(HIDER_UID)
             for rid in rules.ROOM_IDS:
                 game.rooms[rid] = rules.RoomState(rid, 3, 8)
             await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
@@ -289,6 +290,38 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
 
     m2 = run(quota_fail_scenario())
     assert m2.stage == engine.STAGE_DONE and must(m2.game).end_reason == rules.END_QUOTA_FAILED
+    assert_clean(bot, GUARD_UID, HIDER_UID)
+
+
+def test_guard_loses_immediately_when_out_of_ammo(bot, monkeypatch):
+    clock_now = [2500.0]
+    freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
+    deps = make_casino_deps(bot)
+    pub_msg = Message()
+
+    async def scenario():
+        m = must(await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, pub_msg)), deps, 250, rules.ROLE_GUARD))
+        await m.join(HIDER_UID, "u2")
+        await m.mark_hider_ready(HIDER_UID)
+        game = must(m.game)
+        npcs = [u for u in rules.UNIT_IDS if u != game.hider_unit]
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        assert await m.shoot_unit(GUARD_UID, npcs[0]) is None
+        assert not game.finished
+        clock_now[0] += 3.0
+        assert await m.end_turn(GUARD_UID) is None
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        assert await m.shoot_unit(GUARD_UID, npcs[1]) is None
+        m.close()
+        return m
+
+    m = run(scenario())
+    assert m.stage == engine.STAGE_DONE
+    assert must(m.game).winner == rules.ROLE_HIDER
+    assert must(m.game).end_reason == rules.END_OUT_OF_AMMO
+    assert "残弾を撃ち尽くした" in _embed_text(pub_msg.edits[-1]["embed"])
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(250 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 250
     assert_clean(bot, GUARD_UID, HIDER_UID)
 
 
@@ -303,8 +336,6 @@ def test_guard_clock_expiry_grants_hider_victory(bot, monkeypatch):
         )
         await m.join(HIDER_UID, "u2")
         await m.mark_hider_ready(HIDER_UID)
-        await m.pass_raise(GUARD_UID)
-        await m.pass_raise(HIDER_UID)
         await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
         clock_now[0] += 95.0  # 持ち時間 90 秒超過
         await m.end_turn(GUARD_UID)
@@ -324,23 +355,41 @@ def test_double_bet_call_fold_and_insufficient_balance(bot, monkeypatch):
     clock_now = [4000.0]
     freeze_time(monkeypatch, bot.services.clock, lambda: clock_now[0])
     deps = make_casino_deps(bot)
+    pub_msg = Message()
 
     async def scenario():
-        m = must(
-            await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 100, rules.ROLE_GUARD)
-        )
+        m = must(await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, pub_msg)), deps, 100, rules.ROLE_GUARD))
         await m.join(HIDER_UID, "u2")
         await m.mark_hider_ready(HIDER_UID)
-        assert await m.declare_double_bet(GUARD_UID) is None
-        assert await m.respond_raise(HIDER_UID, True) is None
+        # 1ターン目: 潜伏者が次T倍プッシュを予約（公開Embedには非公開、潜伏者Embedには表示）
+        assert await m.reserve_double_bet(HIDER_UID) is None
+        assert "予約" not in _embed_text(pub_msg.edits[-1]["embed"])
+        assert "予約済み" in _embed_text(ui_mod.hider_embed(m))
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        clock_now[0] += 2.0
+        assert await m.end_turn(GUARD_UID) is None
+        assert must(m.game).phase == rules.PHASE_RAISE_RESPONSE
+        assert await m.respond_raise(GUARD_UID, True) is None
         assert must(m.game).bet_rate == 2 and m.current_stake == 200
         assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 200
         assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE - 200
+
+        # 2ターン目: 双方が同時予約 -> 相打ち倍プッシュで即 4 倍（400）へ上昇
+        assert await m.reserve_double_bet(GUARD_UID) is None
+        assert await m.reserve_double_bet(HIDER_UID) is None
         await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
         clock_now[0] += 2.0
-        await m.end_turn(GUARD_UID)
-        # 2ターン目: 潜伏者が倍プッシュ(4倍)宣言 -> 黒服フォールド（2倍レートで精算）
-        assert await m.declare_double_bet(HIDER_UID) is None
+        assert await m.end_turn(GUARD_UID) is None
+        assert must(m.game).bet_rate == 4 and m.current_stake == 400
+        assert must(m.game).phase == rules.PHASE_MOVE
+        assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 400
+        assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE - 400
+
+        # 3ターン目: 潜伏者が予約し Turn 4 開始時に黒服がフォールド -> 4倍レート（400）で精算
+        assert await m.reserve_double_bet(HIDER_UID) is None
+        await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+        clock_now[0] += 2.0
+        assert await m.end_turn(GUARD_UID) is None
         assert await m.respond_raise(GUARD_UID, False) is None
         m.close()
         return m
@@ -349,20 +398,20 @@ def test_double_bet_call_fold_and_insufficient_balance(bot, monkeypatch):
     assert m.stage == engine.STAGE_DONE
     assert must(m.game).winner == rules.ROLE_HIDER
     assert must(m.game).end_reason == rules.END_FOLDED
-    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(200 * (1 - rules.RAKE))
-    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 200
+    assert bot.repos.for_guild(G).wallet.balance(HIDER_UID) == INITIAL_BALANCE + int(400 * (1 - rules.RAKE))
+    assert bot.repos.for_guild(G).wallet.balance(GUARD_UID) == INITIAL_BALANCE - 400
     assert_clean(bot, GUARD_UID, HIDER_UID)
 
-    # 残高不足の倍プッシュ拒否
+    # 残高不足の倍プッシュ予約拒否
     async def short_balance_scenario():
-        # 賭け金 600 -> 残高 400 未満なので倍プッシュ不可
-        bot.repos.for_guild(G).wallet.credit(GUARD_UID, 200, "補充")
+        # 賭け金 600 -> 残高 400 未満なので倍プッシュ予約不可
+        bot.repos.for_guild(G).wallet.credit(GUARD_UID, 400, "補充")
         m2 = must(
             await ui_mod.open_match(as_interaction(make_it(bot, GUARD_UID, Message())), deps, 600, rules.ROLE_GUARD)
         )
         await m2.join(HIDER_UID, "u2")
         await m2.mark_hider_ready(HIDER_UID)
-        err = await m2.declare_double_bet(GUARD_UID)
+        err = await m2.reserve_double_bet(GUARD_UID)
         assert err is not None and "満たない" in err
         assert must(m2.game).bet_rate == 1
         for ctx in m2.seats.values():
