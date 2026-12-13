@@ -28,7 +28,7 @@ class DebtRepo(Base):
             return
         self._account.apply(guild_id, user_id, amount, "帝愛の種銭貸付", kind="seed_loan")
         self._account.add_debt_principal(guild_id, user_id, amount)
-        self._bank.grace_update_for(guild_id, user_id, self._now())
+        self.after_debt_change(guild_id, user_id, now=self._now())
         self._notices.note_for(guild_id, user_id, "seed_loan", amount=amount)
 
     def borrow_seed_for(self, guild_id: int, user_id: int) -> Outcome[int]:
@@ -118,6 +118,6 @@ class DebtRepo(Base):
             f"借金:{reason}（{need:,}ペリカ）",
             kind="debt_incurrence_memo",
         )
-        self._bank.grace_update_for(guild_id, user_id, now)  # 猶予入りの判定を先に。猶予中・大借金には種銭を貸さない
+        self.after_debt_change(guild_id, user_id, now=now)  # 猶予入り判定と回復タイマー停止を先に
         self.topup_seed_for(guild_id, user_id)
         return need

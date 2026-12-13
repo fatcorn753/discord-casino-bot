@@ -56,8 +56,8 @@ class LazyDebtLifecycleHook(LazyBridgeBase[IDebtLifecycleHook], IDebtLifecycleHo
     def accrue_interest(self, guild_id: int, user_id: int, now: float | None = None) -> int:
         return self._resolve().accrue_interest(guild_id, user_id, now)
 
-    def after_debt_change(self, guild_id: int, user_id: int) -> None:
-        self._resolve().after_debt_change(guild_id, user_id)
+    def after_debt_change(self, guild_id: int, user_id: int, now: float | None = None) -> None:
+        self._resolve().after_debt_change(guild_id, user_id, now)
 
     def withhold_income(self, guild_id: int, user_id: int, income: int) -> int:
         return self._resolve().withhold_income(guild_id, user_id, income)

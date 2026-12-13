@@ -60,8 +60,8 @@ class AccountCore:
             v = fetch_scalar(self._conn, sql("account", "select_debt"), (guild_id, user_id))
             return int(v) if v is not None else 0
 
-    def after_debt_change(self, guild_id: int, user_id: int) -> None:
-        self._debt_hook.after_debt_change(guild_id, user_id)
+    def after_debt_change(self, guild_id: int, user_id: int, now: float | None = None) -> None:
+        self._debt_hook.after_debt_change(guild_id, user_id, now)
 
     def debt_bank_claim(self, guild_id: int, user_id: int) -> int:
         v = fetch_scalar(self._conn, sql("account", "select_bank_claim"), (guild_id, user_id))

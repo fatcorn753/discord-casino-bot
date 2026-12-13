@@ -1179,3 +1179,59 @@ def test_auto_seed_topup_after_casino_loss_and_debt_incurrence(eco):
     indebt(eco, repayer, debt=5_000, balance=3_500)
     assert eco.debt.repay_debt(repayer, 2_000)[0]
     assert eco.wallet.balance(repayer) == 1_500 and eco.debt.debt(repayer) == 3_000
+
+
+def test_escape_recovery_pauses_on_seed_borrow_owe_and_overdue_loan(eco, monkeypatch):
+    """#428: 種銭借入・強制執行・個人貸付の延滞発生で回復タイマーが停止し、延滞完済で再開する。"""
+    now = [NOW_E]
+    _interest_clock(monkeypatch, eco, now)
+    _in_debt(eco, 10_000)
+    assert eco.debt.escape_attempt(U, now=now[0], rng=_Roll(0.99))[0]
+
+    # 完済してカタギ 0.5 日経過（R = 2.5日）→ 種銭借入で即停止
+    eco.wallet.credit(U, 50_000, "テスト")
+    assert eco.debt.repay_debt(U)[0]
+    now[0] += 0.5 * DAY
+    eco.wallet.debit_up_to(U, eco.wallet.balance(U), "残高調整")
+    assert eco.debt.borrow_seed(U)[0]
+    now[0] += 5.0 * DAY  # 種銭借入中の 5 日は減算されない
+    _, rec_after_seed = eco.debt.escape_recovery_status(U, now=now[0])
+    assert rec_after_seed == pytest.approx(2.5 * DAY)
+
+    # 再完済してカタギ 0.5 日経過（R = 2.0日）→ owe_for で即停止
+    eco.wallet.credit(U, 50_000, "テスト")
+    assert eco.debt.repay_debt(U)[0]
+    now[0] += 0.5 * DAY
+    eco.wallet.debit_up_to(U, eco.wallet.balance(U), "残高調整")
+    with eco.db.tx():
+        eco.debt.owe_for(0, U, 2_000, "テスト強制執行")
+    now[0] += 5.0 * DAY  # 強制執行借入中の 5 日は減算されない
+    _, rec_after_owe = eco.debt.escape_recovery_status(U, now=now[0])
+    assert rec_after_owe == pytest.approx(2.0 * DAY)
+
+    # 再完済 → 個人貸付を作成して期限切れで延滞化 → 延滞中は停止 → 延滞完済で再開
+    eco.wallet.credit(U, 50_000, "テスト")
+    assert eco.debt.repay_debt(U)[0]
+    lender = 2
+    eco.wallet.credit(lender, 50_000, "テスト")
+    with eco.db.tx():
+        eco.db.conn.execute("INSERT INTO user_play_stats (guild_id, user_id, games_played) VALUES (0, ?, 5)", (lender,))
+    ok_o, lid = eco.loans.loan_offer(lender, U, 1_000, 0, 1, 0, now[0])
+    assert ok_o and eco.loans.loan_accept(lid, U, now[0])[0]
+    eco.wallet.debit_up_to(U, eco.wallet.balance(U), "残高調整")
+    # 1 日後（正常期間 1.0 日はカタギ扱いなので R=1.0日）に期限切れ → overdue 化で停止
+    now[0] += 1.0 * DAY + 1.0
+    collected = eco.loans.loan_collect_due(now[0])
+    assert any(c["id"] == lid and c["status"] == "overdue" for c in collected)
+    _, rec_at_overdue = eco.debt.escape_recovery_status(U, now=now[0])
+    assert rec_at_overdue == pytest.approx(1.0 * DAY - 1.0, abs=2.0)
+    # 延滞のまま 5 日経過してもタイマーは減らない
+    now[0] += 5.0 * DAY
+    _, rec_still_overdue = eco.debt.escape_recovery_status(U, now=now[0])
+    assert rec_still_overdue == pytest.approx(rec_at_overdue, abs=2.0)
+    # 延滞完済で再開し、1 日カタギで R=0 完全リセット
+    eco.wallet.credit(U, 50_000, "テスト")
+    assert eco.loans.loan_repay(lid, U, None, now[0])[0]
+    now[0] += 1.0 * DAY
+    wait_end, rec_end = eco.debt.escape_recovery_status(U, now=now[0])
+    assert wait_end == pytest.approx(0.0) and rec_end == pytest.approx(0.0)

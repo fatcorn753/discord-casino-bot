@@ -401,6 +401,8 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             self._loan_pay_for(gid, loan, pay)
             if self.loan_remaining(loan, at) <= 0:
                 self._conn.execute(sql("loans", "set_loan_status"), ("repaid", loan_id))
+                if loan["status"] == "overdue":
+                    self._account.after_debt_change(gid, user_id, now=at)
             return True, pay
 
     def loan_collect_due(self, now: float) -> list[LoanCollectRow]:
@@ -420,6 +422,8 @@ class LoanRepo(ScopedRepo, ILoanRepo):
                 left = self.loan_remaining(loan, due)
                 status = "repaid" if left <= 0 else "overdue"
                 self._conn.execute(sql("loans", "set_loan_status"), (status, loan["id"]))
+                if status == "overdue":
+                    self._account.after_debt_change(gid, loan["borrower_id"], now=now)
                 out.append({**loan, "status": status, "collected": take, "left": left})
         return out
 
