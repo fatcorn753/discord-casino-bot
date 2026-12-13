@@ -23,7 +23,7 @@ def test_initial_state_and_room_generation():
     rng = random.Random(42)
     game = rules.ManhuntGame(rng)
     assert game.turn == 1
-    assert game.phase == rules.PHASE_RAISE
+    assert game.phase == rules.PHASE_MOVE
     assert game.bet_rate == 1
     assert game.bullets == rules.BULLETS == 2
     assert game.guard_clock == float(rules.GUARD_CLOCK_SECONDS) == 90.0
@@ -87,7 +87,6 @@ def test_burst_quota_announces_once_and_continues_until_turn_6():
     announced_turns: list[int] = []
     for t in range(1, rules.MAX_TURNS + 1):
         assert game.turn == t
-        game.begin_move_phase()
         # 1・2 ターン目は定員 0 に設定して潜伏者の滞在部屋で確実にバーストさせる
         if t <= 2:
             for rid in rules.ROOM_IDS:
@@ -123,7 +122,6 @@ def test_turn_6_ends_with_guard_victory_if_quota_unmet():
     rng = random.Random(3)
     game = rules.ManhuntGame(rng)
     for _ in range(rules.MAX_TURNS):
-        game.begin_move_phase()
         for rid in rules.ROOM_IDS:
             game.rooms[rid] = rules.RoomState(rid, reward=3, capacity=8)  # 絶対にバーストしない
         game.resolve_moves(rules.MOVE_LEFT, rng)
@@ -138,7 +136,6 @@ def test_shoot_unit_miss_hit_eliminated_and_empty_bullets():
     rng = random.Random(9)
     game = rules.ManhuntGame(rng)
     npcs = [u for u in rules.UNIT_IDS if u != game.hider_unit]
-    game.begin_move_phase()
     game.resolve_moves(rules.MOVE_STAY, rng)
 
     # 1 発目: NPC を外す
@@ -154,7 +151,6 @@ def test_shoot_unit_miss_hit_eliminated_and_empty_bullets():
 
     # 2 ターン目に進めて潜伏者を撃ち抜く -> 即座に黒服勝利
     assert game.end_guard_turn(rng).ok
-    game.begin_move_phase()
     game.resolve_moves(rules.MOVE_STAY, rng)
     hit = game.shoot_unit(game.hider_unit)
     assert hit.ok and hit.hit and hit.remaining_bullets == 0
@@ -166,16 +162,13 @@ def test_shoot_unit_miss_hit_eliminated_and_empty_bullets():
     rng2 = random.Random(9)
     game2 = rules.ManhuntGame(rng2)
     npcs2 = [u for u in rules.UNIT_IDS if u != game2.hider_unit]
-    game2.begin_move_phase()
     game2.resolve_moves(rules.MOVE_STAY, rng2)
     assert game2.shoot_unit(npcs2[0]).ok
     assert game2.end_guard_turn(rng2).ok
-    game2.begin_move_phase()
     game2.resolve_moves(rules.MOVE_STAY, rng2)
     assert game2.shoot_unit(npcs2[1]).ok
     assert game2.bullets == 0
     assert game2.end_guard_turn(rng2).ok
-    game2.begin_move_phase()
     game2.resolve_moves(rules.MOVE_STAY, rng2)
     empty = game2.shoot_unit(npcs2[2])
     assert not empty.ok
@@ -185,7 +178,6 @@ def test_modify_capacity_limits_and_next_turn_effect():
     rng = random.Random(5)
     game = rules.ManhuntGame(rng)
     assert len(game.next_rooms) == rules.ROOM_COUNT
-    game.begin_move_phase()
     game.resolve_moves(rules.MOVE_STAY, rng)
     assert not game.modify_capacity("room_1", 2).ok
     assert not game.modify_capacity("room_9", 1).ok
@@ -201,7 +193,6 @@ def test_modify_capacity_limits_and_next_turn_effect():
 
     # 最終ターンは次ターン予告がなく定員操作も禁止
     for _ in range(rules.MAX_TURNS - 1):
-        game.begin_move_phase()
         game.resolve_moves(rules.MOVE_STAY, rng)
         if game.turn < rules.MAX_TURNS:
             game.end_guard_turn(rng)
@@ -223,36 +214,64 @@ def test_guard_clock_expiry_gives_hider_win():
     assert game.end_reason == rules.END_CLOCK_EXPIRED
 
 
-def test_double_bet_call_fold_and_cap():
+def test_reserved_double_bet_single_mutual_fold_and_cap():
     rng = random.Random(12)
     game = rules.ManhuntGame(rng)
-    # 黒服が宣言し、黒服自身は応答できない
-    assert game.declare_double_bet(rules.ROLE_GUARD).ok
-    assert game.phase == rules.PHASE_RAISE_RESPONSE
+    # 予約がなければ Turn 2 へそのまま移動フェーズに入る
+    game.resolve_moves(rules.MOVE_STAY, rng)
+    assert game.end_guard_turn(rng).ok
+    assert game.turn == 2 and game.phase == rules.PHASE_MOVE
+
+    # 片側予約: Turn 2 中に黒服が予約 -> Turn 3 開始で応答フェーズに入りコールで 2 倍
+    assert game.reserve_double_bet(rules.ROLE_GUARD).ok
+    assert not game.reserve_double_bet(rules.ROLE_GUARD).ok  # 二重予約不可
+    game.resolve_moves(rules.MOVE_STAY, rng)
+    assert game.end_guard_turn(rng).ok
+    assert game.turn == 3 and game.phase == rules.PHASE_RAISE_RESPONSE
     assert not game.respond_raise(rules.ROLE_GUARD, True).ok
     assert game.respond_raise(rules.ROLE_HIDER, True).ok
     assert game.bet_rate == 2
     assert game.phase == rules.PHASE_MOVE
 
-    # 次のターンで上限 16 倍までテスト、フォールドもテスト
-    for _expected in (4, 8, 16):
-        game.resolve_moves(rules.MOVE_STAY, rng)
-        assert game.end_guard_turn(rng).ok
-        assert game.declare_double_bet(rules.ROLE_HIDER).ok
-        assert game.respond_raise(rules.ROLE_GUARD, True).ok
-    assert game.bet_rate == rules.MAX_BET_RATE == 16
+    # 双方同時予約（相打ち）: 交渉なしで即 4 倍・移動フェーズへ
+    assert game.reserve_double_bet(rules.ROLE_GUARD).ok
+    assert game.reserve_double_bet(rules.ROLE_HIDER).ok
     game.resolve_moves(rules.MOVE_STAY, rng)
     assert game.end_guard_turn(rng).ok
-    assert not game.declare_double_bet(rules.ROLE_GUARD).ok  # 上限超過
+    assert game.turn == 4 and game.bet_rate == 4 and game.mutual_raise_this_turn is True
+    assert game.phase == rules.PHASE_MOVE
 
-    # フォールド決着
+    # 上限 16 倍（Turn 4->5 で 8 倍、Turn 5->6 で 16 倍）& Turn 6 では次ターン予約不可
+    assert game.reserve_double_bet(rules.ROLE_GUARD).ok and game.reserve_double_bet(rules.ROLE_HIDER).ok
+    game.resolve_moves(rules.MOVE_STAY, rng)
+    assert game.end_guard_turn(rng).ok
+    assert game.turn == 5 and game.bet_rate == 8
+    assert game.reserve_double_bet(rules.ROLE_GUARD).ok and game.reserve_double_bet(rules.ROLE_HIDER).ok
+    game.resolve_moves(rules.MOVE_STAY, rng)
+    assert game.end_guard_turn(rng).ok
+    assert game.turn == 6 and game.bet_rate == rules.MAX_BET_RATE == 16
+    assert not game.reserve_double_bet(rules.ROLE_GUARD).ok
+
+    # 片側予約 + フォールド決着
     game2 = rules.ManhuntGame(random.Random(12))
-    assert game2.declare_double_bet(rules.ROLE_HIDER).ok
+    assert game2.reserve_double_bet(rules.ROLE_HIDER).ok
+    game2.resolve_moves(rules.MOVE_STAY, random.Random(12))
+    assert game2.end_guard_turn(random.Random(12)).ok
     assert game2.respond_raise(rules.ROLE_GUARD, False).ok
     assert game2.finished
     assert game2.winner == rules.ROLE_HIDER
     assert game2.end_reason == rules.END_FOLDED
     assert game2.bet_rate == 1
+
+
+def test_unit_burst_counts_public_history():
+    rng = random.Random(21)
+    game = rules.ManhuntGame(rng)
+    for rid in rules.ROOM_IDS:
+        game.rooms[rid] = rules.RoomState(rid, reward=3, capacity=0)
+    game.resolve_moves(rules.MOVE_STAY, rng)
+    counts = rules.unit_burst_counts(game.history)
+    assert all(counts[u] == 1 for u in rules.UNIT_IDS)
 
 
 def test_pvp_payouts_rake():
