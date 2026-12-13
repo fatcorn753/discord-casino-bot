@@ -16,12 +16,14 @@ wallet:
     daily_double: daily_boost
     insurance: insurance
 
+asset_weights:
+  productive_fixed: 0.50
+  items: 0.20
+
 living_cost:
   scale_k: 30000
   max_rate: 0.005
   cash_floor: 500
-  productive_fixed_weight: 0.50
-  items_weight: 0.20
 
 transfer:
   fee_rate: 0.10

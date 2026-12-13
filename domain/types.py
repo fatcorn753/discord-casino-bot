@@ -1,12 +1,17 @@
 """Economy とその部品（eco_*.py）が共有する定数と、結果を返す入れ物。"""
 
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from domain.errors import Failure
 from domain.ports import get_catalogs
 
-_WALLET = get_catalogs().economy().wallet
+_ECON_CATALOG = get_catalogs().economy()
+_WALLET = _ECON_CATALOG.wallet
+_ASSET_WEIGHTS = _ECON_CATALOG.asset_weights
+PRODUCTIVE_FIXED_WEIGHT = _ASSET_WEIGHTS.productive_fixed  # 収益性固定資産の共通掛目（#418）
+ITEMS_WEIGHT = _ASSET_WEIGHTS.items  # ショップ品（装飾・コレクション等）の共通掛目（#418）
 INITIAL_BALANCE = _WALLET.initial_balance
 INSURANCE_CAP = get_catalogs().shop().insurance_cap  # 保険券で戻る額の上限（catalogs/shop.yaml と同じ値）
 DAILY_BASE = _WALLET.daily_base
@@ -49,6 +54,14 @@ FIXED_KEYS = (
     "loans_lent_long",
     "company_bonds_long",
 )  # 固定資産（長期貸付金・長期会社債・延滞債権を含む）
+PRODUCTIVE_FIXED_KEYS = (
+    "company",
+    "tools",
+    "relics",
+    "horses",
+    "loans_lent_long",
+    "company_bonds_long",
+)  # 収益性固定資産（固定資産のうち items を除いた区分。#418）
 CURRENT_LIABILITY_KEYS = (
     "debt",
     "loans_owed_short",
@@ -80,6 +93,25 @@ def asset_groups(parts: dict) -> dict[str, int]:
         "liquid_net": liquid - current_liabilities,
         "net": liquid + fixed - liabilities,
     }
+
+
+def adjusted_wealth(
+    parts: Mapping[str, int],
+    *,
+    productive_fixed_weight: float = PRODUCTIVE_FIXED_WEIGHT,
+    items_weight: float = ITEMS_WEIGHT,
+) -> float:
+    """B/S の内訳から固定資産掛目込みの調整済み純資産 W を算出する（#369 / #418）。
+
+    - 流動資産は 100%、負債（帝愛借金・個人借入・信用不足）は 100% 控除。
+    - 収益力を持つ固定資産（会社・工具・発掘品・馬・長期債権）は productive_fixed_weight で算入。
+    - ショップ品等（items）は items_weight で算入。
+    """
+    liquid = sum(parts.get(k, 0) for k in LIQUID_KEYS)
+    liabilities = -sum(parts.get(k, 0) for k in LIABILITY_KEYS)
+    productive_fixed = sum(parts.get(k, 0) for k in PRODUCTIVE_FIXED_KEYS)
+    items = parts.get("items", 0)
+    return float(liquid - liabilities) + productive_fixed * productive_fixed_weight + items * items_weight
 
 
 # 消耗品 → 効果の列。呼び出し側の指定ではなく、ここで対応を固定する

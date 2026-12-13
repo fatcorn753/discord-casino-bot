@@ -14,6 +14,7 @@ from typing import Any, Generic, TypeVar
 
 from domain.errors import Failure
 from domain.ports.bridges import (
+    AdjustedWealthReader,
     AssetSeizureStep,
     BankruptExecutor,
     BankruptPrepHook,
@@ -146,6 +147,10 @@ def lazy_working_capital_reader(resolve: Callable[[], WorkingCapitalReader]) -> 
 
 
 def lazy_net_assets_reader(resolve: Callable[[], NetAssetsReader]) -> NetAssetsReader:
+    return lambda guild_id, user_id, now: resolve()(guild_id, user_id, now)
+
+
+def lazy_adjusted_wealth_reader(resolve: Callable[[], AdjustedWealthReader]) -> AdjustedWealthReader:
     return lambda guild_id, user_id, now: resolve()(guild_id, user_id, now)
 
 

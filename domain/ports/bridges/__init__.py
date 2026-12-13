@@ -56,6 +56,7 @@ from domain.ports.bridges.loans import (
 )
 from domain.ports.bridges.margin import (
     AddAssetPart,
+    AdjustedWealthReader,
     AssetCollector,
     IMarginCollateralGuard,
     MarginRatioReader,
@@ -66,6 +67,7 @@ from domain.ports.bridges.margin import (
     WorkingCapitalReader,
     compose_asset_collectors,
     compose_valuation_sources,
+    noop_adjusted_wealth_reader,
     noop_margin_ratio_reader,
     noop_net_assets_reader,
     noop_wealthy_reader,
@@ -91,6 +93,7 @@ from domain.ports.bridges.seizure import (
 
 __all__ = [
     "AddAssetPart",
+    "AdjustedWealthReader",
     "AssetCollector",
     "AssetSeizureStep",
     "BankruptExecutor",
@@ -139,6 +142,7 @@ __all__ = [
     "compose_liquidation_steps",
     "compose_seizure_value_steps",
     "compose_valuation_sources",
+    "noop_adjusted_wealth_reader",
     "noop_asset_seizure_step",
     "noop_bankrupt_executor",
     "noop_bankrupt_prep_hook",

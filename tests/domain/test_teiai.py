@@ -963,6 +963,26 @@ def test_grace_hours_extended_by_positive_liquid_net(eco, monkeypatch):
     assert hours == pytest.approx(36.0, abs=0.01)
 
 
+def test_grace_hours_uses_adjusted_wealth_with_fixed_assets_and_long_debt(eco, monkeypatch):
+    """#417 / #418: 猶予延長は liquid_net ではなく固定資産掛目込みの調整済み純資産（長期負債控除）を参照する。"""
+    now = [1_800_000_000.0]
+    _interest_clock(monkeypatch, eco, now)
+    # 会社設立（Lv1 建設費 100,000 + 会社資金 200,000 = 会社評価 300,000 → 掛目 50% で +150,000）
+    eco.wallet.credit(U, 500_000, "テスト")
+    assert eco.company.company_found(U, "帝愛商事", "mine", now[0])[0]
+    with eco.db.tx():
+        eco.db.conn.execute("UPDATE companies SET funds = 200000 WHERE guild_id=0 AND user_id=?", (U,))
+        set_test_balance(eco, U, 0)
+        set_test_debt(eco, U, 50_000, principal=50_000)
+    # 流動純資産は -50,000 だが、調整済み純資産は -50,000 + 300,000 * 0.50 = +100,000 → 24h + 6h = 30h
+    assert eco.assets.working_capital_for(0, U, now[0]) == -50_000
+    assert eco.assets.adjusted_wealth_for(0, U, now[0]) == 100_000
+    with eco.db.tx():
+        eco.debt.after_debt_change(0, U)
+    hours = (must(eco.bank.grace_until(U)) - now[0]) / 3600.0
+    assert hours == pytest.approx(30.0, abs=0.01)
+
+
 def test_b2_bankrupt_and_escape_block_seed_and_credit_until_blacklist_expires(eco, monkeypatch):
     now = [1_800_000_000.0]
     _interest_clock(monkeypatch, eco, now)

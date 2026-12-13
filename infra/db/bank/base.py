@@ -10,6 +10,7 @@ from typing import cast
 from domain import bonds as bonds_mod
 from domain import rates, teiai, yield_curve
 from domain.ports.bridges import (
+    AdjustedWealthReader,
     BankruptExecutor,
     DebtorRiskReader,
     ExcessLossSink,
@@ -20,14 +21,13 @@ from domain.ports.bridges import (
     NoOpNoticeSink,
     NoOpStatusReader,
     TaxShortfallHook,
-    WorkingCapitalReader,
+    noop_adjusted_wealth_reader,
     noop_bankrupt_executor,
     noop_debtor_risk_reader,
     noop_excess_loss_sink,
     noop_grace_enter_hook,
     noop_margin_ratio_reader,
     noop_tax_shortfall_hook,
-    noop_working_capital_reader,
 )
 from domain.ports.repos import IBankRepo
 from infra.db.account import AccountCore
@@ -52,7 +52,7 @@ class BankRepo(ScopedRepo, IBankRepo):
         excess_sink: ExcessLossSink | None = None,
         tax_shortfall_hook: TaxShortfallHook | None = None,
         debtor_risk_reader: DebtorRiskReader | None = None,
-        working_capital_reader: WorkingCapitalReader | None = None,
+        adjusted_wealth_reader: AdjustedWealthReader | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -66,8 +66,8 @@ class BankRepo(ScopedRepo, IBankRepo):
         self._excess_sink: ExcessLossSink = excess_sink or noop_excess_loss_sink
         self._tax_shortfall_hook: TaxShortfallHook = tax_shortfall_hook or noop_tax_shortfall_hook
         self._debtor_risk_reader: DebtorRiskReader = debtor_risk_reader or noop_debtor_risk_reader
-        self._working_capital_reader: WorkingCapitalReader = (
-            working_capital_reader if working_capital_reader is not None else noop_working_capital_reader
+        self._adjusted_wealth_reader: AdjustedWealthReader = (
+            adjusted_wealth_reader if adjusted_wealth_reader is not None else noop_adjusted_wealth_reader
         )
 
     def _ensure_bank_children(self, guild_id: int) -> None:

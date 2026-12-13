@@ -7,6 +7,7 @@ from pydantic import Field
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from domain.ports.catalog_types.economy import (
+    AssetWeightsSectionContract,
     BondKindContract,
     BondsCatalogContract,
     CdxSectionContract,
@@ -223,12 +224,16 @@ class TransferSection(TransferSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class AssetWeightsSection(AssetWeightsSectionContract):
+    productive_fixed: float = Field(ge=0, le=1)
+    items: float = Field(ge=0, le=1)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class LivingCostSection(LivingCostSectionContract):
     scale_k: int = Field(gt=0)
     max_rate: float = Field(ge=0, le=1)
     cash_floor: int = Field(ge=0)
-    productive_fixed_weight: float = Field(ge=0, le=1)
-    items_weight: float = Field(ge=0, le=1)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
@@ -338,6 +343,7 @@ class StreamSection(StreamSectionContract):
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class EconomyCatalog(EconomyCatalogContract):
     wallet: WalletSection
+    asset_weights: AssetWeightsSection
     living_cost: LivingCostSection
     transfer: TransferSection
     loans: LoansSection

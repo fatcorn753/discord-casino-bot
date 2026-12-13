@@ -27,7 +27,15 @@ from domain.ports.repos import (
     IShopRepo,
     IWalletRepo,
 )
-from domain.types import INITIAL_BALANCE, DailyResult, TransferResult, asset_groups
+from domain.types import (
+    INITIAL_BALANCE,
+    ITEMS_WEIGHT,
+    PRODUCTIVE_FIXED_WEIGHT,
+    DailyResult,
+    TransferResult,
+    adjusted_wealth,
+    asset_groups,
+)
 
 
 @dataclass(frozen=True)
@@ -160,8 +168,8 @@ class EconomyService:
         max_rate: float,
         *,
         cash_floor: int = 500,
-        productive_fixed_weight: float = 0.50,
-        items_weight: float = 0.20,
+        productive_fixed_weight: float = PRODUCTIVE_FIXED_WEIGHT,
+        items_weight: float = ITEMS_WEIGHT,
     ) -> dict[int, int]:
         """直近7日以内にデイリーを受け取った人から、調整済み純資産に対する C∞ 累進生活費を回収する（#369）。"""
         if self._company is None:
@@ -176,7 +184,7 @@ class EconomyService:
             user_parts = parts.get(user_id)
             if user_parts is None:
                 continue
-            wealth = living_cost.adjusted_wealth(
+            wealth = adjusted_wealth(
                 user_parts,
                 productive_fixed_weight=productive_fixed_weight,
                 items_weight=items_weight,
