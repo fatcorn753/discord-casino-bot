@@ -52,7 +52,15 @@ SEIZE_RATE = _CFG.seize_rate  # ショップの品と、解約できない債券
 DEBT_RATE_PER_DAY = _CFG.debt_rate_per_day  # 借金にかかる日利（10日で1割＝トイチ）
 DEBT_INTEREST_CAP_MULT = _CFG.debt_interest_cap_mult  # 借金総額の上限（元本の倍率）
 # ---- 破産猶予（取り立てのカウントダウン）----
-SEED_MAX_DEBT = _CFG.seed_max_debt  # 帝愛への借金がこの額以上の人には、種銭・信用借入を貸さない（GRACE_DEBT とは別）
+SEED_MAX_DEBT = _CFG.seed_max_debt  # 種銭・信用借入の貸付後借金上限の基礎額（#402。GRACE_DEBT とは別）
+SEED_COLLATERAL_RATE = _CFG.seed_collateral_rate  # 運転資本（liquid_net）に対する貸付上限の上乗せ率（#401）
+
+
+def seed_max_debt(liquid_net: int = 0) -> int:
+    """種銭・信用借入の貸付後借金上限（基礎上限 + 正の運転資本による担保余力。#401・#402）。"""
+    return SEED_MAX_DEBT + max(0, int(liquid_net * SEED_COLLATERAL_RATE))
+
+
 GRACE_DEBT = _CFG.grace_debt  # 帝愛への借金がこの額以上になると、破産猶予に入る
 GRACE_HOURS = _CFG.grace_hours  # 猶予の長さ（基本時間）
 GRACE_PENALTY_HALF_LIFE_DAYS = _CFG.grace_penalty_half_life_days  # 猶予ペナルティの指数減衰半減期（日）
