@@ -281,7 +281,16 @@ def _celebration(ctx: GameContext, net: int) -> tuple[list[str], list[str]]:
 class ReplayView(ui.OwnerView):
     """結果の下に出す「もう一度」ボタン。遊んだ本人だけが押せて、押すと新しいゲームが始まる。"""
 
-    def __init__(self, deps: CasinoDeps, user_id: int, bet: int, replay: Any, timeout: float = 90):
+    def __init__(
+        self,
+        deps: CasinoDeps,
+        user_id: int,
+        bet: int,
+        replay: Any,
+        timeout: float = 90,
+        *,
+        guild_id: int | None = None,
+    ):
         super().__init__(
             user_id,
             timeout=timeout,
@@ -291,8 +300,17 @@ class ReplayView(ui.OwnerView):
         self.origin: discord.Interaction | None = (
             None  # この結果を出したメッセージの元になった interaction（時間切れでボタンを消すのに使う）
         )
-        self.again.label = f"🔁 同じ額でもう一度（{bet:,}）"
-        self.double.label = f"⏫ 倍にして（{bet * 2:,}）"
+        withheld = guild_id is not None and deps.teiai.status_of(guild_id, user_id) != teiai.KATAGI
+        self.double_mult = (2.0 - teiai.REPAY_RATE) if withheld else 2.0
+        self.double_bet = max(bet, int(bet * self.double_mult)) if withheld else bet * 2
+        self._refresh_labels()
+
+    def _refresh_labels(self) -> None:
+        self.again.label = f"🔁 同じ額でもう一度（{self.bet:,}）"
+        if self.double_mult == 2.0:
+            self.double.label = f"⏫ 倍にして（{self.double_bet:,}）"
+        else:
+            self.double.label = f"⏫ {self.double_mult:g}倍にして（{self.double_bet:,}）"
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):
@@ -311,7 +329,7 @@ class ReplayView(ui.OwnerView):
 
     @discord.ui.button(style=discord.ButtonStyle.danger)
     async def double(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await self.replay(interaction, self.bet * 2)
+        await self.replay(interaction, self.double_bet)
 
     async def on_timeout(self) -> None:
         if self.origin is not None:

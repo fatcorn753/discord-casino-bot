@@ -864,6 +864,12 @@ def test_replay_button_only_for_the_player_and_double_is_always_offered(bot, mon
         "倍にして（2,000,000）" in (c.label or "") for c in buttons(ReplayView(deps, 1, 1_000_000, None))
     )  # 上限がないので、大きな額でも出る
     assert any("倍にして" in (c.label or "") for c in view.children)
+    # #420: 借金中は天引き（30%）後の手取りに合わせて 1.7 倍になる
+    with bot.repos.db.tx():
+        bot.repos.debt.owe_for(0, 1, 5_000, "テスト")
+    debtor_view = ReplayView(deps, 1, 3_000, None, guild_id=0)
+    assert debtor_view.double_bet == 5_100
+    assert any("1.7倍にして（5,100）" in (c.label or "") for c in buttons(debtor_view))
 
 
 def test_chinchiro_result_has_replay_button_with_original_bet(bot, monkeypatch):

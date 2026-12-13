@@ -602,9 +602,22 @@ class PushView(ui.OwnerView):
 class PachinkoView(ReplayView):
     """結果の下のボタン: もう一度・倍にして・×5連続（または×10連続）。"""
 
-    def __init__(self, deps: CasinoDeps, user_id: int, per_bet: int, sets: int, replay, timeout: float = 90):
-        super().__init__(deps, user_id, per_bet * sets, replay, timeout)
+    def __init__(
+        self,
+        deps: CasinoDeps,
+        user_id: int,
+        per_bet: int,
+        sets: int,
+        replay,
+        timeout: float = 90,
+        *,
+        guild_id: int | None = None,
+    ):
+        super().__init__(deps, user_id, per_bet * sets, replay, timeout, guild_id=guild_id)
         self.per_bet, self.sets = per_bet, sets
+        if sets > 1:
+            self.double_bet = max(per_bet, self.double_bet // sets) * sets
+            self._refresh_labels()
         extra = next((n for n in EXTRA_SETS if n > sets), None)
         if extra is not None:
             button = discord.ui.Button(
@@ -674,7 +687,14 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                     await push.wait_press()
             await asyncio.sleep(STEP)
             step = "結果の表示"
-            view = PachinkoView(deps, ctx.user_id, bet, sets, lambda it, b: play_pachinko(it, deps, b // sets, sets))
+            view = PachinkoView(
+                deps,
+                ctx.user_id,
+                bet,
+                sets,
+                lambda it, b: play_pachinko(it, deps, b // sets, sets),
+                guild_id=ctx.guild_id,
+            )
             view.origin = interaction
             await interaction.edit_original_response(
                 embed=_with_legend(ui.embed(f"{game_title(TITLE, ctx)} — {signed(net)}ペリカ", body, color), legend),

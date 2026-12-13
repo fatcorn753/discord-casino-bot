@@ -147,7 +147,11 @@ class ChinchiroView(GameOwnerView):
     def replay_view(self) -> ReplayView:
         """結果の下に付ける「もう一度」ボタン。"""
         view = ReplayView(
-            self.ctx.deps, self.ctx.user_id, self.base_bet, lambda it, b: play_chinchiro(it, self.ctx.deps, b)
+            self.ctx.deps,
+            self.ctx.user_id,
+            self.base_bet,
+            lambda it, b: play_chinchiro(it, self.ctx.deps, b),
+            guild_id=self.ctx.guild_id,
         )
         view.origin = self.origin
         return view
