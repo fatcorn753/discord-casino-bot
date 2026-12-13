@@ -27,7 +27,7 @@ from domain.ports.repos import (
     IShopRepo,
     IWalletRepo,
 )
-from domain.types import INITIAL_BALANCE, LIABILITY_KEYS, LIQUID_KEYS, DailyResult, TransferResult, asset_groups
+from domain.types import INITIAL_BALANCE, DailyResult, TransferResult, asset_groups
 
 
 @dataclass(frozen=True)
@@ -156,28 +156,37 @@ class EconomyService:
         self,
         guild_id: int,
         today: datetime.date,
-        exemption: int,
-        rate: float,
+        scale_k: int,
+        max_rate: float,
+        *,
+        cash_floor: int = 500,
+        productive_fixed_weight: float = 0.50,
+        items_weight: float = 0.20,
     ) -> dict[int, int]:
-        """直近7日以内にデイリーを受け取った人から、資産比例の生活費を回収する。"""
+        """直近7日以内にデイリーを受け取った人から、調整済み純資産に対する C∞ 累進生活費を回収する（#369）。"""
         if self._company is None:
             raise RuntimeError("生活費回収には会社リポジトリが必要です")
         wallet = self._wallet.for_guild(guild_id)
         since = today - datetime.timedelta(days=7)
         active = wallet.active_daily_users(since, today)
-        parts = self._assets.for_guild(guild_id).asset_parts(self.clock.now_ts())
+        now_ts = self.clock.now_ts()
+        parts = self._assets.for_guild(guild_id).asset_parts(now_ts)
         charges: dict[int, int] = {}
         for user_id in active:
             user_parts = parts.get(user_id)
             if user_parts is None:
                 continue
-            liquid = sum(user_parts.get(key, 0) for key in LIQUID_KEYS)
-            liabilities = -sum(user_parts.get(key, 0) for key in LIABILITY_KEYS)
-            debt = max(0, -user_parts.get("debt", 0))
-            amount = living_cost.calculate(liquid, liabilities, debt, True, exemption, rate)
+            wealth = living_cost.adjusted_wealth(
+                user_parts,
+                productive_fixed_weight=productive_fixed_weight,
+                items_weight=items_weight,
+            )
+            amount = living_cost.calculate(wealth, True, scale_k, max_rate)
             if amount:
                 charges[user_id] = amount
-        return self._company.for_guild(guild_id).company_collect_living_costs(today.isoformat(), charges)
+        return self._company.for_guild(guild_id).company_collect_living_costs(
+            today.isoformat(), charges, cash_floor=cash_floor, now=now_ts
+        )
 
     def transfer(
         self,

@@ -533,6 +533,13 @@ class ICompanyRepo(IGuildScopedRepo):
         """速報オンの会社の、まだ投稿していない決算を返し、投稿済みの印を付ける（二重投稿しない）。"""
         raise NotImplementedError
 
-    def company_collect_living_costs(self, day: str, amounts: dict[int, int]) -> dict[int, int]:
-        """生活費を残高から回収し、実際に回収した額を帝愛物産のプールへ入れる。"""
+    def company_collect_living_costs(
+        self,
+        day: str,
+        amounts: dict[int, int],
+        *,
+        cash_floor: int = 0,
+        now: float | None = None,
+    ) -> dict[int, int]:
+        """生活費を現金（安全床を残す）→ 帝愛信託の順で回収し、実際に回収した額を帝愛物産のプールへ入れる。"""
         raise NotImplementedError

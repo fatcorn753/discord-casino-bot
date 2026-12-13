@@ -5,6 +5,7 @@
 会社債（#273）は帝愛銀行・帝愛物産から完全隔離し、個人プレイヤー ↔ 会社資金で完結する。
 """
 
+from collections.abc import Callable
 from typing import Any, cast
 
 from domain import company as company_mod
@@ -60,6 +61,8 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         house: IHouseAccount,
         notices: INoticeSink,
         tz_hours: float,
+        *,
+        deposit_taker: Callable[[int, int, int, float], int] | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -68,6 +71,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             tz_hours  # 日付の切り替わり（維持費の精算日・その日の買取価格）を決める時差。IClock.offset_hours()
         )
         self._account = account
+        self._deposit_taker = deposit_taker
         self._status_reader = status_reader
         self._house = house
         self._notice_sink = notices
@@ -989,22 +993,46 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 )
         return out
 
-    def company_collect_living_costs(self, day: str, amounts: dict[int, int]) -> dict[int, int]:
-        """生活費を回収し、実際に引けた額だけ帝愛物産のプールへ入れる。"""
+    def company_collect_living_costs(
+        self,
+        day: str,
+        amounts: dict[int, int],
+        *,
+        cash_floor: int = 0,
+        now: float | None = None,
+    ) -> dict[int, int]:
+        """生活費を現金（安全床 cash_floor を残す）→ 帝愛信託の順で回収し、実際に引けた額だけ帝愛物産のプールへ入れる（#369）。"""
         collected: dict[int, int] = {}
+        ts = self._now() if now is None else now
+        floor = max(0, cash_floor)
         with self._db.tx():
             gid = self._g()
             last_day = self._scalar("SELECT day FROM living_cost_runs WHERE guild_id=?", (gid,))
             if last_day is not None and last_day >= day:
                 return collected
             for user_id, amount in amounts.items():
-                if amount <= 0 or self._account.debt(gid, user_id) > 0:
+                if amount <= 0:
                     continue
                 balance = self._account.raw_balance(gid, user_id)
-                paid = min(amount, balance)
+                paid_cash = min(amount, max(0, balance - floor))
+                if paid_cash > 0:
+                    self._account.apply(gid, user_id, -paid_cash, "資産比例の生活費", kind="living_cost")
+                rem = amount - paid_cash
+                paid_dep = 0
+                if rem > 0 and self._deposit_taker is not None:
+                    paid_dep = self._deposit_taker(gid, user_id, rem, ts)
+                    if paid_dep > 0:
+                        self._account.ledger(
+                            gid,
+                            user_id,
+                            0,
+                            self._account.raw_balance(gid, user_id),
+                            f"資産比例の生活費（信託から {paid_dep:,}ペリカ）",
+                            kind="living_cost",
+                        )
+                paid = paid_cash + paid_dep
                 if paid <= 0:
                     continue
-                self._account.apply(gid, user_id, -paid, "資産比例の生活費", kind="living_cost")
                 self._house.house_receive_for(gid, paid)
                 self._notice_sink.note_for(gid, user_id, "living_cost", amount=paid)
                 collected[user_id] = paid

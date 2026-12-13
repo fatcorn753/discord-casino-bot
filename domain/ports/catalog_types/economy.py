@@ -172,8 +172,11 @@ class WalletSectionContract:
 
 @dataclass(frozen=True)
 class LivingCostSectionContract:
-    exemption: int
-    rate: float
+    scale_k: int
+    max_rate: float
+    cash_floor: int
+    productive_fixed_weight: float
+    items_weight: float
 
 
 @dataclass(frozen=True)
