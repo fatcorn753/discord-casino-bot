@@ -182,19 +182,19 @@ items:
   - id: daily_double
     name: "デイリー2倍券"
     kind: consumable
-    price: 3000
+    price: 250
     desc: "次のデイリーが2倍"
     mark: "🎟️"
   - id: insurance
     name: "保険券"
     kind: consumable
-    price: 2000
+    price: 1200
     desc: "負けた1回の賭け金の半分が戻る（最大{insurance_cap:,}）"
     mark: "🛡️"
   - id: streak_guard
     name: "連続守り券"
     kind: consumable
-    price: 16000
+    price: 1500
     desc: "受け取れなかった日を1日ぶん埋める（持つだけで自動で使われる）"
     mark: "🔥"
   - id: labor_drink
@@ -206,19 +206,19 @@ items:
   - id: horse_voucher
     name: "競走馬（購入券）"
     kind: racing
-    price: 30000
+    price: 15000
     desc: "競走馬を1頭迎える（`/競馬 厩舎`・3頭まで）"
     mark: "🐎"
   - id: carrot
     name: "にんじん"
     kind: racing
-    price: 1000
+    price: 500
     desc: "馬のステータスを5点動かす（`/競馬 厩舎`）"
     mark: "🥕"
   - id: insider_memo
     name: "裏情報メモ（決算）"
     kind: market
-    price: 5000
+    price: 3000
     desc: "今週の決算の方向についての極秘メモ。確度は約65%（ガセもあり）。月曜9:00の告知のあとだけ買える。決算ごとに1人1枚・サーバーで5枚まで。買われるほど値上がりする（オークション形式）"
     mark: "🕴️"
   - id: rumor_memo
@@ -230,7 +230,7 @@ items:
   - id: gold_carrot
     name: "金にんじん"
     kind: racing
-    price: 50000
+    price: 20000
     desc: "馬のステータスの合計を10点増やす。5点ずつ、好きなところへ（`/競馬 厩舎`・1頭に1本まで）"
     mark: "🥇"
 

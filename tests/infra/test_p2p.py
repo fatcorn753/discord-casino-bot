@@ -60,8 +60,9 @@ def test_only_consumables_and_cosmetics_are_tradable():
 
 
 def test_price_range_follows_the_list_price_and_the_fee_and_increment_rules():
+    carrot_price = shop.BY_ID[CARROT].price
     lo, hi = p2p.price_range("item", CARROT, 3)
-    assert lo == max(p2p.MIN_PRICE, int(3 * 1_000 * 0.10)) and hi == 3 * 1_000 * 5
+    assert lo == max(p2p.MIN_PRICE, int(3 * carrot_price * 0.10)) and hi == 3 * carrot_price * 5
     assert p2p.price_range("horse") == p2p.HORSE_PRICE_RANGE
     assert p2p.fee_of(10_000) == 500
     assert p2p.min_next_bid(1_000, 0) == 1_000  # 最初は開始価格
@@ -311,15 +312,15 @@ def test_pair_limit_is_counted_per_direction_and_per_pair(eco):
     eco.wallet.balance(D)
     with eco.db.tx():
         set_test_balance(eco, D, 30_000, guild_id=G)  # D の上限は床の 20,000
-    give(eco, S, shop.INSURANCE, 5)
-    price = shop.BY_ID[shop.INSURANCE].price * 5  # 10,000
+    give(eco, S, shop.INSURANCE, 8)
+    price = 10_000
     for i in range(2):
-        _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+        _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 2, "fixed", price, None, NOW)
         assert eco.p2p.p2p_buy(D, lid, NOW + i + 1)[0]  # D→S が 20,000 に達する
-    _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+    _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 2, "fixed", price, None, NOW)
     ok, why = eco.p2p.p2p_buy(D, lid, NOW + 3)
     assert not ok and why.code == "p2p_pair_limit" and why.params["limit"] == 20_000  # D→S は上限
-    ok, lid2 = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+    ok, lid2 = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 2, "fixed", price, None, NOW)
     assert eco.p2p.p2p_buy(C, lid2, NOW + 4)[0]  # 別の相手（C→S）なら買える
     give(eco, D, shop.CARROT, 1)
     _, lid3 = eco.p2p.p2p_list(D, "item", shop.CARROT, 1, "fixed", 1_000, None, NOW)
@@ -331,12 +332,12 @@ def test_the_pair_cap_resets_after_24_hours(eco):
     eco.wallet.balance(D)
     with eco.db.tx():
         set_test_balance(eco, D, 30_000, guild_id=G)
-    give(eco, S, shop.INSURANCE, 5)
-    price = shop.BY_ID[shop.INSURANCE].price * 5  # 10,000
+    give(eco, S, shop.INSURANCE, 8)
+    price = 10_000
     for i in range(2):
-        _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+        _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 2, "fixed", price, None, NOW)
         assert eco.p2p.p2p_buy(D, lid, NOW + i + 1)[0]
-    _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 1, "fixed", price, None, NOW)
+    _, lid = eco.p2p.p2p_list(S, "item", shop.INSURANCE, 2, "fixed", price, None, NOW)
     assert not eco.p2p.p2p_buy(D, lid, NOW + 3)[0]  # 20,000 使い切りで拒否
     assert eco.p2p.p2p_buy(D, lid, NOW + 86_400 + 3)[0]  # 24時間たてばまた買える
 
