@@ -93,9 +93,7 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "kyosai_bad_buyer": lambda p: "自分や帝愛には譲れません。",
     "kyosai_no_auction": lambda p: "いま競りに出ている口はありません。",
     "kyosai_bid_low": lambda p: f"入札は {p['need']:,}ペリカ 以上にしてください。",
-    "kyosai_gate_locked": lambda p: (
-        "いまは口の売買が止まっています（帝愛銀行の準備率が低いか、破産猶予中の人がいます）。"
-    ),
+    "kyosai_gate_locked": lambda p: "いまは口の売買が止まっています（帝愛銀行の準備率が低下しています）。",
     "kyosai_katagi_only": lambda p: (
         "オファー枠の作成・編集・購入・売却・入札ができるのは、借金も延滞もないカタギだけです。"
     ),

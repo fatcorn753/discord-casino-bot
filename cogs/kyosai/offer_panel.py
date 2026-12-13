@@ -212,11 +212,7 @@ def offer_panel_embed(svc: KyosaiService, guild_id: int, uid: int, selected_id: 
     header = [
         f"保有口数: **{s['units']:,}口**　譲渡可能 **{s['transferable']:,}口**{lock_note}　現在の操作対象: {sel_text}",
         "取引状態: "
-        + (
-            "🔒 **停止中**（準備率が低いか、破産猶予中の人がいます）"
-            if s["locked"]
-            else "🟢 作成・編集・購入・入札できます"
-        ),
+        + ("🔒 **停止中**（帝愛銀行の準備率が低下しています）" if s["locked"] else "🟢 作成・編集・購入・入札できます"),
     ]
     tree = _tree_lines(frames, s["units"], s["balance"], now, selected_id, statuses, s["transferable"])
     if tree:

@@ -459,25 +459,63 @@ def test_p2p_pair_limit_also_counts_kyosai_offer_trades_per_direction(eco):
     assert ok and eco.p2p.p2p_buy(A, lid2, NOW)[0]
 
 
-def test_offer_frame_locked_during_grace_or_low_reserve_except_delete(eco):
+def _lock_reserve(eco, now: float) -> float:
+    """コア預金を熟成させた上で銀行現金を落とし、コア準備率 < GATE_RATIO（15%）にしてゲートを閉じる。"""
+    depositor = 999
+    eco.wallet.credit(depositor, 250_000, "テスト")
+    eco.bank.bank_deposit(depositor, 200_000, now)
+    later = now + 10 * DAY
+    eco.bank.bank_sync_for(G, later)
+    with eco.db.tx():
+        eco.bank.bank_set_for(G, 10_000, 0)
+    return later
+
+
+def _unlock_reserve(eco) -> None:
+    with eco.db.tx():
+        eco.bank.bank_set_for(G, 200_000, 0)
+
+
+def test_offer_frame_locked_during_low_reserve_except_delete(eco):
     give(eco, A, 5)
     eco.wallet.credit(B, 10_000, "テスト")
-    eco.wallet.balance(C)
-    ok, frame = eco.kyosai.kyosai_offer_frame_create(A, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    later = _lock_reserve(eco, NOW)
+    _unlock_reserve(eco)
+    ok, frame = eco.kyosai.kyosai_offer_frame_create(
+        A, later, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET
+    )
     assert ok
     with eco.db.tx():
-        set_test_debt(eco, C, 100_000, guild_id=G)
-        set_test_grace(eco, C, NOW + DAY, guild_id=G)
+        eco.bank.bank_set_for(G, 30_000, 170_000)
     ok_c, why_c = eco.kyosai.kyosai_offer_frame_create(
-        A, NOW, min_delta=-1, unit_price=100, target=kyosai.PUBLIC_TARGET
+        A, later, min_delta=-1, unit_price=100, target=kyosai.PUBLIC_TARGET
     )
-    ok_e, why_e = eco.kyosai.kyosai_offer_frame_edit(A, frame.id, NOW, unit_price=120)
-    ok_b, why_b = eco.kyosai.kyosai_offer_buy(B, frame.id, 1, NOW)
+    ok_e, why_e = eco.kyosai.kyosai_offer_frame_edit(A, frame.id, later, unit_price=120)
+    ok_b, why_b = eco.kyosai.kyosai_offer_buy(B, frame.id, 1, later)
     assert not ok_c and why_c.code == "kyosai_gate_locked"
     assert not ok_e and why_e.code == "kyosai_gate_locked"
     assert not ok_b and why_b.code == "kyosai_gate_locked"
     # 手動削除はゲート封鎖中でも許可
-    assert eco.kyosai.kyosai_offer_frame_delete(A, frame.id, NOW) == (True, 1)
+    assert eco.kyosai.kyosai_offer_frame_delete(A, frame.id, later) == (True, 1)
+
+
+def test_grace_debtor_does_not_lock_kyosai_p2p_gate_for_katagi(eco):
+    """#419: サーバー内に破産猶予中の人がいても、準備率が健全なら無関係なカタギ同士の P2P 取引は止まらない。"""
+    give(eco, A, 5)
+    eco.wallet.credit(B, 10_000, "テスト")
+    eco.wallet.balance(C)
+    with eco.db.tx():
+        set_test_debt(eco, C, 100_000, guild_id=G)
+        set_test_grace(eco, C, NOW + DAY, guild_id=G)
+    ok_c, frame = eco.kyosai.kyosai_offer_frame_create(
+        A, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET
+    )
+    assert ok_c
+    assert eco.kyosai.kyosai_offer_frame_edit(A, frame.id, NOW, unit_price=120)[0]
+    assert eco.kyosai.kyosai_offer_buy(B, frame.id, 1, NOW)[0]
+    # 猶予者本人は引き続きカタギ限定で弾かれる
+    ok_self, why_self = eco.kyosai.kyosai_offer_buy(C, frame.id, 1, NOW)
+    assert not ok_self and why_self.code == "kyosai_katagi_only"
 
 
 def test_trading_is_locked_when_the_reserve_is_low(eco):
@@ -904,29 +942,28 @@ def test_offer_auction_liquidity_gate_defers_settlement_until_unlocked(eco):
     eco.wallet.credit(B, 20_000, "テスト")
     eco.wallet.balance(C)
 
+    t0 = _lock_reserve(eco, NOW)
+    _unlock_reserve(eco)
     _, auc = eco.kyosai.kyosai_offer_frame_create(
-        A, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600, auction=True
+        A, t0, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=t0 + 3600, auction=True
     )
-    assert eco.kyosai.kyosai_offer_bid(B, auc.id, 150, 3, NOW)[0]
+    assert eco.kyosai.kyosai_offer_bid(B, auc.id, 150, 3, t0)[0]
 
-    # 破産猶予中の人がいる間は新規作成・入札・締切精算が停止され、枠も失効しない
+    # 準備率低下でゲート封鎖中は新規作成・入札・締切精算が停止され、枠も失効しない
     with eco.db.tx():
-        set_test_debt(eco, C, 100_000, guild_id=G)
-        set_test_grace(eco, C, NOW + DAY, guild_id=G)
+        eco.bank.bank_set_for(G, 30_000, 170_000)
     assert (
-        eco.kyosai.kyosai_offer_frame_create(A, NOW, min_delta=-1, unit_price=100, auction=True)[1].code
+        eco.kyosai.kyosai_offer_frame_create(A, t0, min_delta=-1, unit_price=100, auction=True)[1].code
         == "kyosai_gate_locked"
     )
-    assert eco.kyosai.kyosai_offer_bid(B, auc.id, 200, 1, NOW)[1].code == "kyosai_gate_locked"
+    assert eco.kyosai.kyosai_offer_bid(B, auc.id, 200, 1, t0)[1].code == "kyosai_gate_locked"
 
-    after = NOW + 3601
+    after = t0 + 3601
     assert eco.kyosai.kyosai_settle_offer_auctions(after) == []
     assert eco.kyosai.kyosai_expire_offer_frames(after) == 0
 
-    # 猶予解除後の精算で正しく約定する
-    with eco.db.tx():
-        set_test_debt(eco, C, 0, guild_id=G)
-        set_test_grace(eco, C, None, guild_id=G)
+    # ゲート解除後の精算で正しく約定する
+    _unlock_reserve(eco)
     settled = eco.kyosai.kyosai_settle_offer_auctions(after + 60)
     assert len(settled) == 1 and settled[0]["sold_units"] == 3 and units(eco, B) == 3
 
@@ -1151,10 +1188,8 @@ def test_sell_into_buy_offer_respects_pair_limit_katagi_and_gate(eco):
     assert eco.kyosai.kyosai_sellable_offers(C, NOW) == []
     with eco.db.tx():
         set_test_debt(eco, A, 0, guild_id=G)
-        eco.wallet.balance(D)
-        set_test_debt(eco, D, 100_000, guild_id=G)
-        set_test_grace(eco, D, NOW + DAY, guild_id=G)
-    ok_g, why_g = eco.kyosai.kyosai_offer_sell(C, frame.id, 1, NOW)
+    later = _lock_reserve(eco, NOW)
+    ok_g, why_g = eco.kyosai.kyosai_offer_sell(C, frame.id, 1, later)
     assert not ok_g and why_g.code == "kyosai_gate_locked"
 
 
@@ -1260,21 +1295,19 @@ def test_new_sell_offer_crosses_buy_offers_within_budget_and_skips_self_and_non_
 def test_crossing_skips_non_public_frames_and_waits_while_gate_is_locked(eco):
     give(eco, B, 10)
     _bal(eco, A, 100_000)
+    t0 = _lock_reserve(eco, NOW)
+    _unlock_reserve(eco)
     create = eco.kyosai.kyosai_offer_frame_create
-    _, sell = create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    _, sell = create(B, t0, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET)
     # あなた宛て（相対）の買い枠は交差しても自動では約定しない
-    _, to_b = create(A, NOW, max_delta=5, unit_price=200, target=kyosai.user_target(B), side="buy")
-    assert eco.kyosai.kyosai_offer_cross(A, to_b.id, NOW) == []
-    _, pub = create(A, NOW, max_delta=5, unit_price=200, target=kyosai.PUBLIC_TARGET, side="buy")
+    _, to_b = create(A, t0, max_delta=5, unit_price=200, target=kyosai.user_target(B), side="buy")
+    assert eco.kyosai.kyosai_offer_cross(A, to_b.id, t0) == []
+    _, pub = create(A, t0, max_delta=5, unit_price=200, target=kyosai.PUBLIC_TARGET, side="buy")
     with eco.db.tx():
-        eco.wallet.balance(D)
-        set_test_debt(eco, D, 100_000, guild_id=G)
-        set_test_grace(eco, D, NOW + DAY, guild_id=G)
-    assert eco.kyosai.kyosai_offer_cross(A, pub.id, NOW) == []
-    with eco.db.tx():
-        set_test_grace(eco, D, None, guild_id=G)
-        set_test_debt(eco, D, 0, guild_id=G)
-    fills = eco.kyosai.kyosai_offer_cross(A, pub.id, NOW)
+        eco.bank.bank_set_for(G, 10_000, 0)
+    assert eco.kyosai.kyosai_offer_cross(A, pub.id, t0) == []
+    _unlock_reserve(eco)
+    fills = eco.kyosai.kyosai_offer_cross(A, pub.id, t0)
     assert [(f["maker_frame_id"], f["units"], f["unit_price"]) for f in fills] == [(sell.id, 5, 100)]
 
 
@@ -3090,23 +3123,23 @@ def test_post_cross_after_teiai_auction_tick_skips_when_gate_locked(eco):
     _bal(eco, A, 100_000)
     _bal(eco, B, 50_000)
     create = eco.kyosai.kyosai_offer_frame_create
+    t0 = _lock_reserve(eco, NOW)
+    _unlock_reserve(eco)
     create(
         A,
-        NOW,
+        t0,
         max_delta=5,
         unit_price=300,
         target=kyosai.PUBLIC_TARGET,
         side=kyosai.SIDE_BUY,
-        expiration=NOW + 7 * DAY,
+        expiration=t0 + 7 * DAY,
     )
-    create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 7 * DAY)
-    assert [e["event"] for e in eco.kyosai.kyosai_auction_tick(NOW)] == ["listed"]
-    assert eco.kyosai.kyosai_bid(B, 1_000, NOW)[0]
-    later = NOW + kyosai.AUCTION_HOURS * 3600 + 1
+    create(B, t0, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=t0 + 7 * DAY)
+    assert [e["event"] for e in eco.kyosai.kyosai_auction_tick(t0)] == ["listed"]
+    assert eco.kyosai.kyosai_bid(B, 1_000, t0)[0]
+    later = t0 + kyosai.AUCTION_HOURS * 3600 + 1
     with eco.db.tx():
-        eco.wallet.balance(D)
-        set_test_debt(eco, D, 100_000, guild_id=G)
-        set_test_grace(eco, D, later + DAY, guild_id=G)
+        eco.bank.bank_set_for(G, 10_000, 0)
     events = eco.kyosai.kyosai_auction_tick(later)
     assert any(e["event"] == "sold" and e["top_bidder"] == B for e in events)
     assert units(eco, B) == 100 and units(eco, A) == 0

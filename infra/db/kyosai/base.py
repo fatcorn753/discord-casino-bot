@@ -209,5 +209,4 @@ class KyosaiRepo(ScopedRepo, IKyosaiRepo):
 
     def _gate_locked_for(self, guild_id: int, now: float) -> bool:
         _, _, _, _, core_ratio = self._bank.kyosai_reserve_snapshot_for(guild_id, now)
-        debtors = self._scalar(sql("kyosai/base", "count_grace_debtors"), (guild_id,))
-        return kyosai.gate_locked(core_ratio, debtors)
+        return kyosai.gate_locked(core_ratio)
