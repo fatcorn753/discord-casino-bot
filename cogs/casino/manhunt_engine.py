@@ -461,6 +461,11 @@ class ManhuntMatch:
                     self.status_line = f"💥 **命中！** `{unit_id}` が潜伏者でした！ 黒服の勝利！"
                     self._settle_locked()
                     self._cancel_timers()
+                elif self.game.finished:
+                    self.guard_started_at = None
+                    self.status_line = f"💨 **外れ…！** `{unit_id}` は NPC で残弾が尽きました！ 潜伏者の勝利！"
+                    self._settle_locked()
+                    self._cancel_timers()
                 else:
                     self.status_line = f"💨 **外れ…！** `{unit_id}` は NPC でした（残弾 {shot.remaining_bullets} 発）。"
         await self._notify()

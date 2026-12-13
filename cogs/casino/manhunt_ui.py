@@ -108,8 +108,8 @@ def guide_embed() -> discord.Embed:
     e.add_field(
         name="🏆 勝ち方",
         value=(
-            f"• **🕶️ 黒服の勝ち**: 持ち時間 **{rules.GUARD_CLOCK_SECONDS}秒**・弾 **{rules.BULLETS}発**（1ターン最大1発）で潜伏者を撃ち抜く／潜伏者が裏ノルマ未達のまま最終ターンを終える\n"
-            f"• **🎭 潜伏者の勝ち**: 自分のいる部屋で**バースト（定員超過）を{rules.HIDER_BURST_QUOTA}回**起こし、最終ターン終了まで生き残る"
+            f"• **🕶️ 黒服の勝ち**: 持ち時間 **{rules.GUARD_CLOCK_SECONDS}秒**・弾 **{rules.BULLETS}発**（1T最大1発・撃ち切ると即敗北）で潜伏者を撃ち抜く／裏ノルマ未達のまま最終ターンを終える\n"
+            f"• **🎭 潜伏者の勝ち**: 自分のいる部屋で**バースト（定員超過）を{rules.HIDER_BURST_QUOTA}回**起こして生存、または黒服の時間切れ・残弾切れ"
         ),
         inline=False,
     )
@@ -162,7 +162,7 @@ def lobby_embed(match: ManhuntMatch) -> discord.Embed:
         f"**ざっくりルール**（詳しくは下の `❓ ルール` ボタン）\n"
         f"• 8体（`α`〜`θ`：NPC 7体＋潜伏者 1体）が環状の4部屋（R1〜R4）を移動\n"
         f"• 🎭 **潜伏者**: 自分の部屋で**定員超過バーストを{rules.HIDER_BURST_QUOTA}回**起こして生き残れば勝ち\n"
-        f"• 🕶️ **黒服**: 持ち時間**{rules.GUARD_CLOCK_SECONDS}秒**・弾**{rules.BULLETS}発**・定員±1操作で潜伏者を撃ち抜けば勝ち"
+        f"• 🕶️ **黒服**: 持ち時間**{rules.GUARD_CLOCK_SECONDS}秒**・弾**{rules.BULLETS}発**（撃ち切ると即敗北）・定員±1操作で撃ち抜けば勝ち"
     )
     return ui.embed(_title(match, " — 対戦募集"), body, ui.DARK)
 

@@ -64,6 +64,7 @@ PHASE_GUARD = "guard"
 PHASE_DONE = "done"
 
 END_SNIPED = "sniped"
+END_OUT_OF_AMMO = "out_of_ammo"
 END_QUOTA_FAILED = "quota_failed"
 END_SURVIVED_QUOTA = "survived_quota"
 END_CLOCK_EXPIRED = "clock_expired"
@@ -464,6 +465,10 @@ class ManhuntGame:
         if hit:
             self.winner = ROLE_GUARD
             self.end_reason = END_SNIPED
+            self.phase = PHASE_DONE
+        elif self.bullets <= 0:
+            self.winner = ROLE_HIDER
+            self.end_reason = END_OUT_OF_AMMO
             self.phase = PHASE_DONE
         return ShotResult(True, target=unit_id, hit=hit, remaining_bullets=self.bullets)
 
