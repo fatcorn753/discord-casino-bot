@@ -27,8 +27,12 @@ ESCAPE_CHANCE = _CFG.escape_chance  # 海外逃亡の成功率
 ESCAPE_MIN_DEBT = _CFG.escape_min_debt  # 逃亡を試せる、帝愛の借金の下限
 ESCAPE_FINE_RATE = _CFG.escape_fine_rate  # 失敗したときの罰金（借金に対する割合）
 ESCAPE_FINE_MIN = _CFG.escape_fine_min  # 罰金の最低額
-ESCAPE_MAX_TRIES = _CFG.escape_max_tries  # 海外逃亡を試せる回数
-ESCAPE_COOLDOWN_HOURS = _CFG.escape_cooldown_hours  # 失敗のあと、もう一度試せるまでの時間
+ESCAPE_MAX_TRIES = _CFG.escape_max_tries  # 海外逃亡を試せる回数（旧互換定数）
+ESCAPE_COOLDOWN_HOURS = _CFG.escape_cooldown_hours  # 失敗のあと、もう一度試せるまでの最低時間
+ESCAPE_RECOVERY_BASE_DAYS = _CFG.escape_recovery_base_days  # 回復基準時間 T_base（カタギ時間・日。#422）
+ESCAPE_RECOVERY_BACKOFF = _CFG.escape_recovery_backoff  # 残存タイマーのバックオフ倍率 k（#422）
+ESCAPE_RECOVERY_UNLOCK_RATIO = _CFG.escape_recovery_unlock_ratio  # 次回解禁しきい値比率（#422）
+ESCAPE_TRANSFER_COOLDOWN_DAYS = _CFG.escape_transfer_cooldown_days  # 送金後の逃亡禁止日数（#422）
 AUCTION_START = _CFG.auction_start  # 差し押さえた品を競売に出すときの、最初の値段（定価に対して）
 AUCTION_STEP = _CFG.auction_step  # 1日ごとの値下がり（定価に対して）
 AUCTION_FLOOR = _CFG.auction_floor  # 値下がりの下限
@@ -171,6 +175,18 @@ def effective_grace_hours(penalty: float, adjusted_wealth: int = 0) -> float:
         (adjusted_wealth / GRACE_COLLATERAL_UNIT) * GRACE_COLLATERAL_HOURS_PER_UNIT,
     )
     return min(GRACE_MAX_HOURS, base + bonus)
+
+
+def next_escape_recovery(recovery_left: float) -> tuple[float, float]:
+    """海外逃亡実行後の (新残存回復秒 R, 次回解禁しきい値秒 U) を返す（#422）。"""
+    new_r = ESCAPE_RECOVERY_BACKOFF * max(0.0, recovery_left) + ESCAPE_RECOVERY_BASE_DAYS * 86400.0
+    new_u = new_r * ESCAPE_RECOVERY_UNLOCK_RATIO
+    return new_r, new_u
+
+
+def escape_wait_seconds(recovery_left: float, unlock_at: float) -> float:
+    """次回海外逃亡の解禁までに必要な残りカタギ時間（秒）を返す（0 以下なら解禁済み）。"""
+    return max(0.0, max(0.0, recovery_left) - max(0.0, unlock_at))
 
 
 def auction_rate(listed_at: float, now: float) -> float:

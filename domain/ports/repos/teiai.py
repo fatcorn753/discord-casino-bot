@@ -219,6 +219,9 @@ class IDebtRepo(
     def repay_debt(self, user_id: int, amount: int | None = None) -> Outcome[int]:
         raise NotImplementedError
 
+    def escape_recovery_status(self, user_id: int, now: float | None = None) -> tuple[float, float]:
+        raise NotImplementedError
+
     def escape_left(self, user_id: int) -> int:
         raise NotImplementedError
 

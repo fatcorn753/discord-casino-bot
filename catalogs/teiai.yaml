@@ -13,6 +13,10 @@ escape_fine_rate: 0.10
 escape_fine_min: 1000
 escape_max_tries: 2
 escape_cooldown_hours: 24
+escape_recovery_base_days: 3.0       # 海外逃亡の回復基準時間 T_base（カタギ時間換算・日。#422）
+escape_recovery_backoff: 2.0         # 海外逃亡ごとの残存タイマー倍率 k（R <- k*R + T_base。#422）
+escape_recovery_unlock_ratio: 0.5    # 次回解禁しきい値比率（U <- ratio * R。半分消化で解禁。#422）
+escape_transfer_cooldown_days: 7     # 直近この日数以内に送金履歴があると海外逃亡不可（#422）
 
 auction_start: 0.90
 auction_step: 0.10

@@ -102,17 +102,58 @@ class DebtRepo(Base):
     def accrue_interest(self, guild_id: int, user_id: int, now: float | None = None) -> int:
         return self.accrue_debt_interest_for(guild_id, user_id, self._now() if now is None else now)
 
+    def _katagi_effective_start_for(self, guild_id: int, user_id: int, now: float) -> float | None:
+        """カタギ時間減算の起算時刻を返す。借金中・延滞中・破産者（未完済）なら None、BL 中なら BL 終了時刻（未来）。"""
+        if self._account.debt_readonly(guild_id, user_id) > 0 or self._loans.has_overdue_for(guild_id, user_id):
+            return None
+        row = self._one(sql("debt/base", "get_bankruptcy_row"), (guild_id, user_id))
+        if row is not None and row["bankrupt_at"] is not None:
+            if row["blacklist_until"] is None:
+                return None
+            return max(now, float(row["blacklist_until"]))
+        return now
+
+    def _compute_escape_recovery_for(
+        self, guild_id: int, user_id: int, now: float
+    ) -> tuple[float, float, float | None]:
+        """現在の (recovery_left, unlock_at, next_katagi_since) を算出する（読み取り専用）。"""
+        row = self._one(sql("debt/escape", "get_escape_row"), (guild_id, user_id))
+        if row is None:
+            return 0.0, 0.0, None
+        recovery_left = float(row["recovery_left"] or 0.0)
+        unlock_at = float(row["unlock_at"] or 0.0)
+        katagi_since = row["katagi_since"]
+        if recovery_left <= 0.0:
+            return 0.0, 0.0, None
+        if katagi_since is not None and now > float(katagi_since):
+            recovery_left = max(0.0, recovery_left - (now - float(katagi_since)))
+        if recovery_left <= 0.0:
+            return 0.0, 0.0, None
+        return recovery_left, unlock_at, self._katagi_effective_start_for(guild_id, user_id, now)
+
+    def _sync_escape_recovery_for(self, guild_id: int, user_id: int, now: float) -> tuple[float, float]:
+        """カタギ経過時間を残存回復タイマーへ遅延反映して永続化する（#422）。"""
+        row = self._one(sql("debt/escape", "get_escape_row"), (guild_id, user_id))
+        if row is None:
+            return 0.0, 0.0
+        recovery_left, unlock_at, next_since = self._compute_escape_recovery_for(guild_id, user_id, now)
+        self._conn.execute(
+            sql("debt/escape", "update_escape_recovery"),
+            (recovery_left, unlock_at, next_since, guild_id, user_id),
+        )
+        return recovery_left, unlock_at
+
     def after_debt_change(self, guild_id: int, user_id: int, now: float | None = None) -> None:
         """借金が増減したあとの後始末。破産猶予の出入りを直し、破産者が完済したら、そこから BLACKLIST_DAYS 日が始まる。"""
         ts = self._now() if now is None else now
         self._bank.grace_update_for(guild_id, user_id, ts)
         debt = self._scalar(sql("debt/lifecycle", "select_debt"), (guild_id, user_id))
-        if debt is not None and debt > 0:
-            return
-        self._conn.execute(
-            sql("debt/lifecycle", "set_blacklist_until"),
-            (ts + teiai.BLACKLIST_DAYS * 86400, guild_id, user_id),
-        )
+        if debt is None or debt <= 0:
+            self._conn.execute(
+                sql("debt/lifecycle", "set_blacklist_until"),
+                (ts + teiai.BLACKLIST_DAYS * 86400, guild_id, user_id),
+            )
+        self._sync_escape_recovery_for(guild_id, user_id, ts)
 
     def withhold_income(self, guild_id: int, user_id: int, income: int) -> int:
         """収入 income の REPAY_RATE を、借金の返済へ天引きする。先に帝愛、残りを延滞中の貸付へ。天引きした合計を返す。"""
