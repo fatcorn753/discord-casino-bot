@@ -688,14 +688,33 @@ def test_escape_success_wipes_the_whole_debt_but_takes_everything(eco):
     assert r["bankrupt"]["compressed"] > teiai.BANKRUPT_FLOOR - 1  # 圧縮ではなく全額ゼロ
 
 
-def test_escape_failure_adds_a_fine_and_starts_the_cooldown(eco):
+def test_escape_failure_adds_a_fine_and_requires_katagi_recovery(eco, monkeypatch):
+    """#422: 失敗すると罰金が加算され、残存回復タイマー R=3日の半分（1.5日）をカタギ時間で消化するまで再挑戦できない。"""
+    now = [NOW_E]
+    _interest_clock(monkeypatch, eco, now)
     _in_debt(eco, 20_000)
-    ok, r = eco.debt.escape_attempt(U, now=NOW_E, rng=_Roll(0.99))
+    ok, r = eco.debt.escape_attempt(U, now=now[0], rng=_Roll(0.99))
     assert ok and not r["escaped"] and r["fine"] == 2_000 and eco.debt.debt(U) == 22_000
     assert eco.wallet.balance(U) == 1_000  # 失敗では、財産は取られない
-    ok, reason = eco.debt.escape_attempt(U, now=NOW_E + 3600, rng=_Roll(0.0))
-    assert not ok and reason.code == "escape_cooldown" and eco.debt.debt(U) == 22_000
-    ok, r = eco.debt.escape_attempt(U, now=NOW_E + teiai.ESCAPE_COOLDOWN_HOURS * 3600 + 1, rng=_Roll(0.0))
+    # 借金したまま放置しても回復しない
+    now[0] += 5 * DAY
+    ok, reason = eco.debt.escape_attempt(U, now=now[0], rng=_Roll(0.0))
+    assert not ok and reason.code == "escape_recovery_wait"
+    # 完済してカタギ時間を非連続で合算（1日カタギ → 一時借入 → 完済 → 0.5日カタギ = 計 1.5日）
+    eco.wallet.credit(U, 50_000, "テスト")
+    assert eco.debt.repay_debt(U)[0]
+    now[0] += 1.0 * DAY
+    with eco.db.tx():
+        set_test_debt(eco, U, 1_000, principal=1_000)
+        eco.debt.after_debt_change(0, U, now=now[0])
+    now[0] += 2.0 * DAY  # 借金中の 2 日はカウントされない
+    assert eco.debt.repay_debt(U)[0]
+    now[0] += 0.5 * DAY  # 非連続カタギ計 1.5 日で解禁（R = 1.5日 <= U = 1.5日）
+    with eco.db.tx():
+        set_test_debt(eco, U, 10_000, principal=10_000)
+        eco.debt.after_debt_change(0, U, now=now[0])
+    assert eco.debt.escape_left(U) == 1
+    ok, r = eco.debt.escape_attempt(U, now=now[0], rng=_Roll(0.0))
     assert ok and r["escaped"]
 
 
@@ -705,21 +724,59 @@ def test_escape_has_a_minimum_fine_and_a_minimum_debt(eco):
     assert ok and r["fine"] == teiai.ESCAPE_FINE_MIN  # 500 ではなく、最低 1,000
     _in_debt(eco, 4_999)
     with eco.db.tx():
-        eco.db.conn.execute("UPDATE teiai_escapes SET last_attempt_at=NULL WHERE user_id=?", (U,))
+        eco.db.conn.execute(
+            "UPDATE teiai_escapes SET last_attempt_at=NULL, recovery_left=0, unlock_at=0 WHERE user_id=?", (U,)
+        )
     ok, reason = eco.debt.escape_attempt(U, now=NOW_E, rng=_Roll(0.0))
     assert not ok and reason.code == "escape_min_debt"
 
 
-def test_escape_is_one_percent_and_only_two_tries_in_total(eco):
-    assert teiai.ESCAPE_CHANCE == 0.01 and teiai.ESCAPE_MAX_TRIES == 2
-    _in_debt(eco)
-    day = teiai.ESCAPE_COOLDOWN_HOURS * 3600 + 1
-    assert eco.debt.escape_left(U) == 2
-    assert eco.debt.escape_attempt(U, now=NOW_E, rng=_Roll(0.99))[1]["escaped"] is False
-    assert eco.debt.escape_attempt(U, now=NOW_E + day, rng=_Roll(0.99))[1]["escaped"] is False
+def test_escape_recovery_backoff_sequence_and_transfer_cooldown(eco, monkeypatch):
+    """#422: R <- 2R + 3日、半分消化で解禁（3日→6日→9日…）、R=0 で完全リセット、直近送金はブロック。"""
+    assert teiai.ESCAPE_CHANCE == 0.01
+    r1, u1 = teiai.next_escape_recovery(0.0)
+    assert r1 == pytest.approx(3.0 * DAY) and u1 == pytest.approx(1.5 * DAY)
+    r2, u2 = teiai.next_escape_recovery(u1)
+    assert r2 == pytest.approx(6.0 * DAY) and u2 == pytest.approx(3.0 * DAY)
+    r3, u3 = teiai.next_escape_recovery(u2)
+    assert r3 == pytest.approx(9.0 * DAY) and u3 == pytest.approx(4.5 * DAY)
+
+    now = [NOW_E]
+    _interest_clock(monkeypatch, eco, now)
+    # 1 回目失敗 → R=3日, U=1.5日
+    _in_debt(eco, 10_000)
+    assert eco.debt.escape_attempt(U, now=now[0], rng=_Roll(0.99))[0]
     assert eco.debt.escape_left(U) == 0
-    ok, reason = eco.debt.escape_attempt(U, now=NOW_E + 3 * day, rng=_Roll(0.0))
-    assert not ok and reason.code == "escape_max_tries" and reason.params["max_tries"] == 2
+    # 完済して 3 日間まるごとカタギで過ごせば R=0 完全リセット
+    eco.wallet.credit(U, 50_000, "テスト")
+    assert eco.debt.repay_debt(U)[0]
+    now[0] += 3.0 * DAY
+    wait, rec = eco.debt.escape_recovery_status(U, now=now[0])
+    assert wait == pytest.approx(0.0) and rec == pytest.approx(0.0)
+
+    # 直近 7 日以内に送金履歴（transfer_out）があると逃亡不可
+    with eco.db.tx():
+        eco.db.conn.execute(
+            "INSERT INTO ledger (guild_id, user_id, delta, balance_after, reason, ts, kind) "
+            "VALUES (0, ?, -500, 1000, '送金（送）→2', ?, 'transfer_out')",
+            (U, now[0] - 2.0 * DAY),
+        )
+        set_test_debt(eco, U, 10_000, principal=10_000)
+        eco.debt.after_debt_change(0, U, now=now[0])
+    ok, reason = eco.debt.escape_attempt(U, now=now[0], rng=_Roll(0.0))
+    assert not ok and reason.code == "escape_transfer_cooldown"
+    # 送金から 7 日経過すれば実行可能
+    now[0] += 5.1 * DAY
+    ok, r = eco.debt.escape_attempt(U, now=now[0], rng=_Roll(0.0))
+    assert ok and r["escaped"]
+    # 逃亡成功後: ブラックリスト 7 日間はタイマーが減らない
+    now[0] += 6.0 * DAY
+    wait_bl, rec_bl = eco.debt.escape_recovery_status(U, now=now[0])
+    assert rec_bl == pytest.approx(3.0 * DAY) and wait_bl == pytest.approx(1.5 * DAY)
+    # BL 終了（7日）からさらに 1.5 日経過で解禁
+    now[0] += 2.5 * DAY
+    wait_after, rec_after = eco.debt.escape_recovery_status(U, now=now[0])
+    assert wait_after == pytest.approx(0.0) and rec_after == pytest.approx(1.5 * DAY)
 
 
 def test_escape_is_not_available_to_bankrupts(eco):

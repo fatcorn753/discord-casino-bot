@@ -94,6 +94,9 @@ class TeiaiService:
         self._notices.for_guild(guild_id).take_notices(user_id)
 
     # ------------------------------ 海外逃亡 ------------------------------ #
+    def escape_recovery_status(self, guild_id: int, user_id: int) -> tuple[float, float]:
+        return self._debt.for_guild(guild_id).escape_recovery_status(user_id, self._clock.now_ts())
+
     def escape_left(self, guild_id: int, user_id: int) -> int:
         return self._debt.for_guild(guild_id).escape_left(user_id)
 

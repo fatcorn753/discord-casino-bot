@@ -44,8 +44,9 @@ from infra.db.schema.migrations_v27 import migrate_v26_to_v27
 from infra.db.schema.migrations_v28 import migrate_v27_to_v28
 from infra.db.schema.migrations_v29 import migrate_v28_to_v29
 from infra.db.schema.migrations_v30 import migrate_v29_to_v30
+from infra.db.schema.migrations_v31 import migrate_v30_to_v31
 
-CURRENT_SCHEMA_VERSION = 30
+CURRENT_SCHEMA_VERSION = 31
 
 
 @dataclass(frozen=True)
@@ -240,6 +241,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
             "companies_funds_sum",
             "company_stakes_sum",
         ),
+    ),
+    MigrationStep(
+        version=31,
+        name="v30_to_v31_escape_recovery_columns",
+        fn=migrate_v30_to_v31,
     ),
 )
 

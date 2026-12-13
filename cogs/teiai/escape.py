@@ -67,15 +67,21 @@ async def run_escape(
     """確認 → 当たり外れを決める → 船のアニメーション → 結果。公開メッセージで見せる。"""
     uid, gid = interaction.user.id, ui.guild_id_of(interaction)
     debt = teiai_svc.debt_of(gid, uid)
+    wait_sec, rec_sec = teiai_svc.escape_recovery_status(gid, uid)
+    recovery_note = (
+        f"いま挑戦できます（完全回復までの残存タイマー: {rec_sec / 3600:.1f}時間）"
+        if wait_sec <= 0
+        else f"解禁までカタギ時間であと **{wait_sec / 3600:.1f}時間**（残存タイマー: {rec_sec / 3600:.1f}時間）"
+    )
     ok = await confirm_action(
         interaction,
         "海外逃亡を試しますか？",
-        f"成功率は **{teiai.ESCAPE_CHANCE:.0%}**。チャンスは通算 **{teiai.ESCAPE_MAX_TRIES}回** までで、失敗も1回に数えます"
-        f"（あと **{teiai_svc.escape_left(gid, uid)}回**）。\n"
+        f"成功率は **{teiai.ESCAPE_CHANCE:.0%}**（{recovery_note}）。\n"
         "・**成功**: 全財産とショップの全品を**置いていき**、帝愛の借金が**全額ゼロ**になります"
         f"（貸付は免責・貸付や種銭・信用は{teiai.BLACKLIST_DAYS}日のブラックリスト）。\n"
-        f"・**失敗**: 罰金（借金の**{teiai.ESCAPE_FINE_RATE:.0%}**・最低{teiai.ESCAPE_FINE_MIN:,}ペリカ）が借金に加わり、"
-        f"**{teiai.ESCAPE_COOLDOWN_HOURS}時間**は、もう試せません。\n"
+        f"・**失敗**: 罰金（借金の**{teiai.ESCAPE_FINE_RATE:.0%}**・最低{teiai.ESCAPE_FINE_MIN:,}ペリカ）が借金に加わります。\n"
+        f"・実行すると回復タイマーが伸び、借金・延滞・BL なしの**カタギ時間**で半分消化すると次回が解禁されます"
+        f"（直近{teiai.ESCAPE_TRANSFER_COOLDOWN_DAYS}日以内に送金があると不可）。\n"
         f"いまの借金: {ui.pelica(debt)}",
         "逃亡する！",
     )

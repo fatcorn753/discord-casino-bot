@@ -599,11 +599,14 @@ TEIAI_BANKRUPTCIES_DDL = """
     )"""
 
 TEIAI_ESCAPES_DDL = """
-    CREATE TABLE IF NOT EXISTS teiai_escapes (     -- 海外逃亡の試行記録
+    CREATE TABLE IF NOT EXISTS teiai_escapes (     -- 海外逃亡の試行記録（#422: カタギ時間回復タイマー付き）
         guild_id        INTEGER NOT NULL,
         user_id         INTEGER NOT NULL,
         last_attempt_at REAL,
         tries           INTEGER NOT NULL DEFAULT 0 CHECK (tries >= 0),
+        recovery_left   REAL    NOT NULL DEFAULT 0.0 CHECK (recovery_left >= 0),
+        unlock_at       REAL    NOT NULL DEFAULT 0.0 CHECK (unlock_at >= 0),
+        katagi_since    REAL,
         PRIMARY KEY (guild_id, user_id),
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""

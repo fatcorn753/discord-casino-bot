@@ -94,6 +94,10 @@ class TeiaiCatalogContract:
     escape_fine_min: int
     escape_max_tries: int
     escape_cooldown_hours: int
+    escape_recovery_base_days: float
+    escape_recovery_backoff: float
+    escape_recovery_unlock_ratio: float
+    escape_transfer_cooldown_days: int
     auction_start: float
     auction_step: float
     auction_floor: float

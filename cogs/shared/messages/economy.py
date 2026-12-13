@@ -258,6 +258,13 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "escape_bankrupt_blocked": "破産者は、逃亡できません（すでに全財産を差し押さえられています）。",
     "escape_min_debt": lambda p: f"逃亡を試せるのは、帝愛の借金が {p['min_debt']:,}ペリカ 以上のときだけです。",
     "escape_max_tries": lambda p: f"逃亡のチャンスは、通算 {p['max_tries']} 回までです。もう使い切りました。",
+    "escape_recovery_wait": lambda p: (
+        f"まだ海外逃亡は解禁されていません（借金・延滞・BL なしのカタギ時間で、あと約 **{p['wait_hours']:.1f}時間** 必要です"
+        f"／完全リセットまで約 {p['recovery_hours']:.1f}時間）。"
+    ),
+    "escape_transfer_cooldown": lambda p: (
+        f"直近 {p['days']} 日以内に送金履歴があるため、海外逃亡できません（解除: <t:{int(p['ready'])}:R>）。"
+    ),
     "escape_cooldown": lambda p: f"警戒が厳しく、次に試せるのは <t:{int(p['ready'])}:R> です。",
     "bankrupt_already": "すでに破産者です。",
     "bankrupt_no_debt": "借金も貸付の借り入れもないので、破産できません。",
