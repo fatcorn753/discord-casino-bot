@@ -39,7 +39,16 @@ NPC_BURST_SHARPNESS = _CFG.npc_burst_sharpness
 NPC_BURST_PENALTY = _CFG.npc_burst_penalty
 
 ROOM_IDS: tuple[str, ...] = tuple(f"room_{i}" for i in range(1, ROOM_COUNT + 1))
-UNIT_IDS: tuple[str, ...] = tuple(f"unit_{i:02d}" for i in range(1, UNIT_COUNT + 1))
+_GREEK_UNIT_NAMES: tuple[str, ...] = ("α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "μ")
+UNIT_IDS: tuple[str, ...] = tuple(
+    _GREEK_UNIT_NAMES[i] if i < len(_GREEK_UNIT_NAMES) else f"u{i + 1}" for i in range(UNIT_COUNT)
+)
+
+
+def short_room(room_id: str) -> str:
+    """`room_1` のような部屋 ID を公開 UI 向けの短い表記 `R1` へ変換する。"""
+    return "R" + room_id.removeprefix("room_")
+
 
 ROLE_GUARD = "guard"
 ROLE_HIDER = "hider"

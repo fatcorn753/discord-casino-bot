@@ -22,7 +22,7 @@ def _title(match: ManhuntMatch, suffix: str = "") -> str:
 
 
 def _short_room(room_id: str) -> str:
-    return "R" + room_id.removeprefix("room_")
+    return rules.short_room(room_id)
 
 
 def _phase_label(game: rules.ManhuntGame) -> str:
@@ -248,10 +248,10 @@ def history_embed(match: ManhuntMatch) -> discord.Embed:
         return ui.embed("📜 試合ログ", "まだ移動結果が確定したターンはありません。", ui.INFO)
     embed = ui.embed("📜 過去ターンログ（公開情報）", f"現在ターン: {game.turn}/{rules.MAX_TURNS}", ui.DARK)
     for rec in game.history[-4:]:
-        burst_rooms = [s.room_id for s in rec.summaries if s.burst]
+        burst_rooms = [_short_room(s.room_id) for s in rec.summaries if s.burst]
         burst_str = ", ".join(burst_rooms) if burst_rooms else "なし"
         shot_str = ", ".join(f"{u}({'命中' if h else '外れ'})" for u, h in rec.shots) if rec.shots else "なし"
-        moves_str = " / ".join(f"{m.unit_id}:{m.src}→{m.dst}" for m in rec.moves)
+        moves_str = " / ".join(f"{m.unit_id}:{_short_room(m.src)}→{_short_room(m.dst)}" for m in rec.moves)
         embed.add_field(
             name=f"Turn {rec.turn}（バースト: {burst_str}｜狙撃: {shot_str}）",
             value=moves_str[:1024],
@@ -266,10 +266,9 @@ def result_embed(match: ManhuntMatch) -> discord.Embed:
     game = match.game
     reason = MANHUNT_END_REASON.get(game.end_reason, "試合終了")
     winner_label = MANHUNT_ROLE_LABEL.get(game.winner or "", "")
-    hider_path = (
-        " → ".join(m.dst for rec in game.history for m in rec.moves if m.unit_id == game.hider_unit)
-        or game.hider_room()
-    )
+    hider_path = " → ".join(
+        _short_room(m.dst) for rec in game.history for m in rec.moves if m.unit_id == game.hider_unit
+    ) or _short_room(game.hider_room())
     lines: list[str] = []
     for r in match.results:
         mark = "👑" if r.won else "　"
@@ -280,7 +279,7 @@ def result_embed(match: ManhuntMatch) -> discord.Embed:
     body = (
         f"🏆 **勝者: {winner_label}**\n"
         f"{reason}\n\n"
-        f"🎭 潜伏者の正体: **`{game.hider_unit}`**（最終位置 `{game.hider_room()}`）\n"
+        f"🎭 潜伏者の正体: **`{game.hider_unit}`**（最終位置 `{_short_room(game.hider_room())}`）\n"
         f"💥 裏ノルマ達成回数: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**\n"
         f"🧭 移動経路: `{hider_path}`\n"
         f"💰 最終倍率: **{game.bet_rate}倍**（賭け額 **{ui.pelica(match.current_stake)}** / 場代{int(rules.RAKE * 100)}% / 黒服残時間 {int(game.guard_clock)}秒）\n\n"
@@ -358,7 +357,7 @@ class ModifyCapacityView(discord.ui.View):
             self.stop()
             sign = "+1" if delta > 0 else "-1"
             await interaction.edit_original_response(
-                content=f"🔧 次ターンの **{room_id}** の定員を **{sign}** 操作予約しました。",
+                content=f"🔧 次ターンの **{_short_room(room_id)}** の定員を **{sign}** 操作予約しました。",
                 view=None,
             )
 
@@ -366,7 +365,7 @@ class ModifyCapacityView(discord.ui.View):
 
 
 class ShootUnitView(discord.ui.View):
-    """黒服の `shoot_unit` 対象選択パネル（unit_01〜unit_08）。"""
+    """黒服の `shoot_unit` 対象選択パネル（α〜θ）。"""
 
     def __init__(self, match: ManhuntMatch) -> None:
         super().__init__(timeout=45)

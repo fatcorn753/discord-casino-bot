@@ -438,7 +438,9 @@ class ManhuntMatch:
                 if not res.ok:
                     return res.reason
                 sign = "+1" if delta > 0 else "-1"
-                self.status_line = f"🔧 黒服が次ターンの **{room_id}** の定員を **{sign}** 操作しました。"
+                self.status_line = (
+                    f"🔧 黒服が次ターンの **{rules.short_room(room_id)}** の定員を **{sign}** 操作しました。"
+                )
         await self._notify()
         return None
 
