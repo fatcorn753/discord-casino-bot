@@ -270,16 +270,16 @@ def test_pinhane_on_daily_and_labor_is_recorded_as_actual_expense_and_operating_
     daily = eco.wallet.claim_daily(1, today, today.toordinal())
     assert daily.ok and daily.skimmed > 0
 
-    # 地下作業の稼ぎもピンハネ込みで精算
+    # 地下作業の稼ぎ（#396: 都度ピンハネ廃止により skimmed == 0、全額 labor_earn）
     eco.db.conn.execute(
         "INSERT INTO labor_pot (guild_id, user_id, pot) VALUES (0, 1, 1000) "
         "ON CONFLICT(guild_id, user_id) DO UPDATE SET pot=1000"
     )
     eco.db.conn.commit()
     flushed = eco.labor.labor_collect(1, now + 1, str(today), detail=True)
-    assert isinstance(flushed, dict) and flushed["skimmed"] > 0
+    assert isinstance(flushed, dict) and flushed["skimmed"] == 0
 
-    total_skim = daily.skimmed + flushed["skimmed"]
+    total_skim = daily.skimmed
     svc = _service(eco)
     pl = svc.profit_loss(0, 1, 0.0, now + 100.0)
     cf = svc.cash_flow(0, 1, 0.0, now + 100.0)

@@ -1,6 +1,6 @@
 # 帝愛ファイナンス・破産・海外逃亡・銀行・CDS・身分の定数
 seed: 3000
-labor_skim_rate: 0.03
+labor_skim_rate: 0.0
 horse_prize_skim_rate: 0.0
 skim_rate: 0.20
 repay_rate: 0.30
