@@ -506,3 +506,53 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             for uid, shortage, reason in shortfalls:
                 self._debt.owe_for(gid, uid, shortage, reason)
         return sorted(out, key=lambda o: o["id"])
+
+    def apply_corporate_action(self, symbol: str, kind: str, ratio: int, current_price: float) -> None:
+        """株式分割・株式併合を有効なオプション（options / option_pairs）へ反映する（#311）。"""
+        price_mult = (1.0 / ratio) if kind == "split" else float(ratio)
+        with self._db.tx():
+            if kind == "split":
+                self._conn.execute(
+                    "UPDATE options SET spot = ROUND(spot * ?, 2), strike = ROUND(strike * ?, 2), "
+                    "units = units * ? WHERE status = 'active' AND symbol = ? AND kind != 'pair'",
+                    (price_mult, price_mult, ratio, symbol),
+                )
+            else:
+                rows = self._all(
+                    "SELECT id, guild_id, user_id, kind, units, strike FROM options "
+                    "WHERE status = 'active' AND symbol = ? AND kind != 'pair'",
+                    (symbol,),
+                )
+                for r in rows:
+                    self._merge_option_row(r, symbol, ratio, price_mult, current_price)
+            # ペア・ワラントは想定元本 units 不変、該当銘柄側の spot / spot2 のみスケール
+            self._conn.execute(
+                "UPDATE options SET spot = ROUND(spot * ?, 2) WHERE status = 'active' AND kind = 'pair' AND symbol = ?",
+                (price_mult, symbol),
+            )
+            self._conn.execute(
+                "UPDATE option_pairs SET spot2 = ROUND(spot2 * ?, 2) "
+                "WHERE symbol2 = ? AND option_id IN (SELECT id FROM options WHERE status = 'active' AND kind = 'pair')",
+                (price_mult, symbol),
+            )
+
+    def _merge_option_row(self, r: dict, symbol: str, ratio: int, price_mult: float, current_price: float) -> None:
+        units = int(r["units"])
+        new_units = max(1, units // ratio) if units >= ratio else 1
+        rem = units - new_units * ratio if units >= ratio else 0
+        if rem > 0:
+            strike = float(r["strike"])
+            intrinsic = max(0.0, current_price - strike) if r["kind"] == "call" else max(0.0, strike - current_price)
+            cash = round(intrinsic * rem / market_mod.UNIT)
+            if cash > 0:
+                self._account.apply(
+                    int(r["guild_id"]),
+                    int(r["user_id"]),
+                    cash,
+                    f"株式併合オプション端数精算:{symbol}",
+                    kind="option_payout",
+                )
+        self._conn.execute(
+            "UPDATE options SET spot = ROUND(spot * ?, 2), strike = ROUND(strike * ?, 2), units = ? WHERE id = ?",
+            (price_mult, price_mult, new_units, r["id"]),
+        )

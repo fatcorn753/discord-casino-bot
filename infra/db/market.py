@@ -1,20 +1,30 @@
 """証券の市場価格・ストップ高安・チャート掲示。"""
 
+from collections.abc import Callable, Sequence
+
 from domain import market as market_mod
 from domain.errors import Failure
 from domain.market import DEFAULT
 from domain.ports.contracts import ChartBoardRow, ChartPostRow, PricePoint
 from domain.ports.repos import IMarketDataRepo
-from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
+
+CorporateActionHook = Callable[[str, str, int, float], None]
 
 
 class MarketDataRepo(ScopedRepo, IMarketDataRepo):
     """銘柄の価格履歴・理論価格・張り付き状態・チャート投稿管理。"""
 
-    def __init__(self, db: EcoDb, account: AccountCore | None = None, guild_id: int = 0, strict: bool = False) -> None:
+    def __init__(
+        self,
+        db: EcoDb,
+        *,
+        corporate_action_hooks: Sequence[CorporateActionHook] = (),
+        guild_id: int = 0,
+        strict: bool = False,
+    ) -> None:
         super().__init__(db, guild_id, strict)
-        self._account = account
+        self._corporate_action_hooks = tuple(corporate_action_hooks)
 
     def market_latest(self, symbol: str = DEFAULT) -> PricePoint | None:
         """いまの価格 (時刻, 価格, 出来事)。まだ無ければ None。時計が戻っても、最後に記録した行を最新とする。"""
@@ -79,7 +89,6 @@ class MarketDataRepo(ScopedRepo, IMarketDataRepo):
             return
         price_mult = (1.0 / ratio) if kind == "split" else float(ratio)
         with self._db.tx():
-            # 1. 価格履歴（24h 基準価格・チャート連続性）と理論価格をスケール
             self._conn.execute(
                 "UPDATE market_prices SET price = ROUND(price * ?, 2) WHERE symbol = ?",
                 (price_mult, symbol),
@@ -88,131 +97,8 @@ class MarketDataRepo(ScopedRepo, IMarketDataRepo):
                 "UPDATE market_fair SET fair = ROUND(fair * ?, 2) WHERE symbol = ?",
                 (price_mult, symbol),
             )
-
-            # 2. 現物保有（crypto）
-            if kind == "split":
-                self._conn.execute("UPDATE crypto SET units = units * ? WHERE symbol = ?", (ratio, symbol))
-            else:
-                for r in self._all(
-                    "SELECT guild_id, user_id, units, cost FROM crypto WHERE symbol = ? AND units > 0",
-                    (symbol,),
-                ):
-                    units, cost = int(r["units"]), int(r["cost"])
-                    new_units, rem = divmod(units, ratio)
-                    if rem > 0 and self._account is not None:
-                        cash = round(current_price * rem / market_mod.UNIT)
-                        if cash > 0:
-                            self._account.apply(
-                                int(r["guild_id"]),
-                                int(r["user_id"]),
-                                cash,
-                                f"株式併合端数精算:{symbol}",
-                                kind="crypto_sell",
-                            )
-                    if new_units == 0:
-                        self._conn.execute(
-                            "DELETE FROM crypto WHERE guild_id = ? AND user_id = ? AND symbol = ?",
-                            (r["guild_id"], r["user_id"], symbol),
-                        )
-                    else:
-                        new_cost = cost * new_units // units
-                        self._conn.execute(
-                            "UPDATE crypto SET units = ?, cost = ? WHERE guild_id = ? AND user_id = ? AND symbol = ?",
-                            (new_units, new_cost, r["guild_id"], r["user_id"], symbol),
-                        )
-
-            # 3. 信用建玉（margin_positions）
-            if kind == "split":
-                self._conn.execute("UPDATE margin_positions SET units = units * ? WHERE symbol = ?", (ratio, symbol))
-            else:
-                for r in self._all(
-                    "SELECT guild_id, user_id, side, units, entry_value, margin FROM margin_positions WHERE symbol = ?",
-                    (symbol,),
-                ):
-                    units = int(r["units"])
-                    entry_val = float(r["entry_value"])
-                    margin = int(r["margin"])
-                    side = str(r["side"])
-                    new_units, rem = divmod(units, ratio)
-                    if rem > 0:
-                        frac = rem / units
-                        rem_entry = entry_val * frac
-                        rem_margin = int(margin * frac)
-                        rem_val = current_price * rem / market_mod.UNIT
-                        pnl = (rem_val - rem_entry) if side == "long" else (rem_entry - rem_val)
-                        payout = max(0, round(rem_margin + pnl))
-                        if payout > 0 and self._account is not None:
-                            self._account.apply(
-                                int(r["guild_id"]),
-                                int(r["user_id"]),
-                                payout,
-                                f"株式併合端数精算:{symbol}",
-                                kind="margin_close",
-                            )
-                    if new_units == 0:
-                        self._conn.execute(
-                            "DELETE FROM margin_positions WHERE guild_id = ? AND user_id = ? AND symbol = ? AND side = ?",
-                            (r["guild_id"], r["user_id"], symbol, side),
-                        )
-                    else:
-                        rem_margin = int(margin * (rem / units)) if rem > 0 else 0
-                        new_entry = entry_val * (new_units / units)
-                        new_margin = max(0, margin - rem_margin)
-                        self._conn.execute(
-                            "UPDATE margin_positions SET units = ?, entry_value = ?, margin = ? "
-                            "WHERE guild_id = ? AND user_id = ? AND symbol = ? AND side = ?",
-                            (new_units, new_entry, new_margin, r["guild_id"], r["user_id"], symbol, side),
-                        )
-
-            # 4. オプション（有効なもののみ）
-            # コール／プットは spot・strike を price_mult 倍、units を逆倍率
-            if kind == "split":
-                self._conn.execute(
-                    "UPDATE options SET spot = ROUND(spot * ?, 2), strike = ROUND(strike * ?, 2), "
-                    "units = units * ? WHERE status = 'active' AND symbol = ? AND kind != 'pair'",
-                    (price_mult, price_mult, ratio, symbol),
-                )
-            else:
-                for r in self._all(
-                    "SELECT id, guild_id, user_id, kind, units, strike FROM options "
-                    "WHERE status = 'active' AND symbol = ? AND kind != 'pair'",
-                    (symbol,),
-                ):
-                    units = int(r["units"])
-                    new_units = max(1, units // ratio) if units >= ratio else 1
-                    rem = units - new_units * ratio if units >= ratio else 0
-                    if rem > 0 and self._account is not None:
-                        strike = float(r["strike"])
-                        intrinsic = (
-                            max(0.0, current_price - strike)
-                            if r["kind"] == "call"
-                            else max(0.0, strike - current_price)
-                        )
-                        cash = round(intrinsic * rem / market_mod.UNIT)
-                        if cash > 0:
-                            self._account.apply(
-                                int(r["guild_id"]),
-                                int(r["user_id"]),
-                                cash,
-                                f"株式併合オプション端数精算:{symbol}",
-                                kind="option_payout",
-                            )
-                    self._conn.execute(
-                        "UPDATE options SET spot = ROUND(spot * ?, 2), strike = ROUND(strike * ?, 2), units = ? "
-                        "WHERE id = ?",
-                        (price_mult, price_mult, new_units, r["id"]),
-                    )
-
-            # ペア・ワラントは units（想定元本ペリカ）不変、該当銘柄側の spot / spot2 のみスケール
-            self._conn.execute(
-                "UPDATE options SET spot = ROUND(spot * ?, 2) WHERE status = 'active' AND kind = 'pair' AND symbol = ?",
-                (price_mult, symbol),
-            )
-            self._conn.execute(
-                "UPDATE option_pairs SET spot2 = ROUND(spot2 * ?, 2) "
-                "WHERE symbol2 = ? AND option_id IN (SELECT id FROM options WHERE status = 'active' AND kind = 'pair')",
-                (price_mult, symbol),
-            )
+            for hook in self._corporate_action_hooks:
+                hook(symbol, kind, ratio, current_price)
 
     def swap_chart_post(
         self, channel_id: int, message_id: int, guild_id: int, period: str, ts: float, symbol: str = DEFAULT
