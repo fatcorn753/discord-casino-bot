@@ -524,13 +524,16 @@ def test_request_cancel_expire_and_borrower_block(eco):
     assert not ok and reason.code == "loan_has_overdue"
 
 
-def test_credit_info_counts_history_and_hides_assets(eco):
+def test_credit_info_counts_history_and_shows_net_assets(eco):
     lid = active(eco, lender=A, borrower=B)
     eco.loans.loan_repay(lid, B, None, NOW + 2)
     active(eco, lender=A, borrower=B, principal=500)
     c = eco.loans.loan_credit(B, NOW + 3)
     assert c["repaid"] == 1 and c["active"] == 1 and c["owed"] == 500 and c["overdue"] == 0
     assert c["status"] == teiai.KATAGI and "balance" not in c
+    # 純資産はランキング公開額なので信用情報に載る（B/S と同じ計算結果と一致すること）
+    assert c["net_assets"] == eco.assets.for_guild(0).net_assets_for(0, B, NOW + 3)
+    assert c["net_assets"] > 0
     with eco.db.tx():
         eco.db.conn.execute("UPDATE loans SET status='discharged' WHERE borrower_id=? AND status='active'", (B,))
     assert eco.loans.loan_credit(B, time.time())["discharged"] == 1

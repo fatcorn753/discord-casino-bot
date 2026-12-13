@@ -12,7 +12,14 @@ from typing import Any
 
 from domain import loans as loans_mod
 from domain.errors import Failure, Outcome, fail
-from domain.ports.bridges import GraceReader, IStatusReader, NoOpStatusReader, noop_grace_reader
+from domain.ports.bridges import (
+    GraceReader,
+    IStatusReader,
+    NetAssetsReader,
+    NoOpStatusReader,
+    noop_grace_reader,
+    noop_net_assets_reader,
+)
 from domain.ports.contracts import LoanBook, LoanCollectRow, LoanCredit, LoanRow
 from domain.ports.repos import ILoanRepo
 from infra.db.account import AccountCore
@@ -30,6 +37,7 @@ class LoanRepo(ScopedRepo, ILoanRepo):
         account: AccountCore,
         status_reader: IStatusReader | None = None,
         bank: GraceReader | None = None,
+        net_assets_reader: NetAssetsReader | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -37,6 +45,7 @@ class LoanRepo(ScopedRepo, ILoanRepo):
         self._account = account
         self._status_reader: IStatusReader = status_reader or NoOpStatusReader()
         self._bank: GraceReader = bank or noop_grace_reader
+        self._net_assets: NetAssetsReader = net_assets_reader or noop_net_assets_reader
 
     def _loan_owed(self, loan: Mapping[str, Any], now: float) -> int:
         """いまの返済総額（利息つき）。承諾前は 0。"""
@@ -109,7 +118,7 @@ class LoanRepo(ScopedRepo, ILoanRepo):
         return total
 
     def loan_credit(self, user_id: int, now: float) -> LoanCredit:
-        """借りる人の信用情報。資産の額（残高・証券・預金）は含めない（見極めの駆け引きを残すため）。"""
+        """借りる人の信用情報。純資産はランキングで公開されているので載せる（内訳の各額までは見せない）。"""
         with self._lock:
             gid = self._g()
             counts = {r["status"]: r["n"] for r in self._all(sql("loans", "count_status_by_borrower"), (gid, user_id))}
@@ -126,6 +135,7 @@ class LoanRepo(ScopedRepo, ILoanRepo):
                 "active": live["n"],
                 "owed": live["owed"],  # いま借りている元本の残り（利息を除く）
                 "bankrupt_at": row["bankrupt_at"] if row else None,
+                "net_assets": self._net_assets(gid, user_id, now),
             }
 
     def _loan_borrow_block(self, guild_id: int, user_id: int) -> Failure | None:

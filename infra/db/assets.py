@@ -255,3 +255,17 @@ class AssetRepo(ScopedRepo, IAssetRepo):
 
             self._collector(guild_id, add, now)
         return asset_groups(parts)["liquid_net"]
+
+    def net_assets_for(self, guild_id: int, user_id: int, now: float) -> int:
+        """その人の純資産（総資産 − 負債）。未登録なら 0。貸付の信用情報などに使う。"""
+        with self._lock:
+            if self._one("SELECT 1 FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id)) is None:
+                return 0
+            parts: dict[str, int] = dict.fromkeys(PART_KEYS, 0)
+
+            def add(uid: int, key: str, value: int) -> None:
+                if uid == user_id and value:
+                    parts[key] += value
+
+            self._collector(guild_id, add, now)
+        return sum(parts.values())
