@@ -183,8 +183,10 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
         hider_panel_emb = join_it.followup.sent[0]["embed"]
         assert game.hider_unit in _embed_text(hider_panel_emb)
         assert "0/2" in _embed_text(hider_panel_emb)
+        assert "unit_0" not in _embed_text(hider_panel_emb)
         pub_text = _embed_text(pub_msg.edits[-1]["embed"])
         assert "0/2" not in pub_text
+        assert "unit_0" not in pub_text
         assert "潜伏者の正体" not in pub_text
         orig_hider = game.hider_unit
         alt_hider = next(u for u in rules.UNIT_IDS if u != orig_hider)
@@ -208,9 +210,11 @@ def test_full_match_hider_wins_via_quota_without_leaking_identity(bot, monkeypat
             cur_pub = _embed_text(pub_msg.edits[-1]["embed"])
             assert "潜伏者の正体" not in cur_pub and "1/2" not in cur_pub
             if t == 1:
-                # 狙撃ビューはバースト履歴バッジ、定員操作ビューは現在人数を表示する
+                # 狙撃ビューはギリシャ文字＋バースト履歴バッジ、定員操作ビューは現在人数を表示する
                 shoot_view = ui_mod.ShootUnitView(match)
-                assert any("💥1" in (b.label or "") for b in buttons(shoot_view))
+                shoot_labels = [b.label or "" for b in buttons(shoot_view)]
+                assert all(uid in " ".join(shoot_labels) for uid in rules.UNIT_IDS)
+                assert any("💥1" in lbl for lbl in shoot_labels)
                 cap_view = ui_mod.ModifyCapacityView(match)
                 assert any("(現" in (b.label or "") for b in buttons(cap_view))
             if t == 2:

@@ -27,6 +27,7 @@ def test_initial_state_and_room_generation():
     assert game.bet_rate == 1
     assert game.bullets == rules.BULLETS == 2
     assert game.guard_clock == float(rules.GUARD_CLOCK_SECONDS) == 90.0
+    assert rules.UNIT_IDS == ("α", "β", "γ", "δ", "ε", "ζ", "η", "θ")
     assert game.hider_unit in rules.UNIT_IDS
     assert len(game.alive) == rules.UNIT_COUNT == 8
     counts = {rid: sum(1 for u in rules.UNIT_IDS if game.positions[u] == rid) for rid in rules.ROOM_IDS}
@@ -53,17 +54,14 @@ def test_npc_prefers_high_ev_safe_room_with_jitter():
         "room_3": rules.RoomState("room_3", reward=1, capacity=2),
         "room_4": rules.RoomState("room_4", reward=1, capacity=2),
     }
-    positions = {
-        "unit_01": "room_1",
-        "unit_02": "room_3",
-        "unit_03": "room_3",
-        "unit_04": "room_4",
-        "unit_05": "room_4",
-        "unit_06": "room_4",
-        "unit_07": "room_1",
-        "unit_08": "room_3",
-    }
-    probs = rules.npc_move_probs("unit_01", positions, frozenset(rules.UNIT_IDS), rooms)
+    positions = dict(
+        zip(
+            rules.UNIT_IDS,
+            ["room_1", "room_3", "room_3", "room_4", "room_4", "room_4", "room_1", "room_3"],
+            strict=True,
+        )
+    )
+    probs = rules.npc_move_probs(rules.UNIT_IDS[0], positions, frozenset(rules.UNIT_IDS), rooms)
     assert set(probs) == {"room_1", "room_4", "room_2"}
     assert sum(probs.values()) == 1.0 or abs(sum(probs.values()) - 1.0) < 1e-9
     # 高報酬かつ高定員の room_2 が主力を占め、全候補に非ゼロの揺らぎがある
@@ -77,7 +75,7 @@ def test_npc_prefers_high_ev_safe_room_with_jitter():
         "room_3": rules.RoomState("room_3", reward=2, capacity=3),
         "room_4": rules.RoomState("room_4", reward=1, capacity=1),
     }
-    probs2 = rules.npc_move_probs("unit_01", positions, frozenset(rules.UNIT_IDS), tight_rooms)
+    probs2 = rules.npc_move_probs(rules.UNIT_IDS[0], positions, frozenset(rules.UNIT_IDS), tight_rooms)
     assert probs2["room_2"] > probs2["room_4"]
 
 
