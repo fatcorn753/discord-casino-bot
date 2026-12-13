@@ -37,8 +37,9 @@ class EventsCatalogContract:
     duration_min: int
     earliest_hour: int
     boost: float
-    bonus_cap: int
-    user_cap: int
+    loss_cut: float
+    ev_cap_pos: float
+    ev_cap_neg: float
     games: tuple[str, ...]
 
 

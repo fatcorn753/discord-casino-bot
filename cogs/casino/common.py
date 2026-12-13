@@ -62,9 +62,9 @@ class GameContext:
         self.done = False
         self.penalty_taken = 0  # チンチロの倍払いなどで、預かり金のほかに引いた額
         self.insured_refund = 0  # 保険券で戻った額
-        self.event_bonus = 0  # 突発イベントで上乗せされた額
-        self.event_capped = False  # 突発イベントの、1人あたりの合計上限に達したか
-        self.event_user_cap = 0  # 上の上限の額（表示用）
+        self.event_bonus = 0  # 突発イベントで上乗せ／軽減された合計額
+        self.event_loss_cut = 0  # 突発イベントの負け分軽減額（#337）
+        self.event_cap = 0  # 適用された 1 回絶対上限（表示用）
         self.rtp_shift = 0  # 還元率レベルで増減した払い戻し（表示の払い戻しに足す。レベルそのものは見せない）
         self.events: PlayRecord | None = None  # 連勝・ミッションの結果（演出の表示に使う）
         self.skin: Any = None  # 装備中の、演出の変更品（domain/skins.py）。見た目だけが変わる
@@ -102,7 +102,8 @@ class GameContext:
         if not rtp_done:
             self.rtp_shift = res.rtp_shift
         self.event_bonus = res.event_bonus
-        self.event_capped, self.event_user_cap = res.event_capped, res.event_user_cap
+        self.event_loss_cut = res.event_loss_cut
+        self.event_cap = res.event_cap
         if res.duplicate:
             return 0
         self.penalty_taken = res.penalty_taken
@@ -213,11 +214,13 @@ def signed(n: int) -> str:
 
 
 def _event_lines(ctx: GameContext) -> list[str]:
-    """突発イベントのボーナスの行。1人あたりの合計上限に達したときは、そう添える。"""
-    cap = f"（このイベントの上限 {ui.pelica(ctx.event_user_cap)} に達しました）" if ctx.event_capped else ""
-    if ctx.event_bonus:
-        return [f"🔥 **突発イベントのボーナス +{ui.pelica(ctx.event_bonus)}**{cap}"]
-    return [f"🔥 突発イベントのボーナスは付きませんでした{cap}"] if ctx.event_capped else []
+    """突発イベントのボーナス／負け分軽減の行（#337）。"""
+    if not ctx.event_bonus:
+        return []
+    cap_note = f"（1回上限 {ui.pelica(ctx.event_cap)}）" if ctx.event_cap else ""
+    if ctx.event_loss_cut:
+        return [f"🛡️ **突発イベント 負け分軽減 +{ui.pelica(ctx.event_loss_cut)}**{cap_note}"]
+    return [f"🔥 **突発イベント 勝ち分ボーナス +{ui.pelica(ctx.event_bonus)}**{cap_note}"]
 
 
 def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_line: bool = True) -> str:
