@@ -16,18 +16,6 @@ from domain.games import manhunt as rules
 _log = logging.getLogger(__name__)
 
 
-_ROOM_LABELS: dict[str, str] = {
-    "room_1": "1号室",
-    "room_2": "2号室",
-    "room_3": "3号室",
-    "room_4": "4号室",
-}
-
-
-def _room_name(rid: str) -> str:
-    return _ROOM_LABELS.get(rid, rid)
-
-
 def _title(match: ManhuntMatch, suffix: str = "") -> str:
     prefix = match.skin.title_prefix if match.skin else ""
     return prefix + MANHUNT_TITLE + suffix
@@ -46,32 +34,6 @@ def _phase_label(game: rules.ManhuntGame) -> str:
     if game.phase == rules.PHASE_GUARD:
         return "🕶️ 黒服フェーズ（定員操作・狙撃・ターン終了）"
     return "🏁 決着"
-
-
-def _next_action_line(match: ManhuntMatch, *, for_hider: bool) -> str:
-    """いま誰がどのボタンを押せばよいかを 1 行で案内する。"""
-    game = match.game
-    if game is None:
-        return "潜伏者がパネルを開くと試合開始です。"
-    if game.phase == rules.PHASE_RAISE:
-        role = rules.ROLE_HIDER if for_hider else rules.ROLE_GUARD
-        if role in game.passed_raise:
-            return "⏳ 相手のレイズ選択を待っています…"
-        return "👉 `💰 倍プッシュ` でレート2倍を挑むか、`▶ レイズせず進む` を押してください"
-    if game.phase == rules.PHASE_RAISE_RESPONSE:
-        responder = rules.ROLE_GUARD if game.raise_by == rules.ROLE_HIDER else rules.ROLE_HIDER
-        if (responder == rules.ROLE_HIDER) == for_hider:
-            return f"👉 `✅ コール（{game.bet_rate * 2}倍）` で勝負を受けるか、`🏳️ フォールド` で降りてください"
-        return "⏳ 相手のコール／フォールド応答を待っています…"
-    if game.phase == rules.PHASE_MOVE:
-        if for_hider:
-            return "👉 あなたの番！ 下の **⬅️ 左 / ⏺️ 留まる / ➡️ 右** で移動先を選んでください"
-        return "⏳ 潜伏者が移動先を選んでいます…（黒服は待機）"
-    if game.phase == rules.PHASE_GUARD:
-        if for_hider:
-            return "⏳ 黒服が推理・操作中です…（結果が出るまで待機）"
-        return "👉 黒服の番！ 必要なら `🔧 定員操作`・`🎯 狙撃` → 最後に `⏭️ ターン終了`（持ち時間が減ります！）"
-    return ""
 
 
 def _deadline_tag(match: ManhuntMatch) -> str:
@@ -139,8 +101,8 @@ def guide_embed() -> discord.Embed:
     """試合中いつでも開ける初心者向けルール＆コツのカンペ（Ephemeral）。"""
     e = ui.embed(
         "❓ 黒服狙撃 — ルールとコツ",
-        f"7体のNPCに紛れた**潜伏者1体**を、**黒服**が全{rules.MAX_TURNS}ターンで見破って撃ち抜く 1on1 心理戦です。\n"
-        "4つの部屋は輪のように繋がっています：**1号室 ↔ 2号室 ↔ 3号室 ↔ 4号室 ↔ 1号室**",
+        f"7体のNPCに紛れた**潜伏者1体**（`α`〜`θ` の8体）を、**黒服**が全{rules.MAX_TURNS}ターンで見破って撃ち抜く 1on1 心理戦です。\n"
+        "4つの部屋は輪のように繋がっています：**R1 ↔ R2 ↔ R3 ↔ R4 ↔ R1**",
         ui.INFO,
     )
     e.add_field(
@@ -152,11 +114,11 @@ def guide_embed() -> discord.Embed:
         inline=False,
     )
     e.add_field(
-        name="🔄 1ターンの流れ",
+        name="🔄 1ターンの流れ（倍プッシュは予約式）",
         value=(
-            "1. **💰 レイズ判定**: 両者とも「倍プッシュ（レート2倍）」か「レイズせず進む」を選ぶ\n"
-            f"2. **🏃 潜伏者の移動**: 潜伏者が専用パネルから **⬅️左 / ⏺️留まる / ➡️右** を選ぶ（{rules.MOVE_SECONDS}秒以内）→ 全8体が一斉移動\n"
-            "3. **🕶️ 黒服の操作**: 必要なら `🔧 定員操作`（次ターンの部屋定員を±1）や `🎯 狙撃` を行い、`⏭️ ターン終了` で次へ"
+            f"1. **🏃 潜伏者の移動**: 潜伏者が専用パネルから **⬅️左 / ⏺️留まる / ➡️右** を選ぶ（{rules.MOVE_SECONDS}秒以内）→ 全8体が一斉移動\n"
+            "2. **🕶️ 黒服の操作**: 必要なら `🔧 定員操作`（次ターンの定員±1）や `🎯 狙撃` を行い、`⏭️ ターン終了` で次へ\n"
+            "3. **💰 倍プッシュ予約**: ターン1〜5の間に次ターンの倍プッシュを予約可能。片方予約ならターン終了時に相手へコール/フォールド要求、**両者同時予約（相打ち）なら確認なしで即レート2倍**！"
         ),
         inline=False,
     )
@@ -164,8 +126,8 @@ def guide_embed() -> discord.Embed:
         name="💡 初心者のコツ（NPC のクセ）",
         value=(
             "• NPC は**「報酬が高く、バーストしにくい部屋」**に集まりやすいです\n"
-            "• **黒服のコツ**: バーストしそうな部屋へあえて突っ込む動きや、不自然な待機を見逃さない！ `🔧 定員操作` で定員を減らすと潜伏者の狙いが見えやすくなります\n"
-            "• **潜伏者のコツ**: NPC の流れに乗りつつ、人が集まる部屋へ飛び込んでバーストを狙おう（裏ノルマ達成後は全員に通知されるので、そこから逃げ切り勝負！）"
+            "• **黒服のコツ**: 狙撃ボタンの `★💥N`（バースト履歴）や移動ログから不自然な動きを追い、`🔧 定員操作` で追い詰めよう\n"
+            "• **潜伏者のコツ**: NPC の流れに紛れつつ人が集まる部屋でバーストを狙おう（裏ノルマ達成後は全員に通知されるので、そこから逃げ切り勝負！）"
         ),
         inline=False,
     )
@@ -198,7 +160,7 @@ def lobby_embed(match: ManhuntMatch) -> discord.Embed:
         f"🎭 役職希望: **{role_pref}**\n"
         f"⏱️ 締切: <t:{int(match.closes_at)}:R>\n\n"
         f"**ざっくりルール**（詳しくは下の `❓ ルール` ボタン）\n"
-        f"• 8体（NPC 7体＋潜伏者 1体）が環状の4部屋（1号室〜4号室）を移動\n"
+        f"• 8体（`α`〜`θ`：NPC 7体＋潜伏者 1体）が環状の4部屋（R1〜R4）を移動\n"
         f"• 🎭 **潜伏者**: 自分の部屋で**定員超過バーストを{rules.HIDER_BURST_QUOTA}回**起こして生き残れば勝ち\n"
         f"• 🕶️ **黒服**: 持ち時間**{rules.GUARD_CLOCK_SECONDS}秒**・弾**{rules.BULLETS}発**・定員±1操作で潜伏者を撃ち抜けば勝ち"
     )
@@ -241,7 +203,6 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
         f"⏱️ 黒服残時間: **{clock_rem}秒**　｜　🔫 残弾: **{game.bullets}/{rules.BULLETS}**（1T最大{rules.MAX_SHOTS_PER_TURN}発）\n"
         f"{quota_text}{guard_raise_note}{pending_note}\n"
         f"状態: {_phase_label(game)}{_deadline_tag(match)}\n"
-        f"{action_guide}\n"
     )
     if match.status_line:
         desc += f"\n> {match.status_line}"
@@ -300,7 +261,6 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
     embed = ui.embed(
         "🎭 潜伏者専用パネル（あなただけに見えています）", desc, ui.GOLD if game.quota_achieved else ui.INFO
     )
-    dir_tags = {left: "⬅️", stay: "⏺️", right: "➡️"}
     embed.add_field(
         name="🧭 移動先の3択（報酬・定員・現在人数）",
         value=_hider_choices_block(game),
@@ -409,7 +369,6 @@ class ModifyCapacityView(discord.ui.View):
         game = match.game
         next_rooms = game.next_rooms if game is not None else {}
         for rid in rules.ROOM_IDS:
-            rname = _room_name(rid)
             nr = next_rooms.get(rid)
             sr = _short_room(rid)
             occ = sum(1 for u in game.alive_units() if game.positions[u] == rid) if game is not None else 0
