@@ -186,6 +186,8 @@ class SkinsCatalog(SkinsCatalogContract):
 class RelicBuffConfig(RelicBuffContract):
     effect: str = Field(min_length=1)
     description: str = Field(min_length=1)
+    rate: float | None = Field(default=None, gt=0)
+    cap: float | None = Field(default=None, gt=0)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

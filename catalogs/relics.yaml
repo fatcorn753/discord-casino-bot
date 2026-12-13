@@ -1,8 +1,8 @@
-# 発掘品の効果（バフ）
+# 発掘品の効果（バフ。#395: 上振れ・非インフレ特化＋分数型飽和 cap * raw / (raw + cap)）
 buff_rate: 0.01
 merge_count: 10
 star_mult: 15     # ★が1つ増えるごとに、素の効果が何倍になるか（合体した個数 10 より大きくして、合体するほど得にする。#358）
-buff_cap: 0.30    # 効果ごとの上限。実際の効果 = buff_cap × (1 − e^(−素の効果 / buff_cap))（#358）
+buff_cap: 0.30    # 既定の効果上限。実際の効果 = cap * raw / (raw + cap)（#395）
 star_max: 3
 
 buffs:
@@ -10,17 +10,25 @@ buffs:
     effect: click
     description: "地下作業の「働く」1回の稼ぎ"
   relic_bone:
-    effect: wage
-    description: "作業員の鉱石の稼ぎ（監督・隕石の欠片と合わせて最大 +50%）"
+    effect: crit
+    description: "地下作業の鉱脈ヒットの倍率と鉱石の出やすさ"
   relic_meteor:
-    effect: luck
-    description: "作業員の鉱石・発掘品の出やすさ"
+    effect: relic_luck
+    rate: 0.02
+    cap: 0.50
+    description: "作業員の発掘品の見つけやすさ"
   relic_vase:
-    effect: recovery
-    description: "地下作業の疲労の回復"
+    effect: fatigue_cut
+    rate: 0.02
+    cap: 0.20
+    description: "地下作業の「働く」1回の疲労の軽さ"
   relic_crown:
-    effect: daily
-    description: "デイリーボーナスの額"
+    effect: ore_big
+    rate: 0.05
+    cap: 0.50
+    description: "作業員が掘ったダイヤ・伝説の鉱石・大鉱脈の売値"
   relic_tear:
     effect: prize
+    rate: 0.05
+    cap: 0.50
     description: "競馬の賞金（馬主として受け取る額）"

@@ -1,4 +1,4 @@
-"""発掘品の効果（持っている間、1個ごとに +1%）。"""
+"""発掘品の効果（種類ごとの素の効果・上限、双曲線型飽和）。"""
 
 import random
 from typing import cast
@@ -36,21 +36,27 @@ def give(eco, item, qty=1, uid=U):
 
 
 # ----------------------------- 純粋なロジック ----------------------------- #
-def test_every_relic_has_one_percent_buff_and_a_description():
+def test_every_relic_has_buff_and_a_description():
     assert set(relics.BUFFS) == {
         i for i in shop.RELIC_VALUE if relics.split_id(i)[1] == 0
     }  # 全部の発掘品に、効果がある
     assert len({name for name, _ in relics.BUFFS.values()}) == len(relics.BUFFS)  # 効果は、種類ごとに別
     assert relics.BUFF_RATE == 0.01
-    for item_id in relics.BUFFS:
-        assert "+1.0%" in relics.buff_text(item_id) and "重なります" in shop.BY_ID[item_id].desc
+    for item_id, (name, _) in relics.BUFFS.items():
+        rate = relics.BUFF_RATES[item_id]
+        cap = relics.BUFF_CAPS[name]
+        one = relics.capped(rate, cap)
+        assert f"+{one:.1%}" in relics.buff_text(item_id) and "重なります" in shop.BY_ID[item_id].desc
 
 
 def test_buffs_stack_per_item_and_unknown_items_are_ignored():
     got = relics.buffs_of(["relic_fossil", "relic_fossil", "relic_crown", "carrot"])
     c = relics.capped
-    assert got == {"click": round(c(0.02), 6), "daily": round(c(0.01), 6)}
-    assert relics.buffs_of({"relic_bone": 3, "relic_tear": 0, "carrot": 5}) == {"wage": round(c(0.03), 6)}
+    assert got == {
+        "click": round(c(0.02, 0.30), 6),
+        "ore_big": round(c(0.05, 0.50), 6),
+    }
+    assert relics.buffs_of({"relic_bone": 3, "relic_tear": 0, "carrot": 5}) == {"crit": round(c(0.03, 0.30), 6)}
     assert relics.buffs_of([]) == {}
 
 
@@ -87,39 +93,52 @@ def test_fossil_raises_click_pay_by_one_percent_on_average(eco, monkeypatch):
     assert 5_010 < buffed < 5_100  # 平均で +1%（確率で切り上げる）
 
 
-def test_bone_raises_ore_luck_not_the_hourly_wage():
-    worker = [{"id": 1, "kind": "miner", "expires_at": 9e9}]
+def test_bone_raises_crit_pay_without_changing_idle_wage(eco, monkeypatch):
+    monkeypatch.setattr(lab, "COMBO_SIZE", 10**9)
+    monkeypatch.setattr(lab, "LOAD_DOUBLE_CLICKS", 10**9)
+
+    class _AlwaysCrit(random.Random):
+        def random(self):
+            return 0.0
+
+        def choices(self, *a, **kw):
+            return ["copper"]
+
+    plain = cast("LaborClickOk", eco.labor.labor_click(U, T0, DAY, rng=_AlwaysCrit()))
+    assert plain["crit"] is True
+    other = open_repositories(eco.db.db_path, strict=True).for_guild(G)
+    give(other, "relic_bone_s2", uid=2)  # crit ≈ +26.5%
+    other.wallet.credit(2, 1_000, "テスト")
+    buffed = cast("LaborClickOk", other.labor.labor_click(2, T0, DAY, rng=_AlwaysCrit()))
+    assert buffed["crit"] is True and buffed["pay"] > plain["pay"]
+
+
+def test_meteor_raises_relic_luck_without_changing_ore_or_wage():
+    worker = [{"id": 1, "kind": "craftsman", "expires_at": 9e9}]
     base = lab.settle_plan(worker, True, 0.0, 10 * H, 0, 0, random.Random(1))
-    wage = lab.settle_plan(worker, True, 0.0, 10 * H, 0, 0, random.Random(1), wage_bonus=0.01)
-    assert wage["gain"] == base["gain"]  # 🦴は時給に掛けない。運（鉱石・発掘品）にだけ効く（#392）
+    boosted = lab.settle_plan(worker, True, 0.0, 10 * H, 0, 0, random.Random(1), relic_luck_bonus=0.50)
+    assert boosted["ores"] == base["ores"] and boosted["gain"] == base["gain"]
     rng = random.Random(7)
-    a = sum(lab.roll_ores("craftsman", 1, 0.0, rng).get("gold", 0) for _ in range(400000))
-    b = sum(lab.roll_ores("craftsman", 1, 0.01, rng).get("gold", 0) for _ in range(400000))
-    assert b > a * 0.98  # 出やすさ +1% は、わずかに増える（ばらつきの範囲）
+    a = sum(sum(lab.roll_relics("craftsman", 24, 0.0, rng).values()) for _ in range(5000))
+    b = sum(sum(lab.roll_relics("craftsman", 24, 0.50, rng).values()) for _ in range(5000))
+    assert b > a * 1.25
 
 
-def test_bone_and_meteor_flow_into_the_settlement(eco):
-    eco.wallet.credit(U, 5_000, "テスト")
-    eco.labor.labor_hire(U, "craftsman", T0, DAY)
-    plain = eco.labor.labor_state(U, T0 + 10 * H, DAY)["pot_total"]
-    give(eco, "relic_bone")
-    buffed = eco.labor.labor_state(U, T0 + 10 * H, DAY)["pot_total"]
-    assert buffed >= plain  # 🦴は運にだけ効くので、時給の分は増えない（鉱石の運の分だけ、わずかに増えうる）
+def test_vase_reduces_click_fatigue_gain(eco):
+    from cogs.labor.embeds import click_gain
+
+    eco.labor.labor_click(U, T0, DAY, rng=_NoCrit())
+    other = open_repositories(eco.db.db_path, strict=True).for_guild(G)
+    give(other, "relic_vase_s2", uid=2)  # fatigue_cut ≈ +19.2%
+    other.wallet.credit(2, 1_000, "テスト")
+    other.labor.labor_click(2, T0, DAY, rng=_NoCrit())
+    st0 = eco.labor.labor_state(U, T0 + 1, DAY)
+    st1 = other.labor.labor_state(2, T0 + 1, DAY)
+    assert st1["fatigue"] < st0["fatigue"]
+    assert click_gain(st1) < click_gain(st0)
 
 
-def test_vase_speeds_up_fatigue_recovery(eco):
-    assert lab.fatigue_now(50.0, 0.0, 100.0, 0.01) < lab.fatigue_now(50.0, 0.0, 100.0)  # 回復が +1% 速い
-    assert lab.fatigue_now(50.0, 0.0, 100.0, 0.0) == lab.fatigue_now(50.0, 0.0, 100.0)
-    for k in range(60):
-        eco.labor.labor_click(U, T0 + k * 1.5, DAY)
-    give(eco, "relic_vase")
-    plain_state = eco.labor.labor_state(U, T0 + 300, DAY)["fatigue"]
-    with eco.db.tx():
-        eco.db.conn.execute("DELETE FROM inventory WHERE item_id='relic_vase'")
-    assert plain_state <= eco.labor.labor_state(U, T0 + 300, DAY)["fatigue"]  # 壺を持っているほうが、疲労が低い（以上）
-
-
-def test_crown_raises_the_daily_bonus_and_tear_raises_horse_prizes(eco):
+def test_crown_raises_big_ore_value_and_not_daily_bonus(eco):
     import datetime
 
     d = datetime.date(2026, 11, 10)
@@ -127,10 +146,14 @@ def test_crown_raises_the_daily_bonus_and_tear_raises_horse_prizes(eco):
     other = open_repositories(eco.db.db_path, strict=True).for_guild(G)
     give(other, "relic_crown", uid=2)
     got = other.wallet.claim_daily(2, d, 0)
-    assert got.amount == round(first.amount * 1.01)  # 初日の1,000 → 1,010
+    assert got.amount == first.amount  # 👑はデイリーを増やさない（#395）
+    assert lab.ore_gain({"copper": 2, "gold": 1}, ore_big_bonus=0.50) == lab.ore_gain({"copper": 2, "gold": 1})
+    assert lab.ore_gain({"diamond": 1, "vein": 1}, ore_big_bonus=0.50) == round(lab.ORE_VALUE["diamond"] * 1.5) + round(
+        lab.ORE_VALUE["vein"] * 1.5
+    )
 
 
-def test_tear_adds_one_percent_to_the_owners_prize(eco):
+def test_tear_adds_prize_buff_to_the_owners_prize(eco):
     give(eco, shop.HORSE_VOUCHER)
     ok, hid = eco.horses.horse_create(U, "ホース", "栗毛", "🟥")
     assert ok
@@ -139,12 +162,13 @@ def test_tear_adds_one_percent_to_the_owners_prize(eco):
     field = eco.races.race_close_entries(rid, random.Random(2))
     eco.races.race_set_odds(rid, horse_mod.make_all_odds(field["runners"]))
     give(eco, "relic_tear")
+    bonus = relics.buffs_of({"relic_tear": 1})["prize"]
     before = eco.wallet.balance(U)
     result = eco.races.race_run(rid, 9.0, random.Random(3))
     prize = result["prizes"].get(U, 0)
-    if prize:  # 入賞したとき: 賞金は、表の額の1%増し（さらに、出走料ぶんの上限とピンハネがかかる）
+    if prize:  # 入賞したとき: 賞金に prize バフが掛かる
         want = {
-            round(round(round(p * horse_mod.prize_pool_scale(1, p)) * 1.01) * (1 - teiai.HORSE_PRIZE_SKIM_RATE))
+            round(round(round(p * horse_mod.prize_pool_scale(1, p)) * (1 + bonus)) * (1 - teiai.HORSE_PRIZE_SKIM_RATE))
             for p in horse_mod.PRIZES
         }
         assert prize in want
@@ -153,18 +177,21 @@ def test_tear_adds_one_percent_to_the_owners_prize(eco):
 
 def test_listed_relics_do_not_give_their_buff_and_the_buff_returns_after_cancelling(eco):
     give(eco, "relic_bone")
-    one = round(relics.capped(0.01), 6)
-    assert eco.relics._relic_buffs(U) == {"wage": one}
+    one = round(relics.capped(0.01, 0.30), 6)
+    assert eco.relics._relic_buffs(U) == {"crit": one}
     ok, lid = eco.p2p.p2p_list(U, "item", "relic_bone", 1, "fixed", shop.RELIC_VALUE["relic_bone"], None, T0)
     assert ok and eco.relics._relic_buffs(U) == {}  # 出品中は、持ち物にない
-    assert eco.p2p.p2p_cancel(U, lid, T0 + 1)[0] and eco.relics._relic_buffs(U) == {"wage": one}
+    assert eco.p2p.p2p_cancel(U, lid, T0 + 1)[0] and eco.relics._relic_buffs(U) == {"crit": one}
     assert p2p.tradable("relic_bone")
 
 
 def test_all_six_buffs_can_be_held_together_and_stack_by_count(eco):
     for item_id in relics.BUFFS:
         give(eco, item_id, 3)
-    assert eco.relics._relic_buffs(U) == {name: round(relics.capped(0.03), 6) for name, _ in relics.BUFFS.values()}
+    assert eco.relics._relic_buffs(U) == {
+        name: round(relics.capped(relics.BUFF_RATES[item_id] * 3, relics.BUFF_CAPS[name]), 6)
+        for item_id, (name, _) in relics.BUFFS.items()
+    }
 
 
 def test_star_ids_buffs_and_values():
@@ -173,11 +200,11 @@ def test_star_ids_buffs_and_values():
         0,
     )
     assert relics.buffs_of({"relic_fossil_s1": 1, "relic_fossil": 3, "relic_bone_s2": 1}) == {
-        "click": round(relics.capped(0.15 + 0.03), 6),  # ★1 は素の効果 1% × 15
-        "wage": round(relics.capped(2.25), 6),  # ★2 は 1% × 15²。上限 30% の手前で止まる
+        "click": round(relics.capped(0.15 + 0.03, 0.30), 6),  # ★1 は素の効果 1% × 15
+        "crit": round(relics.capped(2.25, 0.30), 6),  # ★2 は 1% × 15²。上限 30% の手前で止まる
     }
     assert shop.BY_ID["relic_fossil_s2"].name == "三葉虫の化石★★" and shop.RELIC_VALUE["relic_fossil_s2"] == 50_000
-    assert "+11.8%" in relics.buff_text("relic_fossil_s1")
+    assert f"+{relics.capped(0.15, 0.30):.1%}" in relics.buff_text("relic_fossil_s1")
 
 
 def test_merge_ten_into_one_star_and_stack_further(eco):
@@ -214,5 +241,7 @@ def test_labor_panel_shows_the_actual_capped_effect():
     from cogs.labor.embeds import relic_effect_text
 
     text = relic_effect_text({"relic_fossil": 10, "relic_bone_s3": 1})
-    assert "+8.5%" in text and "+30.0%" in text and "3375" not in text
+    assert f"+{relics.capped(0.10, 0.30):.1%}" in text
+    assert f"+{relics.capped(relics.raw_buff(3), 0.30):.1%}" in text
+    assert "3375" not in text
     assert relic_effect_text({}) == ""
