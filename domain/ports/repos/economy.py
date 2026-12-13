@@ -1,6 +1,7 @@
 """経済・通知・履歴・ギルド設定・資産集計のリポジトリポート契約。"""
 
 import datetime
+import random
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
@@ -166,7 +167,13 @@ class IWalletBalanceRepo(IGuildScopedRepo):
     def debit_up_to(self, user_id: int, amount: int, reason: str) -> int:
         raise NotImplementedError
 
-    def claim_daily(self, user_id: int, today: datetime.date, slot: int | None = None) -> "DailyResult":
+    def claim_daily(
+        self,
+        user_id: int,
+        today: datetime.date,
+        slot: int | None = None,
+        rng: random.Random | None = None,
+    ) -> "DailyResult":
         raise NotImplementedError
 
     def active_daily_users(self, since: datetime.date, until: datetime.date) -> set[int]:

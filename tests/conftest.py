@@ -12,6 +12,7 @@ from infra.catalogs import bind_catalogs
 bind_catalogs()
 
 from domain import events, missions, skins, teiai  # noqa: E402
+from domain import types as eco_types  # noqa: E402
 from infra.db.base import ScopedRepo  # noqa: E402
 from infra.db.repositories import RepositoryBundle  # noqa: E402
 
@@ -33,6 +34,9 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers", "real_seasons: 季節演出を本物の設定で確かめるテスト（既定では季節演出なしにする）"
+    )
+    config.addinivalue_line(
+        "markers", "real_daily_lottery: デイリーくじ(#359)を乱数で引くテスト（既定では rng 未指定時に ×1.0 固定）"
     )
 
 
@@ -75,3 +79,16 @@ def no_seasons(request, monkeypatch):
     if request.node.get_closest_marker("real_seasons"):
         return
     monkeypatch.setattr(skins, "SEASONS", ())
+
+
+@pytest.fixture(autouse=True)
+def fixed_daily_lottery(request, monkeypatch):
+    """デイリーくじ(#359)で既存テストが乱数に振られないよう、rng 未指定時は ×1.0 固定にする。"""
+    if request.node.get_closest_marker("real_daily_lottery"):
+        return
+    orig = eco_types.draw_daily_lottery
+    monkeypatch.setattr(
+        eco_types,
+        "draw_daily_lottery",
+        lambda rng=None: (1.0, "中吉") if rng is None else orig(rng),
+    )

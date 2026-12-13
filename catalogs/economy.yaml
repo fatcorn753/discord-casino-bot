@@ -6,6 +6,12 @@ wallet:
   daily_streak_cap: 20
   daily_slot_hours: 6
   max_notices: 5
+  daily_lottery:
+    - { mult: 0.0, weight: 31, label: "ハズレ" }
+    - { mult: 0.5, weight: 30, label: "小吉" }
+    - { mult: 1.0, weight: 25, label: "中吉" }
+    - { mult: 3.0, weight: 12, label: "大吉" }
+    - { mult: 10.0, weight: 2, label: "大当たり" }
   consumable_effects:
     daily_double: daily_boost
     insurance: insurance

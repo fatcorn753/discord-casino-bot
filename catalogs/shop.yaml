@@ -182,8 +182,8 @@ items:
   - id: daily_double
     name: "デイリー2倍券"
     kind: consumable
-    price: 250
-    desc: "次のデイリーが2倍"
+    price: 300
+    desc: "次のデイリー（当たり時）が2倍（ハズレでは消費しない）"
     mark: "🎟️"
   - id: insurance
     name: "保険券"

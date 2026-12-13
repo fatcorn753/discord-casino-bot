@@ -2,8 +2,10 @@
 
 import datetime
 import math
+import random
 
 from domain import teiai
+from domain import types as eco_types
 from domain.errors import fail
 from domain.ports.bridges import (
     IBankCashFlow,
@@ -138,7 +140,13 @@ class WalletRepo(ScopedRepo, IWalletRepo):
     # ------------------------------------------------------------------ #
     # デイリー                                                            #
     # ------------------------------------------------------------------ #
-    def claim_daily(self, user_id: int, today: datetime.date, slot: int | None = None) -> DailyResult:
+    def claim_daily(
+        self,
+        user_id: int,
+        today: datetime.date,
+        slot: int | None = None,
+        rng: random.Random | None = None,
+    ) -> DailyResult:
         """時間帯（slot）ごとに1回のボーナス。slot が前回より進んでいれば受け取れる（省略時は1日1回）。
 
         連続日数は「日」で数える。昨日も受け取っていれば伸び、金額が増える。同じ日に何回受け取っても、連続日数は1日分。
@@ -174,24 +182,31 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                         if self._inventory.consume(gid, user_id, STREAK_GUARD, missed)
                         else (1, 0)
                     )
-            amount = self.DAILY_BASE + self.DAILY_STREAK_BONUS * min(streak - 1, self.DAILY_STREAK_CAP)
-            boosted = self._profile.consume_buff(gid, user_id, "daily_boost")
-            if boosted:
-                amount *= 2
-            amount = round(
-                amount * (1 + self._relics.relic_buffs_for(gid, user_id).get("daily", 0.0))
-            )  # 発掘品（王家の黄金冠）の効果
+            base_amount = self.DAILY_BASE + self.DAILY_STREAK_BONUS * min(streak - 1, self.DAILY_STREAK_CAP)
+            mult, label = eco_types.draw_daily_lottery(rng)
+            amount = round(base_amount * mult)
+            boosted = False
+            if amount > 0:
+                boosted = self._profile.consume_buff(gid, user_id, "daily_boost")
+                if boosted:
+                    amount *= 2
+                amount = round(
+                    amount * (1 + self._relics.relic_buffs_for(gid, user_id).get("daily", 0.0))
+                )  # 発掘品の効果（互換維持）
             debt_before = self._account.debt(gid, user_id)
-            skimmed = teiai.skim(amount) if debt_before > 0 else 0  # 借金中は、帝愛がピンハネ（借金の元本は減らない）
+            skimmed = teiai.skim(amount) if debt_before > 0 and amount > 0 else 0  # 借金中は、帝愛がピンハネ
             credit = amount - skimmed
-            self._account.apply(
-                gid,
-                user_id,
-                amount,
-                f"デイリー（{streak}日連続{'・2倍券' if boosted else ''}{'・連続守り券' + str(guarded) + '枚' if guarded else ''}）",
-                income=credit,
-                kind="daily",
+            mult_tag = f"・{label}×{mult:g}" if label else ""
+            note = (
+                f"デイリー（{streak}日連続{mult_tag}"
+                f"{'・2倍券' if boosted else ''}"
+                f"{'・連続守り券' + str(guarded) + '枚' if guarded else ''}）"
             )
+            if amount > 0:
+                self._account.apply(gid, user_id, amount, note, income=credit, kind="daily")
+            else:
+                # ハズレ（×0）でも台帳に履歴を残し、活動実績や履歴から漏れないようにする（#359）
+                self._account.ledger(gid, user_id, 0, self._account.raw_balance(gid, user_id), note, kind="daily")
             if skimmed:
                 self._account.apply(
                     gid,
@@ -219,6 +234,10 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                 skimmed,
                 seed,
                 guarded,
+                base_amount=base_amount,
+                multiplier=mult,
+                lottery_label=label,
+                max_multiplier=eco_types.DAILY_LOTTERY_MAX_MULT,
             )
 
     def active_daily_users(self, since: datetime.date, until: datetime.date) -> set[int]:
