@@ -13,7 +13,6 @@ from domain.ports.contracts import (
     CompanyIrDraft,
     CompanyListRow,
     CompanyView,
-    StakeHolding,
 )
 
 
@@ -111,7 +110,7 @@ def company_embed(c: CompanyView) -> discord.Embed:
     e.add_field(
         name="📣 会社からの発信",
         value=(
-            f"決算速報: **{'オン' if flash_on else 'オフ'}**（オンなら、毎日の決算と増築・配当率の変更を告知チャンネルへ）\n"
+            f"決算速報: **{'オン' if flash_on else 'オフ'}**（オンなら、毎日の決算と増築を告知チャンネルへ）\n"
             f"お知らせ: {ir_note}"
         ),
         inline=False,
@@ -158,10 +157,9 @@ def company_list_embed(rows: list[CompanyListRow], page: int, pages: int) -> dis
         return ui.embed("🏢 会社一覧", "まだ会社はありません。`/会社 設立` で作れます。", ui.INFO)
     lines = []
     for r in rows:
-        line = (
-            f"**{r['name']}**（{kind_label(r['kind'])} Lv{r['level']}）　社長 <@{r['owner_id']}>\n"
-            f"　配当率 {r['dividend_rate']:.0%}・出資の合計 {ui.pelica(r['stakes_total'])}"
-        )
+        line = f"**{r['name']}**（{kind_label(r['kind'])} Lv{r['level']}）　社長 <@{r['owner_id']}>"
+        if r["stakes_total"] > 0:
+            line += f"\n　配当率 {r['dividend_rate']:.0%}・出資の合計 {ui.pelica(r['stakes_total'])}"
         if r["bond_remaining"] > 0:
             line += f"\n　📜 会社債 募集中（残り {ui.pelica(r['bond_remaining'])}）"
         lines.append(line)
@@ -179,28 +177,6 @@ def bond_result_embed(lender_id: int, owner_id: int, result: CompanyBondBuyResul
         f"満期: <t:{int(result['due_at'])}:R>（{result['term_days']}日）　"
         f"基礎利息: **{ui.pelica(result['base_interest'])}**＋売上ボーナス {result['bonus_rate']:.0%}\n"
         "満期時に会社資金から自動償還されます（会社が倒産すると元本割れのリスクがあります）。",
-    )
-
-
-def holdings_embed(rows: list[StakeHolding]) -> discord.Embed:
-    """自分の出資先（/会社 持分）。"""
-    if not rows:
-        return ui.embed(
-            "🤝 出資先",
-            f"まだどの会社にも出資していません。`/会社 出資` で、ほかの人の会社に"
-            f" {ui.pelica(company_mod.STAKE_MIN)} から出資できます。",
-            ui.INFO,
-        )
-    lines = [
-        f"<@{r['owner_id']}> の **{r['name']}**（{kind_label(r['kind'])}）\n"
-        f"　出資 {ui.pelica(r['amount'])}・持分 {r['share']:.0%}・配当率 {r['dividend_rate']:.0%}"
-        f"・受け取った配当 {ui.pelica(r['dividends'])}"
-        for r in rows
-    ]
-    return ui.embed(
-        "🤝 出資先",
-        "\n".join(lines) + "\n\n出資は払い戻しできません。会社が倒産すると、持分はなくなります。",
-        ui.GOLD,
     )
 
 

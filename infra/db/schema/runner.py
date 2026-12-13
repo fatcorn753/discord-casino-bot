@@ -43,8 +43,9 @@ from infra.db.schema.migrations_v26 import migrate_v25_to_v26
 from infra.db.schema.migrations_v27 import migrate_v26_to_v27
 from infra.db.schema.migrations_v28 import migrate_v27_to_v28
 from infra.db.schema.migrations_v29 import migrate_v28_to_v29
+from infra.db.schema.migrations_v30 import migrate_v29_to_v30
 
-CURRENT_SCHEMA_VERSION = 29
+CURRENT_SCHEMA_VERSION = 30
 
 
 @dataclass(frozen=True)
@@ -226,6 +227,19 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=29,
         name="v28_to_v29_consult_tickets",
         fn=migrate_v28_to_v29,
+    ),
+    MigrationStep(
+        version=30,
+        name="v29_to_v30_redeem_legacy_stakes",
+        fn=migrate_v29_to_v30,
+        # 旧 #71 出資の現金強制償還により残高・台帳・会社資金・出資残高が移動する
+        ignore_invariant_keys=(
+            "accounts_balance_sum",
+            "ledger_count",
+            "ledger_delta_sum",
+            "companies_funds_sum",
+            "company_stakes_sum",
+        ),
     ),
 )
 
