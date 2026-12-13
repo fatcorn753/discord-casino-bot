@@ -66,9 +66,19 @@ def test_npc_prefers_high_ev_safe_room_with_jitter():
     probs = rules.npc_move_probs("unit_01", positions, frozenset(rules.UNIT_IDS), rooms)
     assert set(probs) == {"room_1", "room_4", "room_2"}
     assert sum(probs.values()) == 1.0 or abs(sum(probs.values()) - 1.0) < 1e-9
-    # 高報酬かつ高定員の room_2 が最有力で、過密の room_4 は低くなる。かつ完全決定論ではない（揺らぎあり）
-    assert probs["room_2"] > probs["room_1"] > probs["room_4"]
+    # 高報酬かつ高定員の room_2 が主力を占め、全候補に非ゼロの揺らぎがある
+    assert probs["room_2"] > 0.5 > max(probs["room_1"], probs["room_4"])
     assert all(0.0 < p < 1.0 for p in probs.values())
+
+    # 狭定員・低報酬の部屋は過密リスクで避けられる
+    tight_rooms = {
+        "room_1": rules.RoomState("room_1", reward=2, capacity=3),
+        "room_2": rules.RoomState("room_2", reward=2, capacity=4),
+        "room_3": rules.RoomState("room_3", reward=2, capacity=3),
+        "room_4": rules.RoomState("room_4", reward=1, capacity=1),
+    }
+    probs2 = rules.npc_move_probs("unit_01", positions, frozenset(rules.UNIT_IDS), tight_rooms)
+    assert probs2["room_2"] > probs2["room_4"]
 
 
 def test_burst_quota_announces_once_and_continues_until_turn_6():
@@ -137,25 +147,36 @@ def test_shoot_unit_miss_hit_eliminated_and_empty_bullets():
     assert npcs[0] not in game.alive
     assert not game.finished
 
-    # 同じユニットは撃てない
-    dup = game.shoot_unit(npcs[0])
-    assert not dup.ok
+    # 同じユニットおよび同一ターンの 2 発目は撃てない
+    assert not game.shoot_unit(npcs[0]).ok
+    same_turn_2nd = game.shoot_unit(game.hider_unit)
+    assert not same_turn_2nd.ok and "1ターンに狙撃できるのは" in same_turn_2nd.reason
 
-    # 2 発目: 潜伏者を撃ち抜く -> 即座に黒服勝利
+    # 2 ターン目に進めて潜伏者を撃ち抜く -> 即座に黒服勝利
+    assert game.end_guard_turn(rng).ok
+    game.begin_move_phase()
+    game.resolve_moves(rules.MOVE_STAY, rng)
     hit = game.shoot_unit(game.hider_unit)
     assert hit.ok and hit.hit and hit.remaining_bullets == 0
     assert game.finished
     assert game.winner == rules.ROLE_GUARD
     assert game.end_reason == rules.END_SNIPED
 
-    # 別試合で 2 発外したら 3 発目は撃てない
-    game2 = rules.ManhuntGame(random.Random(9))
+    # 別試合で Turn 1 と Turn 2 に 1 発ずつ外したら Turn 3 で 3 発目は撃てない
+    rng2 = random.Random(9)
+    game2 = rules.ManhuntGame(rng2)
     npcs2 = [u for u in rules.UNIT_IDS if u != game2.hider_unit]
     game2.begin_move_phase()
-    game2.resolve_moves(rules.MOVE_STAY, random.Random(9))
+    game2.resolve_moves(rules.MOVE_STAY, rng2)
     assert game2.shoot_unit(npcs2[0]).ok
+    assert game2.end_guard_turn(rng2).ok
+    game2.begin_move_phase()
+    game2.resolve_moves(rules.MOVE_STAY, rng2)
     assert game2.shoot_unit(npcs2[1]).ok
     assert game2.bullets == 0
+    assert game2.end_guard_turn(rng2).ok
+    game2.begin_move_phase()
+    game2.resolve_moves(rules.MOVE_STAY, rng2)
     empty = game2.shoot_unit(npcs2[2])
     assert not empty.ok
 
@@ -163,23 +184,29 @@ def test_shoot_unit_miss_hit_eliminated_and_empty_bullets():
 def test_modify_capacity_limits_and_next_turn_effect():
     rng = random.Random(5)
     game = rules.ManhuntGame(rng)
+    assert len(game.next_rooms) == rules.ROOM_COUNT
     game.begin_move_phase()
     game.resolve_moves(rules.MOVE_STAY, rng)
     assert not game.modify_capacity("room_1", 2).ok
     assert not game.modify_capacity("room_9", 1).ok
+    base_next = game.next_rooms["room_2"]
     assert game.modify_capacity("room_2", -1).ok
+    modified_next = game.next_rooms["room_2"]
+    assert modified_next.capacity_mod == -1
+    assert modified_next.capacity == max(rules.CAPACITY_MOD_MIN, base_next.capacity - 1)
     assert not game.modify_capacity("room_3", 1).ok  # 1ターン1回まで
     assert game.end_guard_turn(rng).ok
-    assert game.rooms["room_2"].capacity_mod == -1
+    assert game.rooms["room_2"] == modified_next
     assert game.capacity_mod_used_this_turn is False
 
-    # 最終ターンは次ターンがないため禁止
+    # 最終ターンは次ターン予告がなく定員操作も禁止
     for _ in range(rules.MAX_TURNS - 1):
         game.begin_move_phase()
         game.resolve_moves(rules.MOVE_STAY, rng)
         if game.turn < rules.MAX_TURNS:
             game.end_guard_turn(rng)
     assert game.turn == rules.MAX_TURNS
+    assert game.next_rooms == {}
     assert not game.modify_capacity("room_1", 1).ok
 
 

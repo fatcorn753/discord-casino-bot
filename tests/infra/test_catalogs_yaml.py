@@ -60,6 +60,7 @@ def test_all_yaml_catalogs_load_and_validate() -> None:
     assert catalogs.teiai().grace_min_hours == teiai.GRACE_MIN_HOURS == 1.0
     assert len(catalogs.games().slot.symbols) == len(slot.SYMBOLS)
     assert catalogs.games().manhunt.max_turns == manhunt.MAX_TURNS
+    assert catalogs.games().manhunt.max_shots_per_turn == manhunt.MAX_SHOTS_PER_TURN == 1
     assert len(help_cog.PAGES) > 0
 
 

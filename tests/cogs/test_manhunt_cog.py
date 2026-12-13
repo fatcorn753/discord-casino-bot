@@ -245,9 +245,18 @@ def test_guard_wins_by_sniping_and_at_turn_6_if_quota_unmet(bot, monkeypatch):
         assert await match.pass_raise(GUARD_UID) is None
         assert await match.pass_raise(HIDER_UID) is None
         assert await match.submit_hider_move(HIDER_UID, rules.MOVE_STAY) is None
-        # 1発目外れ、2発目命中
+        assert "次ターン予告" in _embed_text(pub_msg.edits[-1]["embed"])
+        # 1ターン目: 1発目外れ、同ターンの2発目は拒否
         assert await match.shoot_unit(GUARD_UID, npc) is None
         assert match.stage == engine.STAGE_PLAYING and game.bullets == 1
+        same_turn_err = await match.shoot_unit(GUARD_UID, game.hider_unit)
+        assert same_turn_err is not None and "1ターンに狙撃できるのは" in same_turn_err
+        clock_now[0] += 4.0
+        assert await match.end_turn(GUARD_UID) is None
+        # 2ターン目に進めて2発目で命中
+        assert await match.pass_raise(GUARD_UID) is None
+        assert await match.pass_raise(HIDER_UID) is None
+        assert await match.submit_hider_move(HIDER_UID, rules.MOVE_STAY) is None
         assert await match.shoot_unit(GUARD_UID, game.hider_unit) is None
         match.close()
         return match
