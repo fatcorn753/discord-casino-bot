@@ -32,12 +32,23 @@ def _find_label(f: dict) -> str:
     return f"{lab.ORE_MARK[f['ore']]}{lab.ORE_NAME[f['ore']]}（{lab.ORE_VALUE[f['ore']]:,}）"
 
 
+_LEGACY_WORKER_LABEL: dict[str, tuple[str, str]] = {
+    "apprentice": ("🧒", "見習い"),
+    "craftsman": ("🧑‍🔧", "職人"),
+    "foreman": ("🕴️", "監督"),
+}
+
+
+def _worker_label(kind: str) -> str:
+    if kind in lab.WORKER_NAME:
+        return f"{lab.WORKER_MARK[kind]}{lab.WORKER_NAME[kind]}"
+    mark, name = _LEGACY_WORKER_LABEL.get(kind, ("👷", "作業員"))
+    return f"{mark}{name}"
+
+
 def finds_text(finds: list) -> str:
     """最近の掘り出し（石炭は除く）。いつ・どの作業員が・何を掘ったか。"""
-    return "\n".join(
-        f"<t:{int(f['at'])}:R>　{lab.WORKER_MARK[f['kind']]}{lab.WORKER_NAME[f['kind']]} が {_find_label(f)}"
-        for f in finds
-    )
+    return "\n".join(f"<t:{int(f['at'])}:R>　{_worker_label(f['kind'])} が {_find_label(f)}" for f in finds)
 
 
 def pot_text(state: LaborState) -> str:

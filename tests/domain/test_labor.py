@@ -799,6 +799,9 @@ def test_finds_are_logged_with_time_and_worker_and_shown_without_coal(eco, monke
         f for f in panel_embed(eco.labor.labor_state(U, T0 + 3 * H, DAY)).fields if must(f.name).startswith("📜")
     )
     assert "鉱夫" in must(field.value) and "ダイヤ" in must(field.value) and "石炭" not in must(field.value)
+    # 旧役職（craftsman 等）の未回収掘り出し履歴が残っていても KeyError にならない
+    legacy_text = labor_cog.finds_text([{"at": T0 + H, "kind": "craftsman", "ore": "diamond"}])
+    assert "職人" in legacy_text and "ダイヤ" in legacy_text
     eco.labor.labor_collect(U, T0 + 3 * H, DAY)
     assert eco.labor.labor_state(U, T0 + 3 * H, DAY)["finds"] == []  # 受け取ると、画面には出なくなる
 
