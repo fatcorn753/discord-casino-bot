@@ -15,9 +15,10 @@ _log = logging.getLogger(__name__)
 TITLE = "🃏 テキサスホールデム"
 
 
-def _board_line(board: list[rules.Card]) -> str:
-    shown = [f"`{rules.card_text(c)}`" for c in board]
-    hidden = ["` ?? `"] * (5 - len(board))
+def _board_cards_large(board: list[rules.Card]) -> str:
+    """場札を大きく見やすく並べる（未公開カードは 🂠 で表示）。"""
+    shown = [f"` {rules.card_text(c)} `" for c in board]
+    hidden = ["` 🂠 `"] * (5 - len(board))
     return " ".join(shown + hidden)
 
 
@@ -29,10 +30,10 @@ def _seat_status(hand: rules.PokerHand, uid: int) -> str:
     elif p.all_in:
         badge = "💥 ALL-IN"
     elif hand.current_uid == uid:
-        badge = "⏳ 手番"
+        badge = f"⏳ 手番（残 {p.stack:,}）"
     else:
         badge = f"残 {p.stack:,}"
-    bet_part = f"（場 {p.street_bet:,}）" if p.street_bet > 0 else ""
+    bet_part = f"　場 `{p.street_bet:,}`" if p.street_bet > 0 else ""
     return f"{mark} **{p.name}**　{badge}{bet_part}"
 
 
@@ -61,25 +62,26 @@ def playing_embed(table: PokerTable) -> discord.Embed:
     street = rules.STREET_LABEL[hand.street]
     mode = f"vs {rules.DEALER_NAME}" if table.vs_dealer else f"{len(hand.seats)}人対人戦"
     seats_text = "\n".join(_seat_status(hand, uid) for uid in hand.seats)
-    recent_logs = "\n".join(f"・{line}" for line in hand.logs[-5:])
+    recent_logs = "\n".join(f"・{line}" for line in hand.logs[-4:])
     turn_line = ""
     if hand.current_uid is not None:
         if hand.current_uid == rules.DEALER_UID:
-            turn_line = f"\n\n{rules.DEALER_NAME} が考えています…"
+            turn_line = f"🤖 **{rules.DEALER_NAME}** が考えています…"
         else:
             need = hand.to_call(hand.current_uid)
             need_text = "チェック可" if need == 0 else f"コール必要額 **{need:,}**"
             deadline = f"（<t:{int(table.turn_deadline)}:R>まで）" if table.turn_deadline else ""
-            turn_line = f"\n\n▶ **{hand.names[hand.current_uid]}** の番です（{need_text}）{deadline}"
+            turn_line = f"▶ **{hand.names[hand.current_uid]}** の番（{need_text}）{deadline}"
     e = ui.embed(
         f"{TITLE} — {street}（{mode}）",
-        f"場札: {_board_line(hand.board)}\n"
-        f"ポット: **{ui.pelica(hand.pot)}**　（バイイン {table.buyin:,} / 場代 {int(rules.TABLE_RAKE * 100)}%）\n\n"
-        f"{seats_text}{turn_line}",
+        f"### 🃏 場札\n# {_board_cards_large(hand.board)}\n"
+        f"💰 ポット: **{ui.pelica(hand.pot)}**　｜　バイイン {table.buyin:,}（場代 {int(rules.TABLE_RAKE * 100)}%）\n\n"
+        f"{turn_line}",
         ui.GOLD,
     )
+    e.add_field(name="🪑 参加者", value=seats_text, inline=False)
     if recent_logs:
-        e.add_field(name="📜 進行ログ", value=recent_logs, inline=False)
+        e.add_field(name="📜 直近の動き", value=recent_logs, inline=False)
     e.set_footer(text="「🃏 手札を見る」で自分の2枚（自分だけに見えます）を確認できます")
     return e
 
@@ -109,11 +111,12 @@ def result_embed(table: PokerTable) -> discord.Embed:
         lines.append(f"{mark} **{p.name}**　**{signed(net)}ペリカ**{hand_info}{notice_lines}")
     e = ui.embed(
         f"{TITLE} — 決着！",
+        f"### 🃏 最終場札\n# {_board_cards_large(hand.board)}\n"
         f"{head}\n"
-        f"場札: {_board_line(hand.board)}\n"
-        f"ポット: **{ui.pelica(hand.pot)}**（場代 {s.rake:,}ペリカ）\n\n" + "\n".join(lines),
+        f"💰 ポット: **{ui.pelica(hand.pot)}**（場代 {s.rake:,}ペリカ）",
         ui.OK,
     )
+    e.add_field(name="🏁 結果", value="\n".join(lines), inline=False)
     return e
 
 
@@ -209,11 +212,13 @@ class PlayingView(discord.ui.View):
         extra = ""
         if len(hand.board) >= 3:
             sc = rules.best_hand(list(p.hole) + hand.board)
-            extra = f"\nいまの役: **{rules.hand_name(sc)}**"
+            extra = f"\n✨ いまの役: **{rules.hand_name(sc)}**"
+        board_note = f"\n場札: {_board_cards_large(hand.board)}" if hand.board else ""
         await interaction.response.send_message(
             embed=ui.embed(
                 "🃏 あなたの手札（自分だけに見えます）",
-                f"手札: {rules.cards_text(p.hole)}{extra}\n残りスタック: **{ui.pelica(p.stack)}**",
+                f"# ` {rules.card_text(p.hole[0])} ` ` {rules.card_text(p.hole[1])} `{extra}{board_note}\n"
+                f"残りスタック: **{ui.pelica(p.stack)}**",
                 ui.INFO,
             ),
             ephemeral=True,

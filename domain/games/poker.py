@@ -21,7 +21,7 @@ TURN_SECONDS = 30
 # カードは (rank: 2..14, suit: 0..3) のタプル
 Card = tuple[int, int]
 
-SUITS = ("♠", "♥", "♦", "♣")
+SUITS = ("♠️", "♥️", "♦️", "♣️")
 RANK_LABEL = {
     2: "2",
     3: "3",
