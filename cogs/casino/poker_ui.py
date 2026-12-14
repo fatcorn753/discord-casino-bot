@@ -195,9 +195,14 @@ def table_embed(table: PokerTable) -> discord.Embed:
 
 # --------------------------- Views --------------------------- #
 class LobbyView(discord.ui.View):
-    def __init__(self, table: PokerTable) -> None:
+    def __init__(
+        self,
+        table: PokerTable,
+        hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage] | None = None,
+    ) -> None:
         super().__init__(timeout=table.join_seconds + 30)
         self.table = table
+        self._hand_messages = hand_messages
         can_dealer = len(table.seats) == 1 and table.buyin <= rules.DEALER_MAX_BUYIN
         if not can_dealer:
             self.remove_item(self.start_dealer)
@@ -206,17 +211,25 @@ class LobbyView(discord.ui.View):
 
     @discord.ui.button(label="参加する", emoji="🪑", style=discord.ButtonStyle.primary)
     async def join(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
-        err = await self.table.join(interaction, interaction.user.id, interaction.user.display_name)
+        uid = interaction.user.id
+        err = await self.table.join(interaction, uid, interaction.user.display_name)
         if err is not None:
             await ui.reply_error(interaction, err, title="参加できません")
             return
-        await interaction.response.defer()
+        await interaction.response.send_message(embed=hand_embed(self.table, uid), ephemeral=True)
+        if self._hand_messages is not None:
+            try:
+                self._hand_messages[uid] = await interaction.original_response()
+            except discord.HTTPException:
+                pass
 
     @discord.ui.button(label="席を立つ", emoji="🚪", style=discord.ButtonStyle.secondary)
     async def stand(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
         if not await self.table.stand(interaction.user.id):
             await ui.reply_warn(interaction, "席を立てませんでした。", title="操作できません")
             return
+        if self._hand_messages is not None:
+            self._hand_messages.pop(interaction.user.id, None)
         await interaction.response.defer()
 
     @discord.ui.button(label="始める", emoji="▶️", style=discord.ButtonStyle.success)
@@ -254,6 +267,14 @@ class BetweenHandsView(discord.ui.View):
 def hand_embed(table: PokerTable, uid: int) -> discord.Embed:
     """プレイヤーごとの手札パネル（場札・役・スタックを自動更新で反映）。"""
     hand = table.hand
+    if table.phase == engine.OPEN:
+        e = ui.embed(
+            "🃏 あなたの手札パネル（自分だけに見えます）",
+            "⏳ ゲーム開始を待っています…\n始まるとここに **あなたの手札と現在の役** が自動で表示・更新されます！",
+            ui.INFO,
+        )
+        e.set_footer(text="このメッセージは閉じずにそのままにしておくと便利です")
+        return e
     if hand is None or uid not in hand.players:
         return ui.embed("🃏 あなたの手札", "現在は次の局を待っています。", ui.INFO)
     p = hand.players[uid]
@@ -282,7 +303,11 @@ def hand_embed(table: PokerTable, uid: int) -> discord.Embed:
 
 
 class PlayingView(discord.ui.View):
-    def __init__(self, table: PokerTable, hand_messages: dict[int, discord.InteractionMessage] | None = None) -> None:
+    def __init__(
+        self,
+        table: PokerTable,
+        hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage] | None = None,
+    ) -> None:
         super().__init__(timeout=300)
         self.table = table
         self._hand_messages = hand_messages
@@ -349,10 +374,10 @@ class PlayingView(discord.ui.View):
 
 
 def table_view(
-    table: PokerTable, hand_messages: dict[int, discord.InteractionMessage] | None = None
+    table: PokerTable, hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage] | None = None
 ) -> discord.ui.View | None:
     if table.phase == engine.OPEN:
-        return LobbyView(table)
+        return LobbyView(table, hand_messages)
     if table.phase == engine.PLAYING:
         return PlayingView(table, hand_messages)
     if table.phase == engine.BETWEEN_HANDS:
@@ -360,7 +385,9 @@ def table_view(
     return None
 
 
-async def _refresh_hand_messages(table: PokerTable, hand_messages: dict[int, discord.InteractionMessage]) -> None:
+async def _refresh_hand_messages(
+    table: PokerTable, hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage]
+) -> None:
     for uid, hmsg in list(hand_messages.items()):
         try:
             await hmsg.edit(embed=hand_embed(table, uid))
@@ -386,13 +413,20 @@ async def open_poker_table(
         total_hands=total_hands or rules.DEFAULT_HANDS,
     )
     table.add_host(got, interaction.user.display_name)
-    hand_messages: dict[int, discord.InteractionMessage] = {}
+    hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage] = {}
     await interaction.response.send_message(
         embed=table_embed(table),
-        view=LobbyView(table),
+        view=LobbyView(table, hand_messages),
         allowed_mentions=discord.AllowedMentions.none(),
     )
     msg = await interaction.original_response()
+    try:
+        host_hand_msg = await interaction.followup.send(
+            embed=hand_embed(table, interaction.user.id), ephemeral=True, wait=True
+        )
+        hand_messages[interaction.user.id] = host_hand_msg
+    except discord.HTTPException:
+        pass
 
     async def _update(t: PokerTable) -> None:
         try:
