@@ -122,14 +122,64 @@ def hand_name(rank_key: tuple[int, tuple[int, ...]]) -> str:
     return HAND_NAMES[cat]
 
 
-def best_hand(cards: list[Card] | tuple[Card, ...]) -> tuple[int, tuple[int, ...]]:
-    """5〜7枚から最強の5枚役を返す。"""
-    best: tuple[int, tuple[int, ...]] = (-1, ())
+HAND_HINTS = (
+    "役なし（いちばん大きい数字で勝負）",
+    "同じ数字が2枚",
+    "同じ数字のペアが2組",
+    "同じ数字が3枚",
+    "連続した数字が5枚",
+    "同じマークが5枚",
+    "同じ数字3枚＋2枚",
+    "同じ数字が4枚",
+    "同じマークで連続した数字が5枚",
+)
+
+
+def hand_hint(rank_key: tuple[int, tuple[int, ...]]) -> str:
+    cat, tb = rank_key
+    if cat == 8 and tb == (14,):
+        return "最強の役！（10〜Aの同じマーク）"
+    return HAND_HINTS[cat]
+
+
+def preflop_hint(hole: tuple[Card, Card]) -> str:
+    """場札が出る前の手札2枚に対する初心者向けメモ。"""
+    (r1, s1), (r2, s2) = hole
+    if r1 == r2:
+        return f"**ポケットペア（{RANK_LABEL[r1]}のペア）** — すでにワンペア成立中！"
+    suited = s1 == s2
+    connected = abs(r1 - r2) == 1 or {r1, r2} == {14, 2}
+    if suited and connected:
+        return "**スーテッド・コネクター** — フラッシュもストレートも狙いやすい！"
+    if suited:
+        return "**スーテッド（同じマーク）** — フラッシュを狙いやすい"
+    if connected:
+        return "**コネクター（連番）** — ストレートを狙いやすい"
+    hi = max(r1, r2)
+    return f"**{RANK_LABEL[hi]}ハイ** — 場札が開くと役が見えてきます"
+
+
+def best_hand_with_cards(cards: list[Card] | tuple[Card, ...]) -> tuple[tuple[int, tuple[int, ...]], tuple[Card, ...]]:
+    """5〜7枚から最強の5枚役と、その構成カード5枚（見やすい並び）を返す。"""
+    best_sc: tuple[int, tuple[int, ...]] = (-1, ())
+    best_five: tuple[Card, ...] = ()
     for comb in combinations(cards, 5):
         score = evaluate_5(comb)
-        if score > best:
-            best = score
-    return best
+        if score > best_sc:
+            best_sc = score
+            best_five = comb
+    # 役の主役（枚数が多い数字→数字が大きい順）に並べて見やすくする
+    counts: dict[int, int] = {}
+    for r, _ in best_five:
+        counts[r] = counts.get(r, 0) + 1
+    ordered = tuple(sorted(best_five, key=lambda c: (-counts[c[0]], -c[0], c[1])))
+    return best_sc, ordered
+
+
+def best_hand(cards: list[Card] | tuple[Card, ...]) -> tuple[int, tuple[int, ...]]:
+    """5〜7枚から最強の5枚役を返す。"""
+    sc, _ = best_hand_with_cards(cards)
+    return sc
 
 
 @dataclass

@@ -287,10 +287,14 @@ class PlayingView(discord.ui.View):
             await ui.reply_warn(interaction, "この卓に参加していません。", title="確認できません")
             return
         p = hand.players[uid]
-        extra = ""
         if len(hand.board) >= 3:
-            sc = rules.best_hand(list(p.hole) + hand.board)
-            extra = f"\n✨ いまの役: **{rules.hand_name(sc)}**"
+            sc, five = rules.best_hand_with_cards(list(p.hole) + hand.board)
+            extra = (
+                f"\n✨ いまの役: **{rules.hand_name(sc)}**（{rules.hand_hint(sc)}）\n"
+                f"🧩 役を作る5枚: {rules.cards_text(five)}"
+            )
+        else:
+            extra = f"\n💡 手札メモ: {rules.preflop_hint(p.hole)}"
         board_note = f"\n場札: {_board_cards_large(hand.board)}" if hand.board else ""
         await interaction.response.send_message(
             embed=ui.embed(

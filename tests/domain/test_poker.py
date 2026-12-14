@@ -26,6 +26,10 @@ def test_hand_evaluator_ranks_all_categories_and_wheel_straight():
     assert scores == sorted(scores) and len(set(scores)) == len(scores)
     assert rules.hand_name(scores[-1]) == "ロイヤルフラッシュ"
     assert rules.hand_name(scores[4]) == "ストレート"
+    sc, five = rules.best_hand_with_cards(two_pair + [(2, 1), (3, 2)])
+    assert sc == rules.best_hand(two_pair) and len(five) == 5 and five[0][0] == 12
+    assert "ポケットペア" in rules.preflop_hint(((14, 0), (14, 1)))
+    assert "スーテッド" in rules.preflop_hint(((14, 0), (9, 0)))
 
 
 def test_full_hand_showdown_conserves_chips_minus_2pct_rake():
