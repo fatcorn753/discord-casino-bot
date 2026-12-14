@@ -251,10 +251,41 @@ class BetweenHandsView(discord.ui.View):
         await self.table.next_hand()
 
 
+def hand_embed(table: PokerTable, uid: int) -> discord.Embed:
+    """プレイヤーごとの手札パネル（場札・役・スタックを自動更新で反映）。"""
+    hand = table.hand
+    if hand is None or uid not in hand.players:
+        return ui.embed("🃏 あなたの手札", "現在は次の局を待っています。", ui.INFO)
+    p = hand.players[uid]
+    if len(hand.board) >= 3:
+        sc, five = rules.best_hand_with_cards(list(p.hole) + hand.board)
+        extra = (
+            f"\n✨ いまの役: **{rules.hand_name(sc)}**（{rules.hand_hint(sc)}）\n"
+            f"🧩 役を作る5枚: {rules.cards_text(five)}"
+        )
+    else:
+        extra = f"\n💡 手札メモ: {rules.preflop_hint(p.hole)}"
+    board_note = f"\n場札: {_board_cards_large(hand.board)}" if hand.board else ""
+    status_note = ""
+    if table.phase == engine.FINISHED:
+        status_note = "\n🏁 ゲーム終了（精算済み）"
+    elif p.folded:
+        status_note = "\n🏳️ この局はフォールド済み"
+    e = ui.embed(
+        f"🃏 あなたの手札（{_hand_tag(table)}・自分だけに見えます）",
+        f"# ` {rules.card_text(p.hole[0])} ` ` {rules.card_text(p.hole[1])} `{extra}{board_note}{status_note}\n"
+        f"持ちペリカ: **{ui.pelica(p.stack)}** ｜ この局の掛金計: **{p.total_bet:,}**",
+        ui.INFO,
+    )
+    e.set_footer(text="場札や手札が変わると、この画面も自動で更新されます")
+    return e
+
+
 class PlayingView(discord.ui.View):
-    def __init__(self, table: PokerTable) -> None:
+    def __init__(self, table: PokerTable, hand_messages: dict[int, discord.InteractionMessage] | None = None) -> None:
         super().__init__(timeout=300)
         self.table = table
+        self._hand_messages = hand_messages
         hand = table.hand
         assert hand is not None
         uid = hand.current_uid
@@ -286,25 +317,12 @@ class PlayingView(discord.ui.View):
         if hand is None or uid not in hand.players:
             await ui.reply_warn(interaction, "この卓に参加していません。", title="確認できません")
             return
-        p = hand.players[uid]
-        if len(hand.board) >= 3:
-            sc, five = rules.best_hand_with_cards(list(p.hole) + hand.board)
-            extra = (
-                f"\n✨ いまの役: **{rules.hand_name(sc)}**（{rules.hand_hint(sc)}）\n"
-                f"🧩 役を作る5枚: {rules.cards_text(five)}"
-            )
-        else:
-            extra = f"\n💡 手札メモ: {rules.preflop_hint(p.hole)}"
-        board_note = f"\n場札: {_board_cards_large(hand.board)}" if hand.board else ""
-        await interaction.response.send_message(
-            embed=ui.embed(
-                "🃏 あなたの手札（自分だけに見えます）",
-                f"# ` {rules.card_text(p.hole[0])} ` ` {rules.card_text(p.hole[1])} `{extra}{board_note}\n"
-                f"持ちペリカ: **{ui.pelica(p.stack)}** ｜ この局の掛金計: **{p.total_bet:,}**",
-                ui.INFO,
-            ),
-            ephemeral=True,
-        )
+        await interaction.response.send_message(embed=hand_embed(self.table, uid), ephemeral=True)
+        if self._hand_messages is not None:
+            try:
+                self._hand_messages[uid] = await interaction.original_response()
+            except discord.HTTPException:
+                pass
 
     @discord.ui.button(label="チェック", emoji="✅", style=discord.ButtonStyle.primary, row=0)
     async def check_call(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
@@ -330,14 +348,24 @@ class PlayingView(discord.ui.View):
         await interaction.response.defer()
 
 
-def table_view(table: PokerTable) -> discord.ui.View | None:
+def table_view(
+    table: PokerTable, hand_messages: dict[int, discord.InteractionMessage] | None = None
+) -> discord.ui.View | None:
     if table.phase == engine.OPEN:
         return LobbyView(table)
     if table.phase == engine.PLAYING:
-        return PlayingView(table)
+        return PlayingView(table, hand_messages)
     if table.phase == engine.BETWEEN_HANDS:
         return BetweenHandsView(table)
     return None
+
+
+async def _refresh_hand_messages(table: PokerTable, hand_messages: dict[int, discord.InteractionMessage]) -> None:
+    for uid, hmsg in list(hand_messages.items()):
+        try:
+            await hmsg.edit(embed=hand_embed(table, uid))
+        except discord.HTTPException:
+            hand_messages.pop(uid, None)
 
 
 async def open_poker_table(
@@ -358,6 +386,7 @@ async def open_poker_table(
         total_hands=total_hands or rules.DEFAULT_HANDS,
     )
     table.add_host(got, interaction.user.display_name)
+    hand_messages: dict[int, discord.InteractionMessage] = {}
     await interaction.response.send_message(
         embed=table_embed(table),
         view=LobbyView(table),
@@ -367,9 +396,11 @@ async def open_poker_table(
 
     async def _update(t: PokerTable) -> None:
         try:
-            await msg.edit(embed=table_embed(t), view=table_view(t))
+            await msg.edit(embed=table_embed(t), view=table_view(t, hand_messages))
         except discord.HTTPException as exc:
             _log.warning("ポーカー卓メッセージ更新失敗: %r", exc)
+        if hand_messages:
+            await _refresh_hand_messages(t, hand_messages)
 
     table.add_listener(_update)
     table.schedule_start()
