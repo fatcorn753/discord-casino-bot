@@ -16,6 +16,8 @@ TABLE_RAKE = 0.02  # ポット合計の 2%（チンチロ卓・黒服狙撃と�
 
 JOIN_SECONDS = 60
 JOIN_CHOICES = (30, 60, 120, 180)
+HAND_CHOICES = (1, 3, 5, 10)
+DEFAULT_HANDS = 3
 TURN_SECONDS = 30
 
 # カードは (rank: 2..14, suit: 0..3) のタプル
@@ -145,8 +147,8 @@ class PlayerState:
 
 @dataclass
 class HandSummary:
-    payouts: dict[int, int]  # uid -> 返還される総額（未使用スタック + 獲得ポット）
-    net: dict[int, int]  # uid -> 純損益（payout - buyin）
+    payouts: dict[int, int]  # uid -> この局終了後のスタック（未使用スタック + 獲得ポット）
+    net: dict[int, int]  # uid -> この局の純損益（payout - 開始時スタック）
     winners: list[int]
     hand_labels: dict[int, str]
     rake: int
@@ -160,6 +162,7 @@ class PokerHand:
     seats: list[int]
     names: dict[int, str]
     buyin: int
+    start_stacks: dict[int, int]
     sb: int
     bb: int
     deck: list[Card]
@@ -357,7 +360,7 @@ class PokerHand:
         pot_won, total_rake, all_winners = _distribute_pots(self.seats, self.players, scores, showdown)
         for uid, won in pot_won.items():
             payouts[uid] += won
-        net = {uid: payouts[uid] - self.buyin for uid in self.seats}
+        net = {uid: payouts[uid] - self.start_stacks[uid] for uid in self.seats}
         self.summary = HandSummary(
             payouts=payouts,
             net=net,
@@ -373,17 +376,21 @@ def start_hand(
     names: dict[int, str],
     buyin: int,
     rng: random.Random | None = None,
+    *,
+    stacks: dict[int, int] | None = None,
 ) -> PokerHand:
-    """新しい1ハンドを開始してブラインドを徴収する。"""
+    """新しい1ハンドを開始してブラインドを徴収する。stacks 省略時は全員 buyin で開始。"""
     r = rng or random.Random()
     deck = full_deck()
     r.shuffle(deck)
     sb = max(1, buyin // 20)
     bb = max(2, buyin // 10)
+    init_stacks = {uid: (stacks[uid] if stacks is not None else buyin) for uid in seats}
     hand = PokerHand(
         seats=list(seats),
         names=dict(names),
         buyin=buyin,
+        start_stacks=init_stacks,
         sb=sb,
         bb=bb,
         deck=deck,
@@ -391,7 +398,7 @@ def start_hand(
     )
     for uid in hand.seats:
         c1, c2 = hand.deck.pop(), hand.deck.pop()
-        hand.players[uid] = PlayerState(uid=uid, name=hand.names[uid], stack=buyin, hole=(c1, c2))
+        hand.players[uid] = PlayerState(uid=uid, name=hand.names[uid], stack=init_stacks[uid], hole=(c1, c2))
     hand._post_blinds()
     return hand
 

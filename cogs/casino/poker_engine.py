@@ -1,7 +1,9 @@
 """テキサスホールデム卓（`/カジノ ポーカー`）の非同期進行エンジン・タイマー・エスクロー精算。
 
-ルールと役判定・AI は domain/games/poker.py、Discord の投稿とボタンは cogs/casino/poker_ui.py に分離する。
+複数局（1/3/5/10局）のスタック持ち越しに対応。2〜6人の対人戦と、1人時の帝愛ディーラー戦を扱う。
 """
+
+from __future__ import annotations
 
 import asyncio
 import logging
@@ -18,15 +20,17 @@ _log = logging.getLogger(__name__)
 
 OPEN = "open"
 PLAYING = "playing"
+BETWEEN_HANDS = "between_hands"
 FINISHED = "finished"
 FOLDED = "folded"
 
 DEALER_THINK_SECONDS = 0.6
+HAND_GAP_SECONDS = 5.0
 RNG = random.Random()
 
 
 class PokerTable:
-    """1ハンド完結のポーカー卓。2〜6人で対人戦、1人なら自動で帝愛ディーラーと1on1。"""
+    """マルチハンド対応ポーカー卓。持ちペリカ（スタック）を次局へ持ち越し、終了時に一括精算する。"""
 
     def __init__(
         self,
@@ -35,21 +39,30 @@ class PokerTable:
         buyin: int,
         join_seconds: int = rules.JOIN_SECONDS,
         *,
+        total_hands: int = rules.DEFAULT_HANDS,
         rng: random.Random | None = None,
         turn_seconds: float = rules.TURN_SECONDS,
         dealer_delay: float = DEALER_THINK_SECONDS,
+        hand_gap_seconds: float = HAND_GAP_SECONDS,
     ) -> None:
         self.deps = deps
         self.host_id = host_id
         self.buyin = buyin
         self.join_seconds = join_seconds
+        self.total_hands = max(1, total_hands)
         self.closes_at = deps.casino.clock.now_ts() + join_seconds
         self._rng = rng or RNG
         self._turn_seconds = turn_seconds
         self._dealer_delay = dealer_delay
+        self._hand_gap_seconds = hand_gap_seconds
 
         self.seats: dict[int, GameContext] = {}
         self.names: dict[int, str] = {}
+        self.seat_order: list[int] = []
+        self.stacks: dict[int, int] = {}
+        self.hand_num: int = 0
+        self.total_rake: int = 0
+
         self.phase: str = OPEN
         self.vs_dealer: bool = False
         self.fold_reason: str = ""
@@ -62,7 +75,7 @@ class PokerTable:
         self._turn_task: asyncio.Task[None] | None = None
         self._listeners: list[Callable[[PokerTable], Awaitable[None]]] = []
 
-    def add_listener(self, fn: Callable[["PokerTable"], Awaitable[None]]) -> None:
+    def add_listener(self, fn: Callable[[PokerTable], Awaitable[None]]) -> None:
         self._listeners.append(fn)
 
     async def _notify(self) -> None:
@@ -134,8 +147,23 @@ class PokerTable:
         if self._turn_task and self._turn_task is not asyncio.current_task():
             self._turn_task.cancel()
 
+    def _start_hand_locked(self) -> None:
+        """次の1局を配り始める（self._lock 内で呼ぶ）。"""
+        alive = [u for u in self.seat_order if self.stacks.get(u, 0) > 0]
+        if len(alive) <= 1:
+            self._settle_match_locked()
+            return
+        self.hand_num += 1
+        shift = (self.hand_num - 1) % len(alive)
+        rotated = alive[shift:] + alive[:shift]
+        all_names = {u: self.name_of(u) for u in rotated}
+        self.hand = rules.start_hand(rotated, all_names, self.buyin, rng=self._rng, stacks=self.stacks)
+        self.phase = PLAYING
+        if self.hand.finished:
+            self._on_hand_finished_locked()
+
     async def start(self) -> None:
-        """募集を締め切ってハンドを開始する。1人なら自動で帝愛ディーラー戦へ移行する。"""
+        """募集を締め切って第1局を開始する。1人なら自動で帝愛ディーラー戦へ移行する。"""
         async with self._lock:
             if self.phase != OPEN:
                 return
@@ -152,20 +180,44 @@ class PokerTable:
                     ctx.abort()
             else:
                 seat_ids = list(self.seats)
-                all_names = dict(self.names)
                 if len(seat_ids) == 1:
                     self.vs_dealer = True
                     seat_ids.append(rules.DEALER_UID)
-                    all_names[rules.DEALER_UID] = rules.DEALER_NAME
                 self._rng.shuffle(seat_ids)
-                self.hand = rules.start_hand(seat_ids, all_names, self.buyin, rng=self._rng)
-                self.phase = PLAYING
-                if self.hand.finished:
-                    self._settle_locked()
+                self.seat_order = seat_ids
+                self.stacks = dict.fromkeys(seat_ids, self.buyin)
+                self._start_hand_locked()
         self._cancel_lobby()
         await self._notify()
+        self._schedule_after_notify()
+
+    async def next_hand(self) -> bool:
+        """局間インターバル（BETWEEN_HANDS）から次の局へ進む。"""
+        async with self._lock:
+            if self.phase != BETWEEN_HANDS:
+                return False
+            self._cancel_turn()
+            self._start_hand_locked()
+        await self._notify()
+        self._schedule_after_notify()
+        return True
+
+    def _schedule_after_notify(self) -> None:
         if self.phase == PLAYING:
             self._schedule_next_step()
+        elif self.phase == BETWEEN_HANDS:
+            self._schedule_next_hand()
+
+    def _schedule_next_hand(self) -> None:
+        self._cancel_turn()
+        self.turn_deadline = None
+
+        async def _auto_next() -> None:
+            if self._hand_gap_seconds > 0:
+                await asyncio.sleep(self._hand_gap_seconds)
+            await self.next_hand()
+
+        self._turn_task = asyncio.get_running_loop().create_task(_auto_next())
 
     def _schedule_next_step(self) -> None:
         self._cancel_turn()
@@ -191,10 +243,9 @@ class PokerTable:
             action, raise_to = rules.dealer_action(self.hand, self._rng)
             self.hand.act(rules.DEALER_UID, action, raise_to=raise_to)
             if self.hand.finished:
-                self._settle_locked()
+                self._on_hand_finished_locked()
         await self._notify()
-        if self.phase == PLAYING:
-            self._schedule_next_step()
+        self._schedule_after_notify()
 
     async def _turn_timeout(self, uid: int) -> None:
         await asyncio.sleep(self._turn_seconds)
@@ -204,10 +255,9 @@ class PokerTable:
             action = "check_call" if self.hand.to_call(uid) == 0 else "fold"
             self.hand.act(uid, action)
             if self.hand.finished:
-                self._settle_locked()
+                self._on_hand_finished_locked()
         await self._notify()
-        if self.phase == PLAYING:
-            self._schedule_next_step()
+        self._schedule_after_notify()
 
     async def act(self, uid: int, action: str) -> str | None:
         """プレイヤーのアクションを処理する。失敗時は理由文字列、成功時は None。"""
@@ -220,19 +270,29 @@ class PokerTable:
             if err is not None:
                 return err
             if self.hand.finished:
-                self._settle_locked()
+                self._on_hand_finished_locked()
         await self._notify()
-        if self.phase == PLAYING:
-            self._schedule_next_step()
+        self._schedule_after_notify()
         return None
 
-    def _settle_locked(self) -> None:
+    def _on_hand_finished_locked(self) -> None:
+        assert self.hand is not None and self.hand.summary is not None
+        summary = self.hand.summary
+        for uid, stack_after in summary.payouts.items():
+            self.stacks[uid] = stack_after
+        self.total_rake += summary.rake
+        alive = [u for u in self.seat_order if self.stacks.get(u, 0) > 0]
+        if self.hand_num >= self.total_hands or len(alive) <= 1:
+            self._settle_match_locked()
+            return
+        self.turn_deadline = None
+        self.phase = BETWEEN_HANDS
+
+    def _settle_match_locked(self) -> None:
         self._cancel_turn()
         self.turn_deadline = None
         self.phase = FINISHED
-        assert self.hand is not None and self.hand.summary is not None
-        summary = self.hand.summary
         for uid, ctx in self.seats.items():
-            payout = summary.payouts[uid]
+            payout = self.stacks.get(uid, 0)
             ctx.settle(payout, rtp_done=True)
             self.notices[uid] = list(ctx.notices)

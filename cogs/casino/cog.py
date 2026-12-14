@@ -182,11 +182,13 @@ class Casino(commands.Cog):
         name="ポーカー",
         description="🃏 テキサスホールデム（2〜6人対人戦。1人なら自動で帝愛ディーラーと1on1）",
     )
-    @app_commands.rename(bet="バイイン", join="募集時間")
+    @app_commands.rename(bet="バイイン", hands="ゲーム数", join="募集時間")
     @app_commands.describe(
         bet=f"持ち込みペリカ（{MIN_BET:,}以上。1人でのディーラー戦は{poker_game.DEALER_MAX_BUYIN:,}まで）",
+        hands=f"連続で戦うゲーム数（持ちペリカを持ち越し。省略で{poker_game.DEFAULT_HANDS}局）",
         join="対戦相手を待つ時間（省略で1分）",
     )
+    @app_commands.choices(hands=[app_commands.Choice(name=f"{n}局", value=n) for n in poker_game.HAND_CHOICES])
     @app_commands.choices(
         join=[
             app_commands.Choice(name=f"{s}秒" if s < 60 else f"{s // 60}分", value=s) for s in poker_game.JOIN_CHOICES
@@ -197,9 +199,16 @@ class Casino(commands.Cog):
         self,
         interaction: discord.Interaction,
         bet: app_commands.Range[int, MIN_BET],
+        hands: app_commands.Choice[int] | None = None,
         join: app_commands.Choice[int] | None = None,
     ):
-        await open_poker_table(interaction, self._deps, bet, join.value if join else None)
+        await open_poker_table(
+            interaction,
+            self._deps,
+            bet,
+            join.value if join else None,
+            hands.value if hands else None,
+        )
 
 
 async def setup(bot: "CasinoBot") -> None:

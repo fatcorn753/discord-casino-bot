@@ -87,21 +87,33 @@ def test_poker_table_auto_falls_back_to_dealer_and_respects_cap(tmp_path):
     )
 
     async def _run() -> None:
-        # 1) 1人スタートでバイイン <= 10,000 -> 自動で帝愛ディーラー戦へ移行
+        # 1) 1人スタートでバイイン <= 10,000・3局制 -> 1局目フォールドしても即終了せず持ちペリカを持ち越して2局目へ進める
         ctx = begin_context(deps, 10, 1, "Player1", 1_000, "ポーカー")
         assert not isinstance(ctx, BeginFailure)
-        table = engine.PokerTable(deps, host_id=1, buyin=1_000, rng=random.Random(3), dealer_delay=0.0)
+        table = engine.PokerTable(
+            deps, host_id=1, buyin=1_000, total_hands=3, rng=random.Random(3), dealer_delay=0.0, hand_gap_seconds=0.0
+        )
         table.add_host(ctx, "Player1")
         await table.start()
-        assert table.phase == engine.PLAYING and table.vs_dealer is True
+        assert table.phase == engine.PLAYING and table.vs_dealer is True and table.hand_num == 1
         assert table.hand is not None and rules.DEALER_UID in table.hand.players
-        # すぐフォールドして精算完了を確認
-        while table.phase == engine.PLAYING and table.hand is not None:
-            if table.hand.current_uid == 1:
+        # 3局すべてフォールドして完走（1局目で終わらず 2局目・3局目へ進むことを確認）
+        seen_hands: set[int] = set()
+        for _ in range(50):
+            if table.phase == engine.FINISHED:
+                break
+            if table.phase == engine.BETWEEN_HANDS:
+                await table.next_hand()
+                continue
+            if table.hand is not None and table.hand.current_uid == 1:
+                seen_hands.add(table.hand_num)
                 await table.act(1, "fold")
             else:
-                await asyncio.sleep(0.02)
+                await asyncio.sleep(0.01)
         assert table.phase == engine.FINISHED
+        assert table.hand_num == 3 and seen_hands == {1, 2, 3}
+        # 持ちペリカ＋ディーラースタック＋通算場代 == 初期合計 2,000 が厳密保存される
+        assert table.stacks[1] + table.stacks[rules.DEALER_UID] + table.total_rake == 2_000
 
         # 2) 1人スタートでバイイン > 10,000 -> 返金してクローズ
         bal_before = eco.wallet.balance(1)

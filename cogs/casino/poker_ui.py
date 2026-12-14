@@ -26,15 +26,19 @@ def _seat_status(hand: rules.PokerHand, uid: int) -> str:
     p = hand.players[uid]
     mark = "▶" if hand.current_uid == uid else "　"
     if p.folded:
-        badge = "🏳️ 降り"
+        state = "🏳️ 降り"
     elif p.all_in:
-        badge = "💥 ALL-IN"
+        state = "💥 ALL-IN"
     elif hand.current_uid == uid:
-        badge = f"⏳ 手番（残 {p.stack:,}）"
+        state = "⏳ 手番"
     else:
-        badge = f"残 {p.stack:,}"
-    bet_part = f"　場 `{p.street_bet:,}`" if p.street_bet > 0 else ""
-    return f"{mark} **{p.name}**　{badge}{bet_part}"
+        state = "待機"
+    street_part = f"（この周 `{p.street_bet:,}`）" if p.street_bet > 0 else ""
+    return f"{mark} **{p.name}** [{state}]　持ち **{p.stack:,}** ｜ 掛金計 **{p.total_bet:,}**{street_part}"
+
+
+def _hand_tag(table: PokerTable) -> str:
+    return f"第 {table.hand_num}/{table.total_hands} 局" if table.total_hands > 1 else "1局勝負"
 
 
 def lobby_embed(table: PokerTable) -> discord.Embed:
@@ -46,12 +50,15 @@ def lobby_embed(table: PokerTable) -> discord.Embed:
         if table.buyin <= rules.DEALER_MAX_BUYIN
         else f"※ バイインが {rules.DEALER_MAX_BUYIN:,} 超のため、2人以上で開始します（1人のまま締切なら返金）。"
     )
+    carry_note = (
+        "持ちペリカは次の局へ持ち越され、全ゲーム終了時にまとめて精算されます。" if table.total_hands > 1 else ""
+    )
     return ui.embed(
-        TITLE,
+        f"{TITLE}（全 {table.total_hands} 局）",
         f"バイイン: **{ui.pelica(table.buyin)}**（SB {sb:,} / BB {bb:,}・場代 {int(rules.TABLE_RAKE * 100)}%）　"
         f"席: **{len(table.seats)}/{rules.MAX_SEATS}**\n"
         f"締切: <t:{int(table.closes_at)}:R>\n\n"
-        f"{names}\n\n{dealer_note}",
+        f"{names}\n\n{carry_note}\n{dealer_note}".strip(),
         ui.DARK,
     )
 
@@ -63,26 +70,75 @@ def playing_embed(table: PokerTable) -> discord.Embed:
     mode = f"vs {rules.DEALER_NAME}" if table.vs_dealer else f"{len(hand.seats)}人対人戦"
     seats_text = "\n".join(_seat_status(hand, uid) for uid in hand.seats)
     recent_logs = "\n".join(f"・{line}" for line in hand.logs[-4:])
+    bet_summary = f"💰 ポット: **{ui.pelica(hand.pot)}**　｜　現在のベット: **{hand.current_bet:,}**"
     turn_line = ""
     if hand.current_uid is not None:
         if hand.current_uid == rules.DEALER_UID:
             turn_line = f"🤖 **{rules.DEALER_NAME}** が考えています…"
         else:
-            need = hand.to_call(hand.current_uid)
-            need_text = "チェック可" if need == 0 else f"コール必要額 **{need:,}**"
+            uid = hand.current_uid
+            need = hand.to_call(uid)
+            call_part = "チェック可" if need == 0 else f"コール **+{need:,}**"
+            raise_part = ""
+            if hand.can_raise(uid):
+                target = hand.suggested_raise_to(uid)
+                add = target - hand.players[uid].street_bet
+                raise_part = f" ／ レイズ目安 **計{target:,}（+{add:,}）**"
             deadline = f"（<t:{int(table.turn_deadline)}:R>まで）" if table.turn_deadline else ""
-            turn_line = f"▶ **{hand.names[hand.current_uid]}** の番（{need_text}）{deadline}"
+            turn_line = f"▶ **{hand.names[uid]}** の番　{call_part}{raise_part}{deadline}"
     e = ui.embed(
-        f"{TITLE} — {street}（{mode}）",
-        f"### 🃏 場札\n# {_board_cards_large(hand.board)}\n"
-        f"💰 ポット: **{ui.pelica(hand.pot)}**　｜　バイイン {table.buyin:,}（場代 {int(rules.TABLE_RAKE * 100)}%）\n\n"
-        f"{turn_line}",
+        f"{TITLE} — {_hand_tag(table)}・{street}（{mode}）",
+        f"### 🃏 場札\n# {_board_cards_large(hand.board)}\n{bet_summary}\n\n{turn_line}",
         ui.GOLD,
     )
-    e.add_field(name="🪑 参加者", value=seats_text, inline=False)
+    e.add_field(name="🪑 参加者（持ちペリカ / この局の掛金）", value=seats_text, inline=False)
     if recent_logs:
         e.add_field(name="📜 直近の動き", value=recent_logs, inline=False)
-    e.set_footer(text="「🃏 手札を見る」で自分の2枚（自分だけに見えます）を確認できます")
+    e.set_footer(text="「🃏 手札を見る」で自分の2枚と現在の役を確認できます（自分だけに見えます）")
+    return e
+
+
+def _hand_result_lines(table: PokerTable) -> list[str]:
+    hand = table.hand
+    assert hand is not None and hand.summary is not None
+    s = hand.summary
+    lines = []
+    for uid in hand.seats:
+        p = hand.players[uid]
+        mark = "👑" if uid in s.winners else "　"
+        net = s.net[uid]
+        after = s.payouts[uid]
+        if s.showdown and not p.folded:
+            hand_info = f"　{rules.cards_text(p.hole)}（**{s.hand_labels[uid]}**）"
+        elif p.folded:
+            hand_info = "　（フォールド）"
+        else:
+            hand_info = ""
+        lines.append(f"{mark} **{p.name}**　{signed(net)}（持ち **{after:,}**）{hand_info}")
+    return lines
+
+
+def between_hands_embed(table: PokerTable) -> discord.Embed:
+    hand = table.hand
+    assert hand is not None and hand.summary is not None
+    s = hand.summary
+    winner_names = "・".join(f"**{table.name_of(u)}**" for u in s.winners)
+    head = (
+        f"👑 {winner_names} が第 {table.hand_num} 局を獲得！（ショーダウン）"
+        if s.showdown
+        else f"👑 {winner_names} が第 {table.hand_num} 局を獲得！（フォールド勝ち）"
+    )
+    e = ui.embed(
+        f"{TITLE} — 第 {table.hand_num}/{table.total_hands} 局 結果",
+        f"### 🃏 場札\n# {_board_cards_large(hand.board)}\n"
+        f"{head}\n"
+        f"💰 ポット: **{ui.pelica(hand.pot)}**（場代 {s.rake:,}ペリカ）",
+        ui.INFO,
+    )
+    e.add_field(
+        name="📊 この局の結果（持ちペリカは次局へ持ち越し）", value="\n".join(_hand_result_lines(table)), inline=False
+    )
+    e.set_footer(text=f"まもなく第 {table.hand_num + 1} 局へ進みます（「▶ 次の局へ」ですぐ進めます）")
     return e
 
 
@@ -90,33 +146,34 @@ def result_embed(table: PokerTable) -> discord.Embed:
     hand = table.hand
     assert hand is not None and hand.summary is not None
     s = hand.summary
-    winner_names = "・".join(f"**{table.name_of(u)}**" for u in s.winners)
-    head = (
-        f"👑 {winner_names} の勝利！（ショーダウン）"
-        if s.showdown
-        else f"👑 {winner_names} の勝利！（他全員フォールド）"
-    )
-    lines = []
-    for uid in hand.seats:
-        p = hand.players[uid]
-        mark = "👑" if uid in s.winners else "　"
-        net = s.net[uid]
-        if s.showdown and not p.folded:
-            hand_info = f"　{rules.cards_text(p.hole)}（**{s.hand_labels[uid]}**）"
-        elif p.folded:
-            hand_info = "　（フォールド）"
-        else:
-            hand_info = ""
+    # 通算最終結果（最終スタックの多い順）
+    ranked = sorted(table.seat_order, key=lambda u: -table.stacks.get(u, 0))
+    top_stack = table.stacks.get(ranked[0], 0)
+    champs = [u for u in ranked if table.stacks.get(u, 0) == top_stack]
+    champ_names = "・".join(f"**{table.name_of(u)}**" for u in champs)
+
+    final_lines = []
+    for uid in ranked:
+        final_stack = table.stacks.get(uid, 0)
+        total_net = final_stack - table.buyin
+        mark = "🏆" if uid in champs else "　"
         notice_lines = "".join(f"\n　{n}" for n in table.notices.get(uid, ()))
-        lines.append(f"{mark} **{p.name}**　**{signed(net)}ペリカ**{hand_info}{notice_lines}")
+        final_lines.append(
+            f"{mark} **{table.name_of(uid)}**　最終 **{final_stack:,}ペリカ**（通算 **{signed(total_net)}**）{notice_lines}"
+        )
+
     e = ui.embed(
-        f"{TITLE} — 決着！",
-        f"### 🃏 最終場札\n# {_board_cards_large(hand.board)}\n"
-        f"{head}\n"
-        f"💰 ポット: **{ui.pelica(hand.pot)}**（場代 {s.rake:,}ペリカ）",
+        f"{TITLE} — 最終決着！（全 {table.hand_num} 局）",
+        f"### 🃏 最終局の場札\n# {_board_cards_large(hand.board)}\n"
+        f"🏆 {champ_names} の勝利！\n"
+        f"バイイン: {table.buyin:,}ペリカ　｜　通算場代: {table.total_rake:,}ペリカ",
         ui.OK,
     )
-    e.add_field(name="🏁 結果", value="\n".join(lines), inline=False)
+    e.add_field(name="🏁 最終精算結果", value="\n".join(final_lines), inline=False)
+    if table.total_hands > 1 or s.showdown:
+        e.add_field(
+            name=f"📜 最終局（第 {table.hand_num} 局）の内訳", value="\n".join(_hand_result_lines(table)), inline=False
+        )
     return e
 
 
@@ -129,6 +186,8 @@ def table_embed(table: PokerTable) -> discord.Embed:
         return lobby_embed(table)
     if table.phase == engine.PLAYING:
         return playing_embed(table)
+    if table.phase == engine.BETWEEN_HANDS:
+        return between_hands_embed(table)
     if table.phase == engine.FINISHED:
         return result_embed(table)
     return folded_embed(table)
@@ -177,6 +236,21 @@ class LobbyView(discord.ui.View):
         await self.table.start()
 
 
+class BetweenHandsView(discord.ui.View):
+    def __init__(self, table: PokerTable) -> None:
+        super().__init__(timeout=30)
+        self.table = table
+        self.next_btn.label = f"次の局へ（第 {table.hand_num + 1}/{table.total_hands} 局）"
+
+    @discord.ui.button(label="次の局へ", emoji="▶️", style=discord.ButtonStyle.primary)
+    async def next_btn(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        if interaction.user.id not in self.table.seats:
+            await ui.reply_warn(interaction, "参加者だけが押せます。", title="操作できません")
+            return
+        await interaction.response.defer()
+        await self.table.next_hand()
+
+
 class PlayingView(discord.ui.View):
     def __init__(self, table: PokerTable) -> None:
         super().__init__(timeout=300)
@@ -186,14 +260,18 @@ class PlayingView(discord.ui.View):
         uid = hand.current_uid
         human_turn = uid is not None and uid != rules.DEALER_UID
         if human_turn and uid is not None:
+            p = hand.players[uid]
             need = hand.to_call(uid)
-            self.check_call.label = "チェック" if need == 0 else f"コール {need:,}"
+            self.check_call.label = "チェック" if need == 0 else f"コール (+{need:,})"
             if hand.can_raise(uid):
                 target = hand.suggested_raise_to(uid)
-                self.raise_btn.label = f"レイズ {target:,}"
+                add = target - p.street_bet
+                self.raise_btn.label = f"レイズ 計{target:,} (+{add:,})"
             else:
                 self.raise_btn.disabled = True
-            if hand.players[uid].stack <= 0:
+            if p.stack > 0:
+                self.all_in.label = f"オールイン (+{p.stack:,})"
+            else:
                 self.all_in.disabled = True
         else:
             self.check_call.disabled = True
@@ -218,7 +296,7 @@ class PlayingView(discord.ui.View):
             embed=ui.embed(
                 "🃏 あなたの手札（自分だけに見えます）",
                 f"# ` {rules.card_text(p.hole[0])} ` ` {rules.card_text(p.hole[1])} `{extra}{board_note}\n"
-                f"残りスタック: **{ui.pelica(p.stack)}**",
+                f"持ちペリカ: **{ui.pelica(p.stack)}** ｜ この局の掛金計: **{p.total_bet:,}**",
                 ui.INFO,
             ),
             ephemeral=True,
@@ -253,6 +331,8 @@ def table_view(table: PokerTable) -> discord.ui.View | None:
         return LobbyView(table)
     if table.phase == engine.PLAYING:
         return PlayingView(table)
+    if table.phase == engine.BETWEEN_HANDS:
+        return BetweenHandsView(table)
     return None
 
 
@@ -261,11 +341,18 @@ async def open_poker_table(
     deps: CasinoDeps,
     buyin: int,
     join_seconds: int | None = None,
+    total_hands: int | None = None,
 ) -> None:
     got = await start_game(interaction, deps, buyin, "ポーカー")
     if got is None:
         return
-    table = PokerTable(deps, interaction.user.id, buyin, join_seconds or rules.JOIN_SECONDS)
+    table = PokerTable(
+        deps,
+        interaction.user.id,
+        buyin,
+        join_seconds or rules.JOIN_SECONDS,
+        total_hands=total_hands or rules.DEFAULT_HANDS,
+    )
     table.add_host(got, interaction.user.display_name)
     await interaction.response.send_message(
         embed=table_embed(table),
