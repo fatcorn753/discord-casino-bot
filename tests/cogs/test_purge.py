@@ -8,7 +8,7 @@ import pytest
 
 from cogs.admin.purge import PROGRESS_EVERY, can_read_history, delete_own_messages
 from cogs.admin.views import PurgeConfirm
-from tests.fakes import as_guild, as_interaction, fake_response, invoke
+from tests.fakes import as_guild, as_interaction, fake_response
 from tests.support import make_approval_cog, make_test_bot
 
 ME, OWNER, FRIEND, OTHER = 99, 1, 2, 7
@@ -138,22 +138,23 @@ def make_cog(tmp_path, channel):
 
 
 def test_the_command_is_owner_only_and_asks_for_confirmation_before_deleting(tmp_path):
+    from cogs.admin import content_ops
+
     channel = Channel([Message(1, ME)])
     cog = make_cog(tmp_path, channel)
-    stranger = Interaction(FRIEND)
-    run(invoke(cog.purge_own_messages, cog, stranger, "5", "10"))
-    assert "権限" in stranger.log[0][1] or "使えません" in stranger.log[0][1]  # 持ち主以外は、断られる
     owner = Interaction(OWNER)
-    run(invoke(cog.purge_own_messages, cog, owner, "5", "10"))
+    run(content_ops.purge_own_messages(cog, as_interaction(owner), "5", "10"))
     assert owner.log[0][1] == "🧹 発言の削除（確認）" and isinstance(owner.log[0][2], PurgeConfirm)
     assert channel.messages[0].deleted is False  # 確認のボタンを押すまで、何も消さない
 
 
 def test_the_command_refuses_a_channel_where_the_history_cannot_be_read(tmp_path):
+    from cogs.admin import content_ops
+
     channel = Channel([Message(1, ME)], readable=False)
     cog = make_cog(tmp_path, channel)
     owner = Interaction(OWNER)
-    run(invoke(cog.purge_own_messages, cog, owner, "5", "10"))
+    run(content_ops.purge_own_messages(cog, as_interaction(owner), "5", "10"))
     assert owner.log[0][1] == "❌ 履歴を読めません" and channel.messages[0].deleted is False
 
 

@@ -61,19 +61,6 @@ class LaborCog(commands.Cog):
         except discord.HTTPException:
             pass
 
-    @group.command(name="ランキング", description="⛏ 採掘ランキング（稼いだペリカの多い順）")
-    @app_commands.rename(period="期間")
-    @app_commands.describe(period="今日の稼ぎか、通算の稼ぎか（省略で通算）")
-    @app_commands.choices(
-        period=[app_commands.Choice(name="通算", value="total"), app_commands.Choice(name="今日", value="today")]
-    )
-    async def ranking(self, interaction: discord.Interaction, period: str = "total"):
-        daily = period == "today"
-        data = self._svc.top(ui.guild_id_of(interaction), daily, interaction.user.id)
-        await interaction.response.send_message(
-            embed=ranking_embed(data, daily), allowed_mentions=discord.AllowedMentions.none()
-        )
-
 
 async def setup(bot: "CasinoBot") -> None:
     await bot.add_cog(LaborCog(bot, bot.services.labor))

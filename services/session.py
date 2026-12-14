@@ -31,3 +31,16 @@ class Sessions(ISessionGuard):
 
     def is_active(self, user_id: int) -> bool:
         return user_id in self._active
+
+    def active_users(self) -> list[int]:
+        return sorted(self._active)
+
+    def force_clear(self, user_id: int | None = None) -> int:
+        if user_id is None:
+            n = len(self._active)
+            self._active.clear()
+            return n
+        if user_id in self._active:
+            self._active.discard(user_id)
+            return 1
+        return 0

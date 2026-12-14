@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from cogs.admin.targets import pick_guild
+from cogs.admin.targets import parse_user_id, pick_guild
 from cogs.shared import ui
 from cogs.shared.tasks import allowed_guilds
 from domain import features
@@ -53,3 +53,34 @@ async def feature_list(cog: "ApprovalCog", interaction: discord.Interaction, gui
         await interaction.response.send_message(embeds=embeds, ephemeral=True)
     else:
         await ui.reply_error(interaction, "対象がありません")
+
+
+async def clear_sessions(cog: "ApprovalCog", interaction: discord.Interaction, user_id: str | None) -> None:
+    sessions = cog._sessions
+    if sessions is None:
+        await ui.reply_error(interaction, "セッション管理が接続されていません。")
+        return
+    if user_id is None:
+        active = sessions.active_users()
+        if not active:
+            await ui.reply_ok(interaction, "現在ロック中のセッションはありません。", title="セッション一覧")
+            return
+        cleared = sessions.force_clear(None)
+        mentions = "、".join(f"<@{u}>" for u in active[:20])
+        await ui.reply_ok(
+            interaction,
+            f"ロック中だった **{cleared}人** のセッションを強制解除しました。\n対象: {mentions}",
+            title="セッションを解除しました",
+        )
+        return
+    uid = parse_user_id(user_id)
+    if uid is None:
+        await ui.reply_error(interaction, "ユーザーIDを数字で指定してください。")
+        return
+    cleared = sessions.force_clear(uid)
+    if cleared:
+        await ui.reply_ok(
+            interaction, f"<@{uid}> のセッションロックを強制解除しました。", title="セッションを解除しました"
+        )
+    else:
+        await ui.reply_warn(interaction, f"<@{uid}> は現在セッションロック中ではありません。", title="対象がありません")

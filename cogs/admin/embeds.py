@@ -2,6 +2,7 @@
 
 import datetime
 from collections.abc import Sequence
+from typing import Any
 
 import discord
 
@@ -141,6 +142,80 @@ def click_history_embed(name: str, report: LaborClickReport, tz_hours: float, ho
     e = ui.embed(f"🕵️ {name} の「働く」の記録", "\n".join(lines)[:4000], ui.INFO)
     e.set_footer(
         text="目安です。人間でも、規則的に押す人はいます。24時間ずっと押し続けていないか、時間のあき方を見てください。"
+    )
+    return e
+
+
+_STATUS_LABEL = {
+    "katagi": "カタギ",
+    "underground": "地下（債務あり）",
+    "bankrupt": "破産中",
+}
+
+
+def user_inspect_embed(guild_name: str, member_label: str, info: dict[str, Any], clicks_24h: int) -> discord.Embed:
+    """運営向けのユーザー照会パネル。"""
+    status_text = _STATUS_LABEL.get(info["status"], info["status"])
+    bl_text = "🚫 あり" if info["blacklisted"] else "なし"
+    grace_until = info["grace_until"]
+    grace_text = f"⚠️ <t:{int(grace_until)}:R>（<t:{int(grace_until)}:f>）" if grace_until is not None else "なし"
+    escape_wait = float(info["escape_wait"])
+    escape_text = f"回復待ち（残り約 {escape_wait / 3600:.1f} 時間）" if escape_wait > 0 else "挑戦可"
+    e = ui.embed(f"🔍 ユーザー照会: {member_label}", f"サーバー: **{guild_name}**", ui.INFO)
+    e.add_field(
+        name="💴 資産・負債",
+        value=(
+            f"現金: **{ui.pelica(info['cash'])}**\n"
+            f"銀行預金: **{ui.pelica(info['deposit'])}**\n"
+            f"帝愛借金: **{ui.pelica(info['debt'])}**\n"
+            f"純資産: **{ui.pelica(info['net'])}**"
+        ),
+        inline=True,
+    )
+    e.add_field(
+        name="⚖️ 身分・制限",
+        value=(f"身分: **{status_text}**\nBL: **{bl_text}**\n破産猶予: {grace_text}\n海外逃亡: {escape_text}"),
+        inline=True,
+    )
+    e.add_field(
+        name="🎲 活動",
+        value=(
+            f"口座: {'あり' if info['exists'] else '未作成'}\n"
+            f"ゲーム: **{info['games']:,}回**（総獲得 {ui.pelica(info['total_won'])}）\n"
+            f"採掘クリック（24h）: **{clicks_24h:,}回**"
+        ),
+        inline=False,
+    )
+    return e
+
+
+def economy_summary_embed(guild_name: str, data: dict[str, Any]) -> discord.Embed:
+    """運営向けのサーバー経済サマリー。"""
+    bank = data["bank"]
+    ratio = bank["ratio"]
+    core_ratio = bank["core_ratio"]
+    ratio_text = f"{ratio:.1%}" if ratio is not None else "—"
+    core_text = f"{core_ratio:.1%}" if core_ratio is not None else "—"
+    e = ui.embed(f"📊 経済サマリー（{guild_name}）", f"口座数: **{data['users']:,}人**", ui.INFO)
+    e.add_field(
+        name="💴 ペリカ流通",
+        value=(
+            f"総現金: **{ui.pelica(data['total_cash'])}**\n"
+            f"手持ち中央値: **{ui.pelica(data['median_cash'])}**\n"
+            f"総純資産: **{ui.pelica(data['total_net'])}**\n"
+            f"純資産中央値: **{ui.pelica(data['median_net'])}**"
+        ),
+        inline=True,
+    )
+    e.add_field(
+        name="🏦 帝愛銀行・借金",
+        value=(
+            f"総借金: **{ui.pelica(data['total_debt'])}**（{data['debtors']:,}人）\n"
+            f"破産猶予中: **{data['grace_count']:,}人**\n"
+            f"信託預金: **{ui.pelica(bank['deposits'])}** / 社債: **{ui.pelica(bank['bonds'])}**\n"
+            f"準備率: **{ratio_text}**（コア **{core_text}** / `{bank['level']}`）"
+        ),
+        inline=True,
     )
     return e
 

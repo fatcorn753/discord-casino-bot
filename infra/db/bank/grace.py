@@ -43,6 +43,15 @@ class BankRepo(Base):
         """猶予を解除する（呼び出し側のトランザクション内で使う）。"""
         self._conn.execute(sql("bank/grace", "clear_grace_until"), (guild_id, user_id))
 
+    def clear_grace(self, user_id: int) -> bool:
+        """破産猶予を解除する（管理者用）。猶予中を解除できたら True。"""
+        with self._db.tx():
+            gid = self._g()
+            if self._scalar(sql("bank/grace", "select_grace_until"), (gid, user_id)) is None:
+                return False
+            self._conn.execute(sql("bank/grace", "clear_grace_until"), (gid, user_id))
+            return True
+
     def grace_until_for(self, guild_id: int, user_id: int) -> float | None:
         with self._lock:
             return self._scalar(sql("bank/grace", "select_grace_until"), (guild_id, user_id))

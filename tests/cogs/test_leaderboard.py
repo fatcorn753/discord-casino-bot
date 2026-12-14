@@ -315,3 +315,23 @@ def test_failure_log_is_throttled(caplog):
         logthrottle.warn(("k", 2), "別のサーバーの失敗")
     out = caplog.text
     assert out.count("失敗しました") == 1 and "別のサーバーの失敗" in out
+
+
+def test_ranking_view_includes_labor_tabs_and_labor_cog_has_no_ranking_command(eco):
+    from cogs.economy.boards import RankingView
+    from cogs.labor.cog import LaborCog
+    from infra.clock import ConfigClock
+    from services.labor import LaborService
+
+    assert {c.name for c in LaborCog.group.commands} == {"作業"}
+    labor_svc = LaborService(labor=eco.labor, clock=ConfigClock({}), relics=eco.relics)
+
+    async def build():
+        view = RankingView(make_ranking_repos(eco), user_id=1, guild_id=10, labor_svc=labor_svc)
+        assert "labor_total" in view._tab_buttons() and "labor_daily" in view._tab_buttons()
+        total_embed = view.embed("labor_total")
+        daily_embed = view.embed("labor_daily")
+        assert "採掘ランキング（通算）" in must(total_embed.title)
+        assert "採掘ランキング（今日）" in must(daily_embed.title)
+
+    run(build())

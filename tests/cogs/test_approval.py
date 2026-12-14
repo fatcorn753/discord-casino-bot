@@ -357,22 +357,16 @@ def test_owner_commands_are_dm_only_and_not_in_other_groups():
         getattr(EconomyCog, n, None) for n in ("server_list", "server_allow", "server_revoke", "grant")
     )  # 「ペリカ」グループからは消えた
     assert {c.name for c in ApprovalCog.group.commands} == {
-        "サーバー一覧",
-        "サーバー許可",
-        "サーバー取消",
-        "付与",
-        "残高設定",
-        "称号名リセット",
-        "競馬開催",
         "お知らせ",
-        "発言削除",
+        "競馬開催",
+        "ユーザー",
+        "統計",
+        "サーバー",
         "抽選",
         "クイズ",
         "イベント",
         "還元率",
         "機能",
-        "パチンコ統計",
-        "クリック履歴",
         "相談",
     }
     assert app_commands  # noqa
@@ -467,7 +461,8 @@ class Resp2:
         return self.done
 
     async def send_message(self, **kw):
-        self.log.append(("send", kw["embed"].title))
+        embed = kw.get("embed") or kw["embeds"][0]
+        self.log.append(("send", embed.title))
 
     async def defer(self, **kw):
         self.done = True
@@ -509,21 +504,27 @@ def test_grant_in_dm_pays_the_chosen_member_in_the_chosen_guild(tmp_path):
 
     guild.fetch_member = fetch
     log = []
-    asyncio.run(invoke(cog.grant, cog, dm(FRIEND, log), "5", "42", 1000))
+    asyncio.run(invoke(cog.adjust, cog, dm(FRIEND, log), "5", "42", 1000))
     assert log == [("send", "❌ 権限がありません")] and eco.wallet.balance(42) == INITIAL_BALANCE
     log.clear()
-    asyncio.run(invoke(cog.grant, cog, dm(OWNER, log), "5", "<@42>", 1000, "テスト"))  # メンションの形でも受け付ける
+    asyncio.run(invoke(cog.adjust, cog, dm(OWNER, log), "5", "<@42>", 1000, "テスト"))  # メンションの形でも受け付ける
     assert log == [("send", "✅ 付与しました")] and eco.wallet.balance(42) == INITIAL_BALANCE + 1000
     log.clear()
+    asyncio.run(invoke(cog.adjust, cog, dm(OWNER, log), "5", "42", -400, "没収テスト"))
+    assert log == [("send", "✅ 没収しました")] and eco.wallet.balance(42) == INITIAL_BALANCE + 600
+    log.clear()
+    asyncio.run(invoke(cog.adjust, cog, dm(OWNER, log), "5", "42", 0))
+    assert log == [("send", "❌ できません")] and eco.wallet.balance(42) == INITIAL_BALANCE + 600
+    log.clear()
     for args in (("999", "42"), ("5", "abc"), ("5", "43"), ("5", "44")):  # 不明なサーバー・ID・Bot・サーバーにいない人
-        asyncio.run(invoke(cog.grant, cog, dm(OWNER, log), *args, 1000))
+        asyncio.run(invoke(cog.adjust, cog, dm(OWNER, log), *args, 1000))
     assert [t for _, t in log] == [
         "❌ サーバーが見つかりません",
         "❌ ユーザーを指定してください",
         "❌ Bot には付与できません",
         "❌ そのサーバーにいません",
     ]
-    assert eco.wallet.balance(42) == INITIAL_BALANCE + 1000 and eco.wallet.balance(44) == INITIAL_BALANCE
+    assert eco.wallet.balance(42) == INITIAL_BALANCE + 600 and eco.wallet.balance(44) == INITIAL_BALANCE
 
 
 def test_parse_user_id_and_autocomplete(tmp_path):
@@ -591,13 +592,11 @@ def test_raffle_and_quiz_admin_commands_delegate_and_are_owner_only(tmp_path):
     assert [x[1] for x in log] == ["❌ 権限がありません"] * 2 and calls == []
     log.clear()
     asyncio.run(invoke(cog.raffle_start, cog, dm(OWNER, log), "5", 1000, 30))
-    asyncio.run(invoke(cog.raffle_repost, cog, dm(OWNER, log), "5"))
     asyncio.run(invoke(cog.raffle_cancel, cog, dm(OWNER, log), "5"))
     asyncio.run(invoke(cog.raffle_start, cog, dm(OWNER, log), "77", None, 60))  # 不明なサーバー
-    assert calls == [("host", 5, 1000, 30), ("repost", 5), ("cancel", 5)]
+    assert calls == [("host", 5, 1000, 30), ("cancel", 5)]
     assert [x[1] for x in log if x[0] == "follow"] == [
         "✅ 抽選を始めました",
-        "❌ 出し直せません",
         "✅ 中止しました",
     ] and log[-1] == ("send", "❌ サーバーが見つかりません")
     log.clear()
@@ -944,3 +943,41 @@ def test_allow_component_passes_allowed_servers_and_rejects_others(eco):
     dm = Interaction(bot, FRIEND, Guild(10))
     dm.guild_id = None
     assert run(approval_guard.allow_component(as_interaction(dm), eco.guild, bot.config)) is False
+
+
+def test_admin_new_user_stats_and_session_commands(tmp_path):
+    import asyncio
+
+    cog, eco, guild, bot = make_admin(tmp_path)
+
+    async def fetch(uid):
+        if uid == 42:
+            return SimpleNamespace(id=42, bot=False, mention="<@42>", display_name="友達")
+        raise discord.NotFound(fake_response(404), "unknown member")
+
+    guild.fetch_member = fetch
+    eco.wallet.credit(42, 5_000, "テスト")
+    log = []
+
+    # ユーザー照会
+    asyncio.run(invoke(cog.user_inspect, cog, dm(OWNER, log), "5", "42"))
+    assert any("ユーザー照会" in title for _, title in log)
+
+    # 状態解除（対象なしでもエラーにならず警告で返る）
+    log.clear()
+    for target in ("blacklist", "grace", "escape"):
+        asyncio.run(invoke(cog.user_clear_status, cog, dm(OWNER, log), "5", "42", SimpleNamespace(value=target)))
+    assert all("解除するものがありません" in title for _, title in log)
+
+    # 経済サマリー
+    log.clear()
+    asyncio.run(invoke(cog.economy_summary, cog, dm(OWNER, log), "5"))
+    assert any("経済サマリー" in title for _, title in log)
+
+    # セッション解除
+    log.clear()
+    bot.sessions.try_start(42)
+    assert bot.sessions.is_active(42)
+    asyncio.run(invoke(cog.clear_sessions, cog, dm(OWNER, log), "42"))
+    assert not bot.sessions.is_active(42)
+    assert any("セッションを解除しました" in title for _, title in log)

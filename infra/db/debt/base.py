@@ -106,6 +106,12 @@ class DebtRepo(ScopedRepo, IDebtRepo):
     def loan_blacklisted(self, user_id: int, now: float | None = None) -> bool:
         return self.loan_blacklisted_for(self._g(), user_id, self._now() if now is None else now)
 
+    def clear_blacklist(self, user_id: int) -> bool:
+        """破産ブラックリストを解除する（管理者用）。解除できたら True。"""
+        with self._db.tx():
+            cur = self._conn.execute(sql("debt/base", "delete_bankruptcy"), (self._g(), user_id))
+            return cur.rowcount > 0
+
     def debt_for(self, guild_id: int, user_id: int) -> int:
         return self._account.debt_readonly(guild_id, user_id)
 

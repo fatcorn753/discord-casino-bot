@@ -16,3 +16,7 @@ SELECT
     blacklist_until
 FROM teiai_bankruptcies
 WHERE guild_id = ? AND user_id = ?;
+
+-- name: delete_bankruptcy
+DELETE FROM teiai_bankruptcies
+WHERE guild_id = ? AND user_id = ?;

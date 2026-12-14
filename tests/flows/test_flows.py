@@ -522,23 +522,17 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         o["description"].startswith("[管理者]") for o in admin["options"] if o["type"] != 2
     )
     assert {o["name"] for o in admin["options"]} == {
-        "サーバー一覧",
-        "サーバー許可",
-        "サーバー取消",
-        "付与",
-        "残高設定",
-        "称号名リセット",
-        "相談",
-        "競馬開催",
         "お知らせ",
-        "発言削除",
+        "競馬開催",
+        "ユーザー",
+        "統計",
+        "サーバー",
+        "相談",
         "抽選",
         "クイズ",
         "イベント",
         "還元率",
         "機能",
-        "パチンコ統計",
-        "クリック履歴",
     }
     quiz = next(p for p in payloads if p["name"] == "クイズ")
     assert {o["name"] for o in quiz["options"]} == {"挑戦", "出題", "取り下げ"}  # サーバー内のクイズに管理者用は出ない

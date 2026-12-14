@@ -4,7 +4,14 @@ from typing import TYPE_CHECKING
 
 import discord
 
-from cogs.admin.embeds import LEVEL_NAME, click_history_embed, pachinko_stats_embed, rtp_table_embed
+from cogs.admin.embeds import (
+    LEVEL_NAME,
+    click_history_embed,
+    economy_summary_embed,
+    pachinko_stats_embed,
+    rtp_table_embed,
+    user_inspect_embed,
+)
 from cogs.admin.targets import event_targets, pick_channel, pick_guild, pick_member
 from cogs.shared import ui
 from cogs.shared.bridges import DeferredShopTitleBridge, IEventAdminBridge, require_bridge
@@ -13,6 +20,90 @@ from domain import shop
 
 if TYPE_CHECKING:
     from cogs.admin.cog import ApprovalCog
+
+
+async def adjust(
+    cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str, user_id: str, amount: int, reason: str
+) -> None:
+    if amount == 0:
+        await ui.reply_error(interaction, "金額には 0 以外の数（増やすなら正、引くなら負）を指定してください。")
+        return
+    verb = "付与" if amount > 0 else "没収"
+    picked = await pick_member(cog.bot, interaction, guild_id, user_id, verb)
+    if picked is None:
+        return
+    guild, member = picked
+    delta, balance = cog._admin.adjust(guild.id, member.id, amount, f"{verb}（管理）{reason}".strip())
+    if amount > 0:
+        body = (
+            f"{guild.name} の {member.mention}（{member.display_name}）に **{ui.pelica(delta)}** を付与しました"
+            f"（残高 {ui.pelica(balance)}）。"
+        )
+        title = "付与しました"
+    else:
+        body = (
+            f"{guild.name} の {member.mention}（{member.display_name}）から **{ui.pelica(-delta)}** を没収しました"
+            f"（残高 {ui.pelica(balance)}）。"
+        )
+        title = "没収しました"
+    await ui.reply_ok(interaction, body + (f"\n理由: {reason}" if reason else ""), title=title)
+
+
+async def inspect_user(cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str, user_id: str) -> None:
+    picked = await pick_member(cog.bot, interaction, guild_id, user_id, "照会")
+    if picked is None:
+        return
+    guild, member = picked
+    info = cog._admin.inspect_user(guild.id, member.id, cog._clock.now_ts())
+    report = cog._labor_svc.click_report(guild.id, member.id, 24)
+    label = f"{member.display_name}（`{member.id}`）"
+    await interaction.response.send_message(
+        embed=user_inspect_embed(guild.name, label, info, report["clicks"]),
+        ephemeral=True,
+    )
+
+
+async def clear_status(
+    cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str, user_id: str, target: str
+) -> None:
+    if target == "title_name":
+        await reset_title_name(cog, interaction, guild_id, user_id)
+        return
+    labels = {
+        "blacklist": ("ブラックリスト", cog._admin.clear_blacklist),
+        "grace": ("破産猶予", cog._admin.clear_grace),
+        "escape": ("海外逃亡クールダウン", cog._admin.clear_escape_cooldown),
+    }
+    label, fn = labels[target]
+    picked = await pick_member(cog.bot, interaction, guild_id, user_id, f"{label}を解除")
+    if picked is None:
+        return
+    guild, member = picked
+    if not fn(guild.id, member.id):
+        await ui.reply_warn(
+            interaction,
+            f"{guild.name} の {member.mention}（{member.display_name}）に、解除対象の{label}はありませんでした。",
+            title="解除するものがありません",
+        )
+        return
+    await ui.reply_ok(
+        interaction,
+        f"{guild.name} の {member.mention}（{member.display_name}）の **{label}** を解除しました。",
+        title=f"{label}を解除しました",
+    )
+
+
+async def economy_summary(cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str | None) -> None:
+    guild = await pick_guild(cog.bot, interaction, guild_id) if guild_id else None
+    if guild_id and guild is None:
+        return
+    targets = [guild] if guild else allowed_guilds(cog.bot, cog._guild_repo, cog._config)
+    now = cog._clock.now_ts()
+    embeds = [economy_summary_embed(g.name, cog._admin.economy_summary(g.id, now)) for g in targets[:10]]
+    if embeds:
+        await interaction.response.send_message(embeds=embeds, ephemeral=True)
+    else:
+        await ui.reply_error(interaction, "対象がありません")
 
 
 async def grant(

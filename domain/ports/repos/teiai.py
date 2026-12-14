@@ -144,6 +144,9 @@ class IBankRepo(IGuildScopedRepo, IBankCashFlow, IHouseAccount, IBankCdsBridge):
     def grace_until(self, user_id: int) -> float | None:
         raise NotImplementedError
 
+    def clear_grace(self, user_id: int) -> bool:
+        raise NotImplementedError
+
     def grace_list(self) -> list[tuple[int, int, float]]:
         raise NotImplementedError
 
@@ -207,6 +210,9 @@ class IDebtRepo(
     def loan_blacklisted(self, user_id: int, now: float | None = None) -> bool:
         raise NotImplementedError
 
+    def clear_blacklist(self, user_id: int) -> bool:
+        raise NotImplementedError
+
     def debt(self, user_id: int) -> int:
         raise NotImplementedError
 
@@ -223,6 +229,9 @@ class IDebtRepo(
         raise NotImplementedError
 
     def escape_left(self, user_id: int) -> int:
+        raise NotImplementedError
+
+    def clear_escape_cooldown(self, user_id: int) -> bool:
         raise NotImplementedError
 
     def escape_attempt(self, user_id: int, now: float, rng: random.Random | None = None) -> Outcome[EscapeResult]:

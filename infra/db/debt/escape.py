@@ -27,6 +27,12 @@ class DebtRepo(Base):
         wait, _ = self.escape_recovery_status(user_id)
         return 1 if wait <= 0.0 else 0
 
+    def clear_escape_cooldown(self, user_id: int) -> bool:
+        """海外逃亡のクールダウン・回復タイマーを解除する（管理者用）。解除できたら True。"""
+        with self._db.tx():
+            cur = self._conn.execute(sql("debt/escape", "delete_escape"), (self._g(), user_id))
+            return cur.rowcount > 0
+
     def escape_attempt(self, user_id: int, now: float, rng: random.Random | None = None) -> Outcome[EscapeResult]:
         """海外逃亡。(成功か, 理由か結果の辞書) を返す。"""
         rng = rng or cast("random.Random", random)

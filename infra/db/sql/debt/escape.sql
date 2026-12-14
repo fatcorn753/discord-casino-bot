@@ -33,3 +33,7 @@ ON CONFLICT (guild_id, user_id) DO UPDATE SET
 SELECT MAX(ts)
 FROM ledger
 WHERE guild_id = ? AND user_id = ? AND kind = 'transfer_out';
+
+-- name: delete_escape
+DELETE FROM teiai_escapes
+WHERE guild_id = ? AND user_id = ?;

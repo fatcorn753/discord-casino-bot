@@ -27,6 +27,7 @@ from domain.ports.repos import IGuildRepo
 from domain.ports.session import ISessionGuard
 from services.economy import EconomyService
 from services.financials import FinancialsService
+from services.labor import LaborService
 from services.ranking import RankingService
 from services.teiai import TeiaiService
 
@@ -103,6 +104,7 @@ class EconomyCog(commands.Cog):
         clock: IClock,
         *,
         shop_bridge: IShopTitleBridge | None = None,
+        labor_svc: LaborService | None = None,
     ):
         self.bot = bot
         self._config = config
@@ -110,6 +112,7 @@ class EconomyCog(commands.Cog):
         self._teiai = teiai_svc
         self._ranking = ranking_svc
         self._financials = financials_svc
+        self._labor = labor_svc
         self._guild_repo = guild_repo
         self._sessions = sessions
         self._clock = clock
@@ -232,11 +235,11 @@ class EconomyCog(commands.Cog):
 
     @group.command(
         name="ランキング",
-        description="このサーバーで、ペリカの多い順に並べる（純資産・総資産・流動資産・運転資本・自分の財務も見られる）",
+        description="このサーバーのランキング（純資産・総資産・流動資産・運転資本・採掘・自分の財務）",
     )
     async def ranking(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
-        view = RankingView(self._ranking, interaction.user.id, gid, self._financials)
+        view = RankingView(self._ranking, interaction.user.id, gid, self._financials, self._labor)
         await interaction.response.send_message(
             embed=view.embed("net"), view=view, allowed_mentions=discord.AllowedMentions.none()
         )
@@ -394,5 +397,6 @@ async def setup(bot: "CasinoBot"):
             guild_repo=bot.repos.guild,
             sessions=bot.sessions,
             clock=bot.services.clock,
+            labor_svc=bot.services.labor,
         )
     )

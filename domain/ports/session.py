@@ -14,3 +14,9 @@ class ISessionGuard:
 
     def is_active(self, user_id: int) -> bool:
         raise NotImplementedError
+
+    def active_users(self) -> list[int]:
+        raise NotImplementedError
+
+    def force_clear(self, user_id: int | None = None) -> int:
+        raise NotImplementedError

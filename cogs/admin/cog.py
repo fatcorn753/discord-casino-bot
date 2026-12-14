@@ -31,6 +31,7 @@ from cogs.shared.bridges import (
 from domain import approval, events, features
 from domain.games import rtplevel
 from domain.ports.repos import IGuildRepo
+from domain.ports.session import ISessionGuard
 from services.admin import AdminService
 from services.consult import ConsultService
 from services.labor import LaborService
@@ -59,6 +60,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         raffle_bridge: IRaffleAdminBridge | None = None,
         quiz_bridge: IQuizAdminBridge | None = None,
         consult_svc: ConsultService | None = None,
+        sessions: ISessionGuard | None = None,
     ):
         self.bot = bot
         self._config = config
@@ -67,6 +69,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         self._quiz = quiz_svc
         self._labor_svc = labor_svc
         self._consult = consult_svc
+        self._sessions: ISessionGuard | None = sessions if sessions is not None else getattr(bot, "sessions", None)
         self._clock = labor_svc.clock  # 管理操作の時刻（承認依頼の催促・集計の期間）も、共有の IClock から取る
         self._event_bridge = event_bridge
         self._horse_bridge = horse_bridge
@@ -103,10 +106,15 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     # ------------------- 許可・運営コマンド定義（Bot の持ち主だけ・DMでだけ使える） ------------------- #
     group = app_commands.Group(
         name="運営",
-        description="[管理者] Bot を使えるサーバーの管理。Bot とのDMで使えます",
+        description="[管理者] Bot の運営管理コマンド。Bot とのDMで使えます",
         allowed_contexts=app_commands.AppCommandContext(guild=False, dm_channel=True, private_channel=True),
     )
-    raffle_group = app_commands.Group(name="抽選", description="[管理者] 抽選の開催・再掲示・中止", parent=group)
+    user_group = app_commands.Group(
+        name="ユーザー", description="[管理者] ユーザーの照会・ペリカ調整・残高設定・状態解除・履歴", parent=group
+    )
+    stats_group = app_commands.Group(name="統計", description="[管理者] 経済サマリー・パチンコ統計", parent=group)
+    server_group = app_commands.Group(name="サーバー", description="[管理者] サーバーの許可・一覧・取消", parent=group)
+    raffle_group = app_commands.Group(name="抽選", description="[管理者] 抽選の開催・中止", parent=group)
     quiz_group = app_commands.Group(name="クイズ", description="[管理者] クイズの登録・一覧・削除", parent=group)
     event_group = app_commands.Group(
         name="イベント", description="[管理者] 特別イベントを開く・終わらせる", parent=group
@@ -115,7 +123,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         name="還元率", description="[管理者] ゲームごとの還元率のレベル（1〜6。3が標準）を変える", parent=group
     )
     feature_group = app_commands.Group(
-        name="機能", description="[管理者] 賭け事や仕組みを、サーバーごとに止める・再開する", parent=group
+        name="機能", description="[管理者] 機能の停止・再開・一覧・セッション解除", parent=group
     )
     consult_group = app_commands.Group(
         name="相談", description="[管理者] /相談 で届いたものを見る・判断する・非表示にする", parent=group
@@ -136,30 +144,43 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         guild = namespace_guild(self.bot, interaction)
         return [] if guild is None else user_choices(guild, current)
 
-    # ---- 経済・イベント・還元率・統計・履歴 ---- #
-    @group.command(name="付与", description="[管理者] 指定したサーバーの指定した人に、ペリカを付与する")
+    # ---- ユーザー管理（/運営 ユーザー） ---- #
+    @user_group.command(name="照会", description="[管理者] 指定した人の残高・借金・猶予・BL・戦績をまとめて見る")
+    @app_commands.rename(guild_id="サーバー", user_id="ユーザー")
+    @app_commands.describe(
+        guild_id="対象のサーバー（候補から選ぶ）",
+        user_id="対象の人（名前の候補が出なければ、ユーザーIDを貼る）",
+    )
+    async def user_inspect(self, interaction: discord.Interaction, guild_id: str, user_id: str):
+        if await approval_ops.owner_only(self, interaction):
+            await economy_ops.inspect_user(self, interaction, guild_id, user_id)
+
+    user_inspect.autocomplete("guild_id")(guild_autocomplete)
+    user_inspect.autocomplete("user_id")(user_autocomplete)
+
+    @user_group.command(name="調整", description="[管理者] 指定した人のペリカを増減する（正で付与、負で没収）")
     @app_commands.rename(guild_id="サーバー", user_id="ユーザー", amount="金額", reason="理由")
     @app_commands.describe(
-        guild_id="ペリカを渡すサーバー（候補から選ぶ）",
-        user_id="渡す相手（名前の候補が出なければ、ユーザーIDを貼る）",
-        amount="付与する額（1〜10,000,000）",
+        guild_id="対象のサーバー（候補から選ぶ）",
+        user_id="対象の人（名前の候補が出なければ、ユーザーIDを貼る）",
+        amount="増減する額（-10,000,000〜10,000,000。正で付与、負で残高から没収）",
         reason="台帳に残す理由（なくてもよい）",
     )
-    async def grant(
+    async def adjust(
         self,
         interaction: discord.Interaction,
         guild_id: str,
         user_id: str,
-        amount: app_commands.Range[int, 1, 10_000_000],
+        amount: app_commands.Range[int, -10_000_000, 10_000_000],
         reason: str = "",
     ):
         if await approval_ops.owner_only(self, interaction):
-            await economy_ops.grant(self, interaction, guild_id, user_id, amount, reason)
+            await economy_ops.adjust(self, interaction, guild_id, user_id, amount, reason)
 
-    grant.autocomplete("guild_id")(guild_autocomplete)
-    grant.autocomplete("user_id")(user_autocomplete)
+    adjust.autocomplete("guild_id")(guild_autocomplete)
+    adjust.autocomplete("user_id")(user_autocomplete)
 
-    @group.command(name="残高設定", description="[管理者] 指定したサーバーの指定した人の残高を、指定した額にする")
+    @user_group.command(name="残高設定", description="[管理者] 指定したサーバーの指定した人の残高を、指定した額にする")
     @app_commands.rename(guild_id="サーバー", user_id="ユーザー", amount="金額", reason="理由")
     @app_commands.describe(
         guild_id="対象のサーバー（候補から選ぶ）",
@@ -181,6 +202,59 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     set_balance.autocomplete("guild_id")(guild_autocomplete)
     set_balance.autocomplete("user_id")(user_autocomplete)
 
+    @user_group.command(
+        name="状態解除", description="[管理者] BL・破産猶予・海外逃亡クールダウン・称号名を解除/リセットする"
+    )
+    @app_commands.rename(guild_id="サーバー", user_id="ユーザー", target="対象")
+    @app_commands.describe(
+        guild_id="対象のサーバー（候補から選ぶ）",
+        user_id="対象の人（名前の候補が出なければ、ユーザーIDを貼る）",
+        target="解除・リセットする項目",
+    )
+    @app_commands.choices(
+        target=[
+            app_commands.Choice(name="ブラックリスト解除", value="blacklist"),
+            app_commands.Choice(name="破産猶予解除", value="grace"),
+            app_commands.Choice(name="海外逃亡クールダウン解除", value="escape"),
+            app_commands.Choice(name="称号名リセット", value="title_name"),
+        ]
+    )
+    async def user_clear_status(
+        self,
+        interaction: discord.Interaction,
+        guild_id: str,
+        user_id: str,
+        target: app_commands.Choice[str],
+    ):
+        if await approval_ops.owner_only(self, interaction):
+            await economy_ops.clear_status(self, interaction, guild_id, user_id, target.value)
+
+    user_clear_status.autocomplete("guild_id")(guild_autocomplete)
+    user_clear_status.autocomplete("user_id")(user_autocomplete)
+
+    @user_group.command(
+        name="クリック履歴", description="[管理者] 「働く」を押した記録（1時間ごと）を見る。自動操作の疑いの確認用"
+    )
+    @app_commands.rename(guild_id="サーバー", user_id="ユーザー", hours="時間")
+    @app_commands.describe(
+        guild_id="見るサーバー（候補から選ぶ）",
+        user_id="見る相手（名前の候補が出なければ、ユーザーIDを貼る）",
+        hours="さかのぼる時間（1〜336。省略で24）",
+    )
+    async def click_history(
+        self,
+        interaction: discord.Interaction,
+        guild_id: str,
+        user_id: str,
+        hours: app_commands.Range[int, 1, 336] = 24,
+    ):
+        if await approval_ops.owner_only(self, interaction):
+            await economy_ops.click_history(self, interaction, guild_id, user_id, hours)
+
+    click_history.autocomplete("guild_id")(guild_autocomplete)
+    click_history.autocomplete("user_id")(user_autocomplete)
+
+    # ---- 相談（/運営 相談） ---- #
     @consult_group.command(
         name="照会", description="[管理者] 相談を、送った人とサーバーつきで見る（判断待ちなら判断もできる）"
     )
@@ -212,19 +286,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         if await approval_ops.owner_only(self, interaction):
             await consult_ops.hide(self, interaction, ticket)
 
-    @group.command(name="称号名リセット", description="[管理者] 指定した人の回収の記念称号の名前を、初期名に戻す")
-    @app_commands.rename(guild_id="サーバー", user_id="ユーザー")
-    @app_commands.describe(
-        guild_id="対象のサーバー（候補から選ぶ）",
-        user_id="対象の人（名前の候補が出なければ、ユーザーIDを貼る）",
-    )
-    async def reset_title_name(self, interaction: discord.Interaction, guild_id: str, user_id: str):
-        if await approval_ops.owner_only(self, interaction):
-            await economy_ops.reset_title_name(self, interaction, guild_id, user_id)
-
-    reset_title_name.autocomplete("guild_id")(guild_autocomplete)
-    reset_title_name.autocomplete("user_id")(user_autocomplete)
-
+    # ---- イベント・還元率・機能 ---- #
     @event_group.command(
         name="開始", description="[管理者] 特別イベントを開く。指定したゲームで勝つと、勝ち分に上乗せされる"
     )
@@ -334,7 +396,27 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
 
     feature_list.autocomplete("guild_id")(guild_autocomplete)
 
-    @group.command(name="パチンコ統計", description="[管理者] パチンコの当たり率を、設計した数字と実際の記録で比べる")
+    @feature_group.command(
+        name="セッション解除",
+        description="[管理者] ゲームの二重プレイ防止ロックが詰まったときに強制解除する（空で全員解除）",
+    )
+    @app_commands.rename(user_id="ユーザー")
+    @app_commands.describe(user_id="解除する人のユーザーID（空ならロック中の全員を解除）")
+    async def clear_sessions(self, interaction: discord.Interaction, user_id: str | None = None):
+        if await approval_ops.owner_only(self, interaction):
+            await feature_ops.clear_sessions(self, interaction, user_id)
+
+    # ---- 統計（/運営 統計） ---- #
+    @stats_group.command(name="経済", description="[管理者] サーバーの総ペリカ・中央値・借金・銀行準備率を見る")
+    @app_commands.rename(guild_id="サーバー")
+    @app_commands.describe(guild_id="見るサーバー（候補から選ぶ。空なら許可されている全サーバー）")
+    async def economy_summary(self, interaction: discord.Interaction, guild_id: str | None = None):
+        if await approval_ops.owner_only(self, interaction):
+            await economy_ops.economy_summary(self, interaction, guild_id)
+
+    economy_summary.autocomplete("guild_id")(guild_autocomplete)
+
+    @stats_group.command(name="パチンコ", description="[管理者] パチンコの当たり率を、設計した数字と実際の記録で比べる")
     @app_commands.rename(guild_id="サーバー", days="日数")
     @app_commands.describe(
         guild_id="見るサーバー（候補から選ぶ。空なら全サーバーの合計）", days="過去何日分か（空なら全期間）"
@@ -350,29 +432,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
 
     pachinko_stats.autocomplete("guild_id")(guild_autocomplete)
 
-    @group.command(
-        name="クリック履歴", description="[管理者] 「働く」を押した記録（1時間ごと）を見る。自動操作の疑いの確認用"
-    )
-    @app_commands.rename(guild_id="サーバー", user_id="ユーザー", hours="時間")
-    @app_commands.describe(
-        guild_id="見るサーバー（候補から選ぶ）",
-        user_id="見る相手（名前の候補が出なければ、ユーザーIDを貼る）",
-        hours="さかのぼる時間（1〜336。省略で24）",
-    )
-    async def click_history(
-        self,
-        interaction: discord.Interaction,
-        guild_id: str,
-        user_id: str,
-        hours: app_commands.Range[int, 1, 336] = 24,
-    ):
-        if await approval_ops.owner_only(self, interaction):
-            await economy_ops.click_history(self, interaction, guild_id, user_id, hours)
-
-    click_history.autocomplete("guild_id")(guild_autocomplete)
-    click_history.autocomplete("user_id")(user_autocomplete)
-
-    # ---- コンテンツ・メッセージ操作 ---- #
+    # ---- 告知・臨時開催・抽選・クイズ ---- #
     @group.command(
         name="競馬開催", description="[管理者] 臨時の競馬レースを開催する（出走の申し込み → 馬券の発売 → 発走）"
     )
@@ -419,20 +479,6 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     announce.autocomplete("guild_id")(guild_autocomplete)
     announce.autocomplete("channel_id")(channel_autocomplete)
 
-    @group.command(
-        name="発言削除", description="[管理者] 指定したチャンネルの、Bot 自身の発言をすべて消す（元に戻せない）"
-    )
-    @app_commands.rename(guild_id="サーバー", channel_id="チャンネル")
-    @app_commands.describe(
-        guild_id="消すサーバー（候補から選ぶ）", channel_id="消すチャンネル（サーバーを選んでから、候補から選ぶ）"
-    )
-    async def purge_own_messages(self, interaction: discord.Interaction, guild_id: str, channel_id: str):
-        if await approval_ops.owner_only(self, interaction):
-            await content_ops.purge_own_messages(self, interaction, guild_id, channel_id)
-
-    purge_own_messages.autocomplete("guild_id")(guild_autocomplete)
-    purge_own_messages.autocomplete("channel_id")(channel_autocomplete)
-
     @raffle_group.command(
         name="開催",
         description="[管理者] 抽選（くじ・ビンゴ）を始める。参加費は500ペリカ以上（上限なし）。省略するとランダム",
@@ -464,21 +510,6 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
 
     raffle_start.autocomplete("guild_id")(guild_autocomplete)
     raffle_start.autocomplete("channel_id")(channel_autocomplete)
-
-    @raffle_group.command(
-        name="再掲示", description="[管理者] 募集中の抽選の投稿を、告知チャンネルに出し直す（古い投稿は消える）"
-    )
-    @app_commands.rename(guild_id="サーバー", channel_id="チャンネル")
-    @app_commands.describe(
-        guild_id="抽選を開いているサーバー（候補から選ぶ）",
-        channel_id="出し直すチャンネル（候補から選ぶ。空なら告知チャンネル）",
-    )
-    async def raffle_repost(self, interaction: discord.Interaction, guild_id: str, channel_id: str | None = None):
-        if await approval_ops.owner_only(self, interaction):
-            await content_ops.raffle_repost(self, interaction, guild_id, channel_id)
-
-    raffle_repost.autocomplete("guild_id")(guild_autocomplete)
-    raffle_repost.autocomplete("channel_id")(channel_autocomplete)
 
     @raffle_group.command(name="中止", description="[管理者] 募集中の抽選をやめて、参加費を全員に返す")
     @app_commands.rename(guild_id="サーバー")
@@ -514,35 +545,6 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     quiz_add.autocomplete("guild_id")(guild_autocomplete)
     quiz_add.autocomplete("channel_id")(channel_autocomplete)
 
-    @quiz_group.command(
-        name="一括追加", description="[管理者] 問題を書いたテキストファイルから、クイズをまとめて登録する"
-    )
-    @app_commands.rename(file="ファイル", announce="告知", guild_id="サーバー", channel_id="チャンネル")
-    @app_commands.describe(
-        file="問題を書いた .txt ファイル（書き方は docs/casino.md の「クイズ」）",
-        announce="登録した問題を告知する（既定: しない）",
-        guild_id="告知するサーバー（候補から選ぶ。空なら許可されている全サーバー）",
-        channel_id="告知するチャンネル（サーバーを選んでから、候補から選ぶ。空なら告知チャンネル）",
-    )
-    @app_commands.choices(
-        announce=[app_commands.Choice(name="しない", value=0), app_commands.Choice(name="する", value=1)]
-    )
-    async def quiz_bulk(
-        self,
-        interaction: discord.Interaction,
-        file: discord.Attachment,
-        announce: app_commands.Choice[int] | None = None,
-        guild_id: str | None = None,
-        channel_id: str | None = None,
-    ):
-        if await approval_ops.owner_only(self, interaction):
-            await content_ops.quiz_bulk(
-                self, interaction, file, announce is not None and announce.value == 1, guild_id, channel_id
-            )
-
-    quiz_bulk.autocomplete("guild_id")(guild_autocomplete)
-    quiz_bulk.autocomplete("channel_id")(channel_autocomplete)
-
     @quiz_group.command(name="一覧", description="[管理者] 登録したクイズを見る")
     async def quiz_list(self, interaction: discord.Interaction):
         if await approval_ops.owner_only(self, interaction):
@@ -555,20 +557,20 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         if await approval_ops.owner_only(self, interaction):
             await content_ops.quiz_delete(self, interaction, quiz_id)
 
-    # ---- サーバー管理 ---- #
-    @group.command(name="サーバー一覧", description="[管理者] 許可・承認待ち・断ったサーバーを表示する")
+    # ---- サーバー管理（/運営 サーバー） ---- #
+    @server_group.command(name="一覧", description="[管理者] 許可・承認待ち・断ったサーバーを表示する")
     async def server_list(self, interaction: discord.Interaction):
         if await approval_ops.owner_only(self, interaction):
             await approval_ops.server_list(self, interaction)
 
-    @group.command(name="サーバー許可", description="[管理者] サーバーIDを指定して、利用を許可する")
+    @server_group.command(name="許可", description="[管理者] サーバーIDを指定して、利用を許可する")
     @app_commands.rename(guild_id="サーバーid")
     @app_commands.describe(guild_id="許可するサーバーのID（承認待ちの一覧にあるもの）")
     async def server_allow(self, interaction: discord.Interaction, guild_id: str):
         if await approval_ops.owner_only(self, interaction):
             await approval_ops.server_allow(self, interaction, guild_id)
 
-    @group.command(name="サーバー取消", description="[管理者] 許可を取り消し、Bot をそのサーバーから退出させる")
+    @server_group.command(name="取消", description="[管理者] 許可を取り消し、Bot をそのサーバーから退出させる")
     @app_commands.rename(guild_id="サーバーid")
     @app_commands.describe(guild_id="取り消すサーバーのID")
     async def server_revoke(self, interaction: discord.Interaction, guild_id: str):
@@ -585,6 +587,7 @@ async def setup(bot: "CasinoBot"):
         quiz_svc=bot.services.quiz,
         labor_svc=bot.services.labor,
         consult_svc=bot.services.consult,
+        sessions=bot.sessions,
     )
     bot.bridges.register(IApprovalBridge, cog)
     await bot.add_cog(cog)

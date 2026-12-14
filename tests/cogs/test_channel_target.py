@@ -293,7 +293,11 @@ def test_bulk_register_announces_to_the_chosen_target(tmp_path):
         edit_original_response=edit_original,
         namespace=SimpleNamespace(),
     )
-    asyncio.run(invoke(cog.quiz_bulk, cog, inter, FakeFile(ONE), SimpleNamespace(value=1), "5", "11"))
+    from typing import Any, cast
+
+    from cogs.admin import content_ops
+
+    asyncio.run(content_ops.quiz_bulk(cog, as_interaction(inter), cast(Any, FakeFile(ONE)), True, "5", "11"))
     assert "鯖5 の #クイズ部屋に出します" in shown["embeds"][0].description
     asyncio.run(shown["view"].register.callback(inter))
     assert calls == [(1, guild, chans[11])] and "鯖5 の #クイズ部屋に、1問" in edits[0]
