@@ -489,11 +489,10 @@ def test_request_then_first_lender_gets_it_and_money_moves(eco):
 
 def test_request_rules(eco):
     lid = request(eco)
-    for _ in range(loans.MAX_BORROWER_OPEN - 1):
+    # 募集上限は撤廃（複数件同時に募集できる）
+    for _ in range(5):
         ok, _ = eco.loans.loan_request(B, 1000, 20, 10, 777, NOW)
         assert ok
-    ok, reason = eco.loans.loan_request(B, 1000, 20, 10, 777, NOW)  # 同時に出せる上限を超えると拒否
-    assert not ok and reason.code == "loan_max_borrower_open"
     assert eco.loans.loan_lend(lid, B, NOW)[1].code == "loan_self_lend"
     assert eco.loans.loan_lend(lid, A, NOW + loans.OFFER_HOURS * 3600)[1].code == "loan_request_expired"
     ok, reason = eco.loans.loan_request(C, 50, 20, 10, 777, NOW)

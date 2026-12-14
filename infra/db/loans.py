@@ -180,9 +180,10 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             reason = self._loan_borrow_block(gid, borrower_id)
             if reason:
                 return False, reason
-            opened = self._scalar(sql("loans", "count_open_requests"), (gid, borrower_id))
-            if opened >= loans_mod.MAX_BORROWER_OPEN:
-                return False, fail("loan_max_borrower_open", max_open=loans_mod.MAX_BORROWER_OPEN)
+            if loans_mod.MAX_BORROWER_OPEN > 0:
+                opened = self._scalar(sql("loans", "count_open_requests"), (gid, borrower_id))
+                if opened >= loans_mod.MAX_BORROWER_OPEN:
+                    return False, fail("loan_max_borrower_open", max_open=loans_mod.MAX_BORROWER_OPEN)
             cur = self._conn.execute(
                 sql("loans", "insert_loan_request"),
                 (gid, borrower_id, principal, rate_tenths, term_days, now, now + loans_mod.OFFER_HOURS * 3600),

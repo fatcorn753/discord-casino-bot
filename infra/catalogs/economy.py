@@ -247,7 +247,7 @@ class LoansSection(LoansSectionContract):
     max_term_days: int = Field(gt=0)
     liquid_term_max_days: int = Field(gt=0)
     offer_hours: int = Field(gt=0)
-    max_borrower_open: int = Field(gt=0)
+    max_borrower_open: int = Field(ge=0)
     max_lender_open: int = Field(gt=0)
     max_lender_active: int = Field(gt=0)
     remind_hours: int = Field(gt=0)
