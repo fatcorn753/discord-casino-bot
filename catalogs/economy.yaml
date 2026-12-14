@@ -38,7 +38,7 @@ loans:
   max_term_days: 30
   liquid_term_max_days: 3   # 貸付債権を流動資産（短期貸付金）に区分する期間の上限（日）。3日 = 通常債（normal）と同じ長さで、ゲーム内の「1年」相当
   offer_hours: 24
-  max_borrower_open: 0   # 0 で無制限
+  max_borrower_open: 99  # 実質無制限（荒らし・スパム防止の上限）
   max_lender_open: 5
   max_lender_active: 10
   remind_hours: 24
