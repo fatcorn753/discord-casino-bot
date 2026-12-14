@@ -492,38 +492,95 @@ def _distribute_pots(
     return won, total_rake, winners_seen
 
 
-# --------------------------- 帝愛ディーラー AI --------------------------- #
+# --------------------------- 帝愛ディーラー AI（完全フェア・相手手札の参照なし） --------------------------- #
 def _preflop_strength(hole: tuple[Card, Card]) -> float:
-    """プリフロップの勝率目安（0.30〜0.85 程度）。"""
-    r1, s1 = hole[0]
-    r2, s2 = hole[1]
+    """ヘッズアップ向けのプリフロップ強度（0.25〜0.88）。相手の手札は一切見ない。"""
+    (r1, s1), (r2, s2) = hole
     hi, lo = max(r1, r2), min(r1, r2)
     suited = s1 == s2
     if hi == lo:
-        return min(0.85, 0.52 + (hi - 2) * 0.028)
+        # 22 (~0.50) 〜 AA (~0.86)
+        return min(0.86, 0.50 + (hi - 2) * 0.030)
     gap = hi - lo
-    base = 0.30 + (hi - 2) * 0.022 + (lo - 2) * 0.011
+    # ハイカードの価値（A/K/Q/J を厚めに評価）
+    hi_score = (hi - 2) * 0.025 + (0.06 if hi == 14 else (0.03 if hi == 13 else 0.0))
+    lo_score = (lo - 2) * 0.013
+    base = 0.27 + hi_score + lo_score
     if suited:
-        base += 0.04
-    if gap <= 2:
-        base += 0.03
-    return max(0.30, min(0.75, base))
+        base += 0.045
+    if gap == 1:
+        base += 0.035
+    elif gap == 2:
+        base += 0.020
+    elif gap >= 5 and lo <= 7:
+        base -= 0.035  # 離れたゴミ札（K3o, Q4o 等）を減点
+    return max(0.25, min(0.76, base))
 
 
-def _estimate_equity(hole: tuple[Card, Card], board: list[Card], rng: random.Random, trials: int = 60) -> float:
-    """現在のボード上でのランダム相手に対する勝率をモンテカルロ推定する。"""
+def _has_draw(hole: tuple[Card, Card], board: list[Card]) -> bool:
+    """自分の2枚＋場札だけでフラッシュドローまたはオープンエンド/ガットショット気味のドローを判定。"""
+    if len(board) not in (3, 4):
+        return False
+    cards = list(hole) + board
+    suit_counts: dict[int, int] = {}
+    for _, s in cards:
+        suit_counts[s] = suit_counts.get(s, 0) + 1
+    if max(suit_counts.values()) == 4:
+        return True
+    ranks = sorted({r for r, _ in cards})
+    if 14 in ranks:
+        ranks = [1, *ranks]
+    for i in range(len(ranks) - 3):
+        if ranks[i + 3] - ranks[i] <= 4:
+            return True
+    return False
+
+
+def _sample_opp_hand(remaining: list[Card], board: list[Card], tighten: int, rng: random.Random) -> tuple[Card, Card]:
+    """相手のベット強度に応じてレンジを絞った仮想相手手札をサンプルする（実際の手札は一切見ない）。"""
+    best_pair = tuple(rng.sample(remaining, 2))
+    if tighten <= 1:
+        return best_pair[0], best_pair[1]
+    best_val = _preflop_strength((best_pair[0], best_pair[1]))
+    if len(board) >= 3:
+        best_val += best_hand([best_pair[0], best_pair[1], *board])[0] * 0.25
+    for _ in range(tighten - 1):
+        cand = rng.sample(remaining, 2)
+        val = _preflop_strength((cand[0], cand[1]))
+        if len(board) >= 3:
+            val += best_hand([cand[0], cand[1], *board])[0] * 0.25
+        if val > best_val:
+            best_val = val
+            best_pair = (cand[0], cand[1])
+    return best_pair[0], best_pair[1]
+
+
+def _estimate_equity(
+    hole: tuple[Card, Card],
+    board: list[Card],
+    rng: random.Random,
+    *,
+    tighten: int = 1,
+    trials: int = 120,
+) -> float:
+    """レンジ条件付きモンテカルロ勝率推定（完全フェア：自分の2枚と場札のみ使用）。"""
     if not board:
-        return _preflop_strength(hole)
+        raw = _preflop_strength(hole)
+        # 相手のプリフロップレイズ/オールイン時は強いレンジ想定で控えめに補正
+        return max(0.15, raw - 0.055 * (tighten - 1))
     known = set(hole) | set(board)
     remaining = [c for c in full_deck() if c not in known]
     need_board = 5 - len(board)
     wins = 0.0
     for _ in range(trials):
-        sample = rng.sample(remaining, 2 + need_board)
-        opp_hole = sample[:2]
-        full_board = board + sample[2:]
-        my_sc = best_hand(list(hole) + full_board)
-        opp_sc = best_hand(opp_hole + full_board)
+        # 15% はブラフ（完全ランダムレンジ）、残りはレンジ絞り込み
+        use_tight = 1 if rng.random() < 0.15 else tighten
+        opp1, opp2 = _sample_opp_hand(remaining, board, use_tight, rng)
+        pool = [c for c in remaining if c != opp1 and c != opp2]
+        runout = rng.sample(pool, need_board) if need_board > 0 else []
+        full_board = board + runout
+        my_sc = best_hand([hole[0], hole[1], *full_board])
+        opp_sc = best_hand([opp1, opp2, *full_board])
         if my_sc > opp_sc:
             wins += 1.0
         elif my_sc == opp_sc:
@@ -531,28 +588,70 @@ def _estimate_equity(hole: tuple[Card, Card], board: list[Card], rng: random.Ran
     return wins / trials
 
 
+def _choose_raise_size(hand: PokerHand, uid: int, equity: float, is_bluff: bool) -> tuple[str, int | None]:
+    p = hand.players[uid]
+    max_to = p.street_bet + p.stack
+    # ショートスタック（SPR <= 1.2）で強い手ならオールインでプレッシャーをかける
+    if not is_bluff and equity >= 0.72 and p.stack <= int(hand.pot * 1.2):
+        return "all_in", None
+    mult = 0.75 if (equity >= 0.78 or is_bluff) else 0.50
+    target = hand.current_bet + max(hand.min_raise, int(hand.pot * mult))
+    if target >= max_to:
+        return "all_in", None
+    return "raise", target
+
+
 def dealer_action(hand: PokerHand, rng: random.Random | None = None) -> tuple[str, int | None]:
-    """帝愛ディーラーの行動 (action, raise_to) を決める。ポットオッズと勝率に基づく堅実＋適度なブラフ。"""
+    """帝愛ディーラーの行動 (action, raise_to) を決める。相手の手札は一切見ない完全フェア設計。"""
     r = rng or random.Random()
     uid = DEALER_UID
     p = hand.players[uid]
     need = hand.to_call(uid)
-    equity = _estimate_equity(p.hole, hand.board, r)
-    pot_odds = need / (hand.pot + need) if need > 0 else 0.0
+    pot_ratio = need / max(1, hand.pot)
 
-    # チェックできる場面: 強い手でバリューレイズ、たまにブラフ
+    # 相手のベットサイズからレンジの硬さを推定（大きいベットほど強いレンジ想定）
     if need == 0:
-        if hand.can_raise(uid) and (equity >= 0.64 or (equity < 0.42 and r.random() < 0.14)):
-            return "raise", hand.suggested_raise_to(uid)
+        tighten = 1
+    elif pot_ratio >= 0.75 or need >= p.stack:
+        tighten = 3
+    elif pot_ratio >= 0.30:
+        tighten = 2
+    else:
+        tighten = 1
+
+    equity = _estimate_equity(p.hole, hand.board, r, tighten=tighten)
+    pot_odds = need / (hand.pot + need) if need > 0 else 0.0
+    has_draw = _has_draw(p.hole, hand.board)
+    is_river = hand.street_idx == 3
+
+    # 1) チェック可能な場面（先手 or リンプチェック）
+    if need == 0:
+        if not hand.can_raise(uid):
+            return "check_call", None
+        # バリューベット（強い手は積極的に打つ）
+        if equity >= (0.66 if is_river else 0.60):
+            return _choose_raise_size(hand, uid, equity, is_bluff=False)
+        # セミブラフ（ドローあり）またはリバーのポラライズブラフ
+        if has_draw and r.random() < 0.32:
+            return _choose_raise_size(hand, uid, equity, is_bluff=True)
+        if is_river and equity < 0.32 and r.random() < 0.20:
+            return _choose_raise_size(hand, uid, equity, is_bluff=True)
+        if not hand.board and equity >= 0.50 and r.random() < 0.65:
+            return _choose_raise_size(hand, uid, equity, is_bluff=False)
         return "check_call", None
 
-    # ベットに直面している場面: 勝率がポットオッズを大きく上回るならリレイズ
-    if hand.can_raise(uid) and equity >= max(0.70, pot_odds + 0.24):
-        return "raise", hand.suggested_raise_to(uid)
-    # 勝率がポットオッズに見合う（またはわずかなオッズ不足でコール可能）ならコール
-    if equity + 0.04 >= pot_odds:
+    # 2) ベット／レイズに直面している場面
+    # 非常に強い手はリレイズ／オールインでバリューを取る
+    if hand.can_raise(uid) and equity >= max(0.70, pot_odds + 0.22):
+        return _choose_raise_size(hand, uid, equity, is_bluff=False)
+    # 強いドローへのセミブラフレイズ（フロップ・ターン、かつ大ベット以外）
+    if hand.can_raise(uid) and has_draw and pot_ratio < 0.65 and r.random() < 0.18:
+        return _choose_raise_size(hand, uid, equity, is_bluff=True)
+    # ポットオッズに明確に見合うならコール（リバーは大ベットに甘いコールをしない）
+    margin = -0.02 if is_river and pot_ratio >= 0.6 else (0.04 if has_draw else 0.01)
+    if equity + margin >= pot_odds:
         return "check_call", None
-    # 稀にブラフキャッチ / リレイズブラフ
-    if need <= hand.bb and equity >= 0.36:
+    # プリフロップの極小ベット（SB→BB 補完など）だけ広めに守る
+    if not hand.board and need <= hand.bb and equity >= 0.34:
         return "check_call", None
     return "fold", None
