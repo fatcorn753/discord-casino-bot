@@ -13,10 +13,12 @@ from cogs.casino.chinchiro_table import open_table
 from cogs.casino.common import MIN_BET, CasinoDeps
 from cogs.casino.manhunt_ui import open_match
 from cogs.casino.pachinko import play_pachinko
+from cogs.casino.poker_ui import open_poker_table
 from cogs.casino.simple import play_roulette, play_slot
 from cogs.shared.amount import balance_choices
 from domain.games import manhunt as manhunt_game
 from domain.games import pachinko as pachinko_game
+from domain.games import poker as poker_game
 from domain.ports.repos import IGuildRepo
 from services.casino import CasinoService
 from services.economy import EconomyService
@@ -175,6 +177,29 @@ class Casino(commands.Cog):
             role.value if role else "random",
             join.value if join else None,
         )
+
+    @casino.command(
+        name="ポーカー",
+        description="🃏 テキサスホールデム（2〜6人対人戦。1人なら自動で帝愛ディーラーと1on1）",
+    )
+    @app_commands.rename(bet="バイイン", join="募集時間")
+    @app_commands.describe(
+        bet=f"持ち込みペリカ（{MIN_BET:,}以上。1人でのディーラー戦は{poker_game.DEALER_MAX_BUYIN:,}まで）",
+        join="対戦相手を待つ時間（省略で1分）",
+    )
+    @app_commands.choices(
+        join=[
+            app_commands.Choice(name=f"{s}秒" if s < 60 else f"{s // 60}分", value=s) for s in poker_game.JOIN_CHOICES
+        ]
+    )
+    @app_commands.autocomplete(bet=_bet_autocomplete)
+    async def poker(
+        self,
+        interaction: discord.Interaction,
+        bet: app_commands.Range[int, MIN_BET],
+        join: app_commands.Choice[int] | None = None,
+    ):
+        await open_poker_table(interaction, self._deps, bet, join.value if join else None)
 
 
 async def setup(bot: "CasinoBot") -> None:
