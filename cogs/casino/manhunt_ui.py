@@ -36,16 +36,27 @@ def _phase_label(game: rules.ManhuntGame) -> str:
     return "🏁 決着"
 
 
-def _deadline_tag(match: ManhuntMatch) -> str:
+def _deadline_tag(match: ManhuntMatch, *, skip_in_guard: bool = False) -> str:
     if match.phase_deadline is None:
+        return ""
+    if skip_in_guard and match.game is not None and match.game.phase == rules.PHASE_GUARD:
         return ""
     return f"（締切 <t:{int(match.phase_deadline)}:R>）"
 
 
-def _board_block(game: rules.ManhuntGame, *, highlight: set[str] | None = None) -> str:
+def _guard_clock_text(match: ManhuntMatch, game: rules.ManhuntGame) -> str:
+    """黒服の残り時間表示。黒服フェーズ中は動的カウントダウン、停止中は静的秒数を出す（#436）。"""
+    if game.phase == rules.PHASE_GUARD and match.phase_deadline is not None:
+        return f"⏱️ 黒服残時間: 終了 <t:{int(match.phase_deadline)}:R>"
+    return f"⏱️ 黒服残時間: **{int(match.live_guard_clock())}秒**（停止中）"
+
+
+def _board_block(game: rules.ManhuntGame, *, dir_map: dict[str, str] | None = None) -> str:
+    """等幅コードブロックで4部屋表を整形する（全角2桁・半角1桁で列幅固定、可変幅絵文字不使用。#436）。"""
     latest = game.latest_turn()
     summary_by_id = {s.room_id: s for s in latest.summaries} if latest and latest.turn == game.turn else {}
-    rows = ["部屋  報  定員   状態"]
+    header = "方向  部屋  報  定員  状態" if dir_map else "部屋  報  定員  状態"
+    rows = [header]
     occ_lines: list[str] = []
     for rid in rules.ROOM_IDS:
         room = game.rooms[rid]
@@ -54,14 +65,14 @@ def _board_block(game: rules.ManhuntGame, *, highlight: set[str] | None = None) 
         summary = summary_by_id.get(rid)
         if summary is not None:
             units = summary.units
-            state = "💥バースト" if summary.burst else (f"✅{summary.reward_per_unit:.2f}" if units else "— 空室")
+            state = "バースト" if summary.burst else (f"生存 {summary.reward_per_unit:.2f}" if units else "空室")
         else:
             units = tuple(uid for uid in game.alive_units() if game.positions[uid] == rid)
-            state = "⏳待機"
-        mark = ">" if highlight and rid in highlight else " "
-        rows.append(f"{mark}{sr}   {room.reward}  {len(units)}/{room.capacity}{mod}  {state}")
+            state = "待機"
+        dir_col = f"{dir_map.get(rid, '    ')}  " if dir_map else ""
+        rows.append(f"{dir_col}{sr}    {room.reward}   {len(units)}/{room.capacity}{mod}  {state}")
         members = ", ".join(units) if units else "無人"
-        prefix = "👉 " if highlight and rid in highlight else ""
+        prefix = "👉 " if dir_map and rid in dir_map else ""
         occ_lines.append(f"{prefix}**{sr}** `{members}`")
     return "```\n" + "\n".join(rows) + "\n```\n" + "\n".join(occ_lines)
 
@@ -88,12 +99,13 @@ def _shot_lines(game: rules.ManhuntGame) -> list[str]:
     return [f"{'🎯 命中' if hit else '💨 外れ'}: `{uid}`" for uid, hit in latest.shots]
 
 
-def _next_rooms_lines(game: rules.ManhuntGame) -> list[str]:
+def _next_rooms_lines(game: rules.ManhuntGame, *, dir_map: dict[str, str] | None = None) -> list[str]:
     items: list[str] = []
     for rid in rules.ROOM_IDS:
         room = game.next_rooms[rid]
         mod = f"({room.capacity_mod:+d})" if room.capacity_mod else ""
-        items.append(f"**{_short_room(rid)}** 報`{room.reward}` 定`{room.capacity}`{mod}")
+        tag = f"{dir_map[rid]} " if dir_map and rid in dir_map else ""
+        items.append(f"{tag}**{_short_room(rid)}** 報`{room.reward}` 定`{room.capacity}`{mod}")
     return [" ｜ ".join(items[:2]), " ｜ ".join(items[2:])]
 
 
@@ -168,6 +180,17 @@ def lobby_embed(match: ManhuntMatch) -> discord.Embed:
     return ui.embed(_title(match, " — 対戦募集"), body, ui.DARK)
 
 
+def host_waiting_embed(match: ManhuntMatch) -> discord.Embed:
+    """募集主向けに先出しする Ephemeral 待機パネル（#435）。"""
+    return ui.embed(
+        "🎭 黒服狙撃 — 対戦相手待ち（あなただけに見えています）",
+        f"公開チャンネルに対戦募集を出しました（賭け金 **{ui.pelica(match.base_bet)}**）。\n"
+        "対戦相手が参加すると、あなたが **潜伏者** の場合はこの画面が自動で専用パネルへ切り替わります。\n"
+        "（そのまま閉じてしまっても、公開パネルの「🎭 潜伏者パネル」ボタンからいつでも開けます）",
+        ui.INFO,
+    )
+
+
 def public_embed(match: ManhuntMatch) -> discord.Embed:
     """共有チャンネル用の Embed。試合決着前は潜伏者番号・秘匿進捗を絶対に露出しない。"""
     if match.stage == engine.STAGE_LOBBY:
@@ -182,7 +205,7 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
     game = match.game
     guard_name = match.name_of(match.guard_id) if match.guard_id else "?"
     hider_name = match.name_of(match.hider_id) if match.hider_id else "?"
-    clock_rem = int(match.live_guard_clock())
+    clock_text = _guard_clock_text(match, game)
     quota_text = (
         "🚨 **裏ノルマ達成済み！**（潜伏者は最終ターン生存で勝利）"
         if game.quota_achieved
@@ -201,9 +224,9 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
     desc = (
         f"🕶️ 黒服: **{guard_name}**　vs　🎭 潜伏者: **{hider_name}**\n"
         f"ターン: **{game.turn}/{rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（**{ui.pelica(match.current_stake)}**）\n"
-        f"⏱️ 黒服残時間: **{clock_rem}秒**　｜　🔫 残弾: **{game.bullets}/{rules.BULLETS}**（1T最大{rules.MAX_SHOTS_PER_TURN}発）\n"
+        f"{clock_text}　｜　🔫 残弾: **{game.bullets}/{rules.BULLETS}**（1T最大{rules.MAX_SHOTS_PER_TURN}発）\n"
         f"{quota_text}{guard_raise_note}{pending_note}\n"
-        f"状態: {_phase_label(game)}{_deadline_tag(match)}\n"
+        f"状態: {_phase_label(game)}{_deadline_tag(match, skip_in_guard=True)}\n"
     )
     if match.status_line:
         desc += f"\n> {match.status_line}"
@@ -224,25 +247,14 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
     return embed
 
 
-def _hider_choices_block(game: rules.ManhuntGame) -> str:
-    stay, left, right = game.hider_reachable()
-    rows = ["方向  部屋  報  定  現人数"]
-    for arrow, rid in (("⬅️左", left), ("⏺️留", stay), ("➡️右", right)):
-        room = game.rooms[rid]
-        cnt = sum(1 for u in game.alive_units() if game.positions[u] == rid)
-        mod = "+" if room.capacity_mod > 0 else ("-" if room.capacity_mod < 0 else " ")
-        rows.append(f"{arrow} {_short_room(rid)}   {room.reward}  {room.capacity}{mod}  {cnt}体")
-    return "```\n" + "\n".join(rows) + "\n```"
-
-
 def hider_embed(match: ManhuntMatch) -> discord.Embed:
-    """潜伏者本人専用の秘匿 Embed（自分の番号・現在地・3択比較・裏ノルマ進捗）。"""
+    """潜伏者本人専用の秘匿 Embed（自分の番号・現在地・フェーズ別最適化盤面・裏ノルマ進捗。#436）。"""
     game = match.game
     if game is None:
         return ui.embed("🎭 潜伏者パネル", "試合開始待ちです。", ui.INFO)
     cur = game.hider_room()
     stay, left, right = game.hider_reachable()
-    clock_rem = int(match.live_guard_clock())
+    clock_text = _guard_clock_text(match, game)
     quota_status = "達成済み！（最終ターン生存で勝利）" if game.quota_achieved else "未達成"
     loot_pct = int(round(rules.loot_ratio(game.hider_reward_score) * 100))
     max_pct = int(round(rules.LOOT_MAX_RATE * 100))
@@ -255,39 +267,43 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
         f"あなたの正体: **`{game.hider_unit}`**（現在地 `{_short_room(cur)}`）\n"
         f"裏ノルマ進捗: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**（{quota_status}）　｜　💎 報酬: **{game.hider_reward_score:.2f}pt**（戦利品 {loot_pct}%/{max_pct}%）\n"
         f"ターン: **{game.turn}/{rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（**{ui.pelica(match.current_stake)}**）\n"
-        f"黒服残時間: **{clock_rem}秒**　｜　残弾: **{game.bullets}/{rules.BULLETS}**"
+        f"{clock_text}　｜　残弾: **{game.bullets}/{rules.BULLETS}**"
         f"{reserve_note}\n"
-        f"フェーズ: {_phase_label(game)}{_deadline_tag(match)}"
+        f"フェーズ: {_phase_label(game)}{_deadline_tag(match, skip_in_guard=True)}"
     )
     if match.status_line:
         desc += f"\n\n> {match.status_line}"
     embed = ui.embed(
         "🎭 潜伏者専用パネル（あなただけに見えています）", desc, ui.GOLD if game.quota_achieved else ui.INFO
     )
-    embed.add_field(
-        name="🧭 移動先の3択（報酬・定員・現在人数）",
-        value=_hider_choices_block(game),
-        inline=False,
-    )
-    embed.add_field(
-        name="🏠 全体盤面（👉 が移動可能）",
-        value=_board_block(game, highlight={stay, left, right}),
-        inline=False,
-    )
-    if game.next_rooms and game.phase == rules.PHASE_GUARD:
+    dir_map = {left: "[左]", stay: "[留]", right: "[右]"}
+    if game.phase == rules.PHASE_GUARD and game.next_rooms:
         embed.add_field(
-            name="🔮 次ターン予告（定員操作の対象）", value="\n".join(_next_rooms_lines(game)), inline=False
+            name="🔮 次ターン予告（現在地から移動可能な方向つき）",
+            value="\n".join(_next_rooms_lines(game, dir_map=dir_map)),
+            inline=False,
+        )
+        embed.add_field(
+            name="🏠 今ターンの結果",
+            value=_board_block(game),
+            inline=False,
+        )
+    else:
+        embed.add_field(
+            name="🧭 盤面と移動候補（[左]/[留]/[右] が移動可能）",
+            value=_board_block(game, dir_map=dir_map),
+            inline=False,
         )
     return embed
 
 
 def history_embed(match: ManhuntMatch) -> discord.Embed:
-    """全ターンの公開ログ（潜伏者 ID や秘匿進捗は出さない）。"""
+    """全ターンの公開ログ（潜伏者 ID や秘匿進捗は出さない。全 6 ターン表示。#436）。"""
     game = match.game
     if game is None or not game.history:
         return ui.embed("📜 試合ログ", "まだ移動結果が確定したターンはありません。", ui.INFO)
     embed = ui.embed("📜 過去ターンログ（公開情報）", f"現在ターン: {game.turn}/{rules.MAX_TURNS}", ui.DARK)
-    for rec in game.history[-4:]:
+    for rec in game.history:
         burst_rooms = [_short_room(s.room_id) for s in rec.summaries if s.burst]
         burst_str = ", ".join(burst_rooms) if burst_rooms else "なし"
         shot_str = ", ".join(f"{u}({'命中' if h else '外れ'})" for u, h in rec.shots) if rec.shots else "なし"
@@ -479,33 +495,34 @@ class HiderConsoleView(discord.ui.View):
             return
         stay, left, right = game.hider_reachable()
         r_left, r_stay, r_right = game.rooms[left], game.rooms[stay], game.rooms[right]
+        alive = game.alive_units()
+        c_left = sum(1 for u in alive if game.positions[u] == left)
+        c_stay = sum(1 for u in alive if game.positions[u] == stay)
+        c_right = sum(1 for u in alive if game.positions[u] == right)
         can_move = self.match.stage == engine.STAGE_PLAYING and game.phase == rules.PHASE_MOVE
-        self.add_item(
-            ActionButton(
-                f"⬅️ 左 {_short_room(left)} (報{r_left.reward}/定{r_left.capacity})",
-                discord.ButtonStyle.primary,
-                0,
-                self._move(rules.MOVE_LEFT),
-                disabled=not can_move,
-            )
+        lbl_left = (
+            f"⬅️ 左 {_short_room(left)} 報{r_left.reward} 定{r_left.capacity} 現{c_left}"
+            if can_move
+            else f"⏳ 移動待ち ({_short_room(left)})"
+        )
+        lbl_stay = (
+            f"⏺️ 留 {_short_room(stay)} 報{r_stay.reward} 定{r_stay.capacity} 現{c_stay}"
+            if can_move
+            else f"⏳ 移動待ち ({_short_room(stay)})"
+        )
+        lbl_right = (
+            f"➡️ 右 {_short_room(right)} 報{r_right.reward} 定{r_right.capacity} 現{c_right}"
+            if can_move
+            else f"⏳ 移動待ち ({_short_room(right)})"
         )
         self.add_item(
-            ActionButton(
-                f"⏺️ 留 {_short_room(stay)} (報{r_stay.reward}/定{r_stay.capacity})",
-                discord.ButtonStyle.secondary,
-                0,
-                self._move(rules.MOVE_STAY),
-                disabled=not can_move,
-            )
+            ActionButton(lbl_left, discord.ButtonStyle.primary, 0, self._move(rules.MOVE_LEFT), disabled=not can_move)
         )
         self.add_item(
-            ActionButton(
-                f"➡️ 右 {_short_room(right)} (報{r_right.reward}/定{r_right.capacity})",
-                discord.ButtonStyle.primary,
-                0,
-                self._move(rules.MOVE_RIGHT),
-                disabled=not can_move,
-            )
+            ActionButton(lbl_stay, discord.ButtonStyle.secondary, 0, self._move(rules.MOVE_STAY), disabled=not can_move)
+        )
+        self.add_item(
+            ActionButton(lbl_right, discord.ButtonStyle.primary, 0, self._move(rules.MOVE_RIGHT), disabled=not can_move)
         )
         if game.phase == rules.PHASE_RAISE_RESPONSE and game.raise_by == rules.ROLE_GUARD:
             self.add_item(
@@ -584,8 +601,16 @@ class LobbyView(discord.ui.View):
                 wait=True,
             )
             self.post.hider_message = msg
+            await self.post.notify_host_matched(getattr(interaction, "channel", None), host_is_hider=False)
         else:
-            await _say(interaction, "🕶️ あなたは **黒服（捜査官）** です！ 潜伏者が開始するのを待っています。")
+            opened = await self.post.auto_open_host_hider_panel()
+            await self.post.notify_host_matched(getattr(interaction, "channel", None), host_is_hider=True)
+            note = (
+                "🕶️ あなたは **黒服（捜査官）** です！ 試合を開始しました。"
+                if opened
+                else "🕶️ あなたは **黒服（捜査官）** です！ 潜伏者が開始するのを待っています。"
+            )
+            await _say(interaction, note)
 
     @discord.ui.button(label="🚪 募集を取り消す", style=discord.ButtonStyle.secondary)
     async def cancel_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
@@ -613,7 +638,7 @@ class PublicMatchView(discord.ui.View):
             return
         if self.match.stage == engine.STAGE_AWAITING_HIDER:
             self.add_item(
-                ActionButton("🕶️ 潜伏者パネルを開いて開始", discord.ButtonStyle.primary, 0, self._open_hider_panel)
+                ActionButton("🎭 潜伏者パネルを開いて開始", discord.ButtonStyle.primary, 0, self._open_hider_panel)
             )
             return
         can_mod = (
@@ -649,7 +674,7 @@ class PublicMatchView(discord.ui.View):
                 ActionButton(f"✅ コール（{game.bet_rate * 2}倍）", discord.ButtonStyle.success, 1, self._respond(True))
             )
             self.add_item(ActionButton("🏳️ フォールド", discord.ButtonStyle.danger, 1, self._respond(False)))
-        self.add_item(ActionButton("🕶️ 潜伏者パネル", discord.ButtonStyle.primary, 1, self._open_hider_panel))
+        self.add_item(ActionButton("🎭 潜伏者パネル", discord.ButtonStyle.primary, 1, self._open_hider_panel))
         self.add_item(ActionButton("📜 過去ログ", discord.ButtonStyle.secondary, 1, self._show_history))
         self.add_item(ActionButton("❓ ルール", discord.ButtonStyle.secondary, 1, self._show_guide))
 
@@ -748,6 +773,49 @@ class MatchPost:
         self.public_view: PublicMatchView | None = None
         self.hider_view: HiderConsoleView | None = None
         self.hider_message: Any = None
+        self.host_message: Any = None
+
+    async def auto_open_host_hider_panel(self) -> bool:
+        """募集主が潜伏者になった際、先出し Ephemeral を専用パネルへ自動昇格させる（#435）。"""
+        if self.host_message is None or self.match.hider_id != self.match.host_id:
+            return False
+        self.hider_message = self.host_message
+        self.host_message = None
+        try:
+            await self.match.mark_hider_ready(self.match.host_id)
+            await self.hider_message.edit(embed=hider_embed(self.match), view=self.ensure_hider_view())
+            return True
+        except discord.HTTPException as exc:
+            _log.warning("募集主の潜伏者パネル自動オープンに失敗（フォールバックへ）: %r", exc)
+            self.hider_message = None
+            return False
+
+    async def notify_host_matched(self, channel: Any, *, host_is_hider: bool) -> None:
+        """マッチング成立時に募集主へ短時間自動削除のメンション通知を送る（#436）。"""
+        if not host_is_hider and self.host_message is not None:
+            try:
+                await self.host_message.edit(
+                    embed=ui.embed(
+                        "🕶️ あなたは黒服です",
+                        "対戦相手が参加しました！共有チャンネルの公開パネルで操作してください。",
+                        ui.INFO,
+                    ),
+                    view=None,
+                )
+            except discord.HTTPException:
+                pass
+            self.host_message = None
+        if channel is None or not hasattr(channel, "send"):
+            return
+        try:
+            role_txt = "🎭 **潜伏者**" if host_is_hider else "🕶️ **黒服**"
+            await channel.send(
+                f"<@{self.match.host_id}> 対戦相手が見つかりました！（あなたは {role_txt} です）",
+                allowed_mentions=discord.AllowedMentions(users=True),
+                delete_after=10,
+            )
+        except discord.HTTPException:
+            pass
 
     def ensure_hider_view(self) -> HiderConsoleView:
         if self.hider_view is None:
@@ -783,6 +851,15 @@ class MatchPost:
                 await self.hider_message.edit(embed=hider_embed(match), view=hv)
             except discord.HTTPException as exc:
                 _log.warning("黒服狙撃の潜伏者パネル更新に失敗: %r", exc)
+        if match.finished and self.host_message is not None and self.host_message is not self.hider_message:
+            try:
+                await self.host_message.edit(
+                    embed=ui.embed("🚪 募集終了", match.status_line or "対戦募集は終了しました。", ui.INFO),
+                    view=None,
+                )
+            except discord.HTTPException:
+                pass
+            self.host_message = None
 
 
 async def open_match(
@@ -792,7 +869,7 @@ async def open_match(
     preferred_role: str = "random",
     join_seconds: int | None = None,
 ) -> ManhuntMatch | None:
-    """対戦募集を開始し、募集主の賭け金を預かって公開募集パネルを投稿する。"""
+    """対戦募集を開始し、募集主の賭け金を預かって公開募集パネルを投稿する（#435: 募集主 Ephemeral 先出し対応）。"""
     if join_seconds not in rules.JOIN_CHOICES:
         join_seconds = rules.JOIN_SECONDS
     closes_at = deps.casino.clock.now().timestamp() + join_seconds
@@ -802,9 +879,18 @@ async def open_match(
     match = ManhuntMatch(deps, ctx.guild_id, bet, interaction.user.id, closes_at, preferred_role, join_seconds)
     match.seat_host(ctx)
     post = MatchPost(match)
+    channel = getattr(interaction, "channel", None)
     try:
-        await interaction.response.send_message(embed=lobby_embed(match), view=post.lobby)
-        post.message = await interaction.original_response()
+        if channel is not None and hasattr(channel, "send"):
+            try:
+                post.message = await channel.send(embed=lobby_embed(match), view=post.lobby)
+                await interaction.response.send_message(embed=host_waiting_embed(match), ephemeral=True)
+                post.host_message = await interaction.original_response()
+            except discord.HTTPException:
+                post.message = None
+        if post.message is None:
+            await interaction.response.send_message(embed=lobby_embed(match), view=post.lobby)
+            post.message = await interaction.original_response()
     except Exception:
         ctx.abort()
         raise

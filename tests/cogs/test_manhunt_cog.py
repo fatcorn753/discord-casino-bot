@@ -481,3 +481,72 @@ def test_role_guard_on_buttons_and_feature_flag(bot):
     assert res is None
     assert "停止中" in must(it_off.response.sent[0]["embed"].title)
     assert_clean(bot, GUARD_UID)
+
+
+def test_host_as_hider_auto_opens_panel_and_ui_improvements(bot, monkeypatch):
+    """#435 / #436: 募集主が潜伏者でも専用パネルが自動オープンされ、メンション通知・全6Tログ・アイコン・残時間・盤面最適化が効く。"""
+    monkeypatch.setattr(engine, "RNG", random.Random(77))
+    deps = make_casino_deps(bot)
+
+    class FakeChannel:
+        def __init__(self) -> None:
+            self.sent: list[dict] = []
+
+        async def send(self, *args, **kw):
+            if args:
+                kw["content"] = args[0]
+            msg = Message()
+            kw["_msg"] = msg
+            self.sent.append(kw)
+            return msg
+
+    async def scenario():
+        chan = FakeChannel()
+        host_ephemeral = Message()
+        host_it = make_it(bot, HIDER_UID, host_ephemeral)
+        host_it.channel = chan
+
+        # 募集主を潜伏者希望で募集 → 公開募集は channel.send、募集主へ Ephemeral 先出し
+        m = must(await ui_mod.open_match(as_interaction(host_it), deps, 100, rules.ROLE_HIDER))
+        assert len(chan.sent) == 1
+        assert host_it.response.sent[0]["ephemeral"] is True
+        post = m.listeners[0]
+        assert isinstance(post, ui_mod.MatchPost)
+        assert post.host_message is host_ephemeral
+
+        # 2人目（黒服）が参加 → 募集主の Ephemeral が自動で潜伏者パネルに書き換わり STAGE_PLAYING へ
+        join_it = make_it(bot, GUARD_UID)
+        join_it.channel = chan
+        await post.lobby.join_btn.callback(as_interaction(join_it))
+        assert m.stage == engine.STAGE_PLAYING
+        assert post.hider_message is host_ephemeral
+        assert len(host_ephemeral.edits) >= 1
+        # マッチング成立のメンション通知が送られている（#436-3）
+        assert any(f"<@{HIDER_UID}>" in (s.get("content") or "") and s.get("delete_after") for s in chan.sent)
+
+        # 移動フェーズの潜伏者パネルは1表統合（🧭 盤面と移動候補）、時計は停止中表記（#436-4, #436-5）
+        move_emb = ui_mod.hider_embed(m)
+        assert [f.name for f in move_emb.fields] == ["🧭 盤面と移動候補（[左]/[留]/[右] が移動可能）"]
+        assert "停止中" in must(move_emb.description)
+
+        # 公開パネルの潜伏者ボタンは 🎭 アイコン（#436-2）
+        pub_view = ui_mod.PublicMatchView(m, post)
+        assert any("🎭 潜伏者パネル" == (b.label or "") for b in buttons(pub_view))
+
+        # 6 ターン進めて全 6 ターンが history_embed に出ることを確認（#436-1）
+        for t in range(1, rules.MAX_TURNS + 1):
+            await m.submit_hider_move(HIDER_UID, rules.MOVE_STAY)
+            if t == 1:
+                guard_hider_emb = ui_mod.hider_embed(m)
+                assert must(guard_hider_emb.fields[0].name).startswith("🔮 次ターン予告")
+                assert "終了 <t:" in must(guard_hider_emb.description)
+                # 移動ボタンは移動待ち表記で無効
+                hv = ui_mod.HiderConsoleView(m)
+                assert all("移動待ち" in (b.label or "") and b.disabled for b in buttons(hv) if b.row == 0)
+            await m.end_turn(GUARD_UID)
+        hist = ui_mod.history_embed(m)
+        assert len(hist.fields) == rules.MAX_TURNS
+        m.close()
+
+    run(scenario())
+    assert_clean(bot, GUARD_UID, HIDER_UID)

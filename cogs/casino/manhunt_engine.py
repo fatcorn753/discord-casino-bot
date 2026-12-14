@@ -191,7 +191,7 @@ class ManhuntMatch:
             self.game = rules.ManhuntGame(RNG)
             self.stage = STAGE_AWAITING_HIDER
             self.status_line = (
-                f"マッチング成立！ 潜伏者は「🕶️ 潜伏者パネル」を開いてゲームを開始してください"
+                f"マッチング成立！ 潜伏者は「🎭 潜伏者パネル」を開いてゲームを開始してください"
                 f"（{rules.HIDER_READY_SECONDS}秒以内に自動で開始します）。"
             )
             self._cancel_task(self._lobby_task)
