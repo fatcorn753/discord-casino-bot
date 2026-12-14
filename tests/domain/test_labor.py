@@ -37,7 +37,7 @@ def no_ores(monkeypatch):
     monkeypatch.setattr(
         lab, "roll_relics", lambda *a, **k: {}
     )  # 発掘品も、掘らない（まれに出て、テストがぶれるのを防ぐ）
-    for kind, rate in (("apprentice", 1.0), ("miner", 3.75), ("craftsman", 8.25)):
+    for kind, rate in (("miner", 1.0), ("excavator", 3.75), ("prospector", 8.25)):
         monkeypatch.setitem(
             lab.WORKER_RATE, kind, rate
         )  # 作業員の稼ぎの数字を固定して、計算の仕組みだけを確かめる（本物の数字は、専用のテストで）
@@ -233,43 +233,44 @@ H = 3600.0
 
 
 def test_worker_numbers():
-    assert lab.contract_fee("apprentice") == lab.CONTRACT_FEE["apprentice"] and lab.CONTRACT_DAYS == 1  # 契約は1日
+    assert lab.contract_fee("miner") == lab.CONTRACT_FEE["miner"] and lab.CONTRACT_DAYS == 1  # 契約は1日
     assert lab.slots(0) == 5 and lab.slots(99) == 10 and lab.dorm_cost(5) is None and lab.dorm_cost(0) == 2_000
-    counts = {"apprentice": 2, "craftsman": 1}
+    counts = {"miner": 2, "prospector": 1}
     assert lab.idle_rate(counts) == 2 * 1.0 + 8.25
-    assert lab.idle_rate({**counts, "foreman": 1}) == 10.25  # 監督は、作業員の稼ぎを増やさない
-    assert lab.foreman_luck(8) == pytest.approx(2.0) and lab.foreman_luck(0) == 0  # 上限はない
+    assert lab.idle_rate({**counts, "cook": 1}) == 10.25  # 賄い係は、作業員の稼ぎを増やさない
+    assert lab.cook_recovery(0) == 0.0 and lab.cook_recovery(1) == pytest.approx(0.25)
+    assert lab.cook_recovery(3) == pytest.approx(lab.COOK_RECOVERY_CAP)
     assert lab.idle_hours(0, 100 * H) == lab.STOCK_HOURS and lab.idle_hours(100, 50) == 0
 
 
 def test_hire_costs_the_contract_fee_and_sets_a_one_day_term(eco):
-    ok, why = eco.labor.labor_hire(U, "apprentice", T0, DAY)
+    ok, why = eco.labor.labor_hire(U, "miner", T0, DAY)
     assert not ok and why.code == "labor_hire_insufficient_balance"
     eco.wallet.credit(U, 5_000, "テスト")
-    assert eco.labor.labor_hire(U, "apprentice", T0, DAY) == (True, "")
-    fee = lab.CONTRACT_FEE["apprentice"]
+    assert eco.labor.labor_hire(U, "miner", T0, DAY) == (True, "")
+    fee = lab.CONTRACT_FEE["miner"]
     assert eco.wallet.balance(U) == 5_000 - fee
-    assert eco.labor.labor_hire(U, "apprentice", T0, DAY) == (True, "")
+    assert eco.labor.labor_hire(U, "miner", T0, DAY) == (True, "")
     assert eco.wallet.balance(U) == 5_000 - fee - fee  # 同じ種類でも、値段は変わらない
-    assert eco.labor.labor_state(U, T0, DAY)["expires"]["apprentice"] == T0 + 86400
+    assert eco.labor.labor_state(U, T0, DAY)["expires"]["miner"] == T0 + 86400
     assert eco.labor.labor_hire(U, "bogus", T0, DAY)[0] is False
 
 
 def test_workers_earn_while_idle_up_to_the_stock_limit(eco):
     eco.wallet.credit(U, 5_000, "テスト")
-    eco.labor.labor_hire(U, "apprentice", T0, DAY)
-    eco.labor.labor_hire(U, "apprentice", T0, DAY)  # 1時間 2ペリカ（作業員の稼ぎ）
+    eco.labor.labor_hire(U, "miner", T0, DAY)
+    eco.labor.labor_hire(U, "miner", T0, DAY)  # 1時間 2ペリカ（作業員の稼ぎ）
     s = eco.labor.labor_state(U, T0 + 2 * H, DAY)
     assert s["rate"] == 2 and s["idle_pending"] == 4 and s["pot_total"] == 4
     assert eco.labor.labor_collect(U, T0 + 2 * H, DAY) == 4
     eco.labor.labor_collect(U, T0 + 2 * H, DAY)
-    assert eco.labor.labor_collect(U, T0 + 100 * H, DAY) == int(2 * lab.STOCK_HOURS)  # 放っておいても、12時間分まで
+    assert eco.labor.labor_collect(U, T0 + 100 * H, DAY) == int(2 * lab.STOCK_HOURS)
     assert eco.labor.labor_state(U, T0 + 100 * H, DAY)["earned_total"] == 4 + 48
 
 
 def test_idle_income_is_taxed_for_debt_and_counts_for_ranking(eco):
     eco.wallet.set_balance(U, 1_000, "テスト")
-    eco.labor.labor_hire(U, "apprentice", T0, DAY)
+    eco.labor.labor_hire(U, "miner", T0, DAY)
     eco.wallet.set_balance(U, -2_000, "テスト")
     eco.labor.labor_collect(U, T0 + 10 * H, DAY)
     assert eco.debt.debt(U) < 2_000 and eco.labor.labor_top(10, None)["rows"][0][1] == U
@@ -278,10 +279,10 @@ def test_idle_income_is_taxed_for_debt_and_counts_for_ranking(eco):
 def test_slots_and_dorm(eco):
     eco.wallet.credit(U, 1_000_000, "テスト")
     for _ in range(5):
-        assert eco.labor.labor_hire(U, "apprentice", T0, DAY)[0]
-    ok, why = eco.labor.labor_hire(U, "apprentice", T0, DAY)
+        assert eco.labor.labor_hire(U, "miner", T0, DAY)[0]
+    ok, why = eco.labor.labor_hire(U, "miner", T0, DAY)
     assert not ok and why.code == "labor_slots_full"
-    assert eco.labor.labor_dorm(U, T0, DAY) == (True, "") and eco.labor.labor_hire(U, "apprentice", T0, DAY)[0]
+    assert eco.labor.labor_dorm(U, T0, DAY) == (True, "") and eco.labor.labor_hire(U, "miner", T0, DAY)[0]
     for _ in range(4):
         eco.labor.labor_dorm(U, T0, DAY)
     ok_dorm, why_dorm = eco.labor.labor_dorm(U, T0, DAY)
@@ -291,25 +292,25 @@ def test_slots_and_dorm(eco):
 def test_dismiss_frees_a_slot_without_refund(eco):
     eco.wallet.credit(U, 100_000, "テスト")
     for _ in range(5):
-        eco.labor.labor_hire(U, "apprentice", T0, DAY)
+        eco.labor.labor_hire(U, "miner", T0, DAY)
     before = eco.wallet.balance(U)
-    assert eco.labor.labor_dismiss(U, "apprentice", T0, DAY) == (True, "")
-    assert eco.wallet.balance(U) == before and eco.labor.labor_hire(U, "miner", T0, DAY)[0]
-    assert eco.labor.labor_dismiss(U, "foreman", T0, DAY)[0] is False
+    assert eco.labor.labor_dismiss(U, "miner", T0, DAY) == (True, "")
+    assert eco.wallet.balance(U) == before and eco.labor.labor_hire(U, "prospector", T0, DAY)[0]
+    assert eco.labor.labor_dismiss(U, "cook", T0, DAY)[0] is False
 
 
-def test_foreman_raises_rare_ore_chance_up_to_the_luck_cap(eco, monkeypatch):
-    monkeypatch.setattr(lab, "ore_ev", _REAL_ORE_EV)
+def test_cook_speeds_up_fatigue_recovery_up_to_cap(eco):
     eco.wallet.credit(U, 100_000, "テスト")
-    eco.labor.labor_hire(U, "craftsman", T0, DAY)
-    base = eco.labor.labor_state(U, T0, DAY)["rate"]
-    eco.labor.labor_hire(U, "foreman", T0, DAY)
-    assert eco.labor.labor_state(U, T0, DAY)["rate"] > base  # 時給は変わらないが、鉱石の見込みが上がる
-    coal = lab.COAL_P * lab.ORE_VALUE["coal"]  # 石炭は、監督の運に関係ない
-    assert lab.ore_ev("craftsman", lab.foreman_luck(1)) - coal == pytest.approx((lab.ore_ev("craftsman") - coal) * 1.25)
-    # 運（監督＋発掘品）は LUCK_CAP で止まる。監督を積むほど黒字、にはならない
-    assert lab.total_luck(2) == lab.LUCK_CAP and lab.total_luck(9) == lab.LUCK_CAP
-    assert lab.total_luck(1, 0.1) == pytest.approx(0.35) and lab.total_luck(1, 9.0) == lab.LUCK_CAP
+    click(eco, 10, start=T0)
+    f0 = eco.labor.labor_state(U, T0 + 20, DAY)["fatigue"]
+    f_plain = eco.labor.labor_state(U, T0 + 20 + 600, DAY)["fatigue"]
+    eco.labor.labor_hire(U, "cook", T0 + 20, DAY)
+    f_cook1 = eco.labor.labor_state(U, T0 + 20 + 600, DAY)["fatigue"]
+    assert f_cook1 < f_plain < f0
+    # 上限キャップの確認（3人以上積んでも COOK_RECOVERY_CAP で止まる）
+    assert lab.cook_recovery(3) == lab.COOK_RECOVERY_CAP and lab.cook_recovery(10) == lab.COOK_RECOVERY_CAP
+    # 発掘品の運ボーナスも LUCK_CAP で止まる
+    assert lab.total_luck(0, 0.1) == pytest.approx(0.1) and lab.total_luck(0, 9.0) == lab.LUCK_CAP
 
 
 def test_hire_tab_buttons_hire_and_dismiss_through_the_panel(eco):
@@ -319,32 +320,28 @@ def test_hire_tab_buttons_hire_and_dismiss_through_the_panel(eco):
     asyncio.run(view._goto("hire")(as_interaction(it)))
     assert view.tab == "hire" and it.response.edits[-1]["embed"].title.startswith("👷")
     labels = [c.label for c in buttons(view) if c.label]
-    assert any("見習い" in x for x in labels) and any("寮を強化" in x for x in labels)
+    assert any("鉱夫" in x for x in labels) and any("寮を強化" in x for x in labels)
     assert not any("賃金" in x for x in labels)  # 賃金（待遇）の設定は、なくなった
     assert "賃金" not in text(labor_cog.hire_embed(view.state))
     assert not [c for c in view.children if isinstance(c, labor_cog.discord.ui.Select)]  # まだ、誰もいない
-    asyncio.run(view._hirer("apprentice")(as_interaction(it)))
-    assert eco.labor.labor_state(U, 0, view._svc.today_key())["apprentice"] == 1
+    asyncio.run(view._hirer("miner")(as_interaction(it)))
+    assert eco.labor.labor_state(U, 0, view._svc.today_key())["miner"] == 1
     selects = [c for c in view.children if isinstance(c, labor_cog.discord.ui.Select)]
-    assert len(selects) == 1 and selects[0].options[0].value == "apprentice"
-    it.data = {"values": ["apprentice"]}
+    assert len(selects) == 1 and selects[0].options[0].value == "miner"
+    it.data = {"values": ["miner"]}
     asyncio.run(view._dismiss(as_interaction(it)))
-    assert eco.labor.labor_state(U, 0, view._svc.today_key())["apprentice"] == 0
+    assert eco.labor.labor_state(U, 0, view._svc.today_key())["miner"] == 0
     asyncio.run(view._goto("work")(as_interaction(it)))
     assert button(view.children[0]).label == "働く"
 
 
 def test_hire_embed_shows_prices_slots_and_pending(eco):
     eco.wallet.credit(U, 5_000, "テスト")
-    eco.labor.labor_hire(U, "apprentice", T0, DAY)
+    eco.labor.labor_hire(U, "miner", T0, DAY)
     state = eco.labor.labor_state(U, T0 + 3 * H, DAY)
     d = text(labor_cog.hire_embed(state))
     assert (
-        "1 / 5人" in d
-        and "見習い" in d
-        and str(lab.CONTRACT_FEE["apprentice"]) in d
-        and "稼ぎ 1/時" in d
-        and "自動更新" in d
+        "1 / 5人" in d and "鉱夫" in d and str(lab.CONTRACT_FEE["miner"]) in d and "時給 1/時" in d and "自動更新" in d
     )
     assert state["pot_total"] == 3 and "3" in text(labor_cog.panel_embed(state))
 
@@ -419,7 +416,7 @@ def worker(i, kind, expires):
 
 
 def test_settle_plan_no_renewals_needed():
-    plan = lab.settle_plan([worker(1, "apprentice", T0 + W)], True, T0, T0 + 2 * H, 0, 0)
+    plan = lab.settle_plan([worker(1, "miner", T0 + W)], True, T0, T0 + 2 * H, 0, 0)
     assert plan == {
         "gain": 2,
         "ores": {},
@@ -434,37 +431,37 @@ def test_settle_plan_no_renewals_needed():
 
 def test_settle_plan_renews_from_pot_then_balance():
     now = T0 + 5 * H
-    w = [worker(1, "apprentice", T0 + H)]  # 契約は、1時間で切れた
+    w = [worker(1, "miner", T0 + H)]  # 契約は、1時間で切れた
     plan = lab.settle_plan(w, True, T0, now, 0, 0)  # 払えない（稼ぎも手元も 0）… 更新前の稼ぎは、貯まらない
     assert plan["removed"] == [1] and plan["renewed"] == [] and plan["gain"] == 1  # 切れるまでの1時間分だけ稼いだ
     paid_pot = lab.settle_plan(
-        [worker(1, "apprentice", T0 + H), worker(2, "apprentice", T0 + 9 * H)],
+        [worker(1, "miner", T0 + H), worker(2, "miner", T0 + 9 * H)],
         True,
         T0,
         now,
-        FEE["apprentice"],
+        FEE["miner"],
         0,
     )
-    assert paid_pot["renewed"] == [(1, now + W)] and paid_pot["pot_spent"] == FEE["apprentice"]
+    assert paid_pot["renewed"] == [(1, now + W)] and paid_pot["pot_spent"] == FEE["miner"]
     assert paid_pot["balance_spent"] == 0
     paid_bal = lab.settle_plan(w, True, T0, now, 100, 1_000)
-    assert paid_bal["pot_spent"] == 100 and paid_bal["balance_spent"] == FEE["apprentice"] - 100
+    assert paid_bal["pot_spent"] == 100 and paid_bal["balance_spent"] == FEE["miner"] - 100
     assert paid_bal["removed"] == []
 
 
 def test_settle_plan_renew_off_removes_expired_workers():
-    plan = lab.settle_plan([worker(1, "miner", T0 + H)], False, T0, T0 + 4 * H, 9_999, 9_999)
+    plan = lab.settle_plan([worker(1, "excavator", T0 + H)], False, T0, T0 + 4 * H, 9_999, 9_999)
     assert plan["removed"] == [1] and plan["pot_spent"] == 0 and plan["balance_spent"] == 0 and plan["gain"] == 3
 
 
 def test_workers_leave_when_contract_ends_and_nothing_pays_for_renewal(eco):
-    eco.wallet.credit(U, FEE["apprentice"], "テスト")
+    eco.wallet.credit(U, FEE["miner"], "テスト")
     eco.labor.labor_hire(
-        U, "apprentice", T0, DAY
+        U, "miner", T0, DAY
     )  # 手元は 0。契約が切れるまで、見に来なかった（稼ぎは、24時間分しか数えない）
     now = T0 + W + H
     s = eco.labor.labor_state(U, now, DAY)
-    assert s["apprentice"] == 0 and s["renew_fee"] == 0  # 契約料を払えないので、退職
+    assert s["miner"] == 0 and s["renew_fee"] == 0  # 契約料を払えないので、退職
     eco.labor.labor_collect(U, now, DAY)
     assert eco.labor.labor_state(U, now, DAY)["workers"] == 0
 
@@ -489,12 +486,12 @@ def test_auto_renew_pays_from_the_pot_when_you_visit_regularly(eco, monkeypatch)
 
 
 def test_renewal_fee_comes_from_balance_when_the_pot_is_empty(eco):
-    fee = FEE["miner"]
+    fee = FEE["excavator"]
     eco.wallet.credit(U, 5_000 + fee, "テスト")
-    eco.labor.labor_hire(U, "miner", T0, DAY)  # 手元に 5,000 残る
+    eco.labor.labor_hire(U, "excavator", T0, DAY)  # 手元に 5,000 残る
     now = T0 + W + H  # 契約が切れるまで、見に来なかった（pot は 0）
     eco.labor.labor_collect(U, now, DAY)
-    assert eco.labor.labor_state(U, now, DAY)["miner"] == 1
+    assert eco.labor.labor_state(U, now, DAY)["excavator"] == 1
     assert eco.wallet.balance(U) == 5_000 - fee + int(
         3.75 * 24
     )  # 手元から契約料が引かれ、更新した作業員の、24時間分の稼ぎが入る
@@ -505,21 +502,19 @@ def test_renewal_fee_comes_from_balance_when_the_pot_is_empty(eco):
 
 def test_renew_toggle_off_lets_contract_lapse(eco):
     eco.wallet.credit(U, 2_000, "テスト")
-    eco.labor.labor_hire(U, "apprentice", T0, DAY)
+    eco.labor.labor_hire(U, "miner", T0, DAY)
     assert eco.labor.labor_state(U, T0, DAY)["renew"] == 1
     assert eco.labor.labor_set_renew(U, False, T0 + H, DAY) == (True, "")
     assert eco.labor.labor_state(U, T0 + H, DAY)["renew"] == 0
-    assert eco.labor.labor_state(U, T0 + W + 2 * H, DAY)["apprentice"] == 0  # 切れて、更新されずに退職
+    assert eco.labor.labor_state(U, T0 + W + 2 * H, DAY)["miner"] == 0  # 切れて、更新されずに退職
 
 
 def test_dismiss_removes_the_earliest_expiring_worker(eco):
     eco.wallet.credit(U, 5_000, "テスト")
-    eco.labor.labor_hire(U, "apprentice", T0, DAY)
-    eco.labor.labor_hire(U, "apprentice", T0 + 3 * 86400, DAY)
-    assert eco.labor.labor_dismiss(U, "apprentice", T0 + 3 * 86400, DAY) == (True, "")
-    assert (
-        eco.labor.labor_state(U, T0 + 3 * 86400, DAY)["expires"]["apprentice"] == T0 + 3 * 86400 + W
-    )  # 古い契約から消える
+    eco.labor.labor_hire(U, "miner", T0, DAY)
+    eco.labor.labor_hire(U, "miner", T0 + 3 * 86400, DAY)
+    assert eco.labor.labor_dismiss(U, "miner", T0 + 3 * 86400, DAY) == (True, "")
+    assert eco.labor.labor_state(U, T0 + 3 * 86400, DAY)["expires"]["miner"] == T0 + 3 * 86400 + W  # 古い契約から消える
 
 
 @pytest.mark.real_scope
@@ -545,7 +540,9 @@ def test_old_count_columns_migrate_to_contracts(tmp_path):
 
     reopened = open_repositories(path).for_guild(10)
     s = reopened.labor.labor_state(U, T0, DAY)
-    assert s["apprentice"] == 2 and s["miner"] == 1 and s["expires"]["miner"] == T0 + 7 * 86400  # 移行は、7日の契約
+    # v32 で旧作業員は返金クリアされる
+    assert s["workers"] == 0
+    assert reopened.wallet.balance(U) == 1000 + 2 * 150 + 520
     assert (
         reopened.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='labor'").fetchone()
         is None
@@ -566,14 +563,16 @@ class Fixed(random.Random):
 
 def test_ore_numbers_are_a_losing_bet_on_average(monkeypatch):
     monkeypatch.undo()  # 本物の作業員の稼ぎ・鉱石の数字で確かめる
-    for kind in ("apprentice", "miner", "craftsman"):
-        week_hours = lab.STOCK_HOURS * lab.CONTRACT_DAYS  # 毎日1回受け取る人の、契約の期間の働き
+    week_hours = lab.STOCK_HOURS * lab.CONTRACT_DAYS
+    # 鉱夫・鉱脈師はペリカ期待値 ~100.0〜100.5%（インフレ抑制）
+    for kind in ("miner", "prospector"):
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * week_hours
-        assert 1.0 * lab.CONTRACT_FEE[kind] < mean < 1.01 * lab.CONTRACT_FEE[kind]  # 平均の還元率は 100.5%（#365）
-        best = lab.expected_rate({kind: 1}, lab.LUCK_CAP) * week_hours
-        assert best < 1.3 * lab.CONTRACT_FEE[kind]  # 運（監督・隕石の欠片・恐竜の骨）は上限 +50% で止まる
-        base_only = lab.WORKER_RATE[kind] * week_hours
-        assert base_only < 0.7 * lab.CONTRACT_FEE[kind]  # 作業員の稼ぎだけでは、はっきり赤字
+        assert 0.995 * lab.CONTRACT_FEE[kind] <= mean <= 1.01 * lab.CONTRACT_FEE[kind]
+    # 発掘師はペリカ収支が ~80%（発掘品の対価としてペリカを消費する吐き口）
+    exc_mean = (lab.WORKER_RATE["excavator"] + lab.ore_ev("excavator")) * week_hours
+    assert 0.78 * lab.CONTRACT_FEE["excavator"] <= exc_mean <= 0.85 * lab.CONTRACT_FEE["excavator"]
+    # 賄い係は掘らない
+    assert lab.WORKER_RATE["cook"] == 0 and lab.ore_ev("cook") == 0
 
 
 def test_roll_ores_follows_the_table_and_foreman_luck():
@@ -584,12 +583,14 @@ def test_roll_ores_follows_the_table_and_foreman_luck():
     just_over = copper_p * 1.01  # 銅を超えて、銀の区間に入る
     assert _REAL_ROLL("miner", 1, 0.0, Fixed(just_over)) == {"silver": 1}
     assert _REAL_ROLL("miner", 1, 0.5, Fixed(just_over)) == {"copper": 1}  # 運がいいと、同じ値でも銅に収まる
-    assert _REAL_ROLL("foreman", 99, 0.5, Fixed(0.0)) == {}  # 監督は掘らない
+    assert _REAL_ROLL("cook", 99, 0.5, Fixed(0.0)) == {}  # 賄い係は掘らない
     legend = _REAL_ROLL(
-        "craftsman", 1, 0.0, Fixed(sum(o[3] for o in lab.ORES[:-3]) * lab.ORE_POWER["craftsman"] + 1e-9)
+        "prospector", 1, 0.0, Fixed(sum(o[3] for o in lab.ORES[:-3]) * lab.ORE_POWER["prospector"] + 1e-9)
     )
     assert legend == {"legend": 1}
-    vein = _REAL_ROLL("craftsman", 1, 0.0, Fixed(sum(o[3] for o in lab.ORES[:-2]) * lab.ORE_POWER["craftsman"] + 1e-9))
+    vein = _REAL_ROLL(
+        "prospector", 1, 0.0, Fixed(sum(o[3] for o in lab.ORES[:-2]) * lab.ORE_POWER["prospector"] + 1e-9)
+    )
     assert vein == {"vein": 1}  # 🌋大鉱脈（#365）
     assert lab.ore_gain({"gold": 2, "diamond": 1}) == 2 * lab.ORE_VALUE["gold"] + lab.ORE_VALUE["diamond"]
 
@@ -598,7 +599,7 @@ def test_settle_plan_adds_ore_value_to_the_gain(monkeypatch):
     monkeypatch.setattr(lab, "roll_ores", _REAL_ROLL)
     rng = Fixed(0.0, 0.0)  # 2時間とも、銅
     plan = lab.settle_plan([worker(1, "miner", T0 + W)], True, T0, T0 + 2 * H, 0, 0, rng)
-    assert plan["ores"] == {"copper": 2} and plan["gain"] == int(3.75 * 2) + 2 * lab.ORE_VALUE["copper"]
+    assert plan["ores"] == {"copper": 2} and plan["gain"] == int(1.0 * 2) + 2 * lab.ORE_VALUE["copper"]
 
 
 def test_ores_pile_up_until_collected_and_are_reported(eco, monkeypatch):
@@ -611,7 +612,7 @@ def test_ores_pile_up_until_collected_and_are_reported(eco, monkeypatch):
     s2 = eco.labor.labor_state(U, T0 + H, DAY)
     assert s2["ores"] == {"copper": 2, "diamond": 1}
     ores = 2 * lab.ORE_VALUE["copper"] + lab.ORE_VALUE["diamond"]
-    assert s2["pot_total"] >= ores + int(7.5)
+    assert s2["pot_total"] >= ores + 1
     got = eco.labor.labor_collect(U, T0 + H, DAY, detail=True)
     assert got["ores"] == {"copper": 2, "diamond": 1} and got["amount"] >= ores
     assert eco.labor.labor_state(U, T0 + H, DAY)["ores"] == {}
@@ -641,24 +642,28 @@ def test_old_contracts_are_refunded_and_cancelled_once_when_the_legacy_column_is
     path = str(tmp_path / "old.db")
     e = open_repositories(path)
     e.wallet.set_balance(U, 10_000, "テスト")
-    for kind in ("craftsman", "craftsman", "apprentice", "foreman"):
-        assert e.labor.labor_hire(U, kind, T0, DAY)[0]
-    balance_after_hiring = e.wallet.balance(U)
-    assert balance_after_hiring == 10_000 - 2 * FEE["craftsman"] - FEE["apprentice"] - FEE["foreman"]
-    e.db.conn.execute("PRAGMA user_version = 0")  # 旧版（legacy 列が無かった頃）として再マイグレーションさせる
+    e.db.conn.executemany(
+        "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (0, ?, ?, ?)",
+        [(U, "craftsman", T0 + 86400), (U, "apprentice", T0 + 86400), (U, "foreman", T0 + 86400)],
+    )
+    e.db.conn.execute("PRAGMA user_version = 31")
     e.db.conn.commit()
     e.db.conn.close()
 
-    again = open_repositories(path)  # 起動: 列が足され、旧契約の契約料が戻って、解約される
-    assert again.wallet.balance(U) == 10_000
+    again = open_repositories(path)  # v31 -> v32: 旧契約の契約料が返金され、解約される
+    expected = 1160 + 150 + 640
+    assert again.wallet.balance(U) == 10_000 + expected
     assert again.labor.labor_state(U, T0, DAY)["workers"] == 0
     assert any(
-        "契約料の返金" in r["reason"] and r["delta"] == 2 * FEE["craftsman"] + FEE["apprentice"] + FEE["foreman"]
+        "契約料の返金" in r["reason"] and r["delta"] == expected
         for r in again.db.conn.execute("SELECT reason, delta FROM ledger WHERE user_id=?", (U,))
     )
-    assert again.labor.labor_hire(U, "miner", T0, DAY)[0]  # 雇い直せる
+    assert again.labor.labor_hire(U, "miner", T0, DAY)[0]  # 新役職を雇い直せる
     third = open_repositories(path)  # 次の起動では、新しい契約は返金されない
-    assert third.labor.labor_state(U, T0, DAY)["miner"] == 1 and third.wallet.balance(U) == 10_000 - FEE["miner"]
+    assert (
+        third.labor.labor_state(U, T0, DAY)["miner"] == 1
+        and third.wallet.balance(U) == 10_000 + expected - FEE["miner"]
+    )
 
 
 # ------------------------------ 帝愛のピンハネ ------------------------------ #
@@ -732,17 +737,17 @@ def test_the_default_skim_is_one_percent_and_the_screens_call_it_a_charity_donat
 
 def test_cheap_coal_shows_up_often_for_every_worker_and_ignores_power_and_luck():
     assert lab.COAL_P >= 0.3 and lab.ORE_VALUE["coal"] <= 5
-    for kind in ("apprentice", "miner", "craftsman"):
+    for kind in ("miner", "prospector", "excavator"):
         any_per_hour = lab.COAL_P + sum(p * lab.ORE_POWER[kind] for o, _, _, p, v in lab.ORES if o not in lab.FLAT)
         assert any_per_hour >= 0.4  # 1時間に、4割以上の確率で、何か掘れる
     rng = random.Random(3)
-    for kind in ("apprentice", "craftsman"):
+    for kind in ("miner", "prospector"):
         n = 4000
         coal = sum(_REAL_ROLL(kind, 1, 0.0, rng).get("coal", 0) for _ in range(n)) / n
         assert abs(coal - lab.COAL_P) < 0.03  # 作業員の種類で変わらない
-    boosted = sum(_REAL_ROLL("apprentice", 1, 2.0, rng).get("coal", 0) for _ in range(4000)) / 4000
-    assert abs(boosted - lab.COAL_P) < 0.03  # 監督の運でも変わらない
-    assert _REAL_ROLL("foreman", 50, 0.0, rng) == {}  # 監督は、掘らない
+    boosted = sum(_REAL_ROLL("miner", 1, 2.0, rng).get("coal", 0) for _ in range(4000)) / 4000
+    assert abs(boosted - lab.COAL_P) < 0.03  # 運でも変わらない
+    assert _REAL_ROLL("cook", 50, 0.0, rng) == {}  # 賄い係は、掘らない
     assert list(lab.ORE_VALUE)[:1] == ["copper"] and lab.ORE_VALUE["coal"] < lab.ORE_VALUE["copper"]
 
 
@@ -793,7 +798,7 @@ def test_finds_are_logged_with_time_and_worker_and_shown_without_coal(eco, monke
     field = next(
         f for f in panel_embed(eco.labor.labor_state(U, T0 + 3 * H, DAY)).fields if must(f.name).startswith("📜")
     )
-    assert "坑夫" in must(field.value) and "ダイヤ" in must(field.value) and "石炭" not in must(field.value)
+    assert "鉱夫" in must(field.value) and "ダイヤ" in must(field.value) and "石炭" not in must(field.value)
     eco.labor.labor_collect(U, T0 + 3 * H, DAY)
     assert eco.labor.labor_state(U, T0 + 3 * H, DAY)["finds"] == []  # 受け取ると、画面には出なくなる
 
@@ -868,26 +873,22 @@ def test_click_log_keeps_working_across_hours(eco):
 def test_contract_is_one_day_and_the_ore_numbers_scale_to_one_day(monkeypatch):
     monkeypatch.undo()  # 本物の作業員の稼ぎ・鉱石の数字で確かめる
     assert lab.CONTRACT_DAYS == 1 and lab.STOCK_HOURS == 24.0
-    for kind in (
-        "apprentice",
-        "miner",
-        "craftsman",
-    ):  # 1日の平均は、契約料の 100.5%（#365）
+    for kind in ("miner", "prospector"):
         mean = (lab.WORKER_RATE[kind] + lab.ore_ev(kind)) * 24
-        assert 1.0 * lab.CONTRACT_FEE[kind] < mean < 1.01 * lab.CONTRACT_FEE[kind], kind
+        assert 0.995 * lab.CONTRACT_FEE[kind] <= mean <= 1.01 * lab.CONTRACT_FEE[kind], kind
 
 
 def test_ordinary_workers_find_relics_by_chance_and_the_foreman_does_not_dig():
     rng = random.Random(4)
-    assert "archaeologist" not in lab.WORKERS  # 専用の作業員は、いない
-    assert _REAL_RELICS("foreman", 5000, 0.0, rng) == {}  # 監督は、探さない
-    for kind in ("apprentice", "miner", "craftsman"):
+    assert _REAL_RELICS("miner", 5000, 0.0, rng) == {}  # 鉱夫は発掘品を探さない
+    assert _REAL_RELICS("cook", 5000, 0.0, rng) == {}  # 賄い係は探さない
+    for kind in ("prospector", "excavator"):
         found = _REAL_RELICS(kind, 20000, 0.0, rng)
         assert found and all(i in {r[0] for r in lab.RELICS} for i in found), kind
-    total = {k: sum(_REAL_RELICS(k, 60000, 0.0, rng).values()) for k in ("apprentice", "miner", "craftsman")}
-    assert total["apprentice"] < total["miner"] < total["craftsman"]  # 上位の作業員ほど、見つけやすい
-    per_hour = sum(r[3] for r in lab.RELICS) * lab.RELIC_POWER["craftsman"]
-    assert 0.002 < per_hour < 0.005  # 職人1人で、2週間に1つほど
+    total = {k: sum(_REAL_RELICS(k, 60000, 0.0, rng).values()) for k in ("prospector", "excavator")}
+    assert total["prospector"] < total["excavator"]  # 発掘師が最も見つけやすい
+    per_hour = sum(r[3] for r in lab.RELICS) * lab.RELIC_POWER["excavator"]
+    assert 0.002 < per_hour < 0.005  # 発掘師1人で、2週間に1つほど
 
 
 def test_relic_table_is_ordered_by_rarity_and_price_range_is_the_list_band():
@@ -904,8 +905,8 @@ def test_relic_table_is_ordered_by_rarity_and_price_range_is_the_list_band():
 
 def test_foreman_luck_raises_relic_chances_too():
     rng = random.Random(8)
-    plain = sum(sum(_REAL_RELICS("craftsman", 1, 0.0, rng).values()) for _ in range(200000))
-    lucky = sum(sum(_REAL_RELICS("craftsman", 1, 1.0, rng).values()) for _ in range(200000))
+    plain = sum(sum(_REAL_RELICS("excavator", 1, 0.0, rng).values()) for _ in range(200000))
+    lucky = sum(sum(_REAL_RELICS("excavator", 1, 1.0, rng).values()) for _ in range(200000))
     assert lucky > plain * 1.5
 
 
@@ -937,14 +938,14 @@ def test_relics_show_on_the_screens_and_a_big_relic_is_announced_publicly(eco, m
     monkeypatch.setattr(
         lab,
         "roll_relics",
-        lambda kind, h, luck, rng: {"tear": 1, "fossil": 1} if kind == "craftsman" and h > 0 else {},
+        lambda kind, h, luck, rng: {"tear": 1, "fossil": 1} if kind == "excavator" and h > 0 else {},
     )
     eco.wallet.credit(U, 5_000, "テスト")
-    eco.labor.labor_hire(U, "craftsman", T0, DAY)
+    eco.labor.labor_hire(U, "excavator", T0, DAY)
     eco.labor.labor_click(U, T0 + H, DAY)
     state = eco.labor.labor_state(U, T0 + H, DAY)
     assert "発掘品" in text(labor_cog.panel_embed(state)) and "竜の涙" in text(labor_cog.panel_embed(state))
-    assert "発掘品" in text(labor_cog.hire_embed(state))  # 雇用の画面に、「まれに発掘品」と出る
+    assert "発掘品" in text(labor_cog.hire_embed(state))
     assert "目安" in labor_cog.finds_text(state["finds"])
     view = make_view(eco)
     sent = []
@@ -963,10 +964,10 @@ def test_relics_show_on_the_screens_and_a_big_relic_is_announced_publicly(eco, m
 
 def test_collect_button_works_when_only_relics_are_waiting(eco, monkeypatch):
     monkeypatch.setattr(
-        lab, "roll_relics", lambda kind, h, luck, rng: {"fossil": 1} if kind == "craftsman" and h > 0 else {}
+        lab, "roll_relics", lambda kind, h, luck, rng: {"fossil": 1} if kind == "excavator" and h > 0 else {}
     )
     eco.wallet.credit(U, 5_000, "テスト")
-    eco.labor.labor_hire(U, "craftsman", T0, DAY)
+    eco.labor.labor_hire(U, "excavator", T0, DAY)
     eco.labor.labor_click(U, T0 + H, DAY)
     eco.labor.labor_collect(U, T0 + H, DAY)  # クリックの稼ぎと、最初の発掘品を、先に受け取る
     eco.labor.labor_click(U, T0 + 3 * H, DAY)  # 触れると、次の分が決済される（発掘品が入る）
@@ -1036,7 +1037,7 @@ def test_the_wage_setting_is_gone_and_workers_do_not_quit(eco):
     assert not hasattr(lab, "WAGES") and not hasattr(lab, "WAGE_MULT") and not hasattr(lab, "QUIT_PER_DAY")
     assert not hasattr(eco.labor, "labor_set_wage")
     eco.wallet.credit(U, 5_000, "テスト")
-    for kind in ("apprentice", "miner", "craftsman"):
+    for kind in ("miner", "prospector", "excavator"):
         eco.labor.labor_hire(U, kind, T0, DAY)
     plan = lab.settle_plan([worker(1, "miner", T0 + W)], True, T0, T0 + 10 * H, 0, 0, random.Random(1))
     assert "quit" not in plan
@@ -1317,9 +1318,9 @@ def test_default_labor_skim_is_zero_and_tax_tracks_net_income_excluding_upgrades
     assert teiai.LABOR_SKIM_RATE == 0.0
     eco.wallet.credit(U, 50_000, "テスト")
     # 1. 作業員契約 (-cost) は経費として計上される
-    ok, _ = eco.labor.labor_hire(U, "craftsman", T0, DAY)
+    ok, _ = eco.labor.labor_hire(U, "prospector", T0, DAY)
     assert ok
-    fee = lab.contract_fee("craftsman")
+    fee = lab.contract_fee("prospector")
     # 2. 工具強化・寮強化は設備投資なので課税損益に含まれない
     assert eco.labor.labor_upgrade(U, "pick", T0 + 1, DAY)[0]
     assert eco.labor.labor_dorm(U, T0 + 2, DAY)[0]
@@ -1347,8 +1348,8 @@ def test_daily_collect_and_pot_auto_renew_produce_identical_weekly_taxable_incom
     u_daily, u_pot = 101, 102
     for uid in (u_daily, u_pot):
         eco.wallet.credit(uid, 50_000, "テスト")
-        assert eco.labor.labor_hire(uid, "craftsman", T0, DAY)[0]
-        # 両者のポットに同額 2,000（契約料 1,160 を上回る額）を入れて比較する
+        assert eco.labor.labor_hire(uid, "prospector", T0, DAY)[0]
+        # 両者のポットに同額 2,000（契約料 1,100 を上回る額）を入れて比較する
         eco.db.conn.execute("UPDATE labor_pot SET pot = pot + 2000 WHERE user_id=?", (uid,))
     eco.db.conn.commit()
 
@@ -1370,7 +1371,7 @@ def test_daily_collect_and_pot_auto_renew_produce_identical_weekly_taxable_incom
 
 # ----------------------------- #393: 作業員収支 60% 時給＋鉱石グラデーション（期待値 100.5%） ----------------------------- #
 def test_worker_ev_is_60pct_wage_plus_ores_totaling_100_5pct_with_monotonic_ore_probs():
-    """#393: 全職種で時給 60% 戻り＋鉱石 40.5%＝期待値 100.5% かつ鉱石確率は価値昇順で単調減少する。"""
+    """4役職のインフレ抑制収支（鉱夫100%・鉱脈師100.5%・発掘師80%・賄い係0%）と単調減少鉱石確率を検証する。"""
     from domain.ports import get_catalogs
 
     cfg = get_catalogs().labor()
@@ -1383,10 +1384,10 @@ def test_worker_ev_is_60pct_wage_plus_ores_totaling_100_5pct_with_monotonic_ore_
     base_scaled_24h = sum(v * p * 24.0 for _, v, p in scaled)
     coal_val = next(o.value for o in cfg.ores if o.id == "coal")
     coal_24h = cfg.coal_p * coal_val * 24.0
-    for w in cfg.workers:
-        if w.key == "foreman":
-            continue
-        wage_24h = w.rate * 24.0
-        assert wage_24h / w.contract_fee == pytest.approx(0.60, abs=0.005)
-        total_ev = wage_24h + coal_24h + base_scaled_24h * w.ore_power
-        assert total_ev / w.contract_fee == pytest.approx(1.005, abs=0.002)
+    by_key = {w.key: w for w in cfg.workers}
+    assert set(by_key) == {"miner", "prospector", "excavator", "cook"}
+    for key, (lo, hi) in (("miner", (0.995, 1.005)), ("prospector", (1.00, 1.01)), ("excavator", (0.78, 0.85))):
+        w = by_key[key]
+        total_ev = w.rate * 24.0 + coal_24h + base_scaled_24h * w.ore_power
+        assert lo <= total_ev / w.contract_fee <= hi, key
+    assert by_key["cook"].rate == 0 and by_key["cook"].ore_power == 0 and by_key["cook"].relic_power == 0

@@ -145,7 +145,11 @@ class LaborRepo(ScopedRepo, ILaborRepo):
         row["_has_upgrades"] = has_upgrades
         buffs = self._relics.relic_buffs_for(guild_id, user_id)
         row["_buffs"] = buffs
-        row["fatigue"] = labor_mod.fatigue_now(row["fatigue"], row["fatigue_at"], now, buffs.get("recovery", 0.0))
+        workers = self._workers_of(guild_id, user_id)
+        cooks = sum(1 for w in workers if w["kind"] == "cook" and w["expires_at"] > now)
+        row["fatigue"] = labor_mod.fatigue_now(
+            row["fatigue"], row["fatigue_at"], now, buffs.get("recovery", 0.0) + labor_mod.cook_recovery(cooks)
+        )
         row["fatigue_at"] = now
         self._idle_settle(guild_id, user_id, row, now, buffs, rng)
         return row
@@ -329,10 +333,9 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             gid = self._g()
             row, _, _ = self._load_labor_row(gid, user_id, day)
             buffs = self._relics.relic_buffs_for(gid, user_id)
-            row["fatigue"] = labor_mod.fatigue_now(row["fatigue"], row["fatigue_at"], now, buffs.get("recovery", 0.0))
+            workers = self._workers_of(gid, user_id)
             bal = self._scalar("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (gid, user_id))
             row["balance"] = bal if bal is not None else 0
-            workers = self._workers_of(gid, user_id)
             plan = labor_mod.settle_plan(
                 workers,
                 bool(row["renew"]),
@@ -350,11 +353,17 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             renewed = dict(plan["renewed"])
             stay = [{**w, "expires_at": renewed.get(w["id"], w["expires_at"])} for w in workers if w["id"] not in gone]
             _set_counts(row, stay)
+            row["fatigue"] = labor_mod.fatigue_now(
+                row["fatigue"],
+                row["fatigue_at"],
+                now,
+                buffs.get("recovery", 0.0) + labor_mod.cook_recovery(row["cook"]),
+            )
             row["workers"] = len(stay)
             row["slots"] = labor_mod.slots(row["dorm"])
             row["rate"] = labor_mod.expected_rate(
                 _counts(row),
-                labor_mod.total_luck(row["foreman"], buffs.get("luck", 0.0) + buffs.get("wage", 0.0)),
+                labor_mod.total_luck(0, buffs.get("luck", 0.0) + buffs.get("wage", 0.0)),
             )  # 鉱石を含めた見込み（時給はなく、当たり次第でぶれる）
             row["idle_pending"] = plan["gain"]  # まだ数えていない、作業員の稼ぎ（見込み）
             row["pot_total"] = row["pot"] + plan["gain"] - plan["pot_spent"]

@@ -120,7 +120,8 @@ class LaborCatalogContract:
     terrain_silver_mult: int
     workers: tuple[WorkerContract, ...]
     contract_days: int
-    foreman_luck: float
+    cook_recovery: float
+    cook_recovery_cap: float
     luck_cap: float
     coal_p: float
     ores: tuple[OreContract, ...]

@@ -61,38 +61,39 @@ terrain_fatigue_cut: 0.20
 terrain_silver_mult: 2
 
 workers:
-  - key: apprentice
-    name: "見習い"
-    mark: "🧒"
-    rate: 3.75  # 時給 60.0% 戻り + 鉱石 40.5% = 期待値 100.5%（#393）
-    contract_fee: 150
-    ore_power: 0.0725
-    relic_power: 0.5
   - key: miner
-    name: "坑夫"
+    name: "鉱夫"
     mark: "👷"
-    rate: 13.0  # 同上（時給 60.0% 戻り）
-    contract_fee: 520
-    ore_power: 0.4124
-    relic_power: 0.8
-  - key: craftsman
-    name: "職人"
-    mark: "🧑‍🔧"
-    rate: 29.0  # 同上（時給 60.0% 戻り）
-    contract_fee: 1160
-    ore_power: 1.0
+    rate: 13.33  # 安定型: 時給 80.0% 戻り + 鉱石 20.0% = 期待値 100.0%（発掘品 0）
+    contract_fee: 400
+    ore_power: 0.1161
+    relic_power: 0.0
+  - key: prospector
+    name: "鉱脈師"
+    mark: "💎"
+    rate: 16.0   # 鉱石ロマン型: 時給 34.9% + 鉱石 65.6% = 期待値 100.5%
+    contract_fee: 1100
+    ore_power: 1.5712
+    relic_power: 0.2
+  - key: excavator
+    name: "発掘師"
+    mark: "🏺"
+    rate: 9.4    # 発掘品特化型: ペリカ期待値 80.1%（吐き口）+ 発掘品 1.0
+    contract_fee: 900
+    ore_power: 1.0574
     relic_power: 1.0
-  - key: foreman
-    name: "監督"
-    mark: "🕴️"
-    rate: 0
-    contract_fee: 640
+  - key: cook
+    name: "賄い係"
+    mark: "🍛"
+    rate: 0      # 手掘り支援型: 疲労回復速度 +25%/人（上限 +60%）
+    contract_fee: 350
     ore_power: 0.0
     relic_power: 0.0
 
 contract_days: 1
-foreman_luck: 0.25
-luck_cap: 0.5  # 運（監督・隕石の欠片・恐竜の骨）の合計の上限。監督を積むほど黒字にならないよう止める（#365）
+cook_recovery: 0.25
+cook_recovery_cap: 0.60
+luck_cap: 0.5  # 運（発掘品: 隕石の欠片・恐竜の骨）の合計の上限
 coal_p: 0.40
 
 ores:
@@ -185,7 +186,7 @@ relics:   # 回収後に、目安の価値を約 1/3・出る確率を 1/2 に�
 relic_big: ["crown", "tear"]
 
 slots_base: 5
-dorm_cost: [2000, 6000, 15000, 40000, 100000]
+dorm_cost: [2000, 5000, 12000, 25000, 50000]
 dorm_max: 5
 stock_hours: 24.0
 

@@ -363,7 +363,7 @@ def test_run_settles_pending_worker_wages_and_production_before_compressing(db):
             (G, RICH, now - 6 * 3600, today),
         )
         conn.execute(
-            "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (?, ?, 'craftsman', ?)",
+            "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (?, ?, 'prospector', ?)",
             (G, RICH, now + 86400),
         )
         conn.execute(

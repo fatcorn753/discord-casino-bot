@@ -180,7 +180,8 @@ WORKER_MARK = {w.key: w.mark for w in _CFG.workers}
 WORKER_RATE = {w.key: w.rate for w in _CFG.workers}
 CONTRACT_DAYS = _CFG.contract_days
 CONTRACT_FEE = {w.key: w.contract_fee for w in _CFG.workers}
-FOREMAN_LUCK = _CFG.foreman_luck
+COOK_RECOVERY = _CFG.cook_recovery
+COOK_RECOVERY_CAP = _CFG.cook_recovery_cap
 LUCK_CAP = _CFG.luck_cap
 
 COAL_P = _CFG.coal_p
@@ -229,13 +230,14 @@ def dorm_spent(level: int) -> int:
     return sum(DORM_COST[: clamp_dorm(level)])
 
 
-def foreman_luck(foremen: int) -> float:
-    return FOREMAN_LUCK * max(0, foremen)
+def cook_recovery(cooks: int) -> float:
+    """賄い係による手掘り疲労回復速度の上がり幅（COOK_RECOVERY_CAP で頭打ち）。"""
+    return min(COOK_RECOVERY_CAP, COOK_RECOVERY * max(0, cooks))
 
 
-def total_luck(foremen: int, bonus: float = 0.0) -> float:
-    """監督の運と発掘品（☄️隕石の欠片・🦴恐竜の骨）の運の合計。LUCK_CAP で止める（稼ぎが鉱石だけなので、運を積むほど黒字にならないように）。"""
-    return min(LUCK_CAP, foreman_luck(foremen) + max(0.0, bonus))
+def total_luck(_foremen: int = 0, bonus: float = 0.0) -> float:
+    """発掘品（☄️隕石の欠片・🦴恐竜の骨）の運の合計。LUCK_CAP で止める。"""
+    return min(LUCK_CAP, max(0.0, bonus))
 
 
 def expected_rate(counts: dict[str, int], luck: float = 0.0) -> float:
@@ -367,7 +369,7 @@ def settle_plan(
     renewed_ids = {i for i, _ in renewed}
     staying = active + [w for w in expired if w["id"] in renewed_ids]
     gain = idle_rate(counts_of(staying)) * hours
-    luck = total_luck(counts_of(staying)["foreman"], luck_bonus + wage_bonus)
+    luck = total_luck(0, luck_bonus + wage_bonus)
     relic_luck = luck + max(0.0, relic_luck_bonus)
     ores: dict[str, int] = {}
     relics: dict[str, int] = {}  # 作業員が見つけた発掘品 {ショップの品のID: 個数}

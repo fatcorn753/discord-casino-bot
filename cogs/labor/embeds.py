@@ -158,11 +158,14 @@ def hire_embed(state: LaborState, note: str = "") -> discord.Embed:
         value="**オン**\n切れたら、貯まった稼ぎから契約料を払う" if state["renew"] else "**オフ**\n切れたら、退職する",
         inline=True,
     )
+    role_desc = {
+        "miner": f"安定稼ぎ（時給 {lab.WORKER_RATE['miner']:g}/時＋鉱石。発掘品なし）",
+        "prospector": f"レア鉱石ロマン（時給 {lab.WORKER_RATE['prospector']:g}/時＋高確率で鉱石）",
+        "excavator": f"発掘品特化（時給 {lab.WORKER_RATE['excavator']:g}/時＋鉱石＋発掘品を狙う）",
+        "cook": f"手掘り支援（疲労回復 +{lab.COOK_RECOVERY:.0%}/人・最大 +{lab.COOK_RECOVERY_CAP:.0%}）",
+    }
     for k in lab.WORKERS:
-        if k == "foreman":
-            gain = f"レア鉱石・発掘品が出やすい +{lab.FOREMAN_LUCK:.0%}（{round(lab.LUCK_CAP / lab.FOREMAN_LUCK)}人で効果が最大に）"
-        else:
-            gain = f"稼ぎ {lab.WORKER_RATE[k]:g}/時 ＋ 鉱石 ＋ まれに発掘品"
+        gain = role_desc.get(k, f"稼ぎ {lab.WORKER_RATE[k]:g}/時")
         until = f"\n契約が切れる: <t:{int(state['expires'][k])}:R>" if state["expires"].get(k) else ""
         e.add_field(
             name=f"{lab.WORKER_MARK[k]} {lab.WORKER_NAME[k]} ×{state[k]}",

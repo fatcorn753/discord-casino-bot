@@ -433,10 +433,10 @@ class LaborState(TypedDict):
     renew: int
     ores: dict[str, int]  # 決算ずみの鉱石 {鉱石: 個数}
     relics: dict[str, int]  # 決算ずみの発掘品 {品のID: 個数}
-    apprentice: int
     miner: int
-    craftsman: int
-    foreman: int
+    prospector: int
+    excavator: int
+    cook: int
     balance: int  # 手元の残高
     workers: int  # 雇っている作業員の数
     slots: int  # 雇える枠（寮の広さ）

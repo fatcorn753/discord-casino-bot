@@ -114,13 +114,13 @@ def test_bone_raises_crit_pay_without_changing_idle_wage(eco, monkeypatch):
 
 
 def test_meteor_raises_relic_luck_without_changing_ore_or_wage():
-    worker = [{"id": 1, "kind": "craftsman", "expires_at": 9e9}]
+    worker = [{"id": 1, "kind": "excavator", "expires_at": 9e9}]
     base = lab.settle_plan(worker, True, 0.0, 10 * H, 0, 0, random.Random(1))
     boosted = lab.settle_plan(worker, True, 0.0, 10 * H, 0, 0, random.Random(1), relic_luck_bonus=0.50)
     assert boosted["ores"] == base["ores"] and boosted["gain"] == base["gain"]
     rng = random.Random(7)
-    a = sum(sum(lab.roll_relics("craftsman", 24, 0.0, rng).values()) for _ in range(5000))
-    b = sum(sum(lab.roll_relics("craftsman", 24, 0.50, rng).values()) for _ in range(5000))
+    a = sum(sum(lab.roll_relics("excavator", 24, 0.0, rng).values()) for _ in range(5000))
+    b = sum(sum(lab.roll_relics("excavator", 24, 0.50, rng).values()) for _ in range(5000))
     assert b > a * 1.25
 
 
