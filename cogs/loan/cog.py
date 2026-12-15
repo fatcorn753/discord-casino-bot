@@ -87,12 +87,15 @@ class LoanCog(commands.Cog, ILoanButtonBridge):
 
     async def _save_message_id(self, guild_id: int, loan_id: int, interaction: discord.Interaction, kind: str) -> None:
         try:
-            self._loans.set_message(guild_id, loan_id, (await interaction.original_response()).id)
+            msg = await interaction.original_response()
+            self._loans.set_message(guild_id, loan_id, msg.id)
         except discord.HTTPException as exc:  # 投稿は出ている。ボタンは番号で動くが、あとから書き換えられなくなる
             logthrottle.warn(
                 ("loan-msg", interaction.guild_id),
                 f"貸付の{kind}の投稿番号を保存できません: loan={loan_id}: {exc!r}",
             )
+            return
+        await ui.pin_message(msg, log_key=("loan-pin", guild_id), label=f"貸付の{kind}")
 
     @group.command(name="提案", description="相手にペリカを貸す提案を出す")
     @app_commands.rename(member="相手", principal="金額", rate="日利", days="期間")
@@ -304,6 +307,7 @@ class LoanCog(commands.Cog, ILoanButtonBridge):
             await msg.edit(embed=embed, view=None)
         except discord.HTTPException:
             pass
+        await ui.unpin_message(msg, log_key=("loan-unpin", guild.id), label="貸付の投稿")
 
     async def _say(self, guild: discord.Guild, loan: Mapping[str, Any], text: str) -> None:
         channel = (guild.get_channel(loan["channel_id"]) if loan["channel_id"] else None) or announce_channel(
