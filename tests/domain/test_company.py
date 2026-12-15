@@ -245,7 +245,8 @@ def test_change_kind_resets_level_and_stock(eco):
     assert eco.company.company_change_kind(U, "farm", later) == (True, "")
     c = eco.company.company_get(U, later)
     assert c["kind"] == "farm" and c["level"] == 1 and c["stock"] == 0
-    assert c["funds"] == co.INITIAL_CAPITAL + 1_000_000 - co.BUILD_COSTS[1] - co.BUILD_COSTS[0]
+    refund = int(co.invested(2) * 0.50)
+    assert c["funds"] == co.INITIAL_CAPITAL + 1_000_000 - co.BUILD_COSTS[1] + refund - co.BUILD_COSTS[0]
 
 
 # ----------------------------- 維持費・変動費・倒産 ----------------------------- #

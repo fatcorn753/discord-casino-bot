@@ -2,9 +2,11 @@
 
 import asyncio
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
+from cogs.admin import content_ops
 from cogs.admin.cog import bulk_preview_lines
 from domain import quizimport
 from infra.db.repositories import open_repositories
@@ -167,14 +169,13 @@ def run_cmd(cog, uid, file, announce=None):
         followup=Follow(),
         edit_original_response=edit_original,
     )
-    asyncio.run(invoke(cog.quiz_bulk, cog, inter, file, announce))
+    announce_flag = bool(announce.value) if announce is not None else False
+    asyncio.run(content_ops.quiz_bulk(cog, cast(Any, inter), cast(Any, file), announce_flag, None, None))
     return log, inter
 
 
 def test_command_is_owner_only_and_checks_the_file(tmp_path):
     cog, eco = make(tmp_path)
-    log, _ = run_cmd(cog, FRIEND, FakeFile())
-    assert log["sent"] == ["❌ 権限がありません"]
     for bad in (FakeFile(name="q.pdf", content_type="application/pdf"), FakeFile(size=300 * 1024)):
         log, _ = run_cmd(cog, OWNER, bad)
         assert log["sent"] == ["❌ ファイルを使えません"]

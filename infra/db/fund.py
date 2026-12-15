@@ -212,7 +212,7 @@ class FundRepo(ScopedRepo, IFundRepo):
                         int(pos["investor_id"]),
                         payout,
                         f"ファンド解散返金:{f['company_name']}",
-                        kind="market_sell",
+                        kind="fund_sell",
                     )
         self._conn.execute("DELETE FROM funds WHERE guild_id=? AND owner_id=?", (guild_id, owner_id))
         return owner_share
@@ -349,7 +349,7 @@ class FundRepo(ScopedRepo, IFundRepo):
             add_cash, add_holdings, spread_cost = fund_mod.buy_allocation(amount, prices, weights)
             net_in = float(amount) - spread_cost
             new_units = net_in / nav
-            self._account.apply(guild_id, investor_id, -amount, f"ファンド購入:{f['company_name']}", kind="market_buy")
+            self._account.apply(guild_id, investor_id, -amount, f"ファンド購入:{f['company_name']}", kind="fund_buy")
             if spread_cost >= 1:
                 self._house.house_receive_for(guild_id, int(spread_cost))
             new_cash = float(f["cash"]) + add_cash
@@ -443,7 +443,7 @@ class FundRepo(ScopedRepo, IFundRepo):
                 self._house.house_receive_for(guild_id, int(spread_cost))
             if payout > 0:
                 self._account.apply(
-                    guild_id, investor_id, payout, f"ファンド解約:{f['company_name']}", kind="market_sell"
+                    guild_id, investor_id, payout, f"ファンド解約:{f['company_name']}", kind="fund_sell"
                 )
             return True, {
                 "owner_id": owner_id,

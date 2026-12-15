@@ -624,15 +624,17 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 return False, fail("company_change_has_bonds")
             if from_fund and self._fund_has_external is not None and self._fund_has_external(gid, user_id):
                 return False, fail("fund_change_has_investors")
-            refund = (
-                self._fund_close(gid, user_id)
-                if from_fund and self._fund_close is not None
-                else int(company_mod.invested(c["level"]) * fund_mod.CHANGE_REFUND_RATE)
-            )
+            if from_fund:
+                refund = self._fund_close(gid, user_id) if self._fund_close is not None else 0
+            else:
+                target_refund = int(company_mod.invested(c["level"]) * fund_mod.CHANGE_REFUND_RATE)
+                refund = min(target_refund, self._house.house_balance_for(gid))
             avail = c["funds"] + refund
             if to_fund:
                 if avail < fund_mod.MIN_SEED:
                     return False, fail("company_funds_short", need=fund_mod.MIN_SEED, funds=avail)
+                if not from_fund and refund > 0:
+                    self._house.house_pay_for(gid, refund)
                 c["funds"], c["kind"], c["level"], c["stock"] = 0, fund_mod.FUND_KIND, 1, 0.0
                 c["paused"], c["unpaid_days"], c["stock_ts"] = 0, 0, now
                 self._save(c)
@@ -642,6 +644,8 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             cost = company_mod.BUILD_COSTS[0]
             if avail < cost:
                 return False, fail("company_funds_short", need=cost, funds=avail)
+            if not from_fund and refund > 0:
+                self._house.house_pay_for(gid, refund)
             c["funds"] = avail - cost
             c["kind"], c["level"], c["stock"], c["stock_ts"] = kind, 1, 0.0, now
             c["paused"], c["unpaid_days"] = 0, 0

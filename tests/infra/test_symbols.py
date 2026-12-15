@@ -197,7 +197,7 @@ def test_old_single_symbol_tables_become_cs_without_losing_rows(tmp_path):
 
 # ----------------------------- コマンド ----------------------------- #
 def test_securities_group_has_four_commands_and_order_is_consolidated_by_kind():
-    assert {c.name for c in MarketCog.group.commands} == {"注文", "保有", "市況", "決済"}
+    assert {c.name for c in MarketCog.group.commands} == {"注文", "保有", "市況", "決済", "ファンド"}
     assert {c.name for c in MarketCog.order_group.commands} == {"株", "オプション", "ペア", "債券"}  # #157
     for command in MarketCog.order_group.commands:  # 債券は銘柄の選択肢に混ざらない(#79)
         assert isinstance(command, app_commands.Command)
