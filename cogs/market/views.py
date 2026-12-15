@@ -1,5 +1,6 @@
 """`/証券` の保有・市況・オプション画面（View / Modal）。"""
 
+import io
 from typing import TYPE_CHECKING
 
 import discord
@@ -221,16 +222,22 @@ class MarketView(ui.OwnerView):
 
         return callback
 
-    def _embed(self) -> discord.Embed:
+    def _payload(self) -> tuple[discord.Embed, list[discord.File]]:
         if self.symbol is None:
-            return self.cog.summary_embed(self.guild_id)
-        return self.cog.chart_embed(self.period, guild_id=self.guild_id, symbol=self.symbol)
+            embed, png = self.cog.summary_payload(self.guild_id)
+            files = [discord.File(io.BytesIO(png), filename="market_summary.png")] if png is not None else []
+            return embed, files
+        embed, png = self.cog.chart_payload(self.period, guild_id=self.guild_id, symbol=self.symbol)
+        files = [discord.File(io.BytesIO(png), filename="market_chart.png")] if png is not None else []
+        return embed, files
 
     async def _on_symbol(self, interaction: discord.Interaction):
         value = self.symbol_select.values[0]
         self.symbol = None if value == "all" else value
-        await interaction.response.edit_message(embed=self._embed(), view=self)
+        embed, files = self._payload()
+        await interaction.response.edit_message(embed=embed, attachments=files, view=self)
 
     async def _on_period(self, interaction: discord.Interaction):
         self.period = self.period_select.values[0]
-        await interaction.response.edit_message(embed=self._embed(), view=self)
+        embed, files = self._payload()
+        await interaction.response.edit_message(embed=embed, attachments=files, view=self)

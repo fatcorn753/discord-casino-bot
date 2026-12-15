@@ -1,5 +1,6 @@
 """/証券（注文・保有・市況・決済）— 4銘柄（CSトークン・TEIO重工・NUMAバイオ・GOLD地金）と債券の売買、価格のチャート。"""
 
+import io
 import logging
 import random
 from typing import TYPE_CHECKING, Any
@@ -20,6 +21,7 @@ from cogs.market.embeds import (
     summary_embed,
 )
 from cogs.market.fund_views import FundPanel
+from cogs.market.market_chart import render_market_chart, render_market_summary_chart
 from cogs.market.views import HoldingsView, MarketView
 from cogs.market.views import OptionAmountModal as OptionAmountModal
 from cogs.shared import logthrottle, ui
@@ -152,7 +154,7 @@ class MarketCog(commands.Cog):
             _log.warning(f"古いチャート掲示の後始末に失敗: {exc!r}")
 
     # ------------------------------ 表示 ------------------------------ #
-    def chart_embed(
+    def chart_payload(
         self,
         period: str = "24h",
         title_prefix: str = "",
@@ -160,7 +162,7 @@ class MarketCog(commands.Cog):
         live_until: float | None = None,
         ended: bool = False,
         symbol: str = market.DEFAULT,
-    ) -> discord.Embed:
+    ) -> tuple[discord.Embed, bytes | None]:
         now = self._market_svc.clock.now_ts()
         _label, seconds = market.PERIODS[period]
         hist = self._market_svc.market_history(now - seconds, symbol)
@@ -168,7 +170,9 @@ class MarketCog(commands.Cog):
         hist_24h = self._market_svc.histories(CORRELATION_MINUTES, now)
         holders = self._market_svc.crypto_holders(guild_id, HOLDER_ROWS, symbol) if guild_id is not None else ()
         shorts = self._market_svc.short_holders(guild_id, HOLDER_ROWS, symbol) if guild_id is not None else ()
-        return chart_embed(
+        tz = float(self._config.get("utc_offset_hours", 9.0))
+        png = render_market_chart(symbol, period, hist, tz_hours=tz)
+        embed = chart_embed(
             symbol,
             period,
             hist,
@@ -180,9 +184,25 @@ class MarketCog(commands.Cog):
             live_until=live_until,
             ended=ended,
             now=now,
+            use_image=png is not None,
         )
+        return embed, png
 
-    def summary_embed(self, guild_id: int | None = None) -> discord.Embed:
+    def chart_embed(
+        self,
+        period: str = "24h",
+        title_prefix: str = "",
+        guild_id: int | None = None,
+        live_until: float | None = None,
+        ended: bool = False,
+        symbol: str = market.DEFAULT,
+    ) -> discord.Embed:
+        embed, _ = self.chart_payload(
+            period, title_prefix=title_prefix, guild_id=guild_id, live_until=live_until, ended=ended, symbol=symbol
+        )
+        return embed
+
+    def summary_payload(self, guild_id: int | None = None) -> tuple[discord.Embed, bytes | None]:
         now = self._market_svc.clock.now_ts()
         hist_24h = self._market_svc.histories(CORRELATION_MINUTES, now)
         latest = self._market_svc.latest_prices()
@@ -196,9 +216,25 @@ class MarketCog(commands.Cog):
         margin_rates = self._market_svc.margin_rates_info(guild_id, now) if guild_id else None
         rumor_rows = self._market_svc.rumors(now)  # #155: 流れている噂
         pin_map = self._market_svc.pin_map(now)
-        return summary_embed(
-            hist_24h, latest, upcoming, ev_rows, alert_histories, cut_rows, now, margin_rates, rumor_rows, pin_map
+        png = render_market_summary_chart(hist_24h, latest)
+        embed = summary_embed(
+            hist_24h,
+            latest,
+            upcoming,
+            ev_rows,
+            alert_histories,
+            cut_rows,
+            now,
+            margin_rates,
+            rumor_rows,
+            pin_map,
+            use_image=png is not None,
         )
+        return embed, png
+
+    def summary_embed(self, guild_id: int | None = None) -> discord.Embed:
+        embed, _ = self.summary_payload(guild_id)
+        return embed
 
     @group.command(
         name="市況", description=f"価格・連動・チャート。銘柄を選ぶと、{LIVE_MINUTES}分間、自動で更新するチャートを出す"
@@ -217,16 +253,24 @@ class MarketCog(commands.Cog):
         gid = ui.guild_id_of(interaction)
         if symbol is None:
             view = MarketView(self, interaction.user.id, gid, period.value if period else "24h")
-            return await interaction.response.send_message(embed=self.summary_embed(gid), view=view, ephemeral=True)
+            embed, png = self.summary_payload(gid)
+            if png is not None:
+                chart = discord.File(io.BytesIO(png), filename="market_summary.png")
+                return await interaction.response.send_message(embed=embed, file=chart, view=view, ephemeral=True)
+            return await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
         await self._post_chart(interaction, symbol.value, period.value if period else "24h")
 
     async def _post_chart(self, interaction: discord.Interaction, sym: str, key: str) -> None:
         now = self._market_svc.clock.now_ts()
         gid = ui.guild_id_of(interaction)
-        await interaction.response.send_message(
-            embed=self.chart_embed(key, guild_id=gid, live_until=now + LIVE_MINUTES * 60, symbol=sym),
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        embed, png = self.chart_payload(key, guild_id=gid, live_until=now + LIVE_MINUTES * 60, symbol=sym)
+        if png is not None:
+            chart = discord.File(io.BytesIO(png), filename="market_chart.png")
+            await interaction.response.send_message(
+                embed=embed, file=chart, allowed_mentions=discord.AllowedMentions.none()
+            )
+        else:
+            await interaction.response.send_message(embed=embed, allowed_mentions=discord.AllowedMentions.none())
         try:
             message = await interaction.original_response()
             prev = self._market_svc.swap_chart_post(message.channel.id, message.id, gid, key, now, sym)

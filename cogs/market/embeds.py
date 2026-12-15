@@ -254,6 +254,7 @@ def chart_embed(
     live_until: float | None = None,
     ended: bool = False,
     now: float = 0.0,
+    use_image: bool = True,
 ) -> discord.Embed:
     sym = market.BY_KEY[symbol]
     label, _seconds = market.PERIODS[period]
@@ -266,14 +267,17 @@ def chart_embed(
     last_event = next((e for _, _, e in reversed(hist[-5:]) if e), 0)
     color = ui.OK if s["change"] >= 0 else ui.ERROR
     arrow = "▲" if s["change"] >= 0 else "▼"
+    chart_block = "" if use_image else f"```\n{market.render_chart(prices)}\n```\n"
     body = (
-        f"```\n{market.render_chart(prices)}\n```\n"
-        f"現在 **{market.pel(s['last'])}**　{arrow} **{s['change']:+.1f}%**（{label}）\n"
-        f"高値 {market.fmt(s['high'])}　安値 {market.fmt(s['low'])}"
+        chart_block
+        + f"現在 **{market.pel(s['last'])}**　{arrow} **{s['change']:+.1f}%**（{label}）\n"
+        + f"高値 {market.fmt(s['high'])}　安値 {market.fmt(s['low'])}"
         + (f"\n**{EVENT_TEXT[last_event]}**" if last_event else "")
         + pin_lines(pin)
     )
     e = ui.embed(f"{sym.emoji} {title_prefix}{sym.name}（{label}）", body, color)
+    if use_image:
+        e.set_image(url="attachment://market_chart.png")
     e.add_field(name="🔗 ほかの銘柄との連動（直近24時間）", value=correlation_lines(symbol, hist_24h), inline=False)
     if holders:
         lines = []
@@ -345,6 +349,7 @@ def summary_embed(
     margin_rates: MarginRateQuote | None = None,
     rumor_rows: Sequence[Mapping[str, Any]] = (),
     pin_map: Mapping[str, float] | None = None,
+    use_image: bool = False,
 ) -> discord.Embed:
     """全銘柄のいまの価格と、銘柄どうしの連動、市場イベント・噂（#155）・警報・ロスカット水準。"""
     lines = []
@@ -373,6 +378,8 @@ def summary_embed(
     ):
         if text:
             e.add_field(name=name, value=text[:1024], inline=False)
+    if use_image:
+        e.set_image(url="attachment://market_summary.png")
     return e
 
 

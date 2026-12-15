@@ -1,5 +1,6 @@
 """証券市場の定期告知・ライブチャート更新・古い掲示板の片付け（Discord 投稿層）。"""
 
+import io
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -58,15 +59,17 @@ async def refresh_post(
     if post["guild_id"] > 0:
         key = (post["guild_id"], post["period"], post["symbol"], expired, int(ends // 60))
         if key not in cache:
-            cache[key] = cog.chart_embed(
+            cache[key] = cog.chart_payload(
                 post["period"],
                 guild_id=post["guild_id"],
                 live_until=None if expired else ends,
                 ended=expired,
                 symbol=post["symbol"],
             )
+        embed, png = cache[key]
+        files = [discord.File(io.BytesIO(png), filename="market_chart.png")] if png is not None else []
         try:
-            await ui.partial_message(channel, post["message_id"]).edit(embed=cache[key])
+            await ui.partial_message(channel, post["message_id"]).edit(embed=embed, attachments=files)
         except discord.NotFound:
             market_svc.delete_chart_post(post["channel_id"])
             return

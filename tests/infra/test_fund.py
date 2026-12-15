@@ -185,3 +185,18 @@ def test_fund_daily_sip_nisa_auto_buy_and_cancel(env):
     assert ok_off and amt_off == 0
     d_off = svc.detail(G, OWNER, INV1, "24h")
     assert d_off is not None and d_off["viewer_sip_amount"] == 0
+
+
+def test_market_png_charts_render_cleanly():
+    from cogs.market.market_chart import render_market_chart, render_market_summary_chart
+
+    hist = [(NOW - 3600 + i * 600, 1000.0 + i * 15.0, 0) for i in range(7)]
+    single_png = render_market_chart("cs", "24h", hist)
+    assert single_png is not None
+    assert Image.open(io.BytesIO(single_png)).size == (960, 480)
+
+    hist_24h: dict[str, list[tuple[float, float, int]]] = dict.fromkeys(("cs", "teio", "numa", "gold"), hist)
+    latest = {"cs": 1090.0, "teio": 1200.0, "numa": 420.0, "gold": 3100.0}
+    sum_png = render_market_summary_chart(hist_24h, latest)
+    assert sum_png is not None
+    assert Image.open(io.BytesIO(sum_png)).size == (960, 440)
