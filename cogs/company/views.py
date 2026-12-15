@@ -19,6 +19,7 @@ from cogs.shared import ui
 from cogs.shared.amount import AmountModal
 from cogs.shared.messages import format_failure
 from domain import company as company_mod
+from domain import fund as fund_mod
 from domain.errors import Failure, fail
 from domain.ports.contracts import CompanyListRow
 from services.company import CompanyService
@@ -144,40 +145,45 @@ class CompanyListView(ui.OwnerView):
 
 
 class KindView(ui.OwnerView):
-    """事業所の種類を変える（建設費と在庫を失い、Lv1 から建て直す）。"""
+    """事業の種類を変える（既存事業所は建設費累計の50%を会社資金へ清算し、新事業へ転換する）。"""
 
-    def __init__(self, panel: "CompanyPanel", user_id: int, current: str):
+    def __init__(self, company: CompanyService, user_id: int, current: str):
         super().__init__(user_id, timeout=180)
-        self.panel = panel
+        self.company = company
+        all_kinds: list[tuple[str, str]] = [
+            *((k, company_mod.KIND_NAMES[k]) for k in company_mod.KINDS),
+            (fund_mod.FUND_KIND, fund_mod.FUND_KIND_NAME),
+        ]
         select = discord.ui.Select(
-            placeholder="新しい種類を選ぶ",
-            options=[
-                discord.SelectOption(label=company_mod.KIND_NAMES[k], value=k)
-                for k in company_mod.KINDS
-                if k != current
-            ],
+            placeholder="新しい事業を選ぶ",
+            options=[discord.SelectOption(label=label, value=k) for k, label in all_kinds if k != current],
         )
         select.callback = self._on_pick
         self.add_item(select)
 
     def embed(self) -> discord.Embed:
         return ui.embed(
-            "🏗️ 事業所の種類を変える",
-            f"それまでの**建設費と在庫を失い**、会社資金から {ui.pelica(company_mod.BUILD_COSTS[0])} を払って"
-            " Lv1 から建て直します。元には戻せません。",
+            "🔄 事業の種類を変える",
+            f"既存事業所は解体清算され、**建設費累計の50%**が会社資金へ戻ります（在庫は失われます）。\n"
+            f"・製造業へ変更: 会社資金から {ui.pelica(company_mod.BUILD_COSTS[0])} で Lv1 から建て直し\n"
+            f"・資産運用（ファンド）へ変更: 会社資金（最低 {ui.pelica(fund_mod.MIN_SEED)}）を初期原資に転換",
             ui.GOLD,
         )
 
     async def _on_pick(self, interaction: discord.Interaction) -> None:
         kind = ui.selected_values(interaction)[0]
-        ok, reason = self.panel.company.change_kind(ui.guild_id_of(interaction), interaction.user.id, kind)
+        ok, reason = self.company.change_kind(ui.guild_id_of(interaction), interaction.user.id, kind)
         if not ok:
             await ui.reply_error(interaction, format_failure(reason), title="変えられません")
             return
         self.stop()
-        await interaction.response.edit_message(
-            embed=ui.ok_embed("建て直しました", f"事業所は {kind_label(kind)} Lv1 になりました。"), view=None
+        msg = (
+            f"事業を {kind_label(kind)} へ変更しました。\n`/会社 状況` でリバランス・報酬設定ができます。"
+            if kind == fund_mod.FUND_KIND
+            else f"事業を {kind_label(kind)} Lv1 へ変更しました（既存事業所の建設費50%を会社資金へ清算）。"
         )
+        title = "事業を変更しました" if kind == fund_mod.FUND_KIND else "建て直しました"
+        await interaction.response.edit_message(embed=ui.ok_embed(title, msg), view=None)
 
 
 class IrModal(discord.ui.Modal):
@@ -356,7 +362,7 @@ class CompanyPanel(ui.OwnerView):
         c = self.company.get(ui.guild_id_of(interaction), interaction.user.id)
         if c is None:
             return await self._fail(interaction, fail("company_none"))
-        view = KindView(self, interaction.user.id, c["kind"])
+        view = KindView(self.company, interaction.user.id, c["kind"])
         await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
 
     async def _on_refresh(self, interaction: discord.Interaction) -> None:

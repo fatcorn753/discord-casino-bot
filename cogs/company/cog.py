@@ -88,33 +88,15 @@ class CompanyCog(commands.Cog):
             allowed_mentions=NONE,
         )
 
-    @group.command(name="事業変更", description="既存事業所を解体清算（建設費50%返金）して別事業・ファンドへ転換する")
-    @app_commands.rename(kind="新しい事業")
-    @app_commands.describe(kind="変更後の事業の種類")
-    @app_commands.choices(kind=_KIND_CHOICES)
-    async def change_kind(self, interaction: discord.Interaction, kind: app_commands.Choice[str]) -> None:
-        gid = ui.guild_id_of(interaction)
-        ok, result = self._company.change_kind(gid, interaction.user.id, kind.value)
-        if not ok:
-            await ui.reply_error(interaction, format_failure(result), title="事業変更できません")
-            return
-        extra = (
-            "\n`/会社 状況` でファンドのリバランス・報酬設定ができます。"
-            if kind.value == fund_mod.FUND_KIND
-            else "\n既存事業所の建設費50%が会社資金へ清算されました。"
-        )
-        await interaction.response.send_message(
-            embed=ui.ok_embed("🔄 事業を変更しました", f"事業を **{kind_label(kind.value)}** へ変更しました。{extra}"),
-            ephemeral=True,
-        )
-
-    @group.command(name="状況", description="自分の会社を見る・出荷・増築・ファンド運用をする")
+    @group.command(name="状況", description="自分の会社を見る・出荷・増築・事業変更・ファンド運用をする")
     async def status(self, interaction: discord.Interaction) -> None:
         gid = ui.guild_id_of(interaction)
         c = self._company.get(gid, interaction.user.id)
         if c is not None and c["kind"] == fund_mod.FUND_KIND and self._fund is not None:
             tz = float(self._config.get("utc_offset_hours", 9.0))
-            panel = FundOwnerPanel(self._fund, interaction.user.id, interaction.guild, tz_hours=tz)
+            panel = FundOwnerPanel(
+                self._fund, interaction.user.id, interaction.guild, tz_hours=tz, company_svc=self._company
+            )
             rendered = panel.render()
             if rendered is not None:
                 embed, chart = rendered

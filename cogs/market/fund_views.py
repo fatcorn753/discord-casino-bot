@@ -11,6 +11,7 @@ from cogs.shared.messages import format_failure
 from domain import fund as fund_mod
 from domain.errors import Failure
 from domain.ports.contracts import FundDetail, FundSummary
+from services.company import CompanyService
 from services.economy import EconomyService
 from services.fund import FundService
 
@@ -376,9 +377,11 @@ class FundOwnerPanel(ui.OwnerView):
         guild: discord.Guild | None,
         tz_hours: float = 9.0,
         period_key: str = "24h",
+        company_svc: CompanyService | None = None,
     ) -> None:
         super().__init__(owner_id, timeout=600, owner_message="社長本人だけが操作できます。")
         self._fund = fund_svc
+        self._company = company_svc
         self._guild = guild
         self._guild_id = guild.id if guild else 0
         self._tz_hours = tz_hours
@@ -413,6 +416,8 @@ class FundOwnerPanel(ui.OwnerView):
             ("💰 報酬設定", discord.ButtonStyle.secondary, self._on_fees),
             ("📢 チャートをチャンネルに貼る", discord.ButtonStyle.success, self._on_share),
         ]
+        if self._company is not None:
+            btns.append(("🔄 事業変更", discord.ButtonStyle.secondary, self._on_change_kind))
         for label, style, cb in btns:
             b = discord.ui.Button(label=label, style=style, row=1)
             b.callback = cb
@@ -447,6 +452,14 @@ class FundOwnerPanel(ui.OwnerView):
         embed = fund_embed(pub, guild=self._guild, period_key=self._period, include_personal=False)
         chart = _chart_file(pub, self._guild, self._period, self._tz_hours)
         await interaction.response.send_message(embed=embed, file=chart, allowed_mentions=NONE)
+
+    async def _on_change_kind(self, interaction: discord.Interaction) -> None:
+        if self._company is None:
+            return await ui.reply_error(interaction, "事業変更が利用できません。")
+        from cogs.company.views import KindView
+
+        view = KindView(self._company, interaction.user.id, fund_mod.FUND_KIND)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
 
     async def execute_rebalance(self, interaction: discord.Interaction, weights: dict[str, int], comment: str) -> None:
         ok, res = self._fund.rebalance(self._guild_id, self.owner_id, weights, comment)

@@ -467,7 +467,7 @@ class MarketCog(commands.Cog):
         if not funds:
             return await ui.reply_warn(
                 interaction,
-                "まだファンド運用会社がありません。`/会社 設立` または `/会社 事業変更` で最初のファンドを立ち上げられます！",
+                "まだファンド運用会社がありません。`/会社 設立` または `/会社 状況` の業種変更で最初のファンドを立ち上げられます！",
                 title="📈 ファンド",
             )
         target_owner = int(fund) if fund and fund.isdigit() else funds[0]["owner_id"]
