@@ -137,3 +137,51 @@ def test_generic_change_kind_50pct_liquidation_refund_and_to_fund(env):
     assert ok3
     funds = svc.list_funds(G)
     assert len(funds) == 1 and funds[0]["aum"] >= 79_000
+
+
+def test_fund_daily_sip_nisa_auto_buy_and_cancel(env):
+    """毎日自動積立（NISA枠・スプレッド無料）の設定・自動実行・同日二重防止・残高不足スキップ・解除。"""
+    repos, svc, clock = env
+    repos.wallet.credit(OWNER, 100_000, "テスト")
+    repos.wallet.credit(INV1, 5_000, "テスト")
+    assert repos.company.company_found(OWNER, "NISA投信", fund_mod.FUND_KIND, clock.ts)[0]
+
+    # 範囲外エラー
+    ok_bad, err_bad = svc.set_sip(G, OWNER, INV1, 500)
+    assert not ok_bad and isinstance(err_bad, Failure) and err_bad.code == "fund_sip_range"
+
+    # 毎日 2,000P の積立設定
+    ok_set, amt = svc.set_sip(G, OWNER, INV1, 2_000)
+    assert ok_set and amt == 2_000
+    d0 = svc.detail(G, OWNER, INV1, "24h")
+    assert d0 is not None and d0["viewer_sip_amount"] == 2_000
+
+    # 1回目の tick → スプレッド無料で 2,000P 自動購入
+    bal_before = repos.wallet.balance(INV1)
+    svc.tick_guild(G)
+    assert repos.wallet.balance(INV1) == bal_before - 2_000
+    d1 = svc.detail(G, OWNER, INV1, "24h")
+    assert d1 is not None and d1["viewer_units"] > 0 and d1["viewer_value"] == pytest.approx(2_000, abs=5)
+
+    # 同日の再 tick では二重購入しない
+    clock.ts += 600
+    svc.tick_guild(G)
+    assert repos.wallet.balance(INV1) == bal_before - 2_000
+
+    # 翌日の tick → もう1回 2,000P 自動購入
+    clock.ts += 86400
+    svc.tick_guild(G)
+    assert repos.wallet.balance(INV1) == bal_before - 4_000
+
+    # 翌々日は残高不足（残り 500P < 2,000P にする）なら安全にスキップ
+    with repos.db.tx():
+        repos.account.apply(G, INV1, -(repos.wallet.balance(INV1) - 500), "残高調整", kind="admin_adjust")
+    clock.ts += 86400
+    svc.tick_guild(G)
+    assert repos.wallet.balance(INV1) == 500
+
+    # 0 指定で解除
+    ok_off, amt_off = svc.set_sip(G, OWNER, INV1, 0)
+    assert ok_off and amt_off == 0
+    d_off = svc.detail(G, OWNER, INV1, "24h")
+    assert d_off is not None and d_off["viewer_sip_amount"] == 0

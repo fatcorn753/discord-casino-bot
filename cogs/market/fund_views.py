@@ -36,17 +36,18 @@ def fund_embed(
         name="報酬",
         value=f"信託 `{s['mgmt_fee'] * 100:.2f}%/日`\n成功 `{s['perf_fee'] * 100:.0f}%`",
     )
-    if include_personal and detail["viewer_units"] > 1e-6:
-        pnl = detail["viewer_pnl"]
-        sign = "+" if pnl >= 0 else ""
-        embed.add_field(
-            name="あなたの保有",
-            value=(
+    if include_personal and (detail["viewer_units"] > 1e-6 or detail["viewer_sip_amount"] > 0):
+        parts: list[str] = []
+        if detail["viewer_units"] > 1e-6:
+            pnl = detail["viewer_pnl"]
+            sign = "+" if pnl >= 0 else ""
+            parts.append(
                 f"**{detail['viewer_units']:.2f}口**（評価額 **{detail['viewer_value']:,} P**）\n"
                 f"平均取得 `{detail['viewer_avg_cost']:,.1f} P` / 損益 `{sign}{pnl:,} P`"
-            ),
-            inline=False,
-        )
+            )
+        if detail["viewer_sip_amount"] > 0:
+            parts.append(f"📅 毎日積立中（NISA枠）: **{detail['viewer_sip_amount']:,} P/日**（スプレッド無料）")
+        embed.add_field(name="あなたの保有・積立", value="\n".join(parts), inline=False)
     if s["comment"]:
         embed.add_field(name="💬 社長コメント", value=s["comment"], inline=False)
     embed.set_image(url="attachment://fund_chart.png")
@@ -70,7 +71,29 @@ def _detail_for_public(detail: FundDetail) -> FundDetail:
         "viewer_avg_cost": 0.0,
         "viewer_value": 0,
         "viewer_pnl": 0,
+        "viewer_sip_amount": 0,
     }
+
+
+class FundSipModal(discord.ui.Modal):
+    """毎日自動積立（積立NISA枠・スプレッド無料）の設定フォーム。"""
+
+    def __init__(self, panel: "FundPanel", current_amount: int) -> None:
+        super().__init__(title="📅 毎日積立（NISA枠・スプレッド無料）")
+        self._panel = panel
+        self.amount = discord.ui.TextInput(
+            label=f"1日あたりの積立額（{fund_mod.SIP_MIN:,}〜{fund_mod.SIP_MAX:,}P / 0で解除）",
+            default=str(current_amount) if current_amount > 0 else "",
+            placeholder="例: 2000（解除は 0）",
+            max_length=10,
+        )
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        raw = self.amount.value.replace(",", "").strip()
+        if not raw.isdigit():
+            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。", title="設定できません")
+        await self._panel.execute_sip(interaction, int(raw))
 
 
 class FundBuyModal(discord.ui.Modal):
@@ -279,8 +302,9 @@ class FundPanel(ui.OwnerView):
         actions = [
             ("🟢 買う", discord.ButtonStyle.success, self._on_buy),
             ("🔴 売る", discord.ButtonStyle.danger, self._on_sell),
+            ("📅 積立設定", discord.ButtonStyle.primary, self._on_sip),
             ("📦 構成詳細", discord.ButtonStyle.secondary, self._on_breakdown),
-            ("📢 チャンネルに貼る", discord.ButtonStyle.secondary, self._on_share),
+            ("📢 貼る", discord.ButtonStyle.secondary, self._on_share),
         ]
         for label, style, cb in actions:
             b = discord.ui.Button(label=label, style=style, row=2)
@@ -318,6 +342,28 @@ class FundPanel(ui.OwnerView):
             view=view,
             ephemeral=True,
         )
+
+    async def _on_sip(self, interaction: discord.Interaction) -> None:
+        detail = self._fund.detail(self._guild_id, self._owner_id, interaction.user.id, self._period)
+        cur = detail["viewer_sip_amount"] if detail is not None else 0
+        await interaction.response.send_modal(FundSipModal(self, cur))
+
+    async def execute_sip(self, interaction: discord.Interaction, amount: int) -> None:
+        ok, res = self._fund.set_sip(self._guild_id, self._owner_id, interaction.user.id, amount)
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="積立設定できません")
+        rendered = self.render()
+        if rendered is not None:
+            embed, chart = rendered
+            await interaction.response.edit_message(embed=embed, attachments=[chart], view=self)
+            return
+        msg = (
+            "毎日積立を解除しました。"
+            if amount == 0
+            else f"毎日 **{amount:,} P** の自動積立（スプレッド無料）を設定しました。"
+        )
+        await interaction.response.send_message(embed=ui.ok_embed("📅 積立設定を更新しました", msg), ephemeral=True)
 
     async def _on_breakdown(self, interaction: discord.Interaction) -> None:
         detail = self._fund.detail(self._guild_id, self._owner_id, interaction.user.id, self._period)

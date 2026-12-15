@@ -48,6 +48,7 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "fund_not_found": "そのファンドは見つかりませんでした。",
     "fund_katagi_only": "借金・延滞・ブラックリストがない（カタギの）状態でのみファンドを購入できます。",
     "fund_min_buy": lambda p: f"ファンドの購入は {p['min']:,}ペリカ からです。",
+    "fund_sip_range": lambda p: f"毎日積立額は {p['min']:,}〜{p['max']:,}ペリカ（解除は 0）で指定してください。",
     "fund_bad_ratio": "解約割合の指定が不正です。",
     "fund_no_position": "このファンドを保有していません。",
     "fund_owner_locked": lambda p: f"社長の最低保有ロック（{p['locked']}口）を下回る解約はできません。",

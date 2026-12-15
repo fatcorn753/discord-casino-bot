@@ -325,7 +325,7 @@ def open_repositories(
     horses = HorseRepo(db, account, debt, bank, strict=strict, inventory=inventory)
     races = RaceRepo(db, account, horses, relics, bank, strict=strict)
     labor = LaborRepo(db, account, relics, bank, strict=strict, inventory=inventory, tax=bank.charge_gains_tax_for)
-    fund = FundRepo(db, account, debt, bank, strict=strict)
+    fund = FundRepo(db, account, debt, bank, tz_hours=clock.offset_hours(), strict=strict)
     company = CompanyRepo(
         db,
         account,

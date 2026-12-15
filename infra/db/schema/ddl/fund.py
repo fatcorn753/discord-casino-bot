@@ -56,10 +56,24 @@ FUND_NAV_HISTORY_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_fund_nav_history_lookup
     ON fund_nav_history (guild_id, owner_id, ts)"""
 
+FUND_SIP_PLANS_DDL = """
+    CREATE TABLE IF NOT EXISTS fund_sip_plans (
+        guild_id    INTEGER NOT NULL,
+        owner_id    INTEGER NOT NULL,
+        investor_id INTEGER NOT NULL,
+        amount      INTEGER NOT NULL CHECK (amount > 0),
+        last_day    TEXT    NOT NULL DEFAULT '',
+        created     REAL    NOT NULL,
+        PRIMARY KEY (guild_id, owner_id, investor_id),
+        FOREIGN KEY (guild_id, owner_id) REFERENCES funds (guild_id, owner_id) ON DELETE CASCADE,
+        FOREIGN KEY (guild_id, investor_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
+    )"""
+
 STATEMENTS: tuple[str, ...] = (
     FUNDS_DDL,
     FUND_HOLDINGS_DDL,
     FUND_POSITIONS_DDL,
     FUND_NAV_HISTORY_DDL,
     FUND_NAV_HISTORY_INDEX_DDL,
+    FUND_SIP_PLANS_DDL,
 )

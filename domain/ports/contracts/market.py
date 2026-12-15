@@ -232,6 +232,7 @@ class FundDetail(TypedDict):
     viewer_avg_cost: float
     viewer_value: int
     viewer_pnl: int
+    viewer_sip_amount: int
     owner_locked_units: float
     cash: float
     holdings: dict[str, float]

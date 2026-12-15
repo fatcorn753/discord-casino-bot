@@ -37,5 +37,8 @@ class FundService:
             guild_id, owner_id, mgmt_fee_pct, perf_fee_pct, self._clock.now().timestamp()
         )
 
+    def set_sip(self, guild_id: int, owner_id: int, investor_id: int, amount: int) -> Outcome[int]:
+        return self._funds.set_sip_for(guild_id, owner_id, investor_id, amount, self._clock.now().timestamp())
+
     def tick_guild(self, guild_id: int) -> int:
         return self._funds.tick_guild(guild_id, self._clock.now().timestamp())

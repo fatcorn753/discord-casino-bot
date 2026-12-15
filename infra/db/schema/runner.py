@@ -47,8 +47,9 @@ from infra.db.schema.migrations_v30 import migrate_v29_to_v30
 from infra.db.schema.migrations_v31 import migrate_v30_to_v31
 from infra.db.schema.migrations_v32 import migrate_v31_to_v32
 from infra.db.schema.migrations_v33 import migrate_v32_to_v33
+from infra.db.schema.migrations_v34 import migrate_v33_to_v34
 
-CURRENT_SCHEMA_VERSION = 33
+CURRENT_SCHEMA_VERSION = 34
 
 
 @dataclass(frozen=True)
@@ -260,6 +261,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=33,
         name="v32_to_v33_investment_funds",
         fn=migrate_v32_to_v33,
+    ),
+    MigrationStep(
+        version=34,
+        name="v33_to_v34_fund_sip_plans",
+        fn=migrate_v33_to_v34,
     ),
 )
 

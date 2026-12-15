@@ -6,6 +6,7 @@
 import json
 from typing import Any
 
+from domain import company as company_mod
 from domain import fund as fund_mod
 from domain import market as market_mod
 from domain import teiai
@@ -27,6 +28,7 @@ class FundRepo(ScopedRepo, IFundRepo):
         status_reader: IStatusReader,
         house: IHouseAccount,
         *,
+        tz_hours: float = 9.0,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -34,6 +36,7 @@ class FundRepo(ScopedRepo, IFundRepo):
         self._account = account
         self._status_reader = status_reader
         self._house = house
+        self._tz_hours = tz_hours
 
     def _prices(self) -> dict[str, float]:
         out = {s.key: float(s.start) for s in market_mod.SYMBOLS}
@@ -312,6 +315,11 @@ class FundRepo(ScopedRepo, IFundRepo):
             v_val = int(v_units * summary["nav"])
             v_avg = (v_cost / v_units) if v_units > 1e-6 else 0.0
             v_pnl = v_val - int(v_cost) if v_units > 1e-6 else 0
+            sip = self._one(
+                "SELECT amount FROM fund_sip_plans WHERE guild_id=? AND owner_id=? AND investor_id=?",
+                (guild_id, owner_id, viewer_id),
+            )
+            v_sip = int(sip["amount"]) if sip is not None else 0
             return {
                 "summary": summary,
                 "history": history,
@@ -320,6 +328,7 @@ class FundRepo(ScopedRepo, IFundRepo):
                 "viewer_avg_cost": v_avg,
                 "viewer_value": v_val,
                 "viewer_pnl": v_pnl,
+                "viewer_sip_amount": v_sip,
                 "owner_locked_units": float(f["owner_locked_units"]),
                 "cash": float(f["cash"]),
                 "holdings": self._holdings(guild_id, owner_id),
@@ -519,11 +528,77 @@ class FundRepo(ScopedRepo, IFundRepo):
             f["perf_fee"] = perf
             return True, self._build_summary(f, prices, now)
 
+    def set_sip_for(self, guild_id: int, owner_id: int, investor_id: int, amount: int, now: float) -> Outcome[int]:
+        """毎日自動積立（NISA枠・スプレッド無料）を設定または解除（amount=0）する。"""
+        if amount < 0 or (0 < amount < fund_mod.SIP_MIN) or amount > fund_mod.SIP_MAX:
+            return False, fail("fund_sip_range", min=fund_mod.SIP_MIN, max=fund_mod.SIP_MAX)
+        with self._db.tx():
+            if amount == 0:
+                self._conn.execute(
+                    "DELETE FROM fund_sip_plans WHERE guild_id=? AND owner_id=? AND investor_id=?",
+                    (guild_id, owner_id, investor_id),
+                )
+                return True, 0
+            if self._load_fund(guild_id, owner_id) is None:
+                return False, fail("fund_not_found")
+            self._account.ensure(guild_id, investor_id)
+            self._conn.execute(
+                "INSERT INTO fund_sip_plans (guild_id, owner_id, investor_id, amount, last_day, created) "
+                "VALUES (?, ?, ?, ?, '', ?) "
+                "ON CONFLICT(guild_id, owner_id, investor_id) DO UPDATE SET amount=excluded.amount",
+                (guild_id, owner_id, investor_id, amount, now),
+            )
+            return True, amount
+
+    def _run_sip_in_tx(
+        self, guild_id: int, plan: dict[str, Any], prices: dict[str, float], today: str, now: float
+    ) -> None:
+        oid, uid, amount = int(plan["owner_id"]), int(plan["investor_id"]), int(plan["amount"])
+        self._conn.execute(
+            "UPDATE fund_sip_plans SET last_day=? WHERE guild_id=? AND owner_id=? AND investor_id=?",
+            (today, guild_id, oid, uid),
+        )
+        if self._status_reader.status_for(guild_id, uid, now) != teiai.KATAGI:
+            return
+        if self._account.raw_balance(guild_id, uid) < amount:
+            return
+        f = self._load_fund(guild_id, oid)
+        if f is None:
+            return
+        f = self._settle_fees_locked(dict(f), prices, now)
+        holdings = self._holdings(guild_id, oid)
+        aum = fund_mod.aum_of(float(f["cash"]), holdings, prices)
+        nav = fund_mod.nav_per_unit(aum, float(f["total_units"]))
+        weights = fund_mod.load_weights(str(f["target_weights"]))
+        add_cash, add_holdings, _ = fund_mod.buy_allocation(amount, prices, weights, spread=0.0)
+        new_units = float(amount) / nav
+        self._account.apply(guild_id, uid, -amount, f"ファンド購入:積立NISA({f['company_name']})", kind="fund_buy")
+        for sym in fund_mod.SYMBOLS:
+            holdings[sym] = holdings.get(sym, 0.0) + add_holdings.get(sym, 0.0)
+        self._save_holdings(guild_id, oid, holdings)
+        self._conn.execute(
+            "UPDATE funds SET cash=?, total_units=total_units+? WHERE guild_id=? AND owner_id=?",
+            (float(f["cash"]) + add_cash, new_units, guild_id, oid),
+        )
+        self._conn.execute(
+            "INSERT INTO fund_positions (guild_id, owner_id, investor_id, units, cost_basis) "
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(guild_id, owner_id, investor_id) DO UPDATE SET "
+            "units=units+excluded.units, cost_basis=cost_basis+excluded.cost_basis",
+            (guild_id, oid, uid, new_units, float(amount)),
+        )
+
     def tick_guild(self, guild_id: int, now: float) -> int:
-        """定期見回り: 報酬精算・10分ごとのNAV履歴記録・古い履歴の整理。記録件数を返す。"""
+        """定期見回り: 毎日積立（NISA枠）実行・報酬精算・10分ごとのNAV履歴記録・古い履歴の整理。"""
         recorded = 0
+        today = company_mod.day_of(now, self._tz_hours)
         with self._db.tx():
             prices = self._prices()
+            for plan in self._all(
+                "SELECT owner_id, investor_id, amount FROM fund_sip_plans WHERE guild_id=? AND last_day < ?",
+                (guild_id, today),
+            ):
+                self._run_sip_in_tx(guild_id, dict(plan), prices, today, now)
             rows = self._all(
                 "SELECT f.*, c.name AS company_name FROM funds f "
                 "JOIN companies c ON c.guild_id=f.guild_id AND c.user_id=f.owner_id "
