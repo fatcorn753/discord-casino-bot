@@ -32,6 +32,10 @@ def borrower_note(credit: LoanCredit) -> str:
         + (f"　帝愛への借金: {ui.pelica(credit['debt'])}" if credit["debt"] else "")
         + f"　純資産: **{ui.pelica(credit['net_assets'])}**"
     ]
+    if credit["overdue"] > 0:
+        lines.append(
+            f"🚨 **警告: 現在 {credit['overdue']}件 の貸付を延滞中です！**（回収不能・踏み倒しのリスクが高いため自己責任で判断してください）"
+        )
     if credit["grace_until"] is not None:
         lines.append(f"⚠️ 破産猶予中（<t:{int(credit['grace_until'])}:R> に強制破産）")
     lines.append(

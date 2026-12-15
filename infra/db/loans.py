@@ -139,12 +139,12 @@ class LoanRepo(ScopedRepo, ILoanRepo):
             }
 
     def _loan_borrow_block(self, guild_id: int, user_id: int) -> Failure | None:
-        """いま、この人が貸付を借りられない理由（借りられるなら None）。承諾・募集・貸すときに、同じ条件で確かめる。"""
+        """いま、この人が貸付を借りられない理由（借りられるなら None）。承諾・募集・貸すときに、同じ条件で確かめる。
+
+        延滞中の借り換えは許容し、募集・提案画面の信用情報に強い警告を出して貸し手の自己責任とする。
+        """
         if self._status_reader.loan_blacklisted_for(guild_id, user_id, self._now()):
             return fail("loan_blacklisted")
-        late = self._scalar(sql("loans", "count_overdue"), (guild_id, user_id))
-        if late:
-            return fail("loan_has_overdue")
         return None
 
     def _loan_lend_block(self, guild_id: int, user_id: int) -> Failure | None:

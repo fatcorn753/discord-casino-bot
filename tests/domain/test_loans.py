@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from cogs.loan.cog import LoanButton, handle_button, offer_embed, who
+from cogs.loan.embeds import borrower_note
 from domain import loans, teiai
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
@@ -136,7 +137,9 @@ def test_there_is_no_cap_on_how_many_loans_one_can_borrow_but_overdue_blocks_new
     with eco.db.tx():
         eco.db.conn.execute("UPDATE loans SET status='overdue' WHERE borrower_id=? AND id=1", (B,))
     lid2 = offer(eco, lender=201, principal=100)
-    assert eco.loans.loan_accept(lid2, B, NOW + 5)[1].code == "loan_has_overdue"
+    # 延滞中でも借り換え（承諾）は可能で、信用情報に強い警告が出る
+    assert eco.loans.loan_accept(lid2, B, NOW + 5) == (True, "")
+    assert "🚨" in borrower_note(eco.loans.loan_credit(B, NOW + 5))
 
 
 def test_principal_and_rate_have_no_upper_limit_but_the_lenders_balance_still_applies(eco):
@@ -522,8 +525,9 @@ def test_request_cancel_expire_and_borrower_block(eco):
     active(eco, lender=A, borrower=C)
     with eco.db.tx():
         eco.db.conn.execute("UPDATE loans SET status='overdue' WHERE borrower_id=?", (C,))
-    ok, reason = eco.loans.loan_request(C, 1000, 20, 10, 777, NOW)
-    assert not ok and reason.code == "loan_has_overdue"
+    ok, _ = eco.loans.loan_request(C, 1000, 20, 10, 777, NOW)
+    assert ok  # 延滞中でも募集できる（画面に延滞警告を表示）
+    assert "🚨" in borrower_note(eco.loans.loan_credit(C, NOW))
 
 
 def test_credit_info_counts_history_and_shows_net_assets(eco):
