@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from domain import shop, teiai
-from domain.earnings import MemoInfo
+from domain.earnings import MemoHistoryEntry, MemoInfo
 from domain.errors import Failure, Outcome
 from domain.ports.clock import IClock
 from domain.ports.contracts import (
@@ -248,6 +248,10 @@ class ShopService:
 
     def insider_buy(self, guild_id: int, user_id: int) -> Outcome[MemoInfo]:
         return self._earnings.for_guild(guild_id).insider_buy(user_id, self._clock.now_ts())
+
+    def memo_history(self, guild_id: int, user_id: int) -> list[MemoHistoryEntry]:
+        """買ったメモの一覧（新しい順・本人のぶんだけ）。"""
+        return self._earnings.for_guild(guild_id).memo_history(user_id)
 
     def rumor_stock(self, guild_id: int) -> InsiderStock | None:
         """平時の噂メモの在庫（漏れている噂があるときだけ・#155）。"""

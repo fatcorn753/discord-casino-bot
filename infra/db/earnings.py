@@ -174,6 +174,33 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
                 market_mod.BY_KEY[rumor["symbol"]].name, rumor["hint"], 0.0, rumor_mod.MEMO_TRUTH, kind="rumor"
             )
 
+    def memo_history(self, user_id: int, limit: int = 25) -> list[ea.MemoHistoryEntry]:
+        with self._lock:
+            gid = self._g()
+            rows = self._all(
+                "SELECT 'earnings' AS kind, symbol, release_at, hint, price, ts FROM earnings_shop "
+                "WHERE guild_id=? AND user_id=? "
+                "UNION ALL "
+                "SELECT 'rumor' AS kind, symbol, 0.0 AS release_at, hint, price, ts FROM rumor_shop "
+                "WHERE guild_id=? AND user_id=? "
+                "ORDER BY ts DESC LIMIT ?",
+                (gid, user_id, gid, user_id, limit),
+            )
+            return [
+                ea.MemoHistoryEntry(
+                    info=ea.build_memo(
+                        market_mod.BY_KEY[r["symbol"]].name,
+                        r["hint"],
+                        r["release_at"],
+                        ea.SHOP_TRUTH if r["kind"] == "earnings" else rumor_mod.MEMO_TRUTH,
+                        kind=r["kind"],
+                    ),
+                    price=r["price"],
+                    ts=r["ts"],
+                )
+                for r in rows
+            ]
+
     def insider_stock(self, now: float) -> InsiderStock | None:
         """帝愛市の週1決算メモの在庫。{残り, 全部の数}。発表前の決算が無ければ None（売っていない）。"""
         with self._lock:

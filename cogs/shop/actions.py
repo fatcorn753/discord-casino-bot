@@ -1,6 +1,7 @@
 """ショップの購入・競売・使用・装備・解除・称号表示切替のアクション群。"""
 
-from collections.abc import Callable
+import datetime
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import discord
@@ -11,6 +12,7 @@ from cogs.shared.messages import format_failure, format_memo
 from cogs.shop.discord_ops import ShopError, apply_title_nick, nick_blocker, set_color_role
 from cogs.shop.embeds import SLOT_OF_KIND, UNEQUIP_NAMES, market_label, stock_text
 from domain import relics, shop
+from domain.earnings import MemoHistoryEntry
 from domain.errors import Failure
 
 if TYPE_CHECKING:
@@ -200,6 +202,54 @@ async def buy_insider_memo(
             return
         assert not isinstance(result, Failure)
         await reply(embed=ui.embed("🕵️ 裏情報メモ（決算・帝愛市）", format_memo(result), ui.DARK), ephemeral=True)
+
+
+_JST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+class MemoHistoryView(discord.ui.View):
+    """買ったメモを選んで見直す選択肢。選ぶと、買ったときと同じ文面を本人にだけ出す（残高・在庫は変わらない）。"""
+
+    def __init__(self, entries: Sequence[MemoHistoryEntry], user_id: int) -> None:
+        super().__init__(timeout=300)
+        self._entries = list(entries)
+        self._user_id = user_id
+        select: discord.ui.Select[MemoHistoryView] = discord.ui.Select(
+            placeholder="見直すメモを選ぶ",
+            options=[
+                discord.SelectOption(label=_memo_history_label(e)[:100], value=str(i))
+                for i, e in enumerate(self._entries)
+            ],
+        )
+        select.callback = self._on_pick
+        self.add_item(select)
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.user.id == self._user_id
+
+    async def _on_pick(self, interaction: discord.Interaction) -> None:
+        entry = self._entries[int(ui.selected_values(interaction)[0])]
+        title = "🕵️ 裏情報メモ（決算・帝愛市）" if entry.info.kind == "earnings" else "📢 噂メモ（帝愛市）"
+        await interaction.response.send_message(embed=ui.embed(title, format_memo(entry.info), ui.DARK), ephemeral=True)
+
+
+def _memo_history_label(e: MemoHistoryEntry) -> str:
+    kind = "決算メモ" if e.info.kind == "earnings" else "噂メモ"
+    when = datetime.datetime.fromtimestamp(e.ts, tz=_JST).strftime("%m/%d %H:%M")
+    return f"{kind}（{e.info.symbol_name}・{when}・{e.price:,}ペリカ）"
+
+
+async def show_memo_history(cog: "ShopCog", interaction: discord.Interaction) -> None:
+    """帝愛市で買ったメモを一覧にして、選んだものを本人にだけ再表示する。"""
+    entries = cog.service.memo_history(ui.guild_id_of(interaction), interaction.user.id)
+    if not entries:
+        await ui.reply_error(interaction, "まだ、帝愛市でメモを買っていません。", title="買ったメモはありません")
+        return
+    await interaction.response.send_message(
+        embed=ui.embed("🕵️ 買ったメモ", "見直したいメモを選んでください（新しい順・最大25件）。", ui.DARK),
+        view=MemoHistoryView(entries, interaction.user.id),
+        ephemeral=True,
+    )
 
 
 async def buy_rumor_memo(

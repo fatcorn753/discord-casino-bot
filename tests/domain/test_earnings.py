@@ -381,3 +381,21 @@ def test_following_the_memo_profits_most_of_the_time_and_on_average():
     win = sum(r > 0 for r in rets) / len(rets)
     # #155: 確度 60〜65% 帯。勝率は約65%・平均でもプラス（期待値検証）
     assert 0.60 < win < 0.70 and sum(rets) / len(rets) > 0.03
+
+
+def test_memo_history_lists_own_purchases_newest_first(eco):
+    from domain import shop
+
+    a = eco.for_guild(10)
+    now = time.time()
+    _event(eco, now)
+    assert a.earnings.memo_history(1) == []
+    a.wallet.credit(1, shop.BY_ID[shop.INSIDER_MEMO].price + 100, "テスト")
+    a.wallet.credit(2, shop.BY_ID[shop.INSIDER_MEMO].price + 100, "テスト")
+    ok, memo = a.earnings.insider_buy(1, now, SimpleNamespace(random=lambda: 0.0))
+    assert ok
+    before = a.wallet.balance(1)
+    hist = a.earnings.memo_history(1)
+    assert len(hist) == 1 and hist[0].info == memo and hist[0].price > 0  # 買ったときと同じ文面を復元できる
+    assert a.earnings.memo_history(1) == hist and a.wallet.balance(1) == before  # 何度見ても残高は変わらない
+    assert a.earnings.memo_history(2) == []  # 他人のメモは見えない

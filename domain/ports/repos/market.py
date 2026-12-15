@@ -40,7 +40,7 @@ from domain.ports.contracts import (
 from domain.ports.repos.base import IGuildScopedRepo
 
 if TYPE_CHECKING:
-    from domain.earnings import MemoInfo
+    from domain.earnings import MemoHistoryEntry, MemoInfo
     from domain.types import CryptoResult
 
 
@@ -176,6 +176,10 @@ class IEarningsRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def earnings_memo(self, user_id: int, now: float, rng: random.Random | None = None) -> Optional["MemoInfo"]:
+        raise NotImplementedError
+
+    def memo_history(self, user_id: int, limit: int = 25) -> list["MemoHistoryEntry"]:
+        """帝愛市で買った決算メモ・噂メモを、新しい順に返す（本人のぶんだけ）。元の決算・噂が消えたら、記録も消える。"""
         raise NotImplementedError
 
     def earnings_margin_jump(self, now: float) -> dict[str, float]:
