@@ -295,6 +295,25 @@ def test_seed_collateral_expands_cap_from_liquid_net(eco):
     assert eco.debt.debt_for(G, A) == teiai.SEED_MAX_DEBT + teiai.SEED
 
 
+def test_seed_collateral_reflects_adjusted_wealth_with_fixed_assets(eco):
+    """調整済み純資産（固定資産掛目込み）が種銭上限に反映され、運転資本が負でも担保余力が効く。"""
+    # 手元 0・借金 18,000（運転資本 = -18,000）だが、収益固定資産（会社評価 200,000 → 掛目 50% = 100,000）があれば
+    # 調整済み純資産 = -18,000 + 100,000 = 82,000 → 上限 = 18,000 + int(82,000 * 0.30) = 42,600
+    eco.wallet.credit(T, 500_000, "テスト")
+    assert eco.company.company_found(T, "担保テスト社", "mine", NOW)[0]
+    with eco.db.tx():
+        eco.db.conn.execute("UPDATE companies SET funds = 100000 WHERE guild_id = ? AND user_id = ?", (G, T))
+        eco.account.add_debt_principal(G, T, teiai.SEED_MAX_DEBT)
+        set_test_balance(eco, T, 0, guild_id=G)
+    adj = eco.assets.adjusted_wealth_for(G, T, NOW)
+    assert adj > 0
+    assert eco.assets.working_capital_for(G, T, NOW) < 0
+    cap = eco.debt.seed_max_debt_for(G, T, NOW)
+    assert cap == teiai.seed_max_debt(adj)
+    assert cap > teiai.SEED_MAX_DEBT
+    assert eco.debt.borrow_seed(T) == (True, teiai.SEED)
+
+
 def test_no_automatic_seed_or_topup_during_grace(eco):
     go_into_debt(eco, A, OVER)
     assert eco.bank.grace_until(A) is not None

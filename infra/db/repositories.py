@@ -267,7 +267,7 @@ def open_repositories(
             )
         return out
 
-    # P2P・共済のペア上限および帝愛の種銭担保余力は運転資本（liquid_net）、破産猶予ボーナスは固定資産掛目込みの調整済み純資産（#417）から算定する。assets は後で組み立てるので遅延解決
+    # P2P・共済のペア上限は運転資本（liquid_net）、帝愛の種銭担保余力・破産猶予ボーナスは固定資産掛目込みの調整済み純資産（#417）から算定する。assets は後で組み立てるので遅延解決
     working_capital_reader = lazy_working_capital_reader(lambda: assets.working_capital_for)
     adjusted_wealth_reader = lazy_adjusted_wealth_reader(lambda: assets.adjusted_wealth_for)
     bank = BankRepo(
@@ -299,7 +299,7 @@ def open_repositories(
         liquidation_step=lazy_liquidation_step(lambda: liquidation_step),
         seizure_value_step=lazy_seizure_value_step(lambda: seizure_value_step),
         bankrupt_prep_hook=lazy_bankrupt_prep_hook(lambda: bankrupt_prep_hook),
-        working_capital_reader=working_capital_reader,
+        adjusted_wealth_reader=adjusted_wealth_reader,
         strict=strict,
     )
     polls = PollRepo(db, account, bank, strict=strict)
