@@ -23,7 +23,7 @@ TITLE_MAX = 60
 BODY_MIN = 5
 BODY_MAX = 1500
 BODY_MAX_LINES = 40
-DAILY_MAX = 3  # 1人が 24 時間に出せる数
+DAILY_MAX = 10  # 1人が 24 時間に出せる数
 WINDOW_SECONDS = 24 * 60 * 60
 
 LABEL = "相談"  # issue に付けるラベル。Actions の自動対応はこのラベルで動く

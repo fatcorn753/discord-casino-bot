@@ -78,3 +78,7 @@ def test_pseudonym_is_stable_per_user_and_depends_on_secret():
     assert re.fullmatch(r"[0-9a-f]{6}", a)
     assert a != consult.pseudonym("secret", 1, 101)
     assert a != consult.pseudonym("other", 1, 100)
+
+
+def test_daily_max_is_ten():
+    assert consult.DAILY_MAX == 10

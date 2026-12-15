@@ -19,10 +19,13 @@ from cogs.consult.views import (
     ConsultModal,
     PreviewView,
     ReplyModal,
+    UserReplyModal,
     decision_view,
     preview_embed,
     safe,
     ticket_embed,
+    user_reply_embed,
+    user_reply_view,
 )
 from cogs.shared import ui
 from cogs.shared.bridges import BotBridges, IConsultButtonBridge
@@ -101,14 +104,16 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
             if kind == consult.PRIVATE
             else "運営が確認してから公開します（名前は出ません）。公開したら DM でお知らせします。"
         )
-        embed = ui.embed("📮 相談を受け付けました", f"相談番号 **{code}**\n{follow}", ui.OK)
-        await interaction.response.edit_message(embed=embed, view=None)
+        embed = ui.embed(
+            "📮 相談を受け付けました",
+            f"相談番号 **{code}**\n{follow}\n補足があれば下のボタンから運営へ追加で送れます。",
+            ui.OK,
+        )
+        await interaction.response.edit_message(embed=embed, view=user_reply_view(result))
         await self._notify_owners(result)
 
-    async def _notify_owners(self, row: ConsultRow) -> None:
-        guild = self.bot.get_guild(row["guild_id"])
-        embed = ticket_embed(row, guild_name=guild.name if guild else "", show_user=True)
-        view = decision_view(row, self._consult.publishable())
+    async def _send_to_owners(self, embed: discord.Embed, view: discord.ui.View | None, ticket_id: int) -> bool:
+        delivered = False
         for owner_id in approval.owner_ids(self._config):
             try:
                 user = self.bot.get_user(owner_id) or await self.bot.fetch_user(owner_id)
@@ -116,14 +121,27 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
                     await user.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
                 else:
                     await user.send(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+                delivered = True
             except discord.HTTPException as exc:
-                _log.warning("相談 %s を持ち主へ知らせられませんでした: %r", row["id"], exc)
+                _log.warning("相談 %s を持ち主へ知らせられませんでした: %r", ticket_id, exc)
+        return delivered
 
-    async def _dm(self, user_id: int, text: str) -> bool:
+    async def _notify_owners(self, row: ConsultRow) -> None:
+        guild = self.bot.get_guild(row["guild_id"])
+        embed = ticket_embed(row, guild_name=guild.name if guild else "", show_user=True)
+        view = decision_view(row, self._consult.publishable())
+        await self._send_to_owners(embed, view, row["id"])
+
+    async def _dm(self, user_id: int, text: str, *, view: discord.ui.View | None = None) -> bool:
         """送った人への DM。届いたか（DM を閉じている人には届かない。相談の記録は残る）。"""
         try:
             user = self.bot.get_user(user_id) or await self.bot.fetch_user(user_id)
-            await user.send(embed=ui.embed("📮 相談", text), allowed_mentions=discord.AllowedMentions.none())
+            if view is None:
+                await user.send(embed=ui.embed("📮 相談", text), allowed_mentions=discord.AllowedMentions.none())
+            else:
+                await user.send(
+                    embed=ui.embed("📮 相談", text), view=view, allowed_mentions=discord.AllowedMentions.none()
+                )
         except discord.HTTPException:
             return False
         return True
@@ -135,10 +153,17 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
             return False, format_failure(result), None
         assert not isinstance(result, Failure)
         code = consult.ticket_code(ticket_id)
-        await self._dm(result["user_id"], f"相談 **{code}** を" + _DECIDED[decision].format(url=result["issue_url"]))
+        await self._dm(
+            result["user_id"],
+            f"相談 **{code}** を" + _DECIDED[decision].format(url=result["issue_url"]),
+            view=user_reply_view(result),
+        )
         return True, f"相談 {code}: {_DECIDED[decision].format(url=result['issue_url'])}", result
 
     async def handle_button(self, interaction: discord.Interaction, act: str, ticket_id: int) -> None:
+        if act == "userreply":
+            await self._open_user_reply(interaction, ticket_id)
+            return
         if interaction.user.id not in approval.owner_ids(self._config):
             return await ui.reply_error(
                 interaction, "この操作は Bot の持ち主だけができます。", title="権限がありません"
@@ -153,7 +178,54 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
             return await ui.reply_error(interaction, text)
         guild = self.bot.get_guild(row["guild_id"])
         embed = ticket_embed(row, guild_name=guild.name if guild else "", show_user=True)
-        await interaction.edit_original_response(embed=embed, view=None)
+        await interaction.edit_original_response(embed=embed, view=decision_view(row, self._consult.publishable()))
+
+    async def _open_user_reply(self, interaction: discord.Interaction, ticket_id: int) -> None:
+        row = self._consult.find(ticket_id)
+        if row is None:
+            return await ui.reply_error(interaction, format_failure(fail("consult_not_found")))
+        if interaction.user.id != row["user_id"]:
+            return await ui.reply_error(
+                interaction, "この相談を送った本人だけが返信できます。", title="権限がありません"
+            )
+        if row["status"] not in ("pending", "open"):
+            return await ui.reply_error(
+                interaction, "この相談は終了しているため、返信できません。", title="返信できません"
+            )
+        await interaction.response.send_modal(UserReplyModal(self, ticket_id))
+
+    async def user_reply(self, interaction: discord.Interaction, ticket_id: int, text: str) -> None:
+        """相談者からの返信を Bot 経由で持ち主へ DM で届ける。"""
+        row = self._consult.find(ticket_id)
+        if row is None:
+            return await ui.reply_error(interaction, format_failure(fail("consult_not_found")))
+        if interaction.user.id != row["user_id"]:
+            return await ui.reply_error(
+                interaction, "この相談を送った本人だけが返信できます。", title="権限がありません"
+            )
+        if row["status"] not in ("pending", "open"):
+            return await ui.reply_error(
+                interaction, "この相談は終了しているため、返信できません。", title="返信できません"
+            )
+        text = consult.clean(text, consult.REPLY_MAX, multiline=True)
+        if not text:
+            return await ui.reply_error(interaction, "返信が空です。", title="送れません")
+        guild = self.bot.get_guild(row["guild_id"])
+        owner_embed = user_reply_embed(row, text, guild_name=guild.name if guild else "")
+        delivered = await self._send_to_owners(owner_embed, decision_view(row, self._consult.publishable()), ticket_id)
+        code = consult.ticket_code(ticket_id)
+        note = (
+            "運営へ届けました。" if delivered else "⚠️ 運営への DM 送信に失敗しました。時間をおいて再度お試しください。"
+        )
+        embed = ui.embed(
+            f"💬 相談 {code} に返信しました", f"{note}\n\n{safe(text)}"[:4000], ui.OK if delivered else ui.WARN
+        )
+        view = user_reply_view(row)
+        ephemeral = interaction.guild is not None
+        if view is None:
+            await interaction.response.send_message(embed=embed, ephemeral=ephemeral)
+        else:
+            await interaction.response.send_message(embed=embed, view=view, ephemeral=ephemeral)
 
     async def reply(self, interaction: discord.Interaction, ticket_id: int, text: str, close: bool) -> None:
         """持ち主の返答を、送った人へ DM で届ける。close なら済みにする。返答文は持ち主の DM のカードに残す。"""
@@ -171,8 +243,10 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
             row = result
         code = consult.ticket_code(ticket_id)
         head = f"相談 **{code}**「{safe(row['title'])}」に、運営から返答がありました。"
-        tail = "\nこの相談は、これで済みにしました。" if close else ""
-        delivered = await self._dm(row["user_id"], f"{head}\n\n{safe(text)}{tail}")
+        tail = (
+            "\n\nこの相談は、これで済みにしました。" if close else "\n\n続けて返信したいときは下のボタンから送れます。"
+        )
+        delivered = await self._dm(row["user_id"], f"{head}\n\n{safe(text)}{tail}", view=user_reply_view(row))
         guild = self.bot.get_guild(row["guild_id"])
         embed = ticket_embed(row, guild_name=guild.name if guild else "", show_user=True)
         embed.add_field(

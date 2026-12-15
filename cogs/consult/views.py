@@ -106,9 +106,9 @@ class PreviewView(discord.ui.View):
 
 class ConsultDecisionButton(
     discord.ui.DynamicItem[discord.ui.Button],
-    template=r"consult:(?P<act>publish|keep|reject|reply|replyclose):(?P<id>\d+)",
+    template=r"consult:(?P<act>publish|keep|reject|reply|replyclose|userreply):(?P<id>\d+)",
 ):
-    """持ち主の DM に出す判断ボタン。再起動しても動くよう、相談番号を custom_id に入れている。"""
+    """持ち主の DM に出す判断ボタン・相談者の返信ボタン。再起動しても動くよう、相談番号を custom_id に入れている。"""
 
     LABEL = {
         "publish": ("公開する", "🌐", discord.ButtonStyle.success),
@@ -116,6 +116,7 @@ class ConsultDecisionButton(
         "reject": ("却下", "🚫", discord.ButtonStyle.danger),
         "reply": ("返答する", "💬", discord.ButtonStyle.secondary),
         "replyclose": ("返答して閉じる", "✅", discord.ButtonStyle.secondary),
+        "userreply": ("運営に返信する", "💬", discord.ButtonStyle.primary),
     }
 
     def __init__(self, act: str, ticket_id: int):
@@ -153,6 +154,25 @@ def decision_view(row: ConsultRow, publishable: bool) -> discord.ui.View | None:
     return view
 
 
+def user_reply_view(row: ConsultRow) -> discord.ui.View | None:
+    """相談者が運営へ返信するためのボタン。受付中・確認待ちのときだけ出す。"""
+    if row["status"] not in ("pending", "open"):
+        return None
+    view = discord.ui.View(timeout=None)
+    view.add_item(ConsultDecisionButton("userreply", row["id"]))
+    return view
+
+
+def user_reply_embed(row: ConsultRow, text: str, *, guild_name: str = "") -> discord.Embed:
+    """相談者からの返信を持ち主へ DM で知らせるカード。"""
+    code = consult.ticket_code(row["id"])
+    embed = ui.embed(f"💬 相談 {code} に返信がありました", f"**{safe(row['title'])}**\n\n{safe(text)}"[:4000])
+    embed.add_field(name="状態", value=STATUS_LABEL.get(row["status"], row["status"]))
+    embed.add_field(name="送った人", value=f"<@{row['user_id']}>（`{row['user_id']}`）")
+    embed.add_field(name="サーバー", value=f"{safe(guild_name) or '?'}（`{row['guild_id']}`）")
+    return embed
+
+
 class ReplyModal(discord.ui.Modal):
     """持ち主の返答を書くフォーム。送ると、送った人へ DM で届く。"""
 
@@ -167,3 +187,22 @@ class ReplyModal(discord.ui.Modal):
 
     async def on_submit(self, interaction: discord.Interaction):
         await self._cog.reply(interaction, self.ticket_id, self.text.value, self.close)
+
+
+class UserReplyModal(discord.ui.Modal):
+    """相談者が運営へ返信を書くフォーム。送ると、Bot 経由で持ち主の DM に届く。"""
+
+    def __init__(self, cog: "ConsultCog", ticket_id: int):
+        code = consult.ticket_code(ticket_id)
+        super().__init__(title=f"相談 {code} への返信")
+        self._cog, self.ticket_id = cog, ticket_id
+        self.text = discord.ui.TextInput(
+            label="運営への返信",
+            style=discord.TextStyle.paragraph,
+            min_length=1,
+            max_length=consult.REPLY_MAX,
+        )
+        self.add_item(self.text)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self._cog.user_reply(interaction, self.ticket_id, self.text.value)
