@@ -5,6 +5,7 @@ import discord
 from cogs.company.texts import CONDITION_TEXT, KIND_BLURB, KIND_MARK, PANEL_HINT
 from cogs.shared import ui
 from domain import company as company_mod
+from domain import fund as fund_mod
 from domain.ports.contracts import (
     CompanyBondBuyResult,
     CompanyBondOfferView,
@@ -17,6 +18,8 @@ from domain.ports.contracts import (
 
 
 def kind_label(kind: str) -> str:
+    if kind == fund_mod.FUND_KIND:
+        return fund_mod.FUND_KIND_NAME
     return f"{KIND_MARK.get(kind, '🏭')} {company_mod.KIND_NAMES[kind]}"
 
 

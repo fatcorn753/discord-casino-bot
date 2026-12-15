@@ -205,3 +205,42 @@ class HoldingsSnapshot(TypedDict):
     margin_status: MarginStatus | None  # 建玉がなければ None
     margin_unpaid: NotRequired[dict[tuple[str, str], float]]
     margin_rates: NotRequired[MarginRateQuote]
+
+
+class FundSummary(TypedDict):
+    owner_id: int
+    name: str
+    nav: float
+    change_24h_pct: float
+    aum: int
+    total_units: float
+    investors: int
+    mgmt_fee: float
+    perf_fee: float
+    weights: dict[str, float]
+    target_weights: dict[str, float]
+    comment: str
+    last_rebalance: float
+    created: float
+
+
+class FundDetail(TypedDict):
+    summary: FundSummary
+    history: list[tuple[float, float]]
+    period_change_pct: float
+    viewer_units: float
+    viewer_avg_cost: float
+    viewer_value: int
+    viewer_pnl: int
+    owner_locked_units: float
+    cash: float
+    holdings: dict[str, float]
+
+
+class FundTradeResult(TypedDict):
+    owner_id: int
+    name: str
+    amount: int
+    units: float
+    nav: float
+    spread_cost: int

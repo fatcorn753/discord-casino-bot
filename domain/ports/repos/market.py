@@ -18,6 +18,9 @@ from domain.ports.contracts import (
     EarningsAnnounceRow,
     EarningsJump,
     EarningsRow,
+    FundDetail,
+    FundSummary,
+    FundTradeResult,
     HoldingBook,
     InsiderStock,
     MarginPosition,
@@ -333,4 +336,37 @@ class IOptionRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def option_settle(self, now: float) -> list[OptionSettleRow]:
+        raise NotImplementedError
+
+
+class IFundRepo(IGuildScopedRepo):
+    def list_funds_for(self, guild_id: int, now: float) -> list[FundSummary]:
+        raise NotImplementedError
+
+    def detail_for(
+        self, guild_id: int, owner_id: int, viewer_id: int, period_key: str, now: float
+    ) -> FundDetail | None:
+        raise NotImplementedError
+
+    def buy_for(
+        self, guild_id: int, owner_id: int, investor_id: int, amount: int, now: float
+    ) -> Outcome[FundTradeResult]:
+        raise NotImplementedError
+
+    def sell_for(
+        self, guild_id: int, owner_id: int, investor_id: int, ratio: float, now: float
+    ) -> Outcome[FundTradeResult]:
+        raise NotImplementedError
+
+    def rebalance_for(
+        self, guild_id: int, owner_id: int, raw_percents: dict[str, int], comment: str, now: float
+    ) -> Outcome[FundSummary]:
+        raise NotImplementedError
+
+    def update_fees_for(
+        self, guild_id: int, owner_id: int, mgmt_fee_pct: float, perf_fee_pct: float, now: float
+    ) -> Outcome[FundSummary]:
+        raise NotImplementedError
+
+    def tick_guild(self, guild_id: int, now: float) -> int:
         raise NotImplementedError

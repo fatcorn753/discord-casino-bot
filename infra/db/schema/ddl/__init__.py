@@ -6,6 +6,7 @@ from infra.db.schema.ddl import (
     company,
     core,
     discord_ui,
+    fund,
     horse,
     labor,
     market,
@@ -294,6 +295,7 @@ _V1_SKIP_SET = frozenset(
         COMPANY_BONDS_DDL,
         CDX_EPOCHS_DDL,
         CDX_POSITIONS_DDL,
+        *fund.STATEMENTS,
     )
 )
 
@@ -305,6 +307,7 @@ ALL_STATEMENTS: tuple[str, ...] = (
     *horse.STATEMENTS,
     *labor.STATEMENTS,
     *company.STATEMENTS,
+    *fund.STATEMENTS,
     *social.STATEMENTS,
     *discord_ui.STATEMENTS,
     *telemetry.STATEMENTS,

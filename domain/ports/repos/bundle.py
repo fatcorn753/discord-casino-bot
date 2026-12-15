@@ -16,6 +16,7 @@ from domain.ports.repos.market import (
     IBondRepo,
     ICryptoRepo,
     IEarningsRepo,
+    IFundRepo,
     IMarginRepo,
     IMarketDataRepo,
     IMarketEventRepo,
@@ -65,6 +66,7 @@ class IRepositoryBundle(IGuildScopedRepo):
     races: IRaceRepo
     labor: ILaborRepo
     company: ICompanyRepo
+    fund: IFundRepo
     earnings: IEarningsRepo
     crypto: ICryptoRepo
     margin: IMarginRepo

@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from domain import company as company_mod
+from domain import fund as fund_mod
 from domain import teiai
 from domain.errors import Failure, Outcome, fail
 from domain.ports.bridges import (
@@ -63,6 +64,10 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         tz_hours: float,
         *,
         deposit_taker: Callable[[int, int, int, float], int] | None = None,
+        fund_init: Callable[[int, int, int, float], None] | None = None,
+        fund_has_external: Callable[[int, int], bool] | None = None,
+        fund_close: Callable[[int, int], int] | None = None,
+        fund_dissolve: Callable[[int, int], int] | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -72,6 +77,10 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         )
         self._account = account
         self._deposit_taker = deposit_taker
+        self._fund_init = fund_init
+        self._fund_has_external = fund_has_external
+        self._fund_close = fund_close
+        self._fund_dissolve = fund_dissolve
         self._status_reader = status_reader
         self._house = house
         self._notice_sink = notices
@@ -244,14 +253,16 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
     def _guild_industry_stats(self, guild_id: int) -> tuple[dict[str, int], int]:
         """サーバー内の稼働中（非停止）会社の ({業種: 社数}, ユニーク業種数) を返す（#282）。"""
         rows = self._all(
-            "SELECT kind, COUNT(*) AS cnt FROM companies WHERE guild_id=? AND paused=0 GROUP BY kind",
-            (guild_id,),
+            "SELECT kind, COUNT(*) AS cnt FROM companies WHERE guild_id=? AND paused=0 AND kind!=? GROUP BY kind",
+            (guild_id, fund_mod.FUND_KIND),
         )
         counts = {str(r["kind"]): int(r["cnt"]) for r in rows}
         return counts, len(counts)
 
     def _settle(self, c: dict[str, Any], now: float) -> bool:
         """いまの時刻まで、生産・社債満期償還・維持費・変動費を進めて保存する。倒産したら会社を消して False。"""
+        if c["kind"] == fund_mod.FUND_KIND:
+            return True
         gid = c["guild_id"]
         paused = bool(c.get("paused", 0))
         if not paused:
@@ -330,6 +341,40 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         """画面に出す形（会社の行に、その日の状態と、計算で出る数字を足す）。"""
         gid = c["guild_id"]
         day = company_mod.day_of(now, self._tz_hours)
+        if c["kind"] == fund_mod.FUND_KIND:
+            return cast(
+                "CompanyView",
+                {
+                    **c,
+                    "paused": 0,
+                    "invested": 0,
+                    "daily_output": 0.0,
+                    "storage_cap": 0.0,
+                    "upkeep": 0,
+                    "variable_cost": 0,
+                    "upgrade_cost": None,
+                    "condition": "fund",
+                    "yield_mult": 1.0,
+                    "price": 1.0,
+                    "same_kind_active": 0,
+                    "crowd_mult": 1.0,
+                    "active_kinds": 0,
+                    "diversity_mult": 1.0,
+                    "stock_value": 0,
+                    "budget": 0,
+                    "stakes_total": 0,
+                    "stake_cap": 0,
+                    "investors": 0,
+                    "bonds_principal": 0,
+                    "bonds_owed": 0,
+                    "bond_cap": 0,
+                    "bond_holders": 0,
+                    "bond_overdue": 0,
+                    "open_bond_offer": None,
+                    "withdrawable": 0,
+                    "ir_done_today": c.get("ir_day", "") == day,
+                },
+            )
         state = company_mod.day_state(c["kind"], gid, day)
         kind_counts, active_kinds = self._guild_industry_stats(gid)
         same_kind_active = kind_counts.get(c["kind"], 0)
@@ -395,18 +440,24 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             return self._view(c, now)
 
     def company_found(self, user_id: int, name: str, kind: str, now: float) -> Outcome[CompanyView]:
-        """会社を設立する（登記費・資本金・Lv1 建設費を払う。資本金は会社資金に入る）。(成功か, Failure か会社)。"""
+        """会社を設立する（登記費・資本金・Lv1 建設費を払う。ファンド業種は登記費＋初期自己出資）。(成功か, Failure か会社)。"""
         ok, checked = company_mod.check_name(name)
         if not ok:
             assert isinstance(checked, Failure)
             return False, checked
         assert isinstance(checked, str)
         name = checked
-        if kind not in company_mod.KINDS:
+        is_fund = kind == fund_mod.FUND_KIND
+        if not is_fund and kind not in company_mod.KINDS:
             return False, fail("company_kind_unknown")
-        cost = company_mod.found_total_cost()
-        pool_fee = company_mod.FOUND_FEE + company_mod.BUILD_COSTS[0]
-        capital = company_mod.INITIAL_CAPITAL
+        if is_fund:
+            cost = company_mod.FOUND_FEE + fund_mod.MIN_SEED
+            pool_fee = company_mod.FOUND_FEE
+            capital = 0
+        else:
+            cost = company_mod.found_total_cost()
+            pool_fee = company_mod.FOUND_FEE + company_mod.BUILD_COSTS[0]
+            capital = company_mod.INITIAL_CAPITAL
         with self._db.tx():
             gid = self._g()
             self._account.ensure(gid, user_id)
@@ -417,13 +468,20 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             bal = self._account.raw_balance(gid, user_id)
             if bal < cost:
                 return False, fail("company_found_short", cost=cost, balance=bal)
-            self._account.apply(gid, user_id, -cost, f"会社設立:{name}（登記費・資本金・建設費）", kind="company_found")
+            reason = (
+                f"会社設立:{name}（登記費・ファンド初期出資）"
+                if is_fund
+                else f"会社設立:{name}（登記費・資本金・建設費）"
+            )
+            self._account.apply(gid, user_id, -cost, reason, kind="company_found")
             self._house.house_receive_for(gid, pool_fee)
             self._conn.execute(
                 "INSERT INTO companies (guild_id, user_id, name, kind, funds, stock_ts, upkeep_day, created) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (gid, user_id, name, kind, capital, now, company_mod.day_of(now, self._tz_hours), now),
             )
+            if is_fund and self._fund_init is not None:
+                self._fund_init(gid, user_id, fund_mod.MIN_SEED, now)
             c = self._load(gid, user_id)
             assert c is not None
             return True, self._view(c, now)
@@ -550,8 +608,9 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             return True, c["level"]
 
     def company_change_kind(self, user_id: int, kind: str, now: float) -> Outcome[str]:
-        """事業所の種類を変える。それまでの建設費と在庫を失い、会社資金で Lv1 から建て直す。(成功か, Failure か空文字)。"""
-        if kind not in company_mod.KINDS:
+        """事業の種類を変える。既存事業所は解体清算（建設費累計の50%を会社資金へ戻す）して新業種へ転換する。"""
+        to_fund = kind == fund_mod.FUND_KIND
+        if not to_fund and kind not in company_mod.KINDS:
             return False, fail("company_kind_unknown")
         with self._db.tx():
             gid = self._g()
@@ -560,11 +619,32 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 return False, fail("company_none")
             if c["kind"] == kind:
                 return False, fail("company_same_kind")
+            from_fund = c["kind"] == fund_mod.FUND_KIND
+            if (from_fund or to_fund) and (self._active_bonds(gid, user_id) or self._open_offer_view(gid, c, now)):
+                return False, fail("company_change_has_bonds")
+            if from_fund and self._fund_has_external is not None and self._fund_has_external(gid, user_id):
+                return False, fail("fund_change_has_investors")
+            refund = (
+                self._fund_close(gid, user_id)
+                if from_fund and self._fund_close is not None
+                else int(company_mod.invested(c["level"]) * fund_mod.CHANGE_REFUND_RATE)
+            )
+            avail = c["funds"] + refund
+            if to_fund:
+                if avail < fund_mod.MIN_SEED:
+                    return False, fail("company_funds_short", need=fund_mod.MIN_SEED, funds=avail)
+                c["funds"], c["kind"], c["level"], c["stock"] = 0, fund_mod.FUND_KIND, 1, 0.0
+                c["paused"], c["unpaid_days"], c["stock_ts"] = 0, 0, now
+                self._save(c)
+                if self._fund_init is not None:
+                    self._fund_init(gid, user_id, avail, now)
+                return True, ""
             cost = company_mod.BUILD_COSTS[0]
-            if c["funds"] < cost:
-                return False, fail("company_funds_short", need=cost, funds=c["funds"])
-            c["funds"] -= cost
+            if avail < cost:
+                return False, fail("company_funds_short", need=cost, funds=avail)
+            c["funds"] = avail - cost
             c["kind"], c["level"], c["stock"], c["stock_ts"] = kind, 1, 0.0, now
+            c["paused"], c["unpaid_days"] = 0, 0
             self._house.house_receive_for(gid, cost)
             self._save(c)
             return True, ""
@@ -1048,7 +1128,9 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
     # ------------------------------------------------------------------ #
     def collect_values(self, guild_id: int, totals: dict[int, int]) -> None:
         """純資産に数える額: 会社資金と事業所（建設費の累計）から未償還会社債の残高を控除し、社長と出資者で分ける。"""
-        for r in self._all("SELECT user_id, funds, level FROM companies WHERE guild_id=?", (guild_id,)):
+        for r in self._all("SELECT user_id, kind, funds, level FROM companies WHERE guild_id=?", (guild_id,)):
+            if r["kind"] == fund_mod.FUND_KIND:
+                continue
             _, bond_owed, _, _ = self._bond_obligations(guild_id, r["user_id"])
             net_company = max(0, r["funds"] + company_mod.invested(r["level"]) - bond_owed)
             owner_value, investors = company_mod.stake_values(net_company, self._stakes(guild_id, r["user_id"]))
@@ -1084,8 +1166,8 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             "held": 0,
             "held_value": 0,
         }
-        c = self._one("SELECT funds, level FROM companies WHERE guild_id=? AND user_id=?", (gid, user_id))
-        if c is not None:
+        c = self._one("SELECT kind, funds, level FROM companies WHERE guild_id=? AND user_id=?", (gid, user_id))
+        if c is not None and c["kind"] != fund_mod.FUND_KIND:
             stakes = self._stakes(gid, user_id)
             invested = company_mod.invested(c["level"])
             _, bond_owed, _, _ = self._bond_obligations(gid, user_id)
@@ -1124,6 +1206,10 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         c = self._load(guild_id, user_id)
         if c is None:
             return 0
+        if c["kind"] == fund_mod.FUND_KIND:
+            owner_share = self._fund_dissolve(guild_id, user_id) if self._fund_dissolve is not None else 0
+            self._conn.execute("DELETE FROM companies WHERE guild_id=? AND user_id=?", (guild_id, user_id))
+            return owner_share
         left_funds = self._default_company_bonds(guild_id, user_id, c["name"], c["funds"])
         self._conn.execute("DELETE FROM companies WHERE guild_id=? AND user_id=?", (guild_id, user_id))
         self._drop_stakes(guild_id, user_id)  # 社長の自己破産で会社がなくなると、出資も戻らない

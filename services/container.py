@@ -16,6 +16,7 @@ from services.consult import ConsultService
 from services.economy import EconomyService
 from services.event import EventService
 from services.financials import FinancialsService
+from services.fund import FundService
 from services.horse import HorseService
 from services.kyosai import KyosaiService
 from services.labor import LaborService
@@ -43,6 +44,7 @@ class ServiceRegistry:
     economy: EconomyService
     labor: LaborService
     company: CompanyService
+    fund: FundService
     loan: LoanService
     shop: ShopService
     teiai: TeiaiService
@@ -112,6 +114,7 @@ def build_services(
         ),
         labor=LaborService(labor=repos.labor, clock=clock, relics=repos.relics),
         company=CompanyService(company=repos.company, clock=clock),
+        fund=FundService(funds=repos.fund, clock=clock),
         loan=LoanService(loans=repos.loans, clock=clock),
         shop=ShopService(
             shop_repo=repos.shop,

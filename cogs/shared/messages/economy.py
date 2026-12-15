@@ -44,6 +44,22 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "company_no_budget": "帝愛物産の買取予算（買取プールと、今日の買取枠）が尽きていて、いまは買い取ってもらえません。日付が変わると、買取枠が戻ります。",
     "company_max_level": lambda p: f"事業所は、もう最大（Lv{p['max']}）です。",
     "company_same_kind": "いまと同じ種類です。",
+    "company_change_has_bonds": "未償還の会社債または募集中の社債枠があるため、事業変更できません。",
+    "fund_not_found": "そのファンドは見つかりませんでした。",
+    "fund_katagi_only": "借金・延滞・ブラックリストがない（カタギの）状態でのみファンドを購入できます。",
+    "fund_min_buy": lambda p: f"ファンドの購入は {p['min']:,}ペリカ からです。",
+    "fund_bad_ratio": "解約割合の指定が不正です。",
+    "fund_no_position": "このファンドを保有していません。",
+    "fund_owner_locked": lambda p: f"社長の最低保有ロック（{p['locked']}口）を下回る解約はできません。",
+    "fund_bad_weights": "配分比率は 0〜100 の整数で指定してください。",
+    "fund_weights_not_100": lambda p: f"配分比率の合計が {p['total']}% です。合計 100% にしてください。",
+    "fund_bad_fees": "報酬率の入力が不正です。",
+    "fund_fee_out_of_range": lambda p: (
+        f"信託報酬は 0〜{p['mgmt_max']}%/日、成功報酬は 0〜{p['perf_max']}% の範囲で指定してください。"
+    ),
+    "fund_comment_too_long": lambda p: f"社長コメントは {p['max']}文字以内で書いてください。",
+    "fund_rebalance_cooldown": lambda p: f"リバランスは連続で実行できません（あと約 {p['mins']}分 待ってください）。",
+    "fund_change_has_investors": "他の投資家が保有中のため事業変更できません（全員が解約してから変更できます）。",
     "company_funds_locked": lambda p: (
         f"会社資金は、出資者・社債権者の引当分 {p['locked']:,}ペリカ を超える分しか引き出せません"
         "（増築・維持費・社債償還には使えます）。"

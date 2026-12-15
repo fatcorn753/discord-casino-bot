@@ -19,6 +19,7 @@ from cogs.market.embeds import (
     holdings_embed,
     summary_embed,
 )
+from cogs.market.fund_views import FundPanel
 from cogs.market.views import HoldingsView, MarketView
 from cogs.market.views import OptionAmountModal as OptionAmountModal
 from cogs.shared import logthrottle, ui
@@ -30,6 +31,7 @@ from domain.ports import get_catalogs
 from domain.ports.repos import IGuildRepo
 from domain.ports.session import ISessionGuard
 from services.economy import EconomyService
+from services.fund import FundService
 from services.market import MarketService
 from services.teiai import TeiaiService
 
@@ -73,6 +75,7 @@ class MarketCog(commands.Cog):
         teiai_svc: TeiaiService,
         guild_repo: IGuildRepo,
         sessions: ISessionGuard,
+        fund_svc: FundService | None = None,
     ):
         self.bot = bot
         self._config = config
@@ -81,6 +84,7 @@ class MarketCog(commands.Cog):
         self._teiai = teiai_svc
         self._guild_repo = guild_repo
         self._sessions = sessions
+        self._fund_svc = fund_svc
         self._earnings_results = []  # 発表した決算（チャンネルへの投稿待ち）
 
     group = app_commands.Group(
@@ -434,6 +438,57 @@ class MarketCog(commands.Cog):
     ):
         await self.settle_position(interaction, position, percent)
 
+    async def _fund_autocomplete(
+        self, interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        if interaction.guild_id is None or self._fund_svc is None:
+            return []
+        q = current.strip().lower()
+        funds = self._fund_svc.list_funds(interaction.guild_id)
+        out: list[app_commands.Choice[str]] = []
+        for f in funds:
+            if q and q not in f["name"].lower() and q not in str(f["owner_id"]):
+                continue
+            label = f"{f['name']}（{f['nav']:,.0f}P / {f['change_24h_pct']:+.1f}%）"[:100]
+            out.append(app_commands.Choice(name=label, value=str(f["owner_id"])))
+            if len(out) >= 25:
+                break
+        return out
+
+    @group.command(name="ファンド", description="投資信託ファンドの専用チャート閲覧・ワンタップ購入/解約")
+    @app_commands.rename(fund="ファンド")
+    @app_commands.describe(fund="開くファンド（省略すると人気順トップを開きます）")
+    @app_commands.autocomplete(fund=_fund_autocomplete)
+    async def fund_panel(self, interaction: discord.Interaction, fund: str | None = None) -> None:
+        if self._fund_svc is None:
+            return await ui.reply_error(interaction, "ファンド機能が利用できません。")
+        gid = ui.guild_id_of(interaction)
+        funds = self._fund_svc.list_funds(gid)
+        if not funds:
+            return await ui.reply_warn(
+                interaction,
+                "まだファンド運用会社がありません。`/会社 設立` または `/会社 事業変更` で最初のファンドを立ち上げられます！",
+                title="📈 ファンド",
+            )
+        target_owner = int(fund) if fund and fund.isdigit() else funds[0]["owner_id"]
+        if not any(f["owner_id"] == target_owner for f in funds):
+            target_owner = funds[0]["owner_id"]
+        tz = float(self._config.get("utc_offset_hours", 9.0))
+        panel = FundPanel(
+            self._fund_svc,
+            self._economy_svc,
+            interaction.user.id,
+            interaction.guild,
+            funds,
+            target_owner,
+            tz_hours=tz,
+        )
+        rendered = panel.render()
+        if rendered is None:
+            return await ui.reply_error(interaction, "ファンドが見つかりませんでした。")
+        embed, chart = rendered
+        await interaction.response.send_message(embed=embed, file=chart, view=panel, ephemeral=True)
+
     @commands.Cog.listener()
     async def on_guild_remove(self, guild: discord.Guild):
         self._market_svc.delete_guild_chart_posts(guild.id)
@@ -449,5 +504,6 @@ async def setup(bot: "CasinoBot"):
             teiai_svc=bot.services.teiai,
             guild_repo=bot.repos.guild,
             sessions=bot.sessions,
+            fund_svc=bot.services.fund,
         )
     )

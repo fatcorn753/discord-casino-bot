@@ -61,6 +61,9 @@ from .market import (
     EarningsAnnounceRow,
     EarningsJump,
     EarningsRow,
+    FundDetail,
+    FundSummary,
+    FundTradeResult,
     HoldingsSnapshot,
     InsiderStock,
     MarginRow,
@@ -313,4 +316,7 @@ __all__ = [
     "UserRow",
     "WeeklyAward",
     "WeeklyRankEntry",
+    "FundSummary",
+    "FundDetail",
+    "FundTradeResult",
 ]

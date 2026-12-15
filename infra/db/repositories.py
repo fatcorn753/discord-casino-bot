@@ -67,6 +67,7 @@ from infra.db.debt import (
 from infra.db.earnings import EarningsRepo
 from infra.db.escrow import EscrowRepo
 from infra.db.events import EventRepo
+from infra.db.fund import FundRepo, fund_asset_collector
 from infra.db.guild import GuildRepo
 from infra.db.horse import HorseRepo
 from infra.db.inventory import InventoryCore
@@ -140,6 +141,7 @@ class RepositoryBundle(IRepositoryBundle):
     races: RaceRepo
     labor: LaborRepo
     company: CompanyRepo
+    fund: FundRepo
     earnings: EarningsRepo
     crypto: CryptoRepo
     margin: MarginRepo
@@ -185,6 +187,7 @@ class RepositoryBundle(IRepositoryBundle):
             races=self.races.for_guild(guild_id),
             labor=self.labor.for_guild(guild_id),
             company=self.company.for_guild(guild_id),
+            fund=self.fund.for_guild(guild_id),
             earnings=self.earnings.for_guild(guild_id),
             crypto=self.crypto.for_guild(guild_id),
             margin=self.margin.for_guild(guild_id),
@@ -322,8 +325,20 @@ def open_repositories(
     horses = HorseRepo(db, account, debt, bank, strict=strict, inventory=inventory)
     races = RaceRepo(db, account, horses, relics, bank, strict=strict)
     labor = LaborRepo(db, account, relics, bank, strict=strict, inventory=inventory, tax=bank.charge_gains_tax_for)
+    fund = FundRepo(db, account, debt, bank, strict=strict)
     company = CompanyRepo(
-        db, account, debt, bank, notices, clock.offset_hours(), deposit_taker=bank.deposit_take_for, strict=strict
+        db,
+        account,
+        debt,
+        bank,
+        notices,
+        clock.offset_hours(),
+        deposit_taker=bank.deposit_take_for,
+        fund_init=fund.init_fund_in_tx,
+        fund_has_external=fund.has_external_investors_in_tx,
+        fund_close=fund.close_fund_in_tx,
+        fund_dissolve=fund.dissolve_on_bankrupt_in_tx,
+        strict=strict,
     )
     earnings = EarningsRepo(db, account, bank, strict=strict)
 
@@ -425,6 +440,7 @@ def open_repositories(
         valuation_source_collector("options", options.collect_values),
         valuation_source_collector("company", company.collect_values),
         company_bond_asset_collector(company),
+        fund_asset_collector(fund),
         inventory_asset_collector(db),
         labor_asset_collector(db),
         horse_asset_collector(db, horses.horse_worth),
@@ -488,6 +504,7 @@ def open_repositories(
         races=races,
         labor=labor,
         company=company,
+        fund=fund,
         earnings=earnings,
         crypto=crypto,
         margin=margin,

@@ -14,14 +14,17 @@ from cogs.company.broadcast import CompanyBroadcaster
 from cogs.company.embeds import bond_list_embed, company_list_embed, kind_label
 from cogs.company.pick import company_choices, parse_owner_id
 from cogs.company.views import CompanyListView, CompanyPanel, lend_to
+from cogs.market.fund_views import FundOwnerPanel
 from cogs.shared import ui
 from cogs.shared.announce import announce_channel
 from cogs.shared.messages import format_failure
 from cogs.shared.tasks import run_for_allowed_guilds
 from domain import company as company_mod
+from domain import fund as fund_mod
 from domain.errors import Failure
 from domain.ports.repos import IGuildRepo
 from services.company import CompanyService
+from services.fund import FundService
 
 if TYPE_CHECKING:
     from cogs.shared.bot import CasinoBot
@@ -30,13 +33,25 @@ _log = logging.getLogger(__name__)
 NONE = discord.AllowedMentions.none()
 
 
+_KIND_CHOICES = [
+    *[app_commands.Choice(name=kind.name, value=key) for key, kind in company_mod.KINDS.items()],
+    app_commands.Choice(name=fund_mod.FUND_KIND_NAME, value=fund_mod.FUND_KIND),
+]
+
+
 class CompanyCog(commands.Cog):
     def __init__(
-        self, bot: commands.Bot, config: dict[str, Any], company: CompanyService, guild_repo: IGuildRepo
+        self,
+        bot: commands.Bot,
+        config: dict[str, Any],
+        company: CompanyService,
+        guild_repo: IGuildRepo,
+        fund_svc: FundService | None = None,
     ) -> None:
         self.bot = bot
         self._config = config
         self._company = company
+        self._fund = fund_svc
         self._guild_repo = guild_repo
         self._busy: set[int] = set()
         self._broadcaster = CompanyBroadcaster(company, guild_repo)
@@ -49,12 +64,10 @@ class CompanyCog(commands.Cog):
 
     group = app_commands.Group(name="会社", description="🏢 会社（帝愛の子会社を作って、製品を売る）", guild_only=True)
 
-    @group.command(name="設立", description="会社を設立する（設立費と、事業所の建設費がかかります）")
-    @app_commands.rename(name="社名", kind="事業所")
-    @app_commands.describe(name=f"社名（{company_mod.NAME_MAX}文字まで）", kind="事業所の種類")
-    @app_commands.choices(
-        kind=[app_commands.Choice(name=kind.name, value=key) for key, kind in company_mod.KINDS.items()]
-    )
+    @group.command(name="設立", description="会社を設立する（設立費＋建設費、ファンドは登記費＋初期自己出資）")
+    @app_commands.rename(name="社名", kind="事業")
+    @app_commands.describe(name=f"社名（{company_mod.NAME_MAX}文字まで）", kind="事業の種類")
+    @app_commands.choices(kind=_KIND_CHOICES)
     async def found(self, interaction: discord.Interaction, name: str, kind: app_commands.Choice[str]) -> None:
         gid = ui.guild_id_of(interaction)
         ok, result = self._company.found(gid, interaction.user.id, name, kind.value)
@@ -62,17 +75,52 @@ class CompanyCog(commands.Cog):
             await ui.reply_error(interaction, format_failure(result), title="設立できません")
             return
         assert not isinstance(result, Failure)
+        extra = (
+            "\n`/会社 状況` で配分リバランスや報酬設定、`/証券 ファンド` で専用チャートを確認できます。"
+            if result["kind"] == fund_mod.FUND_KIND
+            else ""
+        )
         await interaction.response.send_message(
             embed=ui.ok_embed(
                 "🏢 会社を設立しました",
-                f"{interaction.user.mention} が、帝愛の子会社 **{result['name']}**（{kind_label(result['kind'])}）を設立しました。",
+                f"{interaction.user.mention} が、帝愛の子会社 **{result['name']}**（{kind_label(result['kind'])}）を設立しました。{extra}",
             ),
             allowed_mentions=NONE,
         )
 
-    @group.command(name="状況", description="自分の会社を見る・出荷・資金投入・増築・会社債発行をする")
+    @group.command(name="事業変更", description="既存事業所を解体清算（建設費50%返金）して別事業・ファンドへ転換する")
+    @app_commands.rename(kind="新しい事業")
+    @app_commands.describe(kind="変更後の事業の種類")
+    @app_commands.choices(kind=_KIND_CHOICES)
+    async def change_kind(self, interaction: discord.Interaction, kind: app_commands.Choice[str]) -> None:
+        gid = ui.guild_id_of(interaction)
+        ok, result = self._company.change_kind(gid, interaction.user.id, kind.value)
+        if not ok:
+            await ui.reply_error(interaction, format_failure(result), title="事業変更できません")
+            return
+        extra = (
+            "\n`/会社 状況` でファンドのリバランス・報酬設定ができます。"
+            if kind.value == fund_mod.FUND_KIND
+            else "\n既存事業所の建設費50%が会社資金へ清算されました。"
+        )
+        await interaction.response.send_message(
+            embed=ui.ok_embed("🔄 事業を変更しました", f"事業を **{kind_label(kind.value)}** へ変更しました。{extra}"),
+            ephemeral=True,
+        )
+
+    @group.command(name="状況", description="自分の会社を見る・出荷・増築・ファンド運用をする")
     async def status(self, interaction: discord.Interaction) -> None:
-        panel = CompanyPanel(self._company, interaction.user.id, ui.guild_id_of(interaction), self._broadcaster)
+        gid = ui.guild_id_of(interaction)
+        c = self._company.get(gid, interaction.user.id)
+        if c is not None and c["kind"] == fund_mod.FUND_KIND and self._fund is not None:
+            tz = float(self._config.get("utc_offset_hours", 9.0))
+            panel = FundOwnerPanel(self._fund, interaction.user.id, interaction.guild, tz_hours=tz)
+            rendered = panel.render()
+            if rendered is not None:
+                embed, chart = rendered
+                await interaction.response.send_message(embed=embed, file=chart, view=panel, ephemeral=True)
+                return
+        panel = CompanyPanel(self._company, interaction.user.id, gid, self._broadcaster)
         await interaction.response.send_message(embed=panel.embed(), view=panel, ephemeral=True)
 
     @group.command(name="一覧", description="このサーバーの会社を見て、募集中の会社債に融資する")
@@ -203,6 +251,8 @@ class CompanyCog(commands.Cog):
                 except discord.HTTPException as exc:
                     _log.warning("倒産の告知に失敗: guild=%s: %r", guild.id, exc)
             await self._broadcaster.post_closings(guild)
+            if self._fund is not None:
+                self._fund.tick_guild(guild.id)
 
         await run_for_allowed_guilds(
             self.bot,
@@ -216,4 +266,4 @@ class CompanyCog(commands.Cog):
 
 
 async def setup(bot: "CasinoBot") -> None:
-    await bot.add_cog(CompanyCog(bot, bot.config, bot.services.company, bot.repos.guild))
+    await bot.add_cog(CompanyCog(bot, bot.config, bot.services.company, bot.repos.guild, bot.services.fund))

@@ -46,8 +46,9 @@ from infra.db.schema.migrations_v29 import migrate_v28_to_v29
 from infra.db.schema.migrations_v30 import migrate_v29_to_v30
 from infra.db.schema.migrations_v31 import migrate_v30_to_v31
 from infra.db.schema.migrations_v32 import migrate_v31_to_v32
+from infra.db.schema.migrations_v33 import migrate_v32_to_v33
 
-CURRENT_SCHEMA_VERSION = 32
+CURRENT_SCHEMA_VERSION = 33
 
 
 @dataclass(frozen=True)
@@ -254,6 +255,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         fn=migrate_v31_to_v32,
         # 契約中の旧作業員の契約料返金により、残高合計と台帳が増える
         ignore_invariant_keys=("accounts_balance_sum", "ledger_count", "ledger_delta_sum"),
+    ),
+    MigrationStep(
+        version=33,
+        name="v32_to_v33_investment_funds",
+        fn=migrate_v32_to_v33,
     ),
 )
 
