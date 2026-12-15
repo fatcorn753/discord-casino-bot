@@ -567,7 +567,7 @@ def test_empty_holdings_has_no_buttons(eco):
     asyncio.run(invoke(MarketCog.holdings, cog, it))
     assert "まだ持っていません" in it.sent[-1]["embed"].description
     labels = [b.label for b in buttons(it.sent[-1]["view"])]  # 持ち物がなくても、更新と市況への導線は出す
-    assert labels == ["🔄 更新", "📈 市況を見る"]
+    assert labels == ["🔄 更新", "📈 市況を見る", "⏰ 予約注文"]
 
 
 def test_board_without_symbol_shows_summary_with_switcher_and_with_symbol_posts_a_live_chart(eco):

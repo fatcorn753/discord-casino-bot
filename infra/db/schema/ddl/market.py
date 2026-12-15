@@ -283,6 +283,28 @@ EARNINGS_SHOP_DDL = """
         FOREIGN KEY (symbol, release_at) REFERENCES earnings (symbol, release_at) ON DELETE CASCADE
     )"""
 
+SCHEDULED_ORDERS_DDL = """
+    CREATE TABLE IF NOT EXISTS scheduled_orders (   -- 証券の時間指定（予約）注文（#438）
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id   INTEGER NOT NULL,
+        user_id    INTEGER NOT NULL,
+        channel_id INTEGER NOT NULL DEFAULT 0,
+        action     TEXT    NOT NULL CHECK (action IN (
+            'buy_spot', 'sell_spot', 'margin_long', 'margin_short', 'margin_close_long', 'margin_close_short'
+        )),
+        symbol     TEXT    NOT NULL,
+        amount     INTEGER NOT NULL DEFAULT 0 CHECK (amount >= 0),
+        leverage   INTEGER NOT NULL DEFAULT 1 CHECK (leverage >= 1),
+        execute_at REAL    NOT NULL,
+        status     TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'executed', 'failed', 'cancelled')),
+        result_msg TEXT    NOT NULL DEFAULT '',
+        created    REAL    NOT NULL
+    )"""
+
+SCHEDULED_ORDERS_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_scheduled_orders_due
+    ON scheduled_orders (status, execute_at)"""
+
 STATEMENTS: tuple[str, ...] = (
     MARKET_PRICES_DDL,
     MARKET_FAIR_DDL,
@@ -300,4 +322,6 @@ STATEMENTS: tuple[str, ...] = (
     MARKET_PIN_DDL,
     RUMOR_MEMOS_DDL,
     RUMOR_SHOP_DDL,
+    SCHEDULED_ORDERS_DDL,
+    SCHEDULED_ORDERS_INDEX_DDL,
 )

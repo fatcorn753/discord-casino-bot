@@ -27,8 +27,11 @@ from cogs.market.views import OptionAmountModal as OptionAmountModal
 from cogs.shared import logthrottle, ui
 from cogs.shared.amount import balance_choices, own_balance, typed_amount
 from cogs.shared.announce import announce_channel
+from cogs.shared.messages import format_failure
 from domain import bonds, market, market_events
 from domain import options as opt
+from domain import schedule_order as sched_mod
+from domain.errors import Failure
 from domain.ports import get_catalogs
 from domain.ports.repos import IGuildRepo
 from domain.ports.session import ISessionGuard
@@ -125,6 +128,10 @@ class MarketCog(commands.Cog):
             _log.warning(f"価格の更新に失敗: {exc!r}")
             return
         try:
+            await self._run_scheduled_orders(self._market_svc.clock.now_ts(), prices)
+        except Exception as exc:
+            _log.warning(f"予約注文の実行に失敗: {exc!r}")
+        try:
             await self._earnings_posts()
         except Exception as exc:
             _log.warning(f"決算の告知に失敗: {exc!r}")
@@ -134,6 +141,19 @@ class MarketCog(commands.Cog):
                 await feed.refresh_post(self.bot, self._market_svc, self, post, now, cache)
             except Exception as exc:
                 _log.warning(f"チャートの更新に失敗: {post}: {exc!r}")
+
+    async def _run_scheduled_orders(self, now: float, prices: dict[str, float]) -> None:
+        for order, ok, msg in self._market_svc.execute_due_scheduled_orders(now, prices):
+            sym_name = market.BY_KEY[order["symbol"]].name if order["symbol"] in market.BY_KEY else order["symbol"]
+            act_lbl = sched_mod.ACTION_LABELS.get(order["action"], order["action"])
+            title = "⏰ 予約注文が約定しました" if ok else "⏰ 予約注文が不成立でした"
+            color = ui.OK if ok else ui.WARN
+            desc = f"**{sym_name}**（{act_lbl} / 予約 #{order['id']}）\n{msg}"
+            try:
+                user = self.bot.get_user(order["user_id"]) or await self.bot.fetch_user(order["user_id"])
+                await user.send(embed=ui.embed(title, desc, color), allowed_mentions=discord.AllowedMentions.none())
+            except discord.HTTPException:
+                pass
 
     async def _earnings_posts(self) -> None:
         await feed.earnings_posts(
@@ -310,7 +330,7 @@ class MarketCog(commands.Cog):
 
     # ------------------------------ 注文 ------------------------------ #
     @order_group.command(name="株", description="株を買う（1倍は現物買い・2倍以上は信用買い）か、空売りする(#157)")
-    @app_commands.rename(symbol="銘柄", side="売買", amount="金額", leverage="レバレッジ")
+    @app_commands.rename(symbol="銘柄", side="売買", amount="金額", leverage="レバレッジ", schedule="予約時刻")
     @app_commands.describe(
         symbol="売買する銘柄",
         side="買い（上がると利益）か空売り（下がると利益）",
@@ -319,6 +339,7 @@ class MarketCog(commands.Cog):
             "買いの2倍以上と空売りは、預ける証拠金で、建てる総額は 証拠金 × レバレッジ（価格で割り切れない分は切り捨て）"
         ),
         leverage="倍率（省略で1倍）。買いの1倍は現物買い（金利なし・担保にもなる）になり、2・3・5倍は信用買い。空売りは1〜5倍のどれでも建てられる",
+        schedule="時間指定で予約注文（例: +30m / 2時間 / 21:30 / 12/16 09:00。省略時は即時注文）",
     )
     @app_commands.choices(symbol=SYMBOL_CHOICES, side=STOCK_SIDE_CHOICES)
     @app_commands.choices(leverage=STOCK_LEVERAGE_CHOICES)
@@ -330,11 +351,53 @@ class MarketCog(commands.Cog):
         side: app_commands.Choice[str],
         amount: app_commands.Range[int, ORDER_MIN],
         leverage: app_commands.Choice[int] | None = None,
+        schedule: str | None = None,
     ):
         lev = leverage.value if leverage else 1
+        if schedule:
+            action = (
+                "buy_spot"
+                if (side.value == "long" and lev == 1)
+                else ("margin_short" if side.value == "short" else "margin_long")
+            )
+            return await self._register_scheduled(interaction, action, symbol.value, amount, lev, schedule)
         if side.value == "long" and lev == 1:  # 買い×1倍は現物買い(#157)
             return await orders.buy_spot(self, interaction, symbol.value, amount)
         await orders.margin_order(self, interaction, side.value, symbol.value, amount, lev)
+
+    async def _register_scheduled(
+        self,
+        interaction: discord.Interaction,
+        action: str,
+        symbol: str,
+        amount: int,
+        leverage: int,
+        schedule: str,
+    ) -> None:
+        gid = ui.guild_id_of(interaction)
+        cid = interaction.channel_id or 0
+        ok, res = self._market_svc.schedule_order(
+            gid, interaction.user.id, cid, action, symbol, amount, leverage, schedule
+        )
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="予約できません")
+        assert not isinstance(res, Failure)
+        sym = market.BY_KEY[symbol]
+        act_lbl = sched_mod.ACTION_LABELS.get(action, action)
+        detail = (
+            f"{amount}%"
+            if action in ("sell_spot", "margin_close_long", "margin_close_short")
+            else f"{amount:,}ペリカ（{leverage}倍）"
+        )
+        embed = ui.ok_embed(
+            "⏰ 証券の予約注文を受け付けました",
+            f"予約 **#{res['id']}**: {sym.emoji} **{sym.name}** / {act_lbl} / {detail}\n"
+            f"予定時刻: <t:{int(res['execute_at'])}:F>（<t:{int(res['execute_at'])}:R>）\n"
+            "※時刻になった時点の成行価格で約定します（残高・保有不足なら不成立）。\n"
+            "一覧の確認・取消は `/証券 保有` の「⏰ 予約注文」ボタンからできます。",
+        )
+        await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @order_group.command(
         name="オプション",
@@ -468,10 +531,11 @@ class MarketCog(commands.Cog):
         return [app_commands.Choice(name="全部（100%）" if p == 100 else f"{p}%", value=p) for p in PERCENT_STEPS]
 
     @group.command(name="決済", description="持っている現物・信用取引・オプション・債券を、割合（%）を決めて手放す")
-    @app_commands.rename(position="ポジション", percent="割合")
+    @app_commands.rename(position="ポジション", percent="割合", schedule="予約時刻")
     @app_commands.describe(
         position="決済する持ち物（候補から選ぶ）",
         percent="手放す割合（1〜100%。省略で全部。債券・オプションは全部だけ）",
+        schedule="時間指定で予約決済（現物・信用のみ。例: +30m / 21:30 / 12/16 09:00）",
     )
     @app_commands.autocomplete(position=_position_autocomplete, percent=_percent_autocomplete)
     async def settle(
@@ -479,7 +543,18 @@ class MarketCog(commands.Cog):
         interaction: discord.Interaction,
         position: str,
         percent: app_commands.Range[int, 1, 100] | None = None,
+        schedule: str | None = None,
     ):
+        if schedule:
+            kind, _, target = position.partition(":")
+            act_map = {"spot": "sell_spot", "long": "margin_close_long", "short": "margin_close_short"}
+            if kind not in act_map or target not in market.BY_KEY:
+                return await ui.reply_error(
+                    interaction, "時間指定決済は現物・信用ポジションのみ対応しています。", title="予約できません"
+                )
+            return await self._register_scheduled(
+                interaction, act_map[kind], target, percent if percent is not None else 100, 1, schedule
+            )
         await self.settle_position(interaction, position, percent)
 
     async def _fund_autocomplete(

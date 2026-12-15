@@ -1,11 +1,13 @@
 """証券の市場価格・ストップ高安・チャート掲示。"""
 
 from collections.abc import Callable, Sequence
+from typing import cast
 
 from domain import market as market_mod
-from domain.errors import Failure
+from domain import schedule_order as sched_mod
+from domain.errors import Failure, Outcome, fail
 from domain.market import DEFAULT
-from domain.ports.contracts import ChartBoardRow, ChartPostRow, PricePoint
+from domain.ports.contracts import ChartBoardRow, ChartPostRow, PricePoint, ScheduledOrderRow
 from domain.ports.repos import IMarketDataRepo
 from infra.db.base import EcoDb, ScopedRepo
 
@@ -142,3 +144,74 @@ class MarketDataRepo(ScopedRepo, IMarketDataRepo):
     def delete_chart_board(self, guild_id: int) -> None:
         with self._db.tx():
             self._conn.execute("DELETE FROM chart_boards WHERE guild_id=?", (guild_id,))
+
+    # ------------------------------ 時間指定（予約）注文（#438） ------------------------------ #
+    def scheduled_order_create(
+        self,
+        guild_id: int,
+        user_id: int,
+        channel_id: int,
+        action: str,
+        symbol: str,
+        amount: int,
+        leverage: int,
+        execute_at: float,
+        now: float,
+    ) -> Outcome[ScheduledOrderRow]:
+        with self._db.tx():
+            cnt = int(
+                self._scalar(
+                    "SELECT COUNT(*) FROM scheduled_orders WHERE guild_id=? AND user_id=? AND status='pending'",
+                    (guild_id, user_id),
+                )
+                or 0
+            )
+            if cnt >= sched_mod.MAX_PENDING:
+                return False, fail("schedule_limit", max=sched_mod.MAX_PENDING)
+            cur = self._conn.execute(
+                "INSERT INTO scheduled_orders "
+                "(guild_id, user_id, channel_id, action, symbol, amount, leverage, execute_at, status, result_msg, created) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', ?)",
+                (guild_id, user_id, channel_id, action, symbol, amount, leverage, execute_at, now),
+            )
+            row = self._one("SELECT * FROM scheduled_orders WHERE id=?", (cur.lastrowid,))
+            assert row is not None
+            return True, cast("ScheduledOrderRow", row)
+
+    def scheduled_orders_for_user(self, guild_id: int, user_id: int) -> list[ScheduledOrderRow]:
+        with self._lock:
+            return cast(
+                "list[ScheduledOrderRow]",
+                self._all(
+                    "SELECT * FROM scheduled_orders WHERE guild_id=? AND user_id=? AND status='pending' "
+                    "ORDER BY execute_at ASC, id ASC",
+                    (guild_id, user_id),
+                ),
+            )
+
+    def scheduled_order_cancel(self, guild_id: int, user_id: int, order_id: int) -> bool:
+        with self._db.tx():
+            cur = self._conn.execute(
+                "UPDATE scheduled_orders SET status='cancelled' "
+                "WHERE id=? AND guild_id=? AND user_id=? AND status='pending'",
+                (order_id, guild_id, user_id),
+            )
+            return cur.rowcount > 0
+
+    def scheduled_orders_due(self, now: float) -> list[ScheduledOrderRow]:
+        with self._lock:
+            return cast(
+                "list[ScheduledOrderRow]",
+                self._all(
+                    "SELECT * FROM scheduled_orders WHERE status='pending' AND execute_at <= ? "
+                    "ORDER BY execute_at ASC, id ASC",
+                    (now,),
+                ),
+            )
+
+    def scheduled_order_finish(self, order_id: int, status: str, result_msg: str) -> None:
+        with self._db.tx():
+            self._conn.execute(
+                "UPDATE scheduled_orders SET status=?, result_msg=? WHERE id=? AND status='pending'",
+                (status, result_msg[:300], order_id),
+            )

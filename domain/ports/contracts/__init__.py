@@ -74,6 +74,7 @@ from .market import (
     OptionSettleRow,
     OptionWriteResult,
     RumorRow,
+    ScheduledOrderRow,
 )
 from .social import (
     AuctionListing,
@@ -319,4 +320,5 @@ __all__ = [
     "FundSummary",
     "FundDetail",
     "FundTradeResult",
+    "ScheduledOrderRow",
 ]

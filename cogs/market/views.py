@@ -10,6 +10,7 @@ from cogs.shared import approval_guard, ui
 from cogs.shared.amount import typed_amount
 from domain import market, market_events
 from domain import options as opt
+from domain import schedule_order as sched_mod
 
 if TYPE_CHECKING:
     from cogs.market.cog import MarketCog
@@ -94,6 +95,7 @@ class HoldingsView(ui.OwnerView):
             self._button("次 ▶", self._turn(1), row=2, disabled=self.page >= pages - 1)
         self._button("🔄 更新", self._on_refresh, row=2)
         self._button("📈 市況を見る", self._on_market, row=2)
+        self._button("⏰ 予約注文", self._on_scheduled, row=2)
 
     def _button(self, label, callback, *, row: int, style=discord.ButtonStyle.secondary, disabled: bool = False):
         button = discord.ui.Button(label=label, style=style, row=row, disabled=disabled)
@@ -135,6 +137,10 @@ class HoldingsView(ui.OwnerView):
 
     async def _on_market(self, interaction: discord.Interaction) -> None:
         await self.cog.open_market(interaction)
+
+    async def _on_scheduled(self, interaction: discord.Interaction) -> None:
+        view = ScheduledOrdersView(self.cog, interaction.user.id, self.guild_id)
+        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
 
     async def settle(self, interaction: discord.Interaction, code: str, pct: int) -> None:
         """決済は別のメッセージで答え、そのあと元のパネルを描き直す（古い評価額を残さない）。"""
@@ -241,3 +247,69 @@ class MarketView(ui.OwnerView):
         self.period = self.period_select.values[0]
         embed, files = self._payload()
         await interaction.response.edit_message(embed=embed, attachments=files, view=self)
+
+
+class ScheduledOrdersView(ui.OwnerView):
+    """未約定の証券予約注文の一覧と取消パネル（ephemeral）。"""
+
+    def __init__(self, cog: "MarketCog", user_id: int, guild_id: int) -> None:
+        super().__init__(user_id, timeout=300)
+        self.cog = cog
+        self.guild_id = guild_id
+        self._build()
+
+    def _rows(self):
+        return self.cog._market_svc.list_scheduled_orders(self.guild_id, self.owner_id)
+
+    def embed(self, note: str = "") -> discord.Embed:
+        rows = self._rows()
+        if not rows:
+            desc = (
+                "現在、予約中の証券注文はありません。\n`/証券 注文 株` や `/証券 決済` の `予約時刻` で設定できます。"
+            )
+        else:
+            lines = []
+            for r in rows:
+                sym = market.BY_KEY[r["symbol"]].name if r["symbol"] in market.BY_KEY else r["symbol"]
+                act = sched_mod.ACTION_LABELS.get(r["action"], r["action"])
+                amt = (
+                    f"{r['amount']}%"
+                    if r["action"] in ("sell_spot", "margin_close_long", "margin_close_short")
+                    else f"{r['amount']:,}P（{r['leverage']}倍）"
+                )
+                lines.append(
+                    f"・**#{r['id']}** {sym} / {act} / {amt} → <t:{int(r['execute_at'])}:f>（<t:{int(r['execute_at'])}:R>）"
+                )
+            desc = "\n".join(lines)
+        if note:
+            desc = f"{note}\n\n{desc}"
+        return ui.embed("⏰ 予約中の証券注文", desc, ui.INFO)
+
+    def _build(self) -> None:
+        self.clear_items()
+        rows = self._rows()
+        if rows:
+            opts = [
+                discord.SelectOption(
+                    label=(
+                        f"#{r['id']} "
+                        f"{market.BY_KEY[r['symbol']].name if r['symbol'] in market.BY_KEY else r['symbol']}"
+                        f"（{sched_mod.ACTION_LABELS.get(r['action'], r['action'])}）"
+                    )[:100],
+                    value=str(r["id"]),
+                )
+                for r in rows[:25]
+            ]
+            sel = discord.ui.Select(placeholder="取り消す予約注文を選ぶ", options=opts, row=0)
+            sel.callback = self._on_cancel
+            self.add_item(sel)
+
+    async def _on_cancel(self, interaction: discord.Interaction) -> None:
+        vals = ui.selected_values(interaction)
+        if not vals or not vals[0].isdigit():
+            return
+        oid = int(vals[0])
+        ok = self.cog._market_svc.cancel_scheduled_order(self.guild_id, self.owner_id, oid)
+        self._build()
+        note = f"✅ 予約 **#{oid}** を取り消しました。" if ok else "⚠️ その予約はすでに取り消されたか約定済みです。"
+        await interaction.response.edit_message(embed=self.embed(note), view=self)

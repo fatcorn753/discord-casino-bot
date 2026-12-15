@@ -7,8 +7,9 @@ from typing import Any
 
 from domain import bonds, earnings, market, market_events, rumor
 from domain import options as opt
+from domain import schedule_order as sched_mod
 from domain.earnings import MemoInfo
-from domain.errors import Outcome
+from domain.errors import Failure, Outcome
 from domain.options import name_of
 from domain.ports.clock import IClock
 from domain.ports.contracts import (
@@ -28,6 +29,7 @@ from domain.ports.contracts import (
     OptionRow,
     OptionWriteResult,
     PricePoint,
+    ScheduledOrderRow,
     SpotHolding,
 )
 from domain.ports.repos import (
@@ -405,3 +407,83 @@ class MarketService:
 
     def bond_cancel(self, guild_id: int, uid: int, bond_id: int) -> Outcome[int]:
         return self._bonds.for_guild(guild_id).bond_cancel(uid, bond_id)
+
+    # ------------------------------ 時間指定（予約）注文（#438） ------------------------------ #
+    def schedule_order(
+        self,
+        guild_id: int,
+        user_id: int,
+        channel_id: int,
+        action: str,
+        symbol: str,
+        amount: int,
+        leverage: int,
+        schedule_text: str,
+    ) -> Outcome[ScheduledOrderRow]:
+        now = self.clock.now_ts()
+        ok, parsed = sched_mod.parse_schedule(schedule_text, now, self.clock.offset_hours())
+        if not ok:
+            assert isinstance(parsed, Failure)
+            return False, parsed
+        assert isinstance(parsed, float)
+        return self._market.scheduled_order_create(
+            guild_id, user_id, channel_id, action, symbol, amount, leverage, parsed, now
+        )
+
+    def list_scheduled_orders(self, guild_id: int, user_id: int) -> list[ScheduledOrderRow]:
+        return self._market.scheduled_orders_for_user(guild_id, user_id)
+
+    def cancel_scheduled_order(self, guild_id: int, user_id: int, order_id: int) -> bool:
+        return self._market.scheduled_order_cancel(guild_id, user_id, order_id)
+
+    def _run_one_scheduled(self, order: ScheduledOrderRow, prices: Mapping[str, float]) -> tuple[bool, str]:
+        gid, uid, sym = order["guild_id"], order["user_id"], order["symbol"]
+        price = float(prices.get(sym, 0.0))
+        if price <= 0 or sym not in market.BY_KEY:
+            return False, "銘柄の価格を取得できませんでした。"
+        act, amt, lev = order["action"], order["amount"], order["leverage"]
+        if act == "buy_spot":
+            res = self.crypto_buy(gid, uid, amt, price, sym)
+            err = res.reason.code if isinstance(res.reason, Failure) else (res.reason or "購入失敗")
+            return res.ok, (f"現物買い約定: {market.lots(res.units)} @ {market.pel(price)}" if res.ok else err)
+        if act == "sell_spot":
+            held = self.crypto_holding(gid, uid, sym)[0]
+            if held <= 0:
+                return False, "保有している現物がありません。"
+            units = None if amt >= 100 else max(1, held * amt // 100)
+            res = self.crypto_sell(gid, uid, units, price, sym)
+            err = res.reason.code if isinstance(res.reason, Failure) else (res.reason or "売却失敗")
+            return res.ok, (f"現物売り約定: {market.lots(res.units)} @ {market.pel(price)}" if res.ok else err)
+        if act in ("margin_long", "margin_short"):
+            side = "short" if act == "margin_short" else "long"
+            units = int(amt * lev * market.UNIT / price)
+            if units <= 0:
+                return False, "金額が小さすぎて建てられませんでした。"
+            res = self.margin_open(gid, uid, side, units, price, lev, sym)
+            err = res.reason.code if isinstance(res.reason, Failure) else (res.reason or "信用注文失敗")
+            return res.ok, (
+                f"{market.SIDE_NAME[side]}約定: {market.lots(res.units)}（{lev}倍）@ {market.pel(price)}"
+                if res.ok
+                else err
+            )
+        side = "short" if act == "margin_close_short" else "long"
+        held_margin = self.margin_position(gid, uid, sym, side)[0]
+        if held_margin <= 0:
+            return False, f"決済する{market.SIDE_NAME[side]}ポジションがありません。"
+        units = None if amt >= 100 else max(1, held_margin * amt // 100)
+        res = self.margin_close(gid, uid, side, units, price, sym)
+        err = res.reason.code if isinstance(res.reason, Failure) else (res.reason or "決済失敗")
+        return res.ok, (
+            f"{market.SIDE_NAME[side]}決済約定: {market.lots(res.units)} @ {market.pel(price)}" if res.ok else err
+        )
+
+    def execute_due_scheduled_orders(
+        self, now: float, prices: Mapping[str, float]
+    ) -> list[tuple[ScheduledOrderRow, bool, str]]:
+        """約定時刻に達した予約注文を実行し、(注文, 成功か, 結果文) のリストを返す。"""
+        out: list[tuple[ScheduledOrderRow, bool, str]] = []
+        for order in self._market.scheduled_orders_due(now):
+            ok, msg = self._run_one_scheduled(order, prices)
+            self._market.scheduled_order_finish(order["id"], "executed" if ok else "failed", msg)
+            out.append((order, ok, msg))
+        return out

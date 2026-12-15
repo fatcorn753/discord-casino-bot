@@ -34,6 +34,7 @@ from domain.ports.contracts import (
     OptionWriteResult,
     PricePoint,
     RumorRow,
+    ScheduledOrderRow,
     SpotHolding,
 )
 from domain.ports.repos.base import IGuildScopedRepo
@@ -96,6 +97,32 @@ class IMarketDataRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def delete_chart_board(self, guild_id: int) -> None:
+        raise NotImplementedError
+
+    def scheduled_order_create(
+        self,
+        guild_id: int,
+        user_id: int,
+        channel_id: int,
+        action: str,
+        symbol: str,
+        amount: int,
+        leverage: int,
+        execute_at: float,
+        now: float,
+    ) -> Outcome[ScheduledOrderRow]:
+        raise NotImplementedError
+
+    def scheduled_orders_for_user(self, guild_id: int, user_id: int) -> list[ScheduledOrderRow]:
+        raise NotImplementedError
+
+    def scheduled_order_cancel(self, guild_id: int, user_id: int, order_id: int) -> bool:
+        raise NotImplementedError
+
+    def scheduled_orders_due(self, now: float) -> list[ScheduledOrderRow]:
+        raise NotImplementedError
+
+    def scheduled_order_finish(self, order_id: int, status: str, result_msg: str) -> None:
         raise NotImplementedError
 
 

@@ -245,3 +245,18 @@ class FundTradeResult(TypedDict):
     units: float
     nav: float
     spread_cost: int
+
+
+class ScheduledOrderRow(TypedDict):
+    id: int
+    guild_id: int
+    user_id: int
+    channel_id: int
+    action: str
+    symbol: str
+    amount: int
+    leverage: int
+    execute_at: float
+    status: str
+    result_msg: str
+    created: float

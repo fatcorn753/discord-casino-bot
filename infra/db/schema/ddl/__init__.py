@@ -96,6 +96,8 @@ from infra.db.schema.ddl.market import (
     OPTIONS_ACTIVE_INDEX_DDL,
     OPTIONS_DDL,
     OPTIONS_V1_DDL,
+    SCHEDULED_ORDERS_DDL,
+    SCHEDULED_ORDERS_INDEX_DDL,
 )
 from infra.db.schema.ddl.shop import INVENTORY_DDL, PROFILE_DDL, SHOP_STOCK_DDL, USER_BUFFS_DDL, USER_EQUIPMENT_DDL
 from infra.db.schema.ddl.social import (
@@ -295,6 +297,8 @@ _V1_SKIP_SET = frozenset(
         COMPANY_BONDS_DDL,
         CDX_EPOCHS_DDL,
         CDX_POSITIONS_DDL,
+        SCHEDULED_ORDERS_DDL,
+        SCHEDULED_ORDERS_INDEX_DDL,
         *fund.STATEMENTS,
     )
 )
