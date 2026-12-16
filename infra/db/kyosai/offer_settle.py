@@ -6,7 +6,7 @@
 from collections.abc import Sequence
 from typing import cast
 
-from domain import kyosai, p2p
+from domain import kyosai, kyosai_auction, p2p
 from domain.ports.contracts import (
     KyosaiOfferAuctionResult,
     KyosaiOfferAuctionWinner,
@@ -169,7 +169,7 @@ class KyosaiRepo(Base):
             for uid in standby_bidders
         }
         bidder_cash = {uid: self._account.raw_balance(gid, uid) for uid in standby_bidders}
-        allocs, consumed = kyosai.allocate_auction_bids(
+        allocs, consumed = kyosai_auction.allocate_auction_bids(
             seller_units,
             node_caps,
             _to_bid_inputs(bids, parent_map),
@@ -407,7 +407,7 @@ class KyosaiRepo(Base):
             )
             for uid in bidders
         }
-        allocs, consumed = kyosai.allocate_reverse_auction_bids(
+        allocs, consumed = kyosai_auction.allocate_reverse_auction_bids(
             buyer_units_cap,
             buyer_cash,
             node_caps,
@@ -554,7 +554,7 @@ class KyosaiRepo(Base):
         """1つの両建て band 競り盤（band の auction=True）を同時ネッティング精算する（#239 Phase B）。
 
         買い入札（side='buy'。売り競り子経由・現金エスクロー）と売り入札（side='sell'。逆競り子経由・譲渡ロック）を
-        kyosai.allocate_band_auction_netting に渡し、ペア相殺 → 片側精算 → standby 遅延評価の順で約定する。
+        kyosai_auction.allocate_band_auction_netting に渡し、ペア相殺 → 片側精算 → standby 遅延評価の順で約定する。
         保有 0 口・残高 0 で始まった盤でも、両サイドに入札があればペア相殺で成立する可能性を評価してから、
         1 口も約定しないときだけ自動取消する。
         """
@@ -610,7 +610,7 @@ class KyosaiRepo(Base):
             for uid in bidders
         }
         standby_buy_cash = {b["bidder"]: self._account.raw_balance(gid, b["bidder"]) for b in standby_buy}
-        result = kyosai.allocate_band_auction_netting(
+        result = kyosai_auction.allocate_band_auction_netting(
             node_sell_caps=sell_caps,
             node_buy_caps=buy_caps,
             owner_holdings=self.units_of_for(gid, owner),
@@ -648,7 +648,7 @@ class KyosaiRepo(Base):
         board_id: int,
         owner: int,
         target_kind: kyosai.OfferTargetKind,
-        result: kyosai.BandNettingResult,
+        result: kyosai_auction.BandNettingResult,
         now: float,
         *,
         standby_ids: set[int],

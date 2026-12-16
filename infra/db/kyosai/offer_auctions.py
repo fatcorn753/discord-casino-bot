@@ -8,7 +8,7 @@
 from collections.abc import Sequence
 from typing import cast
 
-from domain import kyosai
+from domain import kyosai, kyosai_auction
 from domain.errors import Outcome, fail
 from domain.ports.contracts import (
     KyosaiBuyableOffer,
@@ -123,7 +123,9 @@ class KyosaiRepo(Base):
                 continue
             bid_rows, bid_inputs = self._cached_board_bids(guild_id, entry.board.id, parent_map, bid_cache)
             entry_chain = _chain_ids_of(entry.frame.id, parent_map)
-            min_req = kyosai.min_required_bid_price(entry.frame.unit_price or 0, entry_chain, node_caps, bid_inputs)
+            min_req = kyosai_auction.min_required_bid_price(
+                entry.frame.unit_price or 0, entry_chain, node_caps, bid_inputs
+            )
             board = entry.board
             out.append(
                 {
@@ -366,13 +368,13 @@ class KyosaiRepo(Base):
         active_rows = self._active_bids_for_board(gid, board.id)
         existing_inputs = _to_bid_inputs(active_rows, parent_map)
         entry_chain = _chain_ids_of(frame.id, parent_map)
-        min_req = kyosai.min_required_bid_price(frame.unit_price or 0, entry_chain, node_caps, existing_inputs)
+        min_req = kyosai_auction.min_required_bid_price(frame.unit_price or 0, entry_chain, node_caps, existing_inputs)
         if unit_price < min_req:
             return False, fail("kyosai_offer_bid_outbid", need=min_req)
 
         sentinel_id = (max(b.bid_id for b in existing_inputs) + 1) if existing_inputs else 1
         candidate = kyosai.AuctionBidInput(sentinel_id, buyer, unit_price, units, entry_chain)
-        pruned_ids = set(kyosai.find_outbid_ids(node_caps, [*existing_inputs, candidate]))
+        pruned_ids = set(kyosai_auction.find_outbid_ids(node_caps, [*existing_inputs, candidate]))
         if sentinel_id in pruned_ids:
             return False, fail("kyosai_offer_bid_outbid", need=min_req)
 
@@ -487,7 +489,7 @@ class KyosaiRepo(Base):
         existing_inputs = _to_bid_inputs(active_rows, parent_map)
         entry_chain = _chain_ids_of(frame.id, parent_map)
         ceiling = frame.unit_price or 0
-        max_req = kyosai.max_required_ask_price(ceiling, entry_chain, node_caps, existing_inputs)
+        max_req = kyosai_auction.max_required_ask_price(ceiling, entry_chain, node_caps, existing_inputs)
         if max_req is None:
             return False, fail("kyosai_offer_ask_full")
         if ask_price > max_req:
@@ -495,7 +497,7 @@ class KyosaiRepo(Base):
 
         sentinel_id = (max(b.bid_id for b in existing_inputs) + 1) if existing_inputs else 1
         candidate = kyosai.AuctionBidInput(sentinel_id, seller, ask_price, units, entry_chain)
-        pruned_ids = set(kyosai.find_outbid_ask_ids(node_caps, [*existing_inputs, candidate]))
+        pruned_ids = set(kyosai_auction.find_outbid_ask_ids(node_caps, [*existing_inputs, candidate]))
         if sentinel_id in pruned_ids:
             return False, fail("kyosai_offer_ask_outbid", need=max_req)
 
