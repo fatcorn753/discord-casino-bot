@@ -20,7 +20,8 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from cogs.kyosai.board_panel import BoardPanel, board_embed
-from cogs.kyosai.offer_panel import OfferFramePanel, offer_panel_embed
+from cogs.kyosai.offer_format import offer_panel_embed
+from cogs.kyosai.offer_panel import OfferFramePanel
 from cogs.kyosai.panel import (
     KyosaiPanel,
     MotionButton,
