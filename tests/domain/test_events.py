@@ -100,7 +100,8 @@ def test_all_games_equalize_rtp_lift_under_tail_cap_and_converge_on_large_bets()
         ev_big = 0.0
         for p, r in dist:
             payout = max(0, round(big_bet * (1.0 + r)))
-            bonus, _, _, _ = events.event_adjustment(game, big_bet, payout, rtp_kind=kind)
+            penalty = max(0, round(big_bet * (-1.0 - r)))
+            bonus, _, _, _ = events.event_adjustment(game, big_bet, payout, penalty=penalty, rtp_kind=kind)
             ev_big += p * bonus
         assert ev_big <= target_ev + 1e-6
         assert ev_big >= target_ev - 2.0  # 1/p 誤差や端数切り捨て分のみ
@@ -114,8 +115,9 @@ def test_all_games_equalize_rtp_lift_under_tail_cap_and_converge_on_large_bets()
             ev_lv = 0.0
             for p, r in dist:
                 base_payout = max(0, round(big_bet * (1.0 + r)))
+                penalty = max(0, round(big_bet * (-1.0 - r)))
                 adj_payout = rtplevel.DEFAULT_RTP_POLICY.adjust(game, level, big_bet, base_payout, kind)
-                bonus, _, _, _ = events.event_adjustment(game, big_bet, adj_payout, rtp_kind=kind)
+                bonus, _, _, _ = events.event_adjustment(game, big_bet, adj_payout, penalty=penalty, rtp_kind=kind)
                 ev_lv += p * bonus
             assert ev_lv <= lv_max_ev + 1.0
 
@@ -481,6 +483,28 @@ def test_exact_game_distributions_match_analytical_properties():
     bj = blackjack.return_distribution()
     assert abs(sum(bj.values()) - 1.0) < 1e-12
     assert set(bj) == {-1.0, 0.0, 1.0, 1.5}
+
+
+def test_chinchiro_penalty_is_included_in_event_loss_cut(tmp_path, monkeypatch):
+    """チンチロの倍払い（penalty）も負け軽減対象となり、純損失・借金増加が抑えられる。"""
+    ev = events.Event("チンチロ", 0, DAY)
+    monkeypatch.setattr(events, "active", lambda guild_id, now: ev)
+    now = [at(DAY, 60)]
+    bot = make_bot(tmp_path, monkeypatch, now)
+    deps = make_casino_deps(bot)
+    eco = bot.repos.for_guild(G)
+    eco.wallet.credit(1, 5_000, "テスト")
+
+    _, beta_cc = events.rates_for("チンチロ")
+    _, c_neg_cc = events.caps_for("チンチロ")
+    bet, penalty = 100, 900  # 10倍負け（ピンゾロ対ヒフミ）
+    eid = eco.escrow.place_bet(1, bet, "チンチロ")
+    ctx = common.GameContext(deps, 1, eid, "チンチロ", bet, G)
+    net = ctx.settle(0, penalty=penalty)
+    expected_refund = int((bet + penalty) * beta_cc)
+    assert ctx.event_bonus == expected_refund and ctx.event_loss_cut == expected_refund
+    assert ctx.event_cap == c_neg_cc
+    assert net == -(bet + penalty) + expected_refund
 
 
 def test_old_event_rows_are_swept_when_recording(tmp_path):

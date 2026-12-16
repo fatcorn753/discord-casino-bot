@@ -73,9 +73,8 @@ def outcome_dist(game: str, rtp_kind: str | None = None) -> tuple[tuple[float, f
     if game == "スロット":
         return tuple((p, float(m - 1.0)) for m, p in sorted(slot.distribution().items()) if p > 0)
     if game == "チンチロ":
-        # 負け側軽減は預かり済み賭け金（bet - payout）を対象とするため、未収可能性のある追加倍払いは除く
         return tuple(
-            (p, float(r)) for r, p in sorted(chinchiro.return_distribution(include_penalty=False).items()) if p > 0
+            (p, float(r)) for r, p in sorted(chinchiro.return_distribution(include_penalty=True).items()) if p > 0
         )
     if game == "ブラックジャック":
         return tuple((p, float(r)) for r, p in sorted(blackjack.return_distribution().items()) if p > 0)
@@ -182,6 +181,7 @@ def apply_event_adjustment(
     payout: int,
     dist: Sequence[tuple[float, float]],
     *,
+    penalty: int = 0,
     boost: float | None = None,
     loss_cut: float | None = None,
     bet_cap: int = BET_CAP,
@@ -214,8 +214,9 @@ def apply_event_adjustment(
         tail_cap = int(b_eff * tail_cap_mult)
         win_bonus = min(raw_win, tail_cap)
         return win_bonus, win_bonus, 0, c_pos
-    if payout < bet and beta > 0 and c_neg > 0:
-        loss_refund = int((bet - payout) * beta * scale)
+    loss = max(0, bet - payout) + max(0, penalty)
+    if loss > 0 and beta > 0 and c_neg > 0:
+        loss_refund = min(int(loss * beta * scale), c_neg)
         return loss_refund, 0, loss_refund, c_neg
     return 0, 0, 0, 0
 
@@ -225,6 +226,7 @@ def event_adjustment(
     bet: int,
     payout: int,
     *,
+    penalty: int = 0,
     boost: float | None = None,
     loss_cut: float | None = None,
     rtp_kind: str | None = None,
@@ -238,6 +240,7 @@ def event_adjustment(
         bet,
         payout,
         outcome_dist(game, rtp_kind),
+        penalty=penalty,
         boost=boost,
         loss_cut=loss_cut,
         bet_cap=bet_cap,

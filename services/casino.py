@@ -171,7 +171,7 @@ class CasinoService:
                 event_cap = (c_pos * n_sets) if win_total > 0 else ((c_neg * n_sets) if event_loss_cut > 0 else 0)
             else:
                 event_bonus, _win_bonus, event_loss_cut, event_cap = events_mod.event_adjustment(
-                    game, bet, payout, boost=boost, rtp_kind=rtp_kind
+                    game, bet, payout, penalty=penalty, boost=boost, rtp_kind=rtp_kind
                 )
             payout += event_bonus
         try:
