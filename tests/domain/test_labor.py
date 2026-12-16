@@ -1394,3 +1394,23 @@ def test_worker_ev_is_60pct_wage_plus_ores_totaling_100_5pct_with_monotonic_ore_
         total_ev = w.rate * 24.0 + coal_24h + base_scaled_24h * w.ore_power
         assert lo <= total_ev / w.contract_fee <= hi, key
     assert by_key["cook"].rate == 0 and by_key["cook"].ore_power == 0 and by_key["cook"].relic_power == 0
+
+
+def test_work_panel_is_edited_once_right_after_opening():
+    """最初から「(編集済)」にして、のちの更新でボタンがずれないようにする（#444）。"""
+    from cogs.shared import ui
+
+    calls: list[str] = []
+
+    class Response:
+        async def send_message(self, **kw):
+            calls.append("send")
+
+    class Inter:
+        response = Response()
+
+        async def edit_original_response(self, **kw):
+            calls.append("edit")
+
+    asyncio.run(ui.send_pre_edited(Inter(), embed=object(), view=object()))  # type: ignore[arg-type]
+    assert calls == ["send", "edit"]

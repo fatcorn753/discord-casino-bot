@@ -172,6 +172,25 @@ async def safe_edit_message(
             pass
 
 
+async def send_pre_edited(
+    interaction: discord.Interaction,
+    *,
+    embed: discord.Embed,
+    view: discord.ui.View,
+    ephemeral: bool = False,
+) -> None:
+    """ボタン付きの盤面を出し、直後に同じ内容で1回だけ編集して、最初から「(編集済)」を付ける（#444）。
+
+    Discord は最初の編集で「(編集済)」の行を足すので、ボタンの位置がそこでずれる。先に付けておけば、以降の更新でずれない。
+    編集に失敗しても盤面は出ているので、黙って続ける。
+    """
+    await interaction.response.send_message(embed=embed, view=view, ephemeral=ephemeral)
+    try:
+        await interaction.edit_original_response(embed=embed, view=view)
+    except (discord.HTTPException, AttributeError):  # AttributeError: テストの偽 interaction
+        pass
+
+
 class OwnerView(discord.ui.View):
     """開いた本人（owner_id）だけが操作できる View の基底クラス。"""
 

@@ -49,7 +49,7 @@ class LaborCog(commands.Cog):
         view = LaborView(self._svc, interaction.user.id, gid)
         key = (gid, interaction.user.id)
         old = self._panels.pop(key, None)
-        await interaction.response.send_message(embed=panel_embed(view.state), view=view)
+        await ui.send_pre_edited(interaction, embed=panel_embed(view.state), view=view)
         if old:
             try:
                 await self.bot.get_partial_messageable(old[0]).get_partial_message(old[1]).delete()
