@@ -1,5 +1,6 @@
 """ショップ・スキン・発掘品カタログの公称データ契約。"""
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
@@ -50,7 +51,18 @@ SKIN_MOODS = ("normal", "blue", "red", "gold", "black")
 # omen_upgrade: 金の予告で当たる回転の、予告のあと（昇格演出）／premium_rush: プレミアムのリーチ発展のあと（群予告）
 # pre_reveal: 当たりの見出しの前（カウントダウン）／pre_reveal_big: 激アツ確変（30倍〜）の見出しの前（ブラックアウト）
 # push: リーチの出目が決まる直前（最後のコマで PUSH ボタンを出して待つ）／pushed: PUSH を押したときに出すコマ（先頭の1つ）
-SKIN_EXTRA_HOOKS = ("omen_upgrade", "premium_rush", "pre_reveal", "pre_reveal_big", "push", "pushed")
+# どの場面も、末尾に _alt1, _alt2 … を付けた別案を持てる（例: pre_reveal_alt1）。本体と別案から、遊ぶたびに1つを選んで出す
+# pre_reveal_small: 小当たり（10倍未満）の見出しの前。あれば pre_reveal の代わりに出す
+SKIN_EXTRA_HOOKS = (
+    "omen_upgrade",
+    "premium_rush",
+    "pre_reveal",
+    "pre_reveal_small",
+    "pre_reveal_big",
+    "push",
+    "pushed",
+)
+SKIN_ALT_SUFFIX = re.compile(r"_alt[1-9]$")
 
 
 @dataclass(frozen=True)

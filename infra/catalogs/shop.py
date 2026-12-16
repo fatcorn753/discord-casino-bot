@@ -10,6 +10,7 @@ from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from domain.ports.catalog_types.shop import (
+    SKIN_ALT_SUFFIX,
     SKIN_EXTRA_HOOKS,
     SKIN_MOODS,
     NamedTitleContract,
@@ -131,7 +132,7 @@ class SkinConfig(SkinContract):
             if not colors or not all(_HEX.fullmatch(c) for c in colors):
                 raise ValueError(f"{self.item_id}: mood_colors.{mood} は #RRGGBB の色を1つ以上並べてください")
         for hook, frames in (self.extra_frames or {}).items():
-            if hook not in SKIN_EXTRA_HOOKS:
+            if SKIN_ALT_SUFFIX.sub("", hook) not in SKIN_EXTRA_HOOKS:
                 raise ValueError(
                     f"{self.item_id}: extra_frames の場面 {hook} は {SKIN_EXTRA_HOOKS} のどれかにしてください"
                 )
