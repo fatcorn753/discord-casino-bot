@@ -79,10 +79,10 @@ class MissionsCatalog(MissionsCatalogContract):
 class EventsCatalog(EventsCatalogContract):
     duration_min: int = Field(gt=0)
     earliest_hour: int = Field(ge=0, lt=24)
-    boost: float = Field(gt=0)
-    loss_cut: float = Field(ge=0, le=1)
-    ev_cap_pos: float = Field(gt=0)
-    ev_cap_neg: float = Field(ge=0)
+    rtp_boost_pos: float = Field(gt=0)
+    rtp_boost_neg: float = Field(ge=0)
+    bet_cap: int = Field(gt=0)
+    tail_cap_mult: float = Field(gt=0)
     games: tuple[str, ...] = Field(min_length=1)
 
 
