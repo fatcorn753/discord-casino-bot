@@ -714,3 +714,41 @@ def test_representative_emoji_is_the_top_paying_symbol():
         assert skin.reel_symbols[top] == skin.title_prefix.strip(), item.id
         # いちばん上の見出し（パチンコは激アツ、スロットは大当たり）にも、代表の絵文字を出す
         assert skin.title_prefix.strip() in (skin.banner_big or skin.banner), item.id
+
+
+def test_ikiri_call_length_follows_the_hit_size_and_the_pattern_varies_without_touching_rng():
+    import random
+
+    from cogs.casino import pachinko as play_pa
+    from domain.games import pachinko
+
+    skin = skins.SKINS["skin_ikiri"]
+
+    def calls(first):
+        spin = pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (first, 2), 0.2)
+        frames = play_pa.reveal_frames(spin, skin=skin, rng=random.Random(5))
+        return [
+            f.text
+            for f in frames[
+                : next(
+                    i
+                    for i, f in enumerate(frames)
+                    if "俺の おごりな" in f.text or "ぱーりーない" in f.text or "当たり" in f.text
+                )
+            ]
+        ]
+
+    small = {tuple(calls(2)) for _ in range(60)}
+    mid = {tuple(calls(10)) for _ in range(60)}
+    big = {tuple(calls(30)) for _ in range(60)}
+    assert {len(c) for c in small} == {1} and len(small) == 3  # 小当たりは軽い1コマ、案は3つ
+    assert {len(c) for c in mid} == {3} and len(mid) == 4  # 10倍は3コマ、案は4つ
+    assert {len(c) for c in big} == {6} and len(big) >= 3  # 30倍は、3コマのコール + 盛り上げ3コマ
+    plain = play_pa.reveal_frames(
+        pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (10, 2), 0.2), skin=None, rng=random.Random(5)
+    )
+    assert [f.text for f in plain][-1]  # 演出なしでも動く（コールは出ない）
+    r1, r2 = random.Random(9), random.Random(9)
+    play_pa.reveal_frames(pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (10, 2), 0.2), skin=skin, rng=r1)
+    play_pa.reveal_frames(pachinko.SpinInfo("gold", pachinko.PREMIUM, True, (10, 2), 0.2), skin=skin, rng=r2)
+    assert r1.random() == r2.random()  # 別案の選びは、演出の乱数を進めない

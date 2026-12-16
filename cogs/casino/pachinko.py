@@ -113,9 +113,16 @@ def frame_color(frame: Frame, index: int, skin=None) -> int:
     return MOOD_COLOR[frame.mood]
 
 
+_VARIANT_RNG = random.SystemRandom()  # 別案の選び用。演出の乱数（RNG）とは別なので、当たりと乱数の並びは変わらない
+
+
 def extra_frames(skin, hook: str) -> list[Frame]:
-    """変更品が、その場面（hook）に足すコマ（なければ空）。乱数は使わない。"""
-    return [Frame(text, mood) for text, mood in ((skin.extra_frames or {}).get(hook, ()) if skin else ())]
+    """変更品が、その場面（hook）に足すコマ（なければ空）。hook に別案（hook_alt1 …）があれば、本体と別案から1つを選ぶ。"""
+    if not skin or not skin.extra_frames:
+        return []
+    keys = (hook, *(f"{hook}_alt{n}" for n in range(1, 10)))
+    options = [skin.extra_frames[k] for k in keys if k in skin.extra_frames]
+    return [Frame(text, mood) for text, mood in (_VARIANT_RNG.choice(options) if options else ())]
 
 
 def push_frames(skin) -> list[Frame]:
@@ -385,7 +392,9 @@ def _reveal_frames(
     chain_wait = _pick(skin, "chain_wait", CHAIN_WAIT)
     rounds = spin.rounds
     n, first = len(rounds), rounds[0]
-    frames = extra_frames(skin, "pre_reveal") + (extra_frames(skin, "pre_reveal_big") if first >= 30 else [])
+    small = extra_frames(skin, "pre_reveal_small") if first < 10 else []  # 小当たりだけ、短い演出（なければ、いつもの）
+    frames = small or extra_frames(skin, "pre_reveal")
+    frames += extra_frames(skin, "pre_reveal_big") if first >= 30 else []
     frames.append(Frame(banner_for(first, skin) or "# 🎉 当たり！！ 🎉", _size_mood(first)))
     total = 0
     for k, r in enumerate(rounds[:limit], start=1):
