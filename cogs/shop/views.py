@@ -380,6 +380,9 @@ class ShopView(ui.OwnerView):
             self.add_item(pick)
         if listed or market or horses:  # 帝愛の出品だけの日も、購入ボタンを出す
             self._add_buy_button()
+        memos = discord.ui.Button(label="🕵️ 買ったメモ", style=discord.ButtonStyle.secondary, row=4)
+        memos.callback = self._on_memo_history
+        self.add_item(memos)
 
     def _build_inventory(self) -> None:
         inv = self.cog.service.inventory(self.guild_id, self.user_id)
@@ -437,6 +440,9 @@ class ShopView(ui.OwnerView):
     async def _on_buy(self, interaction: discord.Interaction):
         self.picked = ("shop", ui.selected_values(interaction)[0])
         await self._redraw(interaction)
+
+    async def _on_memo_history(self, interaction: discord.Interaction):
+        await actions.show_memo_history(self.cog, interaction)
 
     async def _on_sample(self, interaction: discord.Interaction):
         """選んでいる演出のサンプルを、押した本人にだけ見せる（静止画。買わない）。"""

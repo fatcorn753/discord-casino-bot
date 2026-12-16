@@ -518,7 +518,7 @@ def test_order_subcommands_have_only_the_fields_they_need():
         if isinstance(c, app_commands.Command)
     }
     assert params == {
-        "株": {"銘柄", "売買", "金額", "レバレッジ"},
+        "株": {"銘柄", "売買", "金額", "レバレッジ", "予約時刻"},
         "オプション": {"銘柄", "種類", "金額", "売買", "目標割合"},
         "ペア": {"銘柄", "相手", "掛け金"},
         "債券": {"種類", "金額"},

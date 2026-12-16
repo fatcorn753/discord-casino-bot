@@ -265,7 +265,9 @@ def test_price_chart_and_step(cog):
     assert "1枚" in it.sent[-1]["embed"].description and "TEIO重工" in it.sent[-1]["embed"].description
     it = It()
     run(invoke(MarketCog.board, cog, it, SimpleNamespace(value="cs"), None))
-    assert "```" in it.sent[-1]["embed"].description and "24時間" in it.sent[-1]["embed"].title
+    assert (
+        "現在" in it.sent[-1]["embed"].description and "24時間" in it.sent[-1]["embed"].title
+    )  # チャートは画像で添える
 
 
 # ----------------------------- 保有者の表示 ----------------------------- #
@@ -385,7 +387,7 @@ def test_chart_command_still_works_when_the_old_chart_is_already_gone(cog):
     run(invoke(MarketCog.board, cog, it1, SimpleNamespace(value="cs"), None))
     it2.channel.fail = True  # 前のチャートはすでに消えている
     run(invoke(MarketCog.board, cog, it2, SimpleNamespace(value="cs"), None))
-    assert "```" in it2.sent[-1]["embed"].description  # 失敗しても、チャート自体は出る
+    assert "現在" in it2.sent[-1]["embed"].description  # 失敗しても、チャート自体は出る
 
 
 # ----------------------------- チャートの自動更新（出して RANDOM から60分だけ） ----------------------------- #
@@ -450,8 +452,8 @@ def test_tick_updates_only_live_posts_and_shares_one_embed_per_view(cog, monkeyp
     cog.bot.repos.market.swap_chart_post(7, 107, G, "24h", now - 60)
     cog.bot.repos.market.end_chart_post(7)  # 終わったもの
     built = []
-    orig = cog.chart_embed
-    monkeypatch.setattr(cog, "chart_embed", lambda *a, **kw: built.append(1) or orig(*a, **kw))
+    orig = cog.chart_payload
+    monkeypatch.setattr(cog, "chart_payload", lambda *a, **kw: built.append(1) or orig(*a, **kw))
     cache = {}
     for post in cog.bot.repos.market.live_chart_posts():
         run(feed.refresh_post(cog.bot, cog._market_svc, cog, post, now, cache))

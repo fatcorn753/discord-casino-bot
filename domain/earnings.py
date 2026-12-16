@@ -132,6 +132,15 @@ class MemoInfo:
     kind: str = "earnings"
 
 
+@dataclass(frozen=True)
+class MemoHistoryEntry:
+    """買ったメモ1件の記録（購入額・購入時刻つき）。info は買ったときと同じ形に復元したもの。"""
+
+    info: MemoInfo
+    price: int
+    ts: float
+
+
 def build_memo(
     symbol_name: str, hint: int, release_at: float, truth: float = MEMO_TRUTH, kind: str = "earnings"
 ) -> MemoInfo:
