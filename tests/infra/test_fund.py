@@ -76,18 +76,20 @@ def test_fund_lifecycle_trade_rebalance_and_chart(env):
     funds = svc.list_funds(G)
     assert len(funds) == 1 and funds[0]["name"] == "帝愛アセット"
 
-    # 2. 投資家が購入
+    # 2. 投資家が購入（現金がそのままファンド内に入る）
     ok_b, bought = svc.buy(G, OWNER, INV1, 10_000)
     assert ok_b and not isinstance(bought, Failure)
     assert bought["units"] > 0
 
-    # 3. 社長がリバランス＋コメント＋報酬変更
-    ok_r, reb = svc.rebalance(G, OWNER, {"cs": 10, "teio": 40, "numa": 10, "gold": 30, "cash": 10}, "TEIO強気！")
-    assert ok_r and not isinstance(reb, Failure)
-    assert reb["comment"] == "TEIO強気！"
-    # クールダウン中は連続リバランス不可
-    ok_r2, err_r2 = svc.rebalance(G, OWNER, {"cs": 20, "teio": 20, "numa": 20, "gold": 20, "cash": 20}, "連打")
-    assert not ok_r2 and isinstance(err_r2, Failure) and err_r2.code == "fund_rebalance_cooldown"
+    # 3. 社長がファンド現金から個別銘柄を金額指定で売買＋コメント更新＋報酬変更
+    ok_tb, tb = svc.trade_asset(G, OWNER, "teio", "buy", 15_000)
+    assert ok_tb and not isinstance(tb, Failure) and tb["weights"]["teio"] > 0.4
+    ok_ts, ts = svc.trade_asset(G, OWNER, "teio", "sell", 5_000)
+    assert ok_ts and not isinstance(ts, Failure) and ts["weights"]["cash"] > 0.5
+    ok_short, err_short = svc.trade_asset(G, OWNER, "gold", "buy", 9_999_999)
+    assert not ok_short and isinstance(err_short, Failure) and err_short.code == "fund_cash_short"
+    ok_cm, cm = svc.set_comment(G, OWNER, "TEIO強気！")
+    assert ok_cm and not isinstance(cm, Failure) and cm["comment"] == "TEIO強気！"
 
     ok_f, updated = svc.update_fees(G, OWNER, 0.20, 12.0)
     assert ok_f and not isinstance(updated, Failure)
