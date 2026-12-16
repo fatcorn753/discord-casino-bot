@@ -149,6 +149,7 @@
 | `teiai.py` | 帝愛ファイナンス（借金・身分・銀行）の数字 |
 | `teiai_market.py` | 帝愛の期間限定出品（#72）。1日の出品計画・競売の値下がり・闇市品の開封（乱数は呼び出し側から渡す） |
 | `kyosai.py` | 帝愛共済（#34・#193・#194・#255・#251・#239）の数字と計算（固定総口数の持分・配当・超過損失の負担・符号付き相対バンドのオファー枠・継承/自動単価/実効口数/マルチユニット競り配分・事後交差の幾何平均約定価格 `geometric_cross_price`・band 競り盤の同時ネッティング精算 `allocate_band_auction_netting` #239 Phase B） |
+| `kyosai_auction.py` | 帝愛共済の競りの配分（マルチユニット競り `allocate_auction_bids`・逆競り `allocate_reverse_auction_bids` #239 Phase A・band 競り盤の同時ネッティング精算 `allocate_band_auction_netting` #239 Phase B・必要入札額と押し出し判定）。純粋関数だけ |
 | `company.py` | 会社の数字（建設費・生産と倉庫・日替わりの状態と相場・出荷額・維持費） |
 | `living_cost.py` | 資産比例の生活費の純粋計算（#259。免除額を超えた純流動資産に対する日次徴収額） |
 | `thermostat.py` | 帝愛銀行の最前線サーモスタット（熱量と器の時間推移・符号付きの熱量・分割不変な流入/損失の配分・バッチの純額） |

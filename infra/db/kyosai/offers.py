@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from domain import kyosai, p2p, teiai
+from domain import kyosai, kyosai_auction, p2p, teiai
 from domain.errors import Failure, Outcome, fail
 from domain.ports.contracts import (
     KyosaiBuyableOffer,
@@ -772,7 +772,7 @@ class KyosaiRepo(Base):
                         # 逆競り枠（#239）: 盤上の active 売り入札と、これ以上入れない最高希望売却単価を添える
                         bid_rows = self._active_sell_bids_for_board(gid, board.id)
                         entry_chain = _chain_ids_of(frame.id, parent_map)
-                        max_ask = kyosai.max_required_ask_price(
+                        max_ask = kyosai_auction.max_required_ask_price(
                             frame.unit_price or 0, entry_chain, node_caps, _to_bid_inputs(bid_rows, parent_map)
                         )
                         offers.append(
