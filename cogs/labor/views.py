@@ -147,7 +147,7 @@ class LaborView(ui.OwnerView):
     async def _show(self, interaction: discord.Interaction, note: str = "") -> None:
         self.refresh()
         embed = hire_embed(self.state, note) if self.tab == "hire" else panel_embed(self.state, note)
-        await interaction.response.edit_message(embed=embed, view=self)
+        await ui.safe_edit_message(interaction, embed=embed, view=self)
 
     # -------------------------------------------------------------- #
     async def _work(self, interaction: discord.Interaction):

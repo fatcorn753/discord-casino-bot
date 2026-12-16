@@ -351,6 +351,9 @@ class GameOwnerView(ui.OwnerView):
         self.ctx = ctx
 
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item[Any]) -> None:
+        if isinstance(error, discord.NotFound) and error.code == 10062:
+            _log.info(f"ゲーム中のボタン応答が3秒超過で失効しました（ゲームは続行）: {self.ctx.game}")
+            return
         _log.warning(f"ゲーム中のエラー: {self.ctx.game}: {error!r}")
         self.ctx.abort()  # 賭け金を返す
         try:

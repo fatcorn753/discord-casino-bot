@@ -142,6 +142,35 @@ async def reply_ok(interaction: discord.Interaction, text: str, *, title: str = 
     await reply_embed(interaction, ok_embed(title, text), ephemeral=ephemeral)
 
 
+async def safe_edit_message(
+    interaction: discord.Interaction,
+    *,
+    embed: discord.Embed | Any = discord.utils.MISSING,
+    view: discord.ui.View | None | Any = discord.utils.MISSING,
+) -> None:
+    """ボタン押下後のメッセージ更新。3秒超過（10062 Unknown interaction）時は message.edit へフォールバックする。"""
+    kw: dict[str, Any] = {}
+    if embed is not discord.utils.MISSING:
+        kw["embed"] = embed
+    if view is not discord.utils.MISSING:
+        kw["view"] = view
+    try:
+        if not interaction.response.is_done():
+            await interaction.response.edit_message(**kw)
+        else:
+            await interaction.edit_original_response(**kw)
+        return
+    except (discord.NotFound, discord.InteractionResponded) as exc:
+        if isinstance(exc, discord.NotFound) and exc.code != 10062:
+            raise
+    msg = getattr(interaction, "message", None)
+    if msg is not None:
+        try:
+            await msg.edit(**kw)
+        except discord.HTTPException:
+            pass
+
+
 class OwnerView(discord.ui.View):
     """開いた本人（owner_id）だけが操作できる View の基底クラス。"""
 

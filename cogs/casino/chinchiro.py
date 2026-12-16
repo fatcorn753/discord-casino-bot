@@ -222,13 +222,13 @@ class ChinchiroView(GameOwnerView):
     async def _roll(self, interaction: discord.Interaction):
         dice = rules.roll_dice(RNG)
         hand = rules.classify(dice)
-        await interaction.response.edit_message(embed=self.embed(rolling=True), view=None)
+        await ui.safe_edit_message(interaction, embed=self.embed(rolling=True), view=None)
         await asyncio.sleep(STEP)
         if self.ctx.done:  # 振っている間に時間切れで精算された
-            return await interaction.edit_original_response(embed=self.final_embed(), view=self.replay_view())
+            return await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
         self.player_rolls.append((dice, hand))
         if hand.kind == rules.MENASHI and len(self.player_rolls) < rules.MAX_ROLLS:
-            await interaction.edit_original_response(embed=self.embed(), view=self)
+            await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
         else:
             self.stop()
             await interaction.edit_original_response(embed=self.final_embed(), view=self.replay_view())
