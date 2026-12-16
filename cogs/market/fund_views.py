@@ -413,8 +413,45 @@ class FundPanel(ui.OwnerView):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
+class FundOwnerDepositModal(discord.ui.Modal):
+    """社長用: 個人残高から自分のファンドへ自己資金を追加投入するフォーム。"""
+
+    def __init__(self, owner_panel: "FundOwnerPanel", balance: int | None) -> None:
+        super().__init__(title="💴 ファンドへ資金を投入")
+        self._panel = owner_panel
+        bal_hint = f" / 手元 {balance:,}P" if balance is not None else ""
+        self.amount = discord.ui.TextInput(
+            label=f"投入額（ペリカ{bal_hint}）",
+            placeholder=f"最低 {fund_mod.MIN_BUY:,}P（例: 50000）",
+            max_length=12,
+        )
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        raw = self.amount.value.replace(",", "").strip()
+        if not raw.isdigit():
+            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。", title="投入できません")
+        await self._panel.execute_deposit(interaction, int(raw))
+
+
+class FundOwnerWithdrawView(ui.OwnerView):
+    """社長用: ロック分を除く持ち分から引き出す（解約する）。"""
+
+    def __init__(self, owner_panel: "FundOwnerPanel", user_id: int) -> None:
+        super().__init__(user_id, timeout=120)
+        self._panel = owner_panel
+        for label, ratio in (("25% 引出", 0.25), ("50% 引出", 0.50), ("引出可能全額", 1.0)):
+            btn = discord.ui.Button(label=label, style=discord.ButtonStyle.danger, row=0)
+
+            async def _cb(interaction: discord.Interaction, r: float = ratio) -> None:
+                await self._panel.execute_withdraw(interaction, r)
+
+            btn.callback = _cb
+            self.add_item(btn)
+
+
 class FundOwnerPanel(ui.OwnerView):
-    """社長用 `/会社 状況` のファンド運用パネル（リバランス・報酬設定・チャート共有）。"""
+    """社長用 `/会社 状況` のファンド運用パネル（リバランス・資金投入/引出・報酬設定・チャート共有）。"""
 
     def __init__(
         self,
@@ -424,10 +461,12 @@ class FundOwnerPanel(ui.OwnerView):
         tz_hours: float = 9.0,
         period_key: str = "24h",
         company_svc: CompanyService | None = None,
+        economy_svc: EconomyService | None = None,
     ) -> None:
         super().__init__(owner_id, timeout=600, owner_message="社長本人だけが操作できます。")
         self._fund = fund_svc
         self._company = company_svc
+        self._economy = economy_svc
         self._guild = guild
         self._guild_id = guild.id if guild else 0
         self._tz_hours = tz_hours
@@ -457,15 +496,22 @@ class FundOwnerPanel(ui.OwnerView):
             b.callback = _p_cb
             self.add_item(b)
 
-        btns = [
+        row1 = [
             ("⚖️ リバランス・コメント", discord.ButtonStyle.primary, self._on_rebalance),
+            ("💴 資金投入", discord.ButtonStyle.success, self._on_deposit),
+            ("💸 資金引出", discord.ButtonStyle.danger, self._on_withdraw),
             ("💰 報酬設定", discord.ButtonStyle.secondary, self._on_fees),
-            ("📢 チャートをチャンネルに貼る", discord.ButtonStyle.success, self._on_share),
         ]
-        if self._company is not None:
-            btns.append(("🔄 事業変更", discord.ButtonStyle.secondary, self._on_change_kind))
-        for label, style, cb in btns:
+        for label, style, cb in row1:
             b = discord.ui.Button(label=label, style=style, row=1)
+            b.callback = cb
+            self.add_item(b)
+
+        row2 = [("📢 チャートをチャンネルに貼る", discord.ButtonStyle.secondary, self._on_share)]
+        if self._company is not None:
+            row2.append(("🔄 事業変更", discord.ButtonStyle.secondary, self._on_change_kind))
+        for label, style, cb in row2:
+            b = discord.ui.Button(label=label, style=style, row=2)
             b.callback = cb
             self.add_item(b)
 
@@ -482,6 +528,50 @@ class FundOwnerPanel(ui.OwnerView):
             return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
         s = detail["summary"]
         await interaction.response.send_modal(FundRebalanceModal(self, s["target_weights"], s["comment"]))
+
+    async def _on_deposit(self, interaction: discord.Interaction) -> None:
+        bal = self._economy.balance_of(self._guild_id, self.owner_id) if self._economy is not None else None
+        await interaction.response.send_modal(FundOwnerDepositModal(self, bal))
+
+    async def _on_withdraw(self, interaction: discord.Interaction) -> None:
+        view = FundOwnerWithdrawView(self, interaction.user.id)
+        await interaction.response.send_message(
+            embed=ui.embed(
+                "💸 ファンドから引き出す", "引き出す割合を選んでください（社長の最低保有ロック分は残ります）。"
+            ),
+            view=view,
+            ephemeral=True,
+        )
+
+    async def execute_deposit(self, interaction: discord.Interaction, amount: int) -> None:
+        ok, res = self._fund.buy(self._guild_id, self.owner_id, self.owner_id, amount)
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="資金投入できません")
+        rendered = self.render()
+        if rendered is not None:
+            embed, chart = rendered
+            await interaction.response.edit_message(embed=embed, attachments=[chart], view=self)
+            return
+        assert not isinstance(res, Failure)
+        await interaction.response.send_message(
+            embed=ui.ok_embed("💴 資金を投入しました", f"**{res['amount']:,} P** をファンドへ投入しました。"),
+            ephemeral=True,
+        )
+
+    async def execute_withdraw(self, interaction: discord.Interaction, ratio: float) -> None:
+        ok, res = self._fund.sell(self._guild_id, self.owner_id, self.owner_id, ratio)
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="引き出せません")
+        assert not isinstance(res, Failure)
+        await interaction.response.send_message(
+            embed=ui.ok_embed(
+                "💸 資金を引き出しました",
+                f"`{res['units']:.2f}口` を解約し、**{res['amount']:,} P** を個人残高へ戻しました。",
+            ),
+            ephemeral=True,
+        )
 
     async def _on_fees(self, interaction: discord.Interaction) -> None:
         detail = self._fund.detail(self._guild_id, self.owner_id, self.owner_id, self._period)
