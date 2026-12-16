@@ -282,7 +282,7 @@ items:
     kind: skin_pachinko
     price: 15000
     desc: "パチンコが、飲み会コールとサークル自慢の演出になる"
-    mark: "🍾"
+    mark: "🪩"
   - id: skin_gaishutsu_pachinko
     name: "地下の一日外出"
     kind: skin_pachinko
