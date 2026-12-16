@@ -3,7 +3,7 @@
 import datetime
 import logging
 import random
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
 from domain import events as events_mod
@@ -132,6 +132,7 @@ class CasinoService:
         tags: Iterable[str] = (),
         rtp_kind: str | None = None,
         rtp_done: bool = False,
+        event_payouts: Sequence[tuple[int, int]] | None = None,
         now: datetime.datetime | None = None,
     ) -> SettleGameResult:
         """RTP・突発イベント補正を適用して預かり金を精算し、通知とミッション/連勝記録を更新する。"""
@@ -150,12 +151,28 @@ class CasinoService:
         event_loss_cut = 0
         event_cap = 0
         boost, _event_key = events_mod.best_event(
-            game, events_mod.active(guild_id, current_now), event_repo.manual_event_get(current_now.timestamp())
+            game,
+            events_mod.active(guild_id, current_now),
+            event_repo.manual_event_get(current_now.timestamp()),
+            rtp_kind=rtp_kind,
         )
         if boost:
-            event_bonus, _win_bonus, event_loss_cut, event_cap = events_mod.event_adjustment(
-                game, bet, payout, boost=boost, rtp_kind=rtp_kind
-            )
+            if event_payouts is not None:
+                win_total = 0
+                for item_bet, item_payout in event_payouts:
+                    adj_i, win_i, loss_i, _ = events_mod.event_adjustment(
+                        game, item_bet, item_payout, boost=boost, rtp_kind=rtp_kind
+                    )
+                    event_bonus += adj_i
+                    win_total += win_i
+                    event_loss_cut += loss_i
+                c_pos, c_neg = events_mod.caps_for(game, rtp_kind, boost=boost)
+                n_sets = max(1, len(event_payouts))
+                event_cap = (c_pos * n_sets) if win_total > 0 else ((c_neg * n_sets) if event_loss_cut > 0 else 0)
+            else:
+                event_bonus, _win_bonus, event_loss_cut, event_cap = events_mod.event_adjustment(
+                    game, bet, payout, boost=boost, rtp_kind=rtp_kind
+                )
             payout += event_bonus
         try:
             result = escrow_repo.settle_with_penalty(escrow_id, payout, game, penalty)
