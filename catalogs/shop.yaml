@@ -277,6 +277,12 @@ items:
     price: 77777
     desc: "パチンコが、とにかく派手な脳汁の演出になる"
     mark: "🧠"
+  - id: skin_ikiri
+    name: "イキリ大学生（サークル・飲み会仕様）"
+    kind: skin_pachinko
+    price: 15000
+    desc: "パチンコが、飲み会コールとサークル自慢の演出になる"
+    mark: "🍾"
   - id: skin_gaishutsu_pachinko
     name: "地下の一日外出"
     kind: skin_pachinko
