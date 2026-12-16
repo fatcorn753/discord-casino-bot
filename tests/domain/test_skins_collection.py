@@ -22,6 +22,7 @@ PACHINKO_TEXT_SKINS = (
     "skin_numa",
     "skin_gaishutsu_pachinko",
     "skin_dopagaki",
+    "skin_ikiri",
 )  # パチンコの演出の文言まで変わるもの
 
 pytestmark = pytest.mark.real_scope  # サーバーごとの記録を、本物の for_guild で扱う
@@ -72,6 +73,7 @@ def test_catalog_has_the_new_titles_collection_and_skins_with_the_agreed_prices(
         "skin_numa": 30_000,
         "skin_gaishutsu_pachinko": 500_000,
         "skin_dopagaki": 77_777,
+        "skin_ikiri": 15_000,
     }
     assert {i.id: i.price for i in shop.of_kind(shop.SKIN_SLOT)} == {"skin_gaishutsu": 500_000}  # 原作の外出券の値段
     assert len({i.id for i in shop.CATALOG}) == len(shop.CATALOG)  # 商品の番号は重ならない
@@ -147,6 +149,7 @@ def test_a_skin_only_works_in_the_games_it_is_for(eco):
         "skin_numa",
         "skin_gaishutsu_pachinko",
         "skin_dopagaki",
+        "skin_ikiri",
     ):  # どれもパチンコ専用。ブラックジャックには効かない
         assert active(eco, skins.PACHINKO, skin_pachinko=item)
         assert active(eco, skins.BLACKJACK, skin_pachinko=item) is None
@@ -319,7 +322,7 @@ def _graphemes(text: str) -> int:
     return len(text.replace("️", "").replace("‍", ""))
 
 
-@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko", "skin_dopagaki"])
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko", "skin_dopagaki", "skin_ikiri"])
 def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash(skin_id):
     from domain.games import pachinko
 
@@ -386,7 +389,7 @@ def test_vip_pachinko_deco_changes_hold_row_and_cutin_without_touching_default()
 
 
 # ----------------------------- VIP黒薔薇: パチンコの演出の文言 ----------------------------- #
-@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko", "skin_dopagaki"])
+@pytest.mark.parametrize("skin_id", ["skin_vip", "skin_gaishutsu_pachinko", "skin_dopagaki", "skin_ikiri"])
 def test_vip_pachinko_texts_have_the_same_lengths_as_defaults_and_fit(skin_id):
     from cogs.casino import texts
 
