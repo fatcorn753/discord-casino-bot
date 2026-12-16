@@ -40,5 +40,11 @@ class FundService:
     def set_sip(self, guild_id: int, owner_id: int, investor_id: int, amount: int) -> Outcome[int]:
         return self._funds.set_sip_for(guild_id, owner_id, investor_id, amount, self._clock.now().timestamp())
 
+    def trade_asset(self, guild_id: int, owner_id: int, symbol: str, side: str, amount: int) -> Outcome[FundSummary]:
+        return self._funds.trade_asset_for(guild_id, owner_id, symbol, side, amount, self._clock.now().timestamp())
+
+    def set_comment(self, guild_id: int, owner_id: int, comment: str) -> Outcome[FundSummary]:
+        return self._funds.set_comment_for(guild_id, owner_id, comment, self._clock.now().timestamp())
+
     def tick_guild(self, guild_id: int) -> int:
         return self._funds.tick_guild(guild_id, self._clock.now().timestamp())

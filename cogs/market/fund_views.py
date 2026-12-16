@@ -24,6 +24,7 @@ def fund_embed(
     guild: discord.Guild | None,
     period_key: str,
     include_personal: bool = True,
+    show_portfolio: bool = False,
 ) -> discord.Embed:
     s = detail["summary"]
     chg = detail["period_change_pct"]
@@ -36,6 +37,15 @@ def fund_embed(
         name="報酬",
         value=f"信託 `{s['mgmt_fee'] * 100:.2f}%/日`\n成功 `{s['perf_fee'] * 100:.0f}%`",
     )
+    if show_portfolio:
+        aum = max(1, s["aum"])
+        cash_val = int(detail["cash"])
+        p_lines = [f"・**現金（運用待機）**: `{cash_val:,} P`（{s['weights'].get('cash', 0) * 100:.1f}%）"]
+        for sym in fund_mod.SYMBOLS:
+            w = s["weights"].get(sym, 0.0)
+            val = int(aum * w)
+            p_lines.append(f"・**{fund_mod.ASSET_LABELS[sym]}**: `{val:,} P`（{w * 100:.1f}%）")
+        embed.add_field(name="📦 ファンド内の資産内訳", value="\n".join(p_lines), inline=False)
     if include_personal and (detail["viewer_units"] > 1e-6 or detail["viewer_sip_amount"] > 0):
         parts: list[str] = []
         if detail["viewer_units"] > 1e-6:
@@ -370,8 +380,9 @@ class FundPanel(ui.OwnerView):
         if detail is None:
             return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
         s = detail["summary"]
+        aum = max(1, s["aum"])
         lines = [
-            f"・**{fund_mod.ASSET_LABELS[k]}**: 実比率 `{s['weights'].get(k, 0) * 100:.1f}%`（目標 `{s['target_weights'].get(k, 0) * 100:.0f}%`）"
+            f"・**{fund_mod.ASSET_LABELS[k]}**: `{int(aum * s['weights'].get(k, 0)):,} P`（{s['weights'].get(k, 0) * 100:.1f}%）"
             for k in fund_mod.ASSET_KEYS
         ]
         embed = ui.embed(f"📦 {s['name']} の構成", "\n".join(lines))
@@ -413,8 +424,131 @@ class FundPanel(ui.OwnerView):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
+class FundAssetTradeModal(discord.ui.Modal):
+    """社長用: ファンド内の現金で指定銘柄を具体的な金額（ペリカ）で売買するフォーム。"""
+
+    def __init__(self, owner_panel: "FundOwnerPanel", symbol: str, side: str, avail: int) -> None:
+        sym_name = fund_mod.ASSET_LABELS[symbol]
+        verb = "購入" if side == "buy" else "売却"
+        super().__init__(title=f"{sym_name} を{verb}")
+        self._panel = owner_panel
+        self._symbol = symbol
+        self._side = side
+        lbl = (
+            f"購入額（ペリカ / ファンド現金 {avail:,}P）"
+            if side == "buy"
+            else f"売却額（ペリカ / 保有約 {avail:,}P・0で全売却）"
+        )
+        self.amount = discord.ui.TextInput(
+            label=lbl[:45],
+            placeholder=f"最低 {fund_mod.MIN_BUY:,}P" if side == "buy" else "例: 10000（0で全売却）",
+            max_length=12,
+        )
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        raw = self.amount.value.replace(",", "").strip()
+        if not raw.isdigit():
+            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。")
+        await self._panel.execute_asset_trade(interaction, self._symbol, self._side, int(raw))
+
+
+class FundAssetPickView(ui.OwnerView):
+    """社長用: 売買する銘柄を選んで金額入力モーダルを開く View。"""
+
+    def __init__(self, owner_panel: "FundOwnerPanel", user_id: int, side: str, detail: FundDetail) -> None:
+        super().__init__(user_id, timeout=120)
+        self._panel = owner_panel
+        self._side = side
+        self._detail = detail
+        aum = max(1, detail["summary"]["aum"])
+        opts = []
+        for sym in fund_mod.SYMBOLS:
+            held_val = int(aum * detail["summary"]["weights"].get(sym, 0.0))
+            if side == "sell" and held_val < 1:
+                continue
+            desc = f"現在保有: 約 {held_val:,} P" if side == "sell" else f"現在保有: 約 {held_val:,} P"
+            opts.append(discord.SelectOption(label=fund_mod.ASSET_LABELS[sym], value=sym, description=desc))
+        if opts:
+            sel = discord.ui.Select(
+                placeholder="購入する銘柄を選ぶ" if side == "buy" else "売却する銘柄を選ぶ",
+                options=opts,
+                row=0,
+            )
+            sel.callback = self._on_pick
+            self.add_item(sel)
+
+    async def _on_pick(self, interaction: discord.Interaction) -> None:
+        vals = ui.selected_values(interaction)
+        if not vals:
+            return
+        sym = vals[0]
+        aum = max(1, self._detail["summary"]["aum"])
+        avail = (
+            int(self._detail["cash"])
+            if self._side == "buy"
+            else int(aum * self._detail["summary"]["weights"].get(sym, 0.0))
+        )
+        await interaction.response.send_modal(FundAssetTradeModal(self._panel, sym, self._side, avail))
+
+
+class FundCommentModal(discord.ui.Modal):
+    """社長用: ファンドの一言コメントを更新するフォーム。"""
+
+    def __init__(self, owner_panel: "FundOwnerPanel", current: str) -> None:
+        super().__init__(title="💬 社長コメントを更新")
+        self._panel = owner_panel
+        self.comment = discord.ui.TextInput(
+            label=f"コメント（{fund_mod.COMMENT_MAX}文字まで・空で消去）",
+            default=current[: fund_mod.COMMENT_MAX],
+            required=False,
+            max_length=fund_mod.COMMENT_MAX,
+        )
+        self.add_item(self.comment)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        await self._panel.execute_comment(interaction, self.comment.value)
+
+
+class FundOwnerDepositModal(discord.ui.Modal):
+    """社長用: 個人残高から自分のファンドへ自己資金を追加投入するフォーム。"""
+
+    def __init__(self, owner_panel: "FundOwnerPanel", balance: int | None) -> None:
+        super().__init__(title="💴 ファンドへ資金を投入")
+        self._panel = owner_panel
+        bal_hint = f" / 手元 {balance:,}P" if balance is not None else ""
+        self.amount = discord.ui.TextInput(
+            label=f"投入額（ペリカ{bal_hint}）",
+            placeholder=f"最低 {fund_mod.MIN_BUY:,}P（例: 50000）",
+            max_length=12,
+        )
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        raw = self.amount.value.replace(",", "").strip()
+        if not raw.isdigit():
+            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。", title="投入できません")
+        await self._panel.execute_deposit(interaction, int(raw))
+
+
+class FundOwnerWithdrawView(ui.OwnerView):
+    """社長用: ロック分を除く持ち分から引き出す（解約する）。"""
+
+    def __init__(self, owner_panel: "FundOwnerPanel", user_id: int) -> None:
+        super().__init__(user_id, timeout=120)
+        self._panel = owner_panel
+        for label, ratio in (("25% 引出", 0.25), ("50% 引出", 0.50), ("引出可能全額", 1.0)):
+            btn = discord.ui.Button(label=label, style=discord.ButtonStyle.danger, row=0)
+
+            async def _cb(interaction: discord.Interaction, r: float = ratio) -> None:
+                await self._panel.execute_withdraw(interaction, r)
+
+            btn.callback = _cb
+            self.add_item(btn)
+
+
 class FundOwnerPanel(ui.OwnerView):
-    """社長用 `/会社 状況` のファンド運用パネル（リバランス・報酬設定・チャート共有）。"""
+    """社長用 `/会社 状況` のファンド運用パネル（リバランス・資金投入/引出・報酬設定・チャート共有）。"""
 
     def __init__(
         self,
@@ -424,10 +558,12 @@ class FundOwnerPanel(ui.OwnerView):
         tz_hours: float = 9.0,
         period_key: str = "24h",
         company_svc: CompanyService | None = None,
+        economy_svc: EconomyService | None = None,
     ) -> None:
         super().__init__(owner_id, timeout=600, owner_message="社長本人だけが操作できます。")
         self._fund = fund_svc
         self._company = company_svc
+        self._economy = economy_svc
         self._guild = guild
         self._guild_id = guild.id if guild else 0
         self._tz_hours = tz_hours
@@ -439,7 +575,7 @@ class FundOwnerPanel(ui.OwnerView):
         if detail is None:
             return None
         return (
-            fund_embed(detail, guild=self._guild, period_key=self._period, include_personal=True),
+            fund_embed(detail, guild=self._guild, period_key=self._period, include_personal=True, show_portfolio=True),
             _chart_file(detail, self._guild, self._period, self._tz_hours),
         )
 
@@ -457,15 +593,26 @@ class FundOwnerPanel(ui.OwnerView):
             b.callback = _p_cb
             self.add_item(b)
 
-        btns = [
-            ("⚖️ リバランス・コメント", discord.ButtonStyle.primary, self._on_rebalance),
+        row1 = [
+            ("🟢 銘柄を買う", discord.ButtonStyle.success, self._on_buy_asset),
+            ("🔴 銘柄を売る", discord.ButtonStyle.danger, self._on_sell_asset),
+            ("💴 資金投入", discord.ButtonStyle.primary, self._on_deposit),
+            ("💸 資金引出", discord.ButtonStyle.secondary, self._on_withdraw),
+        ]
+        for label, style, cb in row1:
+            b = discord.ui.Button(label=label, style=style, row=1)
+            b.callback = cb
+            self.add_item(b)
+
+        row2 = [
+            ("💬 コメント", discord.ButtonStyle.secondary, self._on_comment),
             ("💰 報酬設定", discord.ButtonStyle.secondary, self._on_fees),
-            ("📢 チャートをチャンネルに貼る", discord.ButtonStyle.success, self._on_share),
+            ("📢 貼る", discord.ButtonStyle.secondary, self._on_share),
         ]
         if self._company is not None:
-            btns.append(("🔄 事業変更", discord.ButtonStyle.secondary, self._on_change_kind))
-        for label, style, cb in btns:
-            b = discord.ui.Button(label=label, style=style, row=1)
+            row2.append(("🔄 事業変更", discord.ButtonStyle.secondary, self._on_change_kind))
+        for label, style, cb in row2:
+            b = discord.ui.Button(label=label, style=style, row=2)
             b.callback = cb
             self.add_item(b)
 
@@ -476,12 +623,120 @@ class FundOwnerPanel(ui.OwnerView):
         embed, chart = rendered
         await interaction.response.edit_message(embed=embed, attachments=[chart], view=self)
 
+    async def _on_buy_asset(self, interaction: discord.Interaction) -> None:
+        detail = self._fund.detail(self._guild_id, self.owner_id, self.owner_id, self._period)
+        if detail is None:
+            return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
+        view = FundAssetPickView(self, interaction.user.id, "buy", detail)
+        await interaction.response.send_message(
+            embed=ui.embed(
+                "🟢 銘柄を買う",
+                f"ファンド内の現金: **{int(detail['cash']):,} P**\n購入する銘柄を選んで金額（ペリカ）を指定してください。",
+            ),
+            view=view,
+            ephemeral=True,
+        )
+
+    async def _on_sell_asset(self, interaction: discord.Interaction) -> None:
+        detail = self._fund.detail(self._guild_id, self.owner_id, self.owner_id, self._period)
+        if detail is None:
+            return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
+        view = FundAssetPickView(self, interaction.user.id, "sell", detail)
+        if not view.children:
+            return await ui.reply_warn(interaction, "現在売却できる保有銘柄がありません。", title="🔴 銘柄を売る")
+        await interaction.response.send_message(
+            embed=ui.embed("🔴 銘柄を売る", "売却してファンド現金へ戻す銘柄を選んでください。"),
+            view=view,
+            ephemeral=True,
+        )
+
+    async def _on_comment(self, interaction: discord.Interaction) -> None:
+        detail = self._fund.detail(self._guild_id, self.owner_id, self.owner_id, self._period)
+        if detail is None:
+            return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
+        await interaction.response.send_modal(FundCommentModal(self, detail["summary"]["comment"]))
+
+    async def execute_asset_trade(self, interaction: discord.Interaction, symbol: str, side: str, amount: int) -> None:
+        ok, res = self._fund.trade_asset(self._guild_id, self.owner_id, symbol, side, amount)
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="取引できません")
+        assert not isinstance(res, Failure)
+        verb = "購入" if side == "buy" else "売却"
+        sym_name = fund_mod.ASSET_LABELS[symbol]
+        amt_txt = "全額" if (side == "sell" and amount == 0) else f"{amount:,} P"
+        await interaction.response.send_message(
+            embed=ui.ok_embed(
+                f"{'🟢' if side == 'buy' else '🔴'} {sym_name} を{verb}しました",
+                f"指定額: **{amt_txt}**\n現在の純資産総額: **{res['aum']:,} P**（基準価額 `{res['nav']:,.1f} P`）",
+            ),
+            ephemeral=True,
+        )
+
+    async def execute_comment(self, interaction: discord.Interaction, comment: str) -> None:
+        ok, res = self._fund.set_comment(self._guild_id, self.owner_id, comment)
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="更新できません")
+        rendered = self.render()
+        if rendered is not None:
+            embed, chart = rendered
+            await interaction.response.edit_message(embed=embed, attachments=[chart], view=self)
+            return
+        await interaction.response.send_message(
+            embed=ui.ok_embed("💬 コメントを更新しました", comment or "（消去）"), ephemeral=True
+        )
+
     async def _on_rebalance(self, interaction: discord.Interaction) -> None:
         detail = self._fund.detail(self._guild_id, self.owner_id, self.owner_id, self._period)
         if detail is None:
             return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
         s = detail["summary"]
         await interaction.response.send_modal(FundRebalanceModal(self, s["target_weights"], s["comment"]))
+
+    async def _on_deposit(self, interaction: discord.Interaction) -> None:
+        bal = self._economy.balance_of(self._guild_id, self.owner_id) if self._economy is not None else None
+        await interaction.response.send_modal(FundOwnerDepositModal(self, bal))
+
+    async def _on_withdraw(self, interaction: discord.Interaction) -> None:
+        view = FundOwnerWithdrawView(self, interaction.user.id)
+        await interaction.response.send_message(
+            embed=ui.embed(
+                "💸 ファンドから引き出す", "引き出す割合を選んでください（社長の最低保有ロック分は残ります）。"
+            ),
+            view=view,
+            ephemeral=True,
+        )
+
+    async def execute_deposit(self, interaction: discord.Interaction, amount: int) -> None:
+        ok, res = self._fund.buy(self._guild_id, self.owner_id, self.owner_id, amount)
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="資金投入できません")
+        rendered = self.render()
+        if rendered is not None:
+            embed, chart = rendered
+            await interaction.response.edit_message(embed=embed, attachments=[chart], view=self)
+            return
+        assert not isinstance(res, Failure)
+        await interaction.response.send_message(
+            embed=ui.ok_embed("💴 資金を投入しました", f"**{res['amount']:,} P** をファンドへ投入しました。"),
+            ephemeral=True,
+        )
+
+    async def execute_withdraw(self, interaction: discord.Interaction, ratio: float) -> None:
+        ok, res = self._fund.sell(self._guild_id, self.owner_id, self.owner_id, ratio)
+        if not ok:
+            assert isinstance(res, Failure)
+            return await ui.reply_error(interaction, format_failure(res), title="引き出せません")
+        assert not isinstance(res, Failure)
+        await interaction.response.send_message(
+            embed=ui.ok_embed(
+                "💸 資金を引き出しました",
+                f"`{res['units']:.2f}口` を解約し、**{res['amount']:,} P** を個人残高へ戻しました。",
+            ),
+            ephemeral=True,
+        )
 
     async def _on_fees(self, interaction: discord.Interaction) -> None:
         detail = self._fund.detail(self._guild_id, self.owner_id, self.owner_id, self._period)

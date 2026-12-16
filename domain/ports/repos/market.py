@@ -402,5 +402,13 @@ class IFundRepo(IGuildScopedRepo):
     def set_sip_for(self, guild_id: int, owner_id: int, investor_id: int, amount: int, now: float) -> Outcome[int]:
         raise NotImplementedError
 
+    def trade_asset_for(
+        self, guild_id: int, owner_id: int, symbol: str, side: str, amount: int, now: float
+    ) -> Outcome[FundSummary]:
+        raise NotImplementedError
+
+    def set_comment_for(self, guild_id: int, owner_id: int, comment: str, now: float) -> Outcome[FundSummary]:
+        raise NotImplementedError
+
     def tick_guild(self, guild_id: int, now: float) -> int:
         raise NotImplementedError

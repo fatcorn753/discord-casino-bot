@@ -64,6 +64,11 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     ),
     "fund_comment_too_long": lambda p: f"社長コメントは {p['max']}文字以内で書いてください。",
     "fund_rebalance_cooldown": lambda p: f"リバランスは連続で実行できません（あと約 {p['mins']}分 待ってください）。",
+    "fund_cash_short": lambda p: (
+        f"ファンド内の現金が足りません（現金: {p['cash']:,}ペリカ / 必要: {p['need']:,}ペリカ）。"
+    ),
+    "fund_holding_short": lambda p: f"{p['name']} の保有額が足りません（現在評価額: {p['held']:,}ペリカ）。",
+    "fund_bad_symbol": "その銘柄はファンドで取引できません。",
     "fund_change_has_investors": "他の投資家が保有中のため事業変更できません（全員が解約してから変更できます）。",
     "company_funds_locked": lambda p: (
         f"会社資金は、出資者・社債権者の引当分 {p['locked']:,}ペリカ を超える分しか引き出せません"

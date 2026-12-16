@@ -24,6 +24,7 @@ from domain import fund as fund_mod
 from domain.errors import Failure
 from domain.ports.repos import IGuildRepo
 from services.company import CompanyService
+from services.economy import EconomyService
 from services.fund import FundService
 
 if TYPE_CHECKING:
@@ -47,11 +48,13 @@ class CompanyCog(commands.Cog):
         company: CompanyService,
         guild_repo: IGuildRepo,
         fund_svc: FundService | None = None,
+        economy_svc: EconomyService | None = None,
     ) -> None:
         self.bot = bot
         self._config = config
         self._company = company
         self._fund = fund_svc
+        self._economy = economy_svc
         self._guild_repo = guild_repo
         self._busy: set[int] = set()
         self._broadcaster = CompanyBroadcaster(company, guild_repo)
@@ -95,7 +98,12 @@ class CompanyCog(commands.Cog):
         if c is not None and c["kind"] == fund_mod.FUND_KIND and self._fund is not None:
             tz = float(self._config.get("utc_offset_hours", 9.0))
             panel = FundOwnerPanel(
-                self._fund, interaction.user.id, interaction.guild, tz_hours=tz, company_svc=self._company
+                self._fund,
+                interaction.user.id,
+                interaction.guild,
+                tz_hours=tz,
+                company_svc=self._company,
+                economy_svc=self._economy,
             )
             rendered = panel.render()
             if rendered is not None:
@@ -248,4 +256,6 @@ class CompanyCog(commands.Cog):
 
 
 async def setup(bot: "CasinoBot") -> None:
-    await bot.add_cog(CompanyCog(bot, bot.config, bot.services.company, bot.repos.guild, bot.services.fund))
+    await bot.add_cog(
+        CompanyCog(bot, bot.config, bot.services.company, bot.repos.guild, bot.services.fund, bot.services.economy)
+    )

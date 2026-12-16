@@ -124,15 +124,12 @@ class FundRepo(ScopedRepo, IFundRepo):
         return f
 
     def init_fund_in_tx(self, guild_id: int, owner_id: int, initial_cash: int, now: float) -> None:
-        """トランザクション内でファンドを初期化する（設立・事業変更から呼ぶ）。"""
-        prices = self._prices()
-        weights = dict(fund_mod.DEFAULT_WEIGHTS)
-        add_cash, add_holdings, spread_cost = fund_mod.buy_allocation(initial_cash, prices, weights)
-        if spread_cost >= 1:
-            self._house.house_receive_for(guild_id, int(spread_cost))
-        net_aum = fund_mod.aum_of(add_cash, add_holdings, prices)
+        """トランザクション内でファンドを初期化する（設立・事業変更から呼ぶ）。初期資金は全額ファンド現金から開始する。"""
+        net_aum = float(initial_cash)
         units = net_aum / fund_mod.INITIAL_NAV
         locked = units * fund_mod.OWNER_LOCK_RATIO
+        empty_holdings = dict.fromkeys(fund_mod.SYMBOLS, 0.0)
+        cash_only_weights = {**dict.fromkeys(fund_mod.SYMBOLS, 0.0), "cash": 1.0}
         self._conn.execute(
             "INSERT OR REPLACE INTO funds "
             "(guild_id, owner_id, cash, total_units, hwm, mgmt_fee, perf_fee, owner_locked_units, "
@@ -141,19 +138,19 @@ class FundRepo(ScopedRepo, IFundRepo):
             (
                 guild_id,
                 owner_id,
-                add_cash,
+                net_aum,
                 units,
                 fund_mod.INITIAL_NAV,
                 fund_mod.MGMT_FEE_DEFAULT,
                 fund_mod.PERF_FEE_DEFAULT,
                 locked,
-                fund_mod.default_weights_json(),
+                json.dumps(cash_only_weights, sort_keys=True),
                 0.0,
                 now,
                 now,
             ),
         )
-        self._save_holdings(guild_id, owner_id, add_holdings)
+        self._save_holdings(guild_id, owner_id, empty_holdings)
         self._conn.execute(
             "INSERT OR REPLACE INTO fund_positions (guild_id, owner_id, investor_id, units, cost_basis) "
             "VALUES (?, ?, ?, ?, ?)",
@@ -354,17 +351,9 @@ class FundRepo(ScopedRepo, IFundRepo):
             holdings = self._holdings(guild_id, owner_id)
             aum = fund_mod.aum_of(float(f["cash"]), holdings, prices)
             nav = fund_mod.nav_per_unit(aum, float(f["total_units"]))
-            weights = fund_mod.load_weights(str(f["target_weights"]))
-            add_cash, add_holdings, spread_cost = fund_mod.buy_allocation(amount, prices, weights)
-            net_in = float(amount) - spread_cost
-            new_units = net_in / nav
+            new_units = float(amount) / nav
             self._account.apply(guild_id, investor_id, -amount, f"ファンド購入:{f['company_name']}", kind="fund_buy")
-            if spread_cost >= 1:
-                self._house.house_receive_for(guild_id, int(spread_cost))
-            new_cash = float(f["cash"]) + add_cash
-            for sym in fund_mod.SYMBOLS:
-                holdings[sym] = holdings.get(sym, 0.0) + add_holdings.get(sym, 0.0)
-            self._save_holdings(guild_id, owner_id, holdings)
+            new_cash = float(f["cash"]) + float(amount)
             self._conn.execute(
                 "UPDATE funds SET cash=?, total_units=total_units+? WHERE guild_id=? AND owner_id=?",
                 (new_cash, new_units, guild_id, owner_id),
@@ -391,7 +380,7 @@ class FundRepo(ScopedRepo, IFundRepo):
                 "amount": amount,
                 "units": new_units,
                 "nav": nav,
-                "spread_cost": int(spread_cost),
+                "spread_cost": 0,
             }
 
     def sell_for(
@@ -424,14 +413,20 @@ class FundRepo(ScopedRepo, IFundRepo):
             aum = fund_mod.aum_of(cash, holdings, prices)
             total_units = float(f["total_units"])
             nav = fund_mod.nav_per_unit(aum, total_units)
-            frac = min(1.0, sell_units / total_units) if total_units > 1e-9 else 1.0
-            stock_val = max(0.0, aum - cash) * frac
-            spread_cost = stock_val * fund_mod.TRADE_SPREAD
-            payout = max(0, int(sell_units * nav - spread_cost))
-            new_cash = max(0.0, cash * (1.0 - frac))
-            for sym in fund_mod.SYMBOLS:
-                holdings[sym] = max(0.0, holdings.get(sym, 0.0) * (1.0 - frac))
-            self._save_holdings(guild_id, owner_id, holdings)
+            gross = sell_units * nav
+            if cash >= gross:
+                new_cash = cash - gross
+                spread_cost = 0.0
+            else:
+                need_from_stocks = gross - cash
+                stock_total = max(1e-9, aum - cash)
+                sell_frac = min(1.0, need_from_stocks / stock_total)
+                spread_cost = need_from_stocks * fund_mod.TRADE_SPREAD
+                new_cash = 0.0
+                for sym in fund_mod.SYMBOLS:
+                    holdings[sym] = max(0.0, holdings.get(sym, 0.0) * (1.0 - sell_frac))
+                self._save_holdings(guild_id, owner_id, holdings)
+            payout = max(0, int(gross - spread_cost))
             self._conn.execute(
                 "UPDATE funds SET cash=?, total_units=MAX(0.0, total_units-?) WHERE guild_id=? AND owner_id=?",
                 (new_cash, sell_units, guild_id, owner_id),
@@ -528,6 +523,75 @@ class FundRepo(ScopedRepo, IFundRepo):
             f["perf_fee"] = perf
             return True, self._build_summary(f, prices, now)
 
+    def trade_asset_for(
+        self, guild_id: int, owner_id: int, symbol: str, side: str, amount: int, now: float
+    ) -> Outcome[FundSummary]:
+        """社長用: ファンド内の現金で個別銘柄を具体的な金額（ペリカ）で売買する。"""
+        if symbol not in fund_mod.SYMBOLS:
+            return False, fail("fund_bad_symbol")
+        if amount < 0 or (side == "buy" and amount < fund_mod.MIN_BUY):
+            return False, fail("fund_min_buy", min=fund_mod.MIN_BUY)
+        with self._db.tx():
+            f = self._load_fund(guild_id, owner_id)
+            if f is None:
+                return False, fail("fund_not_found")
+            prices = self._prices()
+            f = self._settle_fees_locked(dict(f), prices, now)
+            holdings = self._holdings(guild_id, owner_id)
+            cash = float(f["cash"])
+            price = float(prices.get(symbol, 0.0))
+            if price <= 0:
+                return False, fail("fund_bad_symbol")
+            if side == "buy":
+                if cash + 1e-6 < amount:
+                    return False, fail("fund_cash_short", cash=int(cash), need=amount)
+                spread_cost = float(amount) * fund_mod.TRADE_SPREAD
+                net_buy = max(0.0, float(amount) - spread_cost)
+                holdings[symbol] = holdings.get(symbol, 0.0) + net_buy / price
+                cash = max(0.0, cash - float(amount))
+            else:
+                held_units = holdings.get(symbol, 0.0)
+                held_val = held_units * price
+                if held_val < 1.0:
+                    return False, fail("fund_holding_short", name=fund_mod.ASSET_LABELS[symbol], held=0)
+                sell_val = held_val if (amount == 0 or amount >= held_val) else float(amount)
+                spread_cost = sell_val * fund_mod.TRADE_SPREAD
+                sell_units = min(held_units, sell_val / price)
+                holdings[symbol] = max(0.0, held_units - sell_units)
+                cash += max(0.0, sell_val - spread_cost)
+            if spread_cost >= 1:
+                self._house.house_receive_for(guild_id, int(spread_cost))
+            self._save_holdings(guild_id, owner_id, holdings)
+            w = fund_mod.actual_weights(cash, holdings, prices)
+            self._conn.execute(
+                "UPDATE funds SET cash=?, target_weights=? WHERE guild_id=? AND owner_id=?",
+                (cash, json.dumps(w, sort_keys=True), guild_id, owner_id),
+            )
+            f["cash"] = cash
+            f["target_weights"] = json.dumps(w, sort_keys=True)
+            summary = self._build_summary(f, prices, now)
+            self._record_nav(guild_id, owner_id, now, summary["nav"], float(summary["aum"]))
+            return True, summary
+
+    def set_comment_for(self, guild_id: int, owner_id: int, comment: str, now: float) -> Outcome[FundSummary]:
+        ok, res = fund_mod.check_comment(comment)
+        if not ok:
+            assert isinstance(res, Failure)
+            return False, res
+        assert isinstance(res, str)
+        with self._db.tx():
+            f = self._load_fund(guild_id, owner_id)
+            if f is None:
+                return False, fail("fund_not_found")
+            prices = self._prices()
+            f = self._settle_fees_locked(dict(f), prices, now)
+            self._conn.execute(
+                "UPDATE funds SET comment=? WHERE guild_id=? AND owner_id=?",
+                (res, guild_id, owner_id),
+            )
+            f["comment"] = res
+            return True, self._build_summary(f, prices, now)
+
     def set_sip_for(self, guild_id: int, owner_id: int, investor_id: int, amount: int, now: float) -> Outcome[int]:
         """毎日自動積立（NISA枠・スプレッド無料）を設定または解除（amount=0）する。"""
         if amount < 0 or (0 < amount < fund_mod.SIP_MIN) or amount > fund_mod.SIP_MAX:
@@ -569,16 +633,11 @@ class FundRepo(ScopedRepo, IFundRepo):
         holdings = self._holdings(guild_id, oid)
         aum = fund_mod.aum_of(float(f["cash"]), holdings, prices)
         nav = fund_mod.nav_per_unit(aum, float(f["total_units"]))
-        weights = fund_mod.load_weights(str(f["target_weights"]))
-        add_cash, add_holdings, _ = fund_mod.buy_allocation(amount, prices, weights, spread=0.0)
         new_units = float(amount) / nav
         self._account.apply(guild_id, uid, -amount, f"ファンド購入:積立NISA({f['company_name']})", kind="fund_buy")
-        for sym in fund_mod.SYMBOLS:
-            holdings[sym] = holdings.get(sym, 0.0) + add_holdings.get(sym, 0.0)
-        self._save_holdings(guild_id, oid, holdings)
         self._conn.execute(
             "UPDATE funds SET cash=?, total_units=total_units+? WHERE guild_id=? AND owner_id=?",
-            (float(f["cash"]) + add_cash, new_units, guild_id, oid),
+            (float(f["cash"]) + float(amount), new_units, guild_id, oid),
         )
         self._conn.execute(
             "INSERT INTO fund_positions (guild_id, owner_id, investor_id, units, cost_basis) "

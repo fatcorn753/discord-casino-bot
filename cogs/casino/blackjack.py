@@ -133,17 +133,20 @@ class BlackjackView(GameOwnerView):
     async def _guard(self, interaction: discord.Interaction) -> bool:
         """ほぼ同時に2回押されたり、精算済みのゲームに押されたときは、何もしない。"""
         if self.ctx.done or self.game.finished:
-            await interaction.response.defer()
+            try:
+                await interaction.response.defer()
+            except discord.HTTPException:
+                pass
             return True
         return False
 
     async def _after(self, interaction: discord.Interaction) -> None:
         if self.game.finished:
             self.stop()
-            await interaction.response.edit_message(embed=self.final_embed(), view=self.replay_view())
+            await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
         else:
             self.double_button.disabled = True  # ダブルは最初の判断のときだけ
-            await interaction.response.edit_message(embed=self.embed(), view=self)
+            await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
 
     async def _after_origin(self) -> None:
         """_after の、確認ボタンを挟んだあと版（もとのメッセージを書き換える）。"""
