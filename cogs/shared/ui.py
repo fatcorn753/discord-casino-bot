@@ -154,8 +154,9 @@ async def safe_edit_message(
         kw["embed"] = embed
     if view is not discord.utils.MISSING:
         kw["view"] = view
+    is_done = getattr(interaction.response, "is_done", None)  # テストの偽 response は持たない（未応答として扱う）
     try:
-        if not interaction.response.is_done():
+        if not (callable(is_done) and is_done()):
             await interaction.response.edit_message(**kw)
         else:
             await interaction.edit_original_response(**kw)
