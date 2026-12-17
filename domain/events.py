@@ -260,6 +260,12 @@ def manual_key(manual: Mapping[str, Any]) -> str:
     return f"m:{int(manual['starts'])}"
 
 
+def manual_alpha(game: str, manual: Mapping[str, Any], rtp_kind: str | None = None) -> float:
+    """特別イベントの勝ち分増幅率。boost は「定例の何％か」（100 = 定例と同じ、200 = 2 倍）。
+    ゲームごとの定例 α に掛けるので、ゲームによる公平さと相対テール上限がそのまま効く（#451）。"""
+    return rates_for(game, rtp_kind)[0] * manual["boost"] / 100
+
+
 def best_event(
     game: str,
     scheduled: Event | None,
@@ -272,8 +278,8 @@ def best_event(
     best, key = 0.0, ""
     if scheduled is not None and scheduled.game == game:
         best, key = rates_for(game, rtp_kind)[0], scheduled_key(scheduled)
-    if manual is not None and manual["game"] == game and manual["boost"] / 100 > best:
-        best, key = manual["boost"] / 100, manual_key(manual)
+    if manual is not None and manual["game"] == game and manual_alpha(game, manual, rtp_kind) > best:
+        best, key = manual_alpha(game, manual, rtp_kind), manual_key(manual)
     return best, key
 
 

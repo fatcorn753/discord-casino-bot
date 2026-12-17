@@ -294,7 +294,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
     @app_commands.describe(
         game="対象のゲーム",
         minutes="開く時間（分。省略で30分）",
-        boost="勝ち分に上乗せする割合（％。省略で50）",
+        boost="定例イベントに対する強さ（％。100で定例と同じ、200で2倍。省略で200）",
         guild_id="開くサーバー（候補から選ぶ。空なら許可されている全サーバー）",
         channel_id="告知するチャンネル（サーバーを選んでから、候補から選ぶ。空なら告知チャンネル）",
     )
@@ -304,7 +304,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         interaction: discord.Interaction,
         game: app_commands.Choice[str],
         minutes: app_commands.Range[int, 1, 180] = 30,
-        boost: app_commands.Range[int, 1, 300] = 50,
+        boost: app_commands.Range[int, 50, 500] = 200,
         guild_id: str | None = None,
         channel_id: str | None = None,
     ):
