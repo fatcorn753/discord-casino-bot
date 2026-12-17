@@ -99,7 +99,7 @@ class EventCog(commands.Cog, IEventAdminBridge):
             title, _ = event_copy(manual["game"])
             parts.insert(
                 0,
-                f"🔥 **特別イベント開催中**　{title}（<t:{int(manual['ends'])}:t> まで、勝ち分が{1 + manual['boost'] / 100:g}倍）",
+                f"🔥 **特別イベント開催中**　{title}（<t:{int(manual['ends'])}:t> まで、勝ち分 +{events.manual_alpha(manual['game'], manual):.1%}）",
             )
         return ui.embed(f"📅 イベントの予定（{_tz_label(offset)}）", "\n\n".join(parts), ui.INFO)
 
@@ -133,10 +133,11 @@ class EventCog(commands.Cog, IEventAdminBridge):
         if ended:
             return ui.embed(f"{title} は終了しました", "また次のイベントをお楽しみに！", ui.INFO)
         _alpha, beta = events.rates_for(m["game"])
-        c_pos, c_neg = events.caps_for(m["game"], boost=m["boost"] / 100)
+        alpha = events.manual_alpha(m["game"], m)
+        c_pos, c_neg = events.caps_for(m["game"], boost=alpha)
         text = (
             f"{blurb}\n\n<t:{int(m['starts'])}:t> 〜 <t:{int(m['ends'])}:t>（<t:{int(m['ends'])}:R>に終了）の間、"
-            f"`/カジノ {m['game']}` で**勝ち分 +{m['boost']}%**・**負け分 {beta:.1%}軽減**になります。\n"
+            f"`/カジノ {m['game']}` で**勝ち分 +{alpha:.1%}**・**負け分 {beta:.1%}軽減**になります。\n"
             f"（1回あたりの対象賭け金上限: {ui.pelica(events.BET_CAP)}／最大目安: 勝ち +{ui.pelica(c_pos)}・負け軽減 +{ui.pelica(c_neg)}。期間中の合計上限はありません）"
         )
         return ui.embed(f"🔥 特別イベント発生！ {title}", text, ui.GOLD)
@@ -156,7 +157,7 @@ class EventCog(commands.Cog, IEventAdminBridge):
         if started is not None:
             await self._post(guild, self.manual_embed(started, False), channel)
         title, _ = event_copy(game)
-        return True, f"{guild.name}: {title}を{minutes}分間、勝ち分+{boost_pct}%で開きました" + (
+        return True, f"{guild.name}: {title}を{minutes}分間、定例の{boost_pct}%の強さで開きました" + (
             "（前のイベントは置き換えました）" if replaced else ""
         )
 

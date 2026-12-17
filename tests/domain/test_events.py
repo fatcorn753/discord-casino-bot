@@ -212,12 +212,12 @@ def test_event_adjustment_takes_a_custom_boost_and_best_boost_never_stacks():
     )
     assert c_pos == int(events.BET_CAP * events.TAIL_CAP_MULT)
     ev = events.Event("スロット", 0, DAY)
-    manual = {"game": "スロット", "boost": 120, "starts": 1.0}
+    manual = {"game": "スロット", "boost": 300, "starts": 1.0}  # boost は「定例の何％か」
     assert events.best_boost("スロット", None, None) == 0
     assert events.best_boost("スロット", ev, None) == alpha_slot
-    assert events.best_boost("スロット", None, manual) == 1.2
-    assert events.best_boost("スロット", ev, manual) == 1.2  # 重ねず、大きいほう
-    assert events.best_boost("スロット", ev, {"game": "スロット", "boost": 10, "starts": 2.0}) == alpha_slot
+    assert events.best_boost("スロット", None, manual) == pytest.approx(alpha_slot * 3)
+    assert events.best_boost("スロット", ev, manual) == pytest.approx(alpha_slot * 3)  # 重ねず、大きいほう
+    assert events.best_boost("スロット", ev, {"game": "スロット", "boost": 50, "starts": 2.0}) == alpha_slot
     assert events.best_boost("ルーレット", ev, manual) == 0  # 別のゲームには付かない
 
 
@@ -260,12 +260,13 @@ def test_settle_applies_the_manual_boost_for_its_game_only(tmp_path, monkeypatch
     deps = make_casino_deps(bot)
     eco = bot.repos.for_guild(G)
     t = bot.services.clock.now_ts()
-    eco.events.manual_event_start("スロット", 100, t - 10, t + 600)
-    for game, expect in (("スロット", 200), ("ルーレット", 0)):
+    eco.events.manual_event_start("スロット", 200, t - 10, t + 600)  # 定例の 2 倍
+    alpha_slot, _ = events.rates_for("スロット")
+    for game, expect in (("スロット", int(200 * alpha_slot * 2)), ("ルーレット", 0)):
         eid = eco.escrow.place_bet(1, 100, game)
         ctx = common.GameContext(deps, 1, eid, game, 100, G)
         net = ctx.settle(300)
-        assert ctx.event_bonus == expect and net == 200 + expect  # 勝ち分200に+100%（bet<=BET_CAP なので丸々付く）
+        assert ctx.event_bonus == expect and net == 200 + expect  # 勝ち分200に定例の2倍（bet<=BET_CAP なので丸々付く）
     eco.events.manual_event_stop(t)  # 終わらせたあとは付かない
     eid = eco.escrow.place_bet(1, 100, "スロット")
     ctx = common.GameContext(deps, 1, eid, "スロット", 100, G)
@@ -299,10 +300,12 @@ def make_cog(tmp_path, monkeypatch):
 
 def test_cog_start_announces_replaces_and_stop_announces_the_end(tmp_path, monkeypatch):
     cog, bot, guild, chan = make_cog(tmp_path, monkeypatch)
-    ok, text = run(cog.start_manual(as_guild(guild), "スロット", 80, 45))
-    assert ok and "45分" in text and "+80%" in text and "置き換え" not in text
+    alpha_slot, _ = events.rates_for("スロット")
+    ok, text = run(cog.start_manual(as_guild(guild), "スロット", 200, 45))
+    assert ok and "45分" in text and "定例の200%" in text and "置き換え" not in text
     e = chan.sent[-1]["embed"]
-    assert "特別イベント発生" in e.title and "+80%" in e.description and "/カジノ スロット" in e.description
+    assert "特別イベント発生" in e.title and f"+{alpha_slot * 2:.1%}" in e.description
+    assert "/カジノ スロット" in e.description
     ok, text = run(cog.start_manual(as_guild(guild), "ルーレット", 50, 30))
     assert (
         "置き換え" in text
@@ -382,14 +385,15 @@ def test_event_keys_and_best_event_pick_the_adopted_one():
     ev = events.Event("スロット", 0, DAY)
     alpha_slot, _ = events.rates_for("スロット")
     key = f"d:{DAY.isoformat()}"
-    big = {"game": "スロット", "boost": 120, "starts": 1234.9}
-    small = {"game": "スロット", "boost": 10, "starts": 99.0}
+    big = {"game": "スロット", "boost": 300, "starts": 1234.9}
+    small = {"game": "スロット", "boost": 50, "starts": 99.0}
+    alpha_big = alpha_slot * 3
     assert events.best_event("スロット", None, None) == (0.0, "")
     assert events.best_event("スロット", ev, None) == (alpha_slot, key)
-    assert events.best_event("スロット", None, big) == (1.2, "m:1234")
-    assert events.best_event("スロット", ev, big) == (1.2, "m:1234")  # 大きいほうの特別イベントで数える
+    assert events.best_event("スロット", None, big) == (alpha_big, "m:1234")
+    assert events.best_event("スロット", ev, big) == (alpha_big, "m:1234")  # 大きいほうの特別イベントで数える
     assert events.best_event("スロット", ev, small) == (alpha_slot, key)
-    assert events.best_event("スロット", ev, {**big, "boost": int(alpha_slot * 100)}) == (alpha_slot, key)
+    assert events.best_event("スロット", ev, {**big, "boost": 100}) == (alpha_slot, key)
     assert events.best_event("ルーレット", ev, big) == (0.0, "")
 
 
