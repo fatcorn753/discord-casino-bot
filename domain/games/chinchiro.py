@@ -9,8 +9,11 @@
   ヒフミは負け役で、負けると相手の役の倍率がさらに2倍になる（例: シゴロ対ヒフミは 2×2=4倍）。3回振って目が出なければ「目なし」で最弱（ヒフミよりは強い）
 """
 
+import itertools
 import random
+from collections import defaultdict
 from dataclasses import dataclass
+from functools import cache
 
 from domain.ports import get_catalogs
 
@@ -138,6 +141,35 @@ def expected_value(trials: int = 200_000, seed: int = 1) -> float:
         out = compare(player, dealer)
         total += {"win": out.multiplier, "lose": -out.multiplier, "draw": 0}[out.result]
     return total / trials
+
+
+@cache
+def hand_distribution() -> dict[Hand, float]:
+    """1 人分の確定役の厳密確率分布（216 通り × MAX_ROLLS 振り直し）。"""
+    single: dict[Hand, float] = defaultdict(float)
+    for dice in itertools.product(range(1, 7), repeat=3):
+        single[classify(dice)] += 1.0 / 216.0
+    p_menashi = single.get(Hand(MENASHI), 0.0)
+    retry_factor = sum(p_menashi**k for k in range(MAX_ROLLS))
+    return {
+        hand: (p_menashi**MAX_ROLLS if hand.kind == MENASHI else prob * retry_factor) for hand, prob in single.items()
+    }
+
+
+@cache
+def return_distribution(*, include_penalty: bool = True) -> dict[int, float]:
+    """単位賭け金あたり純損益 R の厳密分布 {R: 確率}。
+
+    include_penalty=False の場合は預かり金ベース（bet 超過の倍払いを除き負けは R = -1）を返す。
+    """
+    hands = hand_distribution()
+    dist: dict[int, float] = defaultdict(float)
+    for hp, pp in hands.items():
+        for hd, pd in hands.items():
+            pay, extra = payout(1, compare(hp, hd))
+            r = (pay - extra - 1) if include_penalty else (pay - 1)
+            dist[r] += pp * pd
+    return dict(dist)
 
 
 # ----------------------------- 卓（総取り） ----------------------------- #

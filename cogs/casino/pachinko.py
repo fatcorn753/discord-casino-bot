@@ -655,7 +655,12 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
         raw = [bet * r.mult for r in results]
         adjusted = [rtplevel.adjust("パチンコ", level, bet, p) for p in raw]
         ctx.rtp_shift = sum(adjusted) - sum(raw)
-        net = ctx.settle(sum(adjusted), keep_session=True, rtp_done=True)
+        net = ctx.settle(
+            sum(adjusted),
+            keep_session=True,
+            rtp_done=True,
+            event_payouts=tuple((bet, p) for p in adjusted),
+        )
         for r in results:
             try:  # 統計用の記録。失敗しても、結果には影響させない
                 ctx.casino.record_pachinko_set(ctx.guild_id, ctx.user_id, bet, pachinko.BALLS_PER_SET, r)

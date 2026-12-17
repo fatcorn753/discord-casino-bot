@@ -36,10 +36,10 @@ class MissionsCatalogContract:
 class EventsCatalogContract:
     duration_min: int
     earliest_hour: int
-    boost: float
-    loss_cut: float
-    ev_cap_pos: float
-    ev_cap_neg: float
+    rtp_boost_pos: float
+    rtp_boost_neg: float
+    bet_cap: int
+    tail_cap_mult: float
     games: tuple[str, ...]
 
 

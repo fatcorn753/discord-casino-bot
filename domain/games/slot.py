@@ -4,9 +4,12 @@
 その絵柄の配当（賭け金に対する倍率）を払い、複数ラインは合算する。賭け金は 1 回分で、8 ライン全部に乗る。
 """
 
+import itertools
 import random
+from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cache
 
 from domain.ports import get_catalogs
 
@@ -110,3 +113,53 @@ def rtp() -> float:
     （ライン同士が同じマスを共有していても、期待値の和は変わらない）。
     """
     return len(LINES) * sum(line_probability(s) * LINE[s] for s in SYMBOLS)
+
+
+def _bottom_dist(
+    base: float,
+    cols: tuple[str | None, ...],
+    down: str | None,
+    up: str | None,
+    rows: list[tuple[str, ...]],
+    row_p: dict[tuple[str, ...], float],
+) -> dict[float, float]:
+    sub: dict[float, float] = defaultdict(float)
+    for b in rows:
+        m = base + (LINE[b[0]] if b[0] == b[1] == b[2] else 0.0)
+        m += sum(LINE[b[c]] for c in range(SIZE) if cols[c] == b[c])
+        m += LINE[b[2]] if down == b[2] else 0.0
+        m += LINE[b[0]] if up == b[0] else 0.0
+        sub[round(m, 6)] += row_p[b]
+    return dict(sub)
+
+
+@cache
+def distribution() -> dict[float, float]:
+    """3×3 スロットの払い戻し倍率の厳密な分布 {倍率: 確率}（全 6⁹ 通り）。
+
+    上段 × 中段 の組ごとに下段で揃いうるライン（縦 3・斜め 2）の条件が決まるため、同条件を下段集計で再利用する。
+    """
+    total = sum(WEIGHTS.values())
+    prob = {s: WEIGHTS[s] / total for s in SYMBOLS}
+    rows = list(itertools.product(SYMBOLS, repeat=SIZE))
+    row_p = {r: prob[r[0]] * prob[r[1]] * prob[r[2]] for r in rows}
+
+    def row_line(r: tuple[str, ...]) -> float:
+        return LINE[r[0]] if r[0] == r[1] == r[2] else 0.0
+
+    dist: dict[float, float] = defaultdict(float)
+    sub_cache: dict[tuple[float, tuple[str | None, ...], str | None, str | None], dict[float, float]] = {}
+    for top, mid in itertools.product(rows, repeat=2):
+        cols = tuple(top[c] if top[c] == mid[c] else None for c in range(SIZE))
+        down = top[0] if top[0] == mid[1] else None
+        up = top[2] if top[2] == mid[1] else None
+        base = row_line(top) + row_line(mid)
+        key = (base, cols, down, up)
+        sub = sub_cache.get(key)
+        if sub is None:
+            sub = _bottom_dist(base, cols, down, up, rows, row_p)
+            sub_cache[key] = sub
+        w = row_p[top] * row_p[mid]
+        for m, p in sub.items():
+            dist[m] += w * p
+    return dict(dist)

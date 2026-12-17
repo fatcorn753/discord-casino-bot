@@ -118,11 +118,13 @@ class EventCog(commands.Cog, IEventAdminBridge):
         title, blurb = event_copy(ev.game)
         if ended:
             return ui.embed(f"{title} は終了しました", "また次のイベントをお楽しみに！", ui.INFO)
+        alpha, beta = events.rates_for(ev.game)
         c_pos, c_neg = events.caps_for(ev.game)
+        rate_note = "（※賭け方により倍率が自動調整されます）" if ev.game == "ルーレット" else ""
         text = (
             f"{blurb}\n\n**{ev.clock(ev.start_min)} 〜 {ev.clock(ev.end_min)}**（{events.DURATION_MIN}分間）の間、"
-            f"`/カジノ {ev.game}` で**勝ち分 +{events.BOOST:.0%}**・**負け分 {events.LOSS_CUT:.0%}軽減**になります。\n"
-            f"（1回あたりの上限は賭け方の確率に応じて自動設定・目安: 勝ち上限 {ui.pelica(c_pos)}／負け軽減上限 {ui.pelica(c_neg)}。期間中の合計上限はありません）"
+            f"`/カジノ {ev.game}` で**勝ち分 +{alpha:.1%}**・**負け分 {beta:.1%}軽減**になります{rate_note}。\n"
+            f"（1回あたりの対象賭け金上限: {ui.pelica(events.BET_CAP)}／最大目安: 勝ち +{ui.pelica(c_pos)}・負け軽減 +{ui.pelica(c_neg)}。期間中の合計上限はありません）"
         )
         return ui.embed(f"🔥 突発イベント発生！ {title}", text, ui.GOLD)
 
@@ -130,11 +132,12 @@ class EventCog(commands.Cog, IEventAdminBridge):
         title, blurb = event_copy(m["game"])  # 廃止したゲームのイベントが残っていても落ちない
         if ended:
             return ui.embed(f"{title} は終了しました", "また次のイベントをお楽しみに！", ui.INFO)
-        c_pos, c_neg = events.caps_for(m["game"])
+        _alpha, beta = events.rates_for(m["game"])
+        c_pos, c_neg = events.caps_for(m["game"], boost=m["boost"] / 100)
         text = (
             f"{blurb}\n\n<t:{int(m['starts'])}:t> 〜 <t:{int(m['ends'])}:t>（<t:{int(m['ends'])}:R>に終了）の間、"
-            f"`/カジノ {m['game']}` で**勝ち分 +{m['boost']}%**・**負け分 {events.LOSS_CUT:.0%}軽減**になります。\n"
-            f"（1回あたりの上限は賭け方の確率に応じて自動設定・目安: 勝ち上限 {ui.pelica(c_pos)}／負け軽減上限 {ui.pelica(c_neg)}。期間中の合計上限はありません）"
+            f"`/カジノ {m['game']}` で**勝ち分 +{m['boost']}%**・**負け分 {beta:.1%}軽減**になります。\n"
+            f"（1回あたりの対象賭け金上限: {ui.pelica(events.BET_CAP)}／最大目安: 勝ち +{ui.pelica(c_pos)}・負け軽減 +{ui.pelica(c_neg)}。期間中の合計上限はありません）"
         )
         return ui.embed(f"🔥 特別イベント発生！ {title}", text, ui.GOLD)
 

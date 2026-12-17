@@ -1,7 +1,7 @@
 """ゲーム共通の流れ: 賭け金の検証と預かり、精算、ボタンの持ち主確認、結果の表示。"""
 
 import logging
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -80,6 +80,7 @@ class GameContext:
         tags: Iterable[str] = (),
         rtp_kind: str | None = None,
         rtp_done: bool = False,
+        event_payouts: Sequence[tuple[int, int]] | None = None,
     ) -> int:
         """払い戻し総額で精算し、損益を返す。二重に呼んでも一度しか払わない。"""
         if self.done:
@@ -96,6 +97,7 @@ class GameContext:
             tags=tags,
             rtp_kind=rtp_kind,
             rtp_done=rtp_done,
+            event_payouts=event_payouts,
             now=self.casino.clock.now(),
         )
         self.done = True
@@ -214,13 +216,18 @@ def signed(n: int) -> str:
 
 
 def _event_lines(ctx: GameContext) -> list[str]:
-    """突発イベントのボーナス／負け分軽減の行（#337）。"""
+    """突発イベントのボーナス／負け分軽減の行（#337, #449）。"""
     if not ctx.event_bonus:
         return []
     cap_note = f"（1回上限 {ui.pelica(ctx.event_cap)}）" if ctx.event_cap else ""
-    if ctx.event_loss_cut:
-        return [f"🛡️ **突発イベント 負け分軽減 +{ui.pelica(ctx.event_loss_cut)}**{cap_note}"]
-    return [f"🔥 **突発イベント 勝ち分ボーナス +{ui.pelica(ctx.event_bonus)}**{cap_note}"]
+    win_bonus = ctx.event_bonus - ctx.event_loss_cut
+    lines: list[str] = []
+    if win_bonus > 0:
+        lines.append(f"🔥 **突発イベント 勝ち分ボーナス +{ui.pelica(win_bonus)}**{cap_note}")
+    if ctx.event_loss_cut > 0:
+        loss_note = "" if win_bonus > 0 else cap_note
+        lines.append(f"🛡️ **突発イベント 負け分軽減 +{ui.pelica(ctx.event_loss_cut)}**{loss_note}")
+    return lines
 
 
 def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_line: bool = True) -> str:

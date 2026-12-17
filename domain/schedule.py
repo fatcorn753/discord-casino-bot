@@ -60,13 +60,14 @@ def day_items(
             )
 
     ev = events.schedule(guild_id, day)
+    alpha, beta = events.rates_for(ev.game)
     out.append(
         Item(
             ev.start_min,
             ev.end_min,
             "🔥",
             f"突発イベント（{ev.game}）",
-            f"{_clock(ev.start_min)}〜{_clock(ev.end_min)}、勝ち分が{1 + events.BOOST:g}倍",
+            f"{_clock(ev.start_min)}〜{_clock(ev.end_min)}、勝ち分+{alpha:.1%}・負け{beta:.1%}軽減（対象上限{events.BET_CAP:,}P）",
         )
     )
     return sorted(out, key=lambda i: (i.start_min, i.end_min))
