@@ -72,7 +72,7 @@ def test_roulette_uses_each_bet_kinds_own_factor():
             assert abs(new_rtp - (rtp + (level - 3) * rtplevel.STEP)) < 1e-9, kind  # どの賭け方でも4ポイントずつ
 
 
-def test_simulated_constants_for_chinchiro_and_blackjack_are_close():
+def test_distribution_constants_for_chinchiro_and_blackjack_match_real_play():
     rng = random.Random(5)
     n = 60_000
     tot, share = 0.0, 0.0
@@ -90,7 +90,7 @@ def test_simulated_constants_for_chinchiro_and_blackjack_are_close():
             g.hit()
         if not g.finished:
             g.stand()
-        r = bj.payout(g.result(), 1)
+        r = bj.payout(g.result(), 100) / 100  # 賭け金1だと 3:2 の端数が切り捨てになるので、100 で払って割る
         tot += r
         share += max(0, r - 1)
     assert abs(tot / n - rtplevel.BLACKJACK_RTP) < 0.03 and abs(share / n - rtplevel.BLACKJACK_W) < 0.03
@@ -291,8 +291,25 @@ def test_pachinko_sets_apply_the_level_to_each_set_not_to_the_sum(tmp_path, monk
     assert f"払い戻し: **{expected:,}ペリカ**" in edits[-1]["embed"].description
 
 
-def test_slot_distribution_matches_the_line_rules_and_the_catalog_w():
-    """厳密な分布が、slot.rtp()（線形性）と slot.multiplier（ライン判定）に一致し、カタログの W とも合う（#180）。"""
+def test_every_game_profile_comes_from_its_own_exact_distribution():
+    """全5ゲームの (RTP, W) が、各ゲームの実分布・厳密計算から導かれる（手書きの定数を持たない。#455）。"""
+    from domain.games import blackjack, chinchiro
+
+    assert rtplevel.base_stats("スロット") == rtplevel.returns_stats(
+        {m - 1.0: p for m, p in slot.distribution().items()}
+    )
+    assert rtplevel.base_stats("スロット")[0] == pytest.approx(slot.rtp(), abs=1e-9)
+    assert rtplevel.base_stats("チンチロ") == rtplevel.returns_stats(
+        chinchiro.return_distribution(include_penalty=True)
+    )
+    assert rtplevel.base_stats("ブラックジャック") == rtplevel.returns_stats(blackjack.return_distribution())
+    for game in ("スロット", "チンチロ", "ブラックジャック"):
+        rtp, w = rtplevel.base_stats(game)
+        assert 0.9 < rtp < 1.0 and 0.4 < w < 0.7, game
+
+
+def test_slot_distribution_matches_the_line_rules_and_the_w():
+    """厳密な分布が、slot.rtp()（線形性）と slot.multiplier（ライン判定）に一致する（#180）。"""
     dist = slot.distribution()
     assert abs(sum(dist.values()) - 1) < 1e-9
     assert abs(sum(m * p for m, p in dist.items()) - slot.rtp()) < 1e-9

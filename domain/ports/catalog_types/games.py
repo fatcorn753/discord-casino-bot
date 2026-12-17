@@ -316,11 +316,6 @@ class RtplevelSectionContract:
     levels: tuple[int, ...]
     default_level: int
     step: float
-    slot_w: float
-    chinchiro_rtp: float
-    chinchiro_w: float
-    blackjack_rtp: float
-    blackjack_w: float
     roulette_default_kind: str
 
 
