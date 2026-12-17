@@ -394,11 +394,6 @@ class RtplevelSection(RtplevelSectionContract):
     levels: tuple[int, ...] = Field(min_length=1)
     default_level: int = Field(gt=0)
     step: float = Field(gt=0)
-    slot_w: float = Field(gt=0)
-    chinchiro_rtp: float = Field(gt=0)
-    chinchiro_w: float = Field(gt=0)
-    blackjack_rtp: float = Field(gt=0)
-    blackjack_w: float = Field(gt=0)
     roulette_default_kind: str = Field(min_length=1)
 
 

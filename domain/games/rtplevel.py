@@ -10,7 +10,7 @@ W は「賭けた額あたり、勝ち分が平均いくらか」。各ゲーム
 
 from collections.abc import Callable, Mapping
 
-from domain.games import pachinko, roulette, slot
+from domain.games import blackjack, chinchiro, pachinko, roulette, slot
 from domain.ports import get_catalogs
 
 _CFG = get_catalogs().games().rtplevel
@@ -21,14 +21,20 @@ LEVELS = _CFG.levels
 DEFAULT_LEVEL = _CFG.default_level
 STEP = _CFG.step  # 1レベルあたりの還元率の動き（4ポイント）
 
-# シミュレーションで求めた目安（tests/domain/games/test_rtplevel.py で再計算して、近いことを確かめている）
-CHINCHIRO_RTP, CHINCHIRO_W = _CFG.chinchiro_rtp, _CFG.chinchiro_w
-BLACKJACK_RTP, BLACKJACK_W = _CFG.blackjack_rtp, _CFG.blackjack_w  # 「17まで引く」打ち方の場合
 ROULETTE_DEFAULT_KIND = _CFG.roulette_default_kind
 
 
-# スロットの還元率は線形性で正確に出す。勝ち分の平均 W は 6⁹ 通りの計算が重いので、カタログの値を使う（#180）
-SLOT_RTP, SLOT_W = slot.rtp(), _CFG.slot_w
+def returns_stats(dist: Mapping[int, float] | Mapping[float, float]) -> tuple[float, float]:
+    """単位賭け金あたり純損益 R の分布 {R: 確率} から (還元率 RTP, 勝ち分の平均 W) を出す。"""
+    win = sum(p * r for r, p in dist.items() if r > 0)
+    lose = sum(p * -r for r, p in dist.items() if r < 0)
+    return 1.0 + win - lose, win
+
+
+# 各ゲームの実際の分布から直接出す（手書きの定数は持たない。#455）。起動時に 1 回だけ計算する（ブラックジャックは約 0.8 秒）
+SLOT_RTP, SLOT_W = returns_stats({mult - 1.0: p for mult, p in slot.distribution().items()})
+CHINCHIRO_RTP, CHINCHIRO_W = returns_stats(chinchiro.return_distribution(include_penalty=True))
+BLACKJACK_RTP, BLACKJACK_W = returns_stats(blackjack.return_distribution())  # 「17まで引く」打ち方の場合
 
 
 # ゲームごとの基準還元率・平均勝ち分を計算する純粋戦略（静的型だけで LSP が保証できるので Callable エイリアス）
@@ -36,7 +42,7 @@ RtpProfile = Callable[[str | None], tuple[float, float]]
 
 
 def fixed_rtp_profile(rtp: float, win_share: float) -> RtpProfile:
-    """事前シミュレーションで求めた固定の (RTP, W) を返すプロファイル。"""
+    """起動時に分布から求めた固定の (RTP, W) を返すプロファイル。"""
 
     def stats(kind: str | None = None) -> tuple[float, float]:
         return rtp, win_share
