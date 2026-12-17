@@ -1,6 +1,5 @@
 """ブラックジャック。1デッキ、ディーラーは17でスタンド（ソフト17も）。スプリット・保険なし。"""
 
-import itertools
 import random
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -109,6 +108,9 @@ def _rank_value(rank: str) -> int:
     return int(rank)
 
 
+_VALUES = tuple(range(2, 12))  # 山札の数え方: 札の価値（2〜11。A は 11、10・J・Q・K は 10）ごとの残り枚数
+
+
 def _add_card_value(total: int, soft_aces: int, val: int) -> tuple[int, int]:
     total += val
     if val == 11:
@@ -119,63 +121,82 @@ def _add_card_value(total: int, soft_aces: int, val: int) -> tuple[int, int]:
     return total, soft_aces
 
 
+def _draw(deck: tuple[int, ...]):
+    """山札（価値ごとの残り枚数）から 1 枚引く。(価値, 引く確率, 引いたあとの山札) を順に返す。"""
+    n = sum(deck)
+    for idx, cnt in enumerate(deck):
+        if cnt:
+            yield _VALUES[idx], cnt / n, deck[:idx] + (cnt - 1,) + deck[idx + 1 :]
+
+
+def _draw_many(deck: tuple[int, ...], count: int, vals: tuple[int, ...] = (), prob: float = 1.0):
+    """山札から count 枚を順に引く。(引いた価値の並び, 確率, 引いたあとの山札) を順に返す。"""
+    if count == 0:
+        yield vals, prob, deck
+        return
+    for val, p, rest in _draw(deck):
+        yield from _draw_many(rest, count - 1, (*vals, val), prob * p)
+
+
 @cache
-def _stand17_dist(total: int, soft_aces: int, rank_probs: tuple[tuple[int, float], ...]) -> dict[int, float]:
+def _dealer_final(deck: tuple[int, ...], total: int, soft_aces: int) -> dict[int, float]:
+    """ディーラーが 17 以上になるまで引いたときの最終合計の分布（バーストは 0）。"""
     if total > 21:
         return {0: 1.0}
     if total >= 17:
         return {total: 1.0}
     out: dict[int, float] = defaultdict(float)
-    for val, prob in rank_probs:
+    for val, prob, rest in _draw(deck):
         nt, ns = _add_card_value(total, soft_aces, val)
-        for final_val, sub_prob in _stand17_dist(nt, ns, rank_probs).items():
-            out[final_val] += prob * sub_prob
+        for final, sub in _dealer_final(rest, nt, ns).items():
+            out[final] += prob * sub
     return dict(out)
 
 
-def _two_card_states(rank_probs: tuple[tuple[int, float], ...]) -> dict[tuple[int, int, bool], float]:
-    states: dict[tuple[int, int, bool], float] = defaultdict(float)
-    for (v1, p1), (v2, p2) in itertools.product(rank_probs, repeat=2):
-        total, soft = _add_card_value(*_add_card_value(0, 0, v1), v2)
-        states[(total, soft, total == 21)] += p1 * p2
-    return dict(states)
+@cache
+def _player_stage(deck: tuple[int, ...], pt: int, ps: int, dt: int, ds: int) -> dict[float, float]:
+    """プレイヤーが 17 以上になるまで引き、そのあとディーラーが引いたときの純損益 R の分布。"""
+    if pt > 21:
+        return {-1.0: 1.0}
+    if pt < 17:
+        out: dict[float, float] = defaultdict(float)
+        for val, prob, rest in _draw(deck):
+            nt, ns = _add_card_value(pt, ps, val)
+            for r, sub in _player_stage(rest, nt, ns, dt, ds).items():
+                out[r] += prob * sub
+        return dict(out)
+    out = defaultdict(float)
+    for dealer, prob in _dealer_final(deck, dt, ds).items():
+        r = 1.0 if (dealer == 0 or pt > dealer) else (0.0 if pt == dealer else -1.0)
+        out[r] += prob
+    return dict(out)
 
 
-def _accumulate_outcome(
-    dist: dict[float, float],
-    weight: float,
-    p_dist: dict[int, float],
-    d_dist: dict[int, float],
-) -> None:
-    for (pv, qp), (dv, qd) in itertools.product(p_dist.items(), d_dist.items()):
-        if pv == 0:
-            dist[-1.0] += weight * qp * qd
-        elif dv == 0 or pv > dv:
-            dist[1.0] += weight * qp * qd
-        elif pv == dv:
-            dist[0.0] += weight * qp * qd
-        else:
-            dist[-1.0] += weight * qp * qd
+def _initial_deck() -> tuple[int, ...]:
+    counts = dict.fromkeys(_VALUES, 0)
+    for rank in RANKS:
+        counts[_rank_value(rank)] += len(SUITS)
+    return tuple(counts[v] for v in _VALUES)
 
 
 @cache
 def return_distribution() -> dict[float, float]:
-    """17 スタンド戦略での単位賭け金あたり純損益 R の厳密分布（無限デッキ近似・{R: 確率}）。"""
-    counts: dict[int, int] = defaultdict(int)
-    for rank in RANKS:
-        counts[_rank_value(rank)] += 1
-    total_ranks = len(RANKS)
-    rank_probs = tuple((val, cnt / total_ranks) for val, cnt in sorted(counts.items()))
-    two_cards = _two_card_states(rank_probs)
+    """17 スタンド戦略での単位賭け金あたり純損益 R の厳密分布（1 デッキ有限枚数・{R: 確率}）。
 
+    配り順は プレイヤー2枚 → ディーラー2枚。どちらかがナチュラルなら、すぐ決着（Game と同じ）。
+    プレイヤーは 17 以上になるまで引き、ディーラーも 17 以上になるまで引く（残りの山札から）。ダブルダウンは含めない。
+    """
     dist: dict[float, float] = defaultdict(float)
-    for (pt, ps, p_bj), wp in two_cards.items():
-        p_dist = _stand17_dist(pt, ps, rank_probs)
-        for (dt, ds, d_bj), wd in two_cards.items():
-            w = wp * wd
-            if p_bj or d_bj:
-                r = 0.0 if (p_bj and d_bj) else (1.5 if p_bj else -1.0)
-                dist[r] += w
-                continue
-            _accumulate_outcome(dist, w, p_dist, _stand17_dist(dt, ds, rank_probs))
+    deals: dict[tuple[tuple[int, ...], int, int, int, int], float] = defaultdict(float)  # 配り終えた状態ごとの確率
+    for vals, prob, deck in _draw_many(_initial_deck(), 4):
+        pt, ps = _add_card_value(*_add_card_value(0, 0, vals[0]), vals[1])
+        dt, ds = _add_card_value(*_add_card_value(0, 0, vals[2]), vals[3])
+        deals[(deck, pt, ps, dt, ds)] += prob
+    for (deck, pt, ps, dt, ds), w in deals.items():
+        p_bj, d_bj = pt == 21, dt == 21
+        if p_bj or d_bj:
+            dist[0.0 if (p_bj and d_bj) else (1.5 if p_bj else -1.0)] += w
+            continue
+        for r, sub in _player_stage(deck, pt, ps, dt, ds).items():
+            dist[r] += w * sub
     return dict(dist)
