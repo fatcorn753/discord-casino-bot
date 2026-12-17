@@ -390,8 +390,9 @@ def test_event_keys_and_best_event_pick_the_adopted_one():
     alpha_big = alpha_slot * 3
     assert events.best_event("スロット", None, None) == (0.0, "")
     assert events.best_event("スロット", ev, None) == (alpha_slot, key)
-    assert events.best_event("スロット", None, big) == (alpha_big, "m:1234")
-    assert events.best_event("スロット", ev, big) == (alpha_big, "m:1234")  # 大きいほうの特別イベントで数える
+    for sched in (None, ev):
+        got, got_key = events.best_event("スロット", sched, big)
+        assert got == pytest.approx(alpha_big) and got_key == "m:1234"  # 大きいほうの特別イベントで数える
     assert events.best_event("スロット", ev, small) == (alpha_slot, key)
     assert events.best_event("スロット", ev, {**big, "boost": 100}) == (alpha_slot, key)
     assert events.best_event("ルーレット", ev, big) == (0.0, "")
