@@ -170,7 +170,7 @@ def _played(eco, uid, games=3):
         set_test_games_played(eco, uid, games, guild_id=G)
 
 
-def test_tip_is_a_transfer_with_the_same_fee_and_daily_limit(eco, tmp_path):
+def test_tip_is_a_transfer_with_the_same_fee_and_no_daily_limit(eco, tmp_path):
     bot = make_test_bot(repos=open_repositories(eco.db.db_path))
     svc = bot.services.stream
     sid = start(eco)
@@ -182,8 +182,12 @@ def test_tip_is_a_transfer_with_the_same_fee_and_daily_limit(eco, tmp_path):
     assert res.ok and res.fee == stream.transfer_fee(1000, 0.10)
     assert bal(eco, HOST) == host_before + 1000 and bal(eco, A) == a_before - 1000 - res.fee
     assert s is not None and (s["tips"], s["tip_count"]) == (1000, 1)
-    res, _ = svc.tip(G, A, sid, 20_000)  # 送金と合わせて、1日の上限に数える
-    assert not res.ok and res.reason.code == "transfer_daily_limit"
+    eco.wallet.credit(A, 100_000, "テスト")
+    res, _ = svc.tip(G, A, sid, 30_000)  # スパチャに 1日の上限はない（送金の上限 20,000 を超えても送れる）
+    assert res.ok and res.fee == stream.transfer_fee(30_000, 0.10)
+    assert (
+        svc._wallet.for_guild(G).transfer(A, HOST, 1000, 0.10, 20_000, 0.0, 0).reason.code == "transfer_daily_limit"
+    )  # 送った額は送金の上限には数える
     assert svc.tip(G, HOST, sid, 1000)[0].reason.code == "stream_self_tip"
     assert svc.tip(G, A, sid, stream.TIP_MIN - 1)[0].reason.code == "stream_tip_min"
     eco.streams.stream_end(HOST, sid, NOW)

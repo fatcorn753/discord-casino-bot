@@ -186,7 +186,7 @@ class IWalletBalanceRepo(IGuildScopedRepo):
         receiver: int,
         amount: int,
         fee_rate: float,
-        daily_limit: int,
+        daily_limit: int | None,
         day_start_ts: float,
         min_games: int = 0,
     ) -> "TransferResult":
