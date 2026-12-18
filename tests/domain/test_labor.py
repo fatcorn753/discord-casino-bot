@@ -1414,3 +1414,43 @@ def test_work_panel_is_edited_once_right_after_opening():
 
     asyncio.run(ui.send_pre_edited(Inter(), embed=object(), view=object()))  # type: ignore[arg-type]
     assert calls == ["send", "edit"]
+
+
+def test_send_pre_edited_keeps_send_kwargs_but_drops_edit_only_kwargs():
+    """送信には全引数を渡し、編集には渡せない引数（ephemeral・file 系）を除いて同じ内容で1回だけ直す（#444）。"""
+    from cogs.shared import ui
+
+    calls: list[tuple[str, dict]] = []
+
+    class Response:
+        async def send_message(self, *args, **kw):
+            calls.append(("send", kw))
+
+    class Inter:
+        response = Response()
+
+        async def edit_original_response(self, *args, **kw):
+            calls.append(("edit", kw))
+
+    asyncio.run(
+        ui.send_pre_edited(Inter(), embed=object(), view=object(), ephemeral=True, file=object())  # type: ignore[arg-type]
+    )
+    assert [c[0] for c in calls] == ["send", "edit"]
+    assert calls[0][1]["ephemeral"] is True and "file" in calls[0][1]
+    assert "ephemeral" not in calls[1][1] and "file" not in calls[1][1]
+    assert calls[1][1]["view"] is calls[0][1]["view"]
+
+
+def test_pre_edit_message_edits_a_sent_message_once_with_the_same_content():
+    """channel.send 等で送信済みの盤面に、同じ内容で1回だけ編集して「(編集済)」を先に付ける（#444）。"""
+    from cogs.shared import ui
+
+    calls: list[dict] = []
+
+    class Msg:
+        async def edit(self, *args, **kw):
+            calls.append(kw)
+
+    asyncio.run(ui.pre_edit_message(Msg(), embed=object(), view=object(), ephemeral=True))  # type: ignore[arg-type]
+    assert len(calls) == 1
+    assert "ephemeral" not in calls[0] and "view" in calls[0]
