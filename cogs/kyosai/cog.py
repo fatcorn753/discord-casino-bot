@@ -81,7 +81,8 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
     async def status(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
         uid = interaction.user.id
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=panel_embed(self._kyosai, gid, uid),
             view=KyosaiPanel(self._kyosai, self._guild_repo, uid, gid),
             ephemeral=True,
@@ -94,7 +95,8 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
     async def board(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
         uid = interaction.user.id
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=board_embed(self._kyosai, gid, uid),
             view=BoardPanel(self._kyosai, self._guild_repo, uid, gid),
             ephemeral=True,
@@ -107,7 +109,8 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
     async def offer_frames(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
         uid = interaction.user.id
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=offer_panel_embed(self._kyosai, gid, uid),
             view=OfferFramePanel(self._kyosai, self._guild_repo, uid, gid),
             ephemeral=True,
@@ -133,17 +136,21 @@ class KyosaiCog(commands.Cog, IKyosaiVoteBridge):
         motion_id = result["id"]
         m = self._kyosai.motion(gid, motion_id) or result
         channel = announce_channel(interaction.guild, self._guild_repo) if interaction.guild else None
+        membed, mview = motion_embed(m), motion_view(motion_id)
         if channel is not None and channel.id != interaction.channel_id:
             await ui.reply_ok(
                 interaction, f"動議 #{motion_id} を {channel.mention} に告知しました。", title="🗳️ 動議を出しました"
             )
             try:
-                msg = await ui.send_channel(channel, embed=motion_embed(m), view=motion_view(motion_id))
+                msg = await ui.send_channel(channel, embed=membed, view=mview)
+                if msg is not None:
+                    await ui.pre_edit_message(msg, embed=membed, view=mview)
             except discord.HTTPException as exc:
                 logthrottle.warn(("kyosai", gid), f"共済の動議を告知できません: guild={gid}: {exc!r}")
-                msg = await interaction.followup.send(embed=motion_embed(m), view=motion_view(motion_id), wait=True)
+                msg = await interaction.followup.send(embed=membed, view=mview, wait=True)
+                await ui.pre_edit_message(msg, embed=membed, view=mview)
         else:
-            await interaction.response.send_message(embed=motion_embed(m), view=motion_view(motion_id))
+            await ui.send_pre_edited(interaction, embed=membed, view=mview)
             msg = await interaction.original_response()
         if msg is not None and getattr(msg, "id", None):
             self._kyosai.set_motion_message(gid, motion_id, msg.channel.id, msg.id)
