@@ -214,8 +214,17 @@ class StreamRepo(ScopedRepo, IStreamRepo):
             self._account.apply(
                 gid, uid, paid, reason, income=0 if result.refunded else paid - stake, kind="stream_payout"
             )
-        if result.rake:
-            self._bank.bank_income_for(gid, result.rake, now)
+        if result.rake:  # 控除と山分けの端数は、配信者の取り分（帝愛銀行には入らない）
+            head = self._view(gid, stream_id)
+            assert head is not None
+            self._account.apply(
+                gid,
+                head["streamer"],
+                result.rake,
+                f"配信の賭けの取り分（#{stream_id}）",
+                income=result.rake,
+                kind="stream_payout",
+            )
         status = "void" if winner is None else winner
         self._conn.execute(
             sql("stream", "settle_round"),
