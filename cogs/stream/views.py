@@ -51,7 +51,7 @@ def panel_embed(s: StreamView) -> discord.Embed:
     if live:
         embed.set_footer(
             text=(
-                f"スパチャは配信者への送金です（手数料・1日の上限は送金と同じ）。"
+                f"スパチャは配信者への送金です（手数料は送金と同じ。1日の上限はありません）。"
                 f"賭けは山分けで、負けた側から帝愛が {stream.RAKE:.0%} を引きます。"
                 f"1人 {stream.BET_MAX:,}ペリカ まで。配信者は自分の勝負に賭けられません"
             )

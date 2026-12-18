@@ -40,7 +40,7 @@ class StreamService:
         return self._wallet.for_guild(guild_id).balance(user_id)
 
     def tip(self, guild_id: int, user_id: int, stream_id: int, amount: int) -> tuple[TransferResult, StreamView | None]:
-        """スパチャ。配信者への送金として送る（手数料・1日の上限・遊んだ回数の条件は、送金と同じ）。"""
+        """スパチャ。配信者への送金として送る（手数料・遊んだ回数の条件は送金と同じ。1日の上限はない）。"""
         s = self.get(guild_id, stream_id)
         if s is None or s["status"] != "live":
             return TransferResult(False, fail("stream_ended")), s
@@ -55,7 +55,7 @@ class StreamService:
             s["streamer"],
             amount,
             _TRANSFER.fee_rate,
-            _TRANSFER.daily_limit,
+            None,  # スパチャに 1日の上限はない（送った額は、送金の 1日の上限には数える）
             day_start,
             _TRANSFER.min_games,
         )

@@ -368,11 +368,11 @@ class WalletRepo(ScopedRepo, IWalletRepo):
         receiver: int,
         amount: int,
         fee_rate: float,
-        daily_limit: int,
+        daily_limit: int | None,
         day_start_ts: float,
         min_games: int = 0,
     ) -> TransferResult:
-        """sender から receiver へ送る。手数料は送る側が上乗せで払う。1日の送金額に上限がある。"""
+        """sender から receiver へ送る。手数料は送る側が上乗せで払う。1日の送金額に上限がある（daily_limit が None なら上限なし。スパチャ用）。"""
         if sender == receiver:
             return TransferResult(False, fail("transfer_self"))
         if amount <= 0:
@@ -395,7 +395,7 @@ class WalletRepo(ScopedRepo, IWalletRepo):
             )
             if (played if played is not None else 0) < min_games:
                 return TransferResult(False, fail("transfer_min_games", min_games=min_games))
-            if sent_today + amount > daily_limit:
+            if daily_limit is not None and sent_today + amount > daily_limit:
                 return TransferResult(
                     False, fail("transfer_daily_limit", daily_limit=daily_limit, sent_today=sent_today)
                 )
