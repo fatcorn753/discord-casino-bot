@@ -134,7 +134,7 @@ class EconomyCog(commands.Cog):
         embed = embeds.balance_embed(card, target.display_name, target.display_avatar.url)
         if target.id == interaction.user.id:
             menu = BalanceMenuView(self._financials, self._ranking, target.id, gid, target.display_name)
-            return await interaction.response.send_message(embed=embed, view=menu)
+            return await ui.send_pre_edited(interaction, embed=embed, view=menu)
         await interaction.response.send_message(embed=embed)
 
     @group.command(
@@ -148,8 +148,8 @@ class EconomyCog(commands.Cog):
                 embed=embeds.no_account_embed(interaction.user.display_name), ephemeral=True
             )
         view = FinancialStatementsView(self._financials, self._ranking, uid, gid, interaction.user.display_name)
-        await interaction.response.send_message(
-            embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        await ui.send_pre_edited(
+            interaction, embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
         )
 
     @group.command(name="デイリー", description="6時間ごとにもらえる無料ボーナス")
@@ -193,7 +193,8 @@ class EconomyCog(commands.Cog):
     @group.command(name="帝愛", description="帝愛銀行（帝愛信託・準備率）・破産猶予・CDS（破綻保証）・種銭の画面")
     async def teiai_panel(self, interaction: discord.Interaction):
         gid, uid = ui.guild_id_of(interaction), interaction.user.id
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=panel_embed(self._teiai, gid, uid),
             view=TeiaiPanel(self._teiai, uid, shop_bridge=self._shop_bridge),
             ephemeral=True,
@@ -240,8 +241,8 @@ class EconomyCog(commands.Cog):
     async def ranking(self, interaction: discord.Interaction):
         gid = ui.guild_id_of(interaction)
         view = RankingView(self._ranking, interaction.user.id, gid, self._financials, self._labor)
-        await interaction.response.send_message(
-            embed=view.embed("net"), view=view, allowed_mentions=discord.AllowedMentions.none()
+        await ui.send_pre_edited(
+            interaction, embed=view.embed("net"), view=view, allowed_mentions=discord.AllowedMentions.none()
         )
 
     # ------------------- 自動で更新されるランキング掲示板（boards.py へ委譲） ------------------- #

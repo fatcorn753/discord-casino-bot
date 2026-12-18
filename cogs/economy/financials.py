@@ -225,6 +225,6 @@ class BalanceMenuView(ui.OwnerView):
     @discord.ui.button(label="財務3表", emoji="📊", style=discord.ButtonStyle.secondary)
     async def open_financials(self, interaction: discord.Interaction, _button: discord.ui.Button):
         view = self.statements_view()
-        await interaction.response.send_message(
-            embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+        await ui.send_pre_edited(
+            interaction, embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
         )
