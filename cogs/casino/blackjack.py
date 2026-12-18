@@ -53,9 +53,9 @@ async def play_blackjack(interaction: discord.Interaction, deps: CasinoDeps, bet
         game = rules.Game(RNG)
         view = BlackjackView(ctx, interaction, game)
         if game.finished:  # 最初の2枚で決着（ナチュラルブラックジャック）
-            await interaction.response.send_message(embed=view.final_embed(), view=view.replay_view())
+            await ui.send_pre_edited(interaction, embed=view.final_embed(), view=view.replay_view())
         else:
-            await interaction.response.send_message(embed=view.embed(), view=view)
+            await ui.send_pre_edited(interaction, embed=view.embed(), view=view)
     except Exception:
         ctx.abort()
         raise
