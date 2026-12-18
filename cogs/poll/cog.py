@@ -78,8 +78,8 @@ class PollCog(commands.Cog, IPollButtonBridge):
         assert not isinstance(result, Failure)
         p = self._poll.get(gid, result)
         assert p is not None
-        await interaction.response.send_message(
-            embed=poll_embed(p), view=poll_view(result), allowed_mentions=discord.AllowedMentions.none()
+        await ui.send_pre_edited(
+            interaction, embed=poll_embed(p), view=poll_view(result), allowed_mentions=discord.AllowedMentions.none()
         )
         try:
             message = await interaction.original_response()

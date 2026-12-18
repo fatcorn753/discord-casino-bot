@@ -88,7 +88,7 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
                 interaction, f"題名と、{consult.BODY_MIN}文字以上の内容を書いてください。", title="送れません"
             )
         view = PreviewView(self, interaction.user.id, kind, title, body)
-        await interaction.response.send_message(embed=preview_embed(kind, title, body), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=preview_embed(kind, title, body), view=view, ephemeral=True)
 
     async def send(self, interaction: discord.Interaction, kind: str, title: str, body: str) -> None:
         """プレビューの「送る」。記録して、持ち主へ知らせる。"""
@@ -120,7 +120,8 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
                 if view is None:
                     await user.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
                 else:
-                    await user.send(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+                    msg = await user.send(embed=embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+                    await ui.pre_edit_message(msg, embed=embed, view=view)
                 delivered = True
             except discord.HTTPException as exc:
                 _log.warning("相談 %s を持ち主へ知らせられませんでした: %r", ticket_id, exc)
@@ -139,9 +140,9 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
             if view is None:
                 await user.send(embed=ui.embed("📮 相談", text), allowed_mentions=discord.AllowedMentions.none())
             else:
-                await user.send(
-                    embed=ui.embed("📮 相談", text), view=view, allowed_mentions=discord.AllowedMentions.none()
-                )
+                dm_embed = ui.embed("📮 相談", text)
+                msg = await user.send(embed=dm_embed, view=view, allowed_mentions=discord.AllowedMentions.none())
+                await ui.pre_edit_message(msg, embed=dm_embed, view=view)
         except discord.HTTPException:
             return False
         return True
@@ -225,7 +226,7 @@ class ConsultCog(commands.Cog, IConsultButtonBridge):
         if view is None:
             await interaction.response.send_message(embed=embed, ephemeral=ephemeral)
         else:
-            await interaction.response.send_message(embed=embed, view=view, ephemeral=ephemeral)
+            await ui.send_pre_edited(interaction, embed=embed, view=view, ephemeral=ephemeral)
 
     async def reply(self, interaction: discord.Interaction, ticket_id: int, text: str, close: bool) -> None:
         """持ち主の返答を、送った人へ DM で届ける。close なら済みにする。返答文は持ち主の DM のカードに残す。"""
