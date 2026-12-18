@@ -125,12 +125,14 @@ class RaffleCog(commands.Cog, IRaffleAdminBridge):
         raffle = self._raffle.current(guild.id)
         assert raffle is not None
         try:
-            message = await ui.send_channel(
-                target,
-                embed=raffle_embed(raffle),
-                view=JoinView(self, bingo=kind == BINGO),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            post_kw = {
+                "embed": raffle_embed(raffle),
+                "view": JoinView(self, bingo=kind == BINGO),
+                "allowed_mentions": discord.AllowedMentions.none(),
+            }
+            message = await ui.send_channel(target, **post_kw)
+            if message is not None:
+                await ui.pre_edit_message(message, **post_kw)
         except discord.HTTPException as exc:
             self._raffle.cancel(guild.id)  # 投稿できなかったので、募集はなかったことにする
             return False, f"投稿できませんでした: {exc}"
@@ -153,12 +155,14 @@ class RaffleCog(commands.Cog, IRaffleAdminBridge):
             return False, "投稿できるチャンネルがありません。"
         old_channel, old_id = guild.get_channel(raffle["channel_id"]), raffle["message_id"]
         try:
-            message = await ui.send_channel(
-                target,
-                embed=raffle_embed(raffle),
-                view=JoinView(self, bingo=raffle["kind"] == BINGO),
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
+            post_kw = {
+                "embed": raffle_embed(raffle),
+                "view": JoinView(self, bingo=raffle["kind"] == BINGO),
+                "allowed_mentions": discord.AllowedMentions.none(),
+            }
+            message = await ui.send_channel(target, **post_kw)
+            if message is not None:
+                await ui.pre_edit_message(message, **post_kw)
         except discord.HTTPException as exc:
             return False, f"投稿できませんでした: {exc}"
         target_id = getattr(target, "id", 0) or 0
