@@ -208,7 +208,7 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
             await ui.reply_error(interaction, "このレースの馬券は、まだ（またはもう）買えません。", title="買えません")
             return
         panel = BetPanel(self._horse_svc, interaction.user.id, race, self.post_bet_announcement)
-        await interaction.response.send_message(embed=panel.embed(desk), view=panel, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=panel.embed(desk), view=panel, ephemeral=True)
 
     # ------------------------------ コマンド ------------------------------ #
     @group.command(name="厩舎", description="自分の馬・ステータスの配分・出走の申し込み")
@@ -218,7 +218,7 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
             interaction.user.id,
             ui.guild_id_of(interaction),
         )
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     @group.command(name="出馬表", description="いまのレースの出馬表・オッズ（馬券もここから）")
     async def card(self, interaction: discord.Interaction):
@@ -235,7 +235,8 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
                 ephemeral=True,
             )
         race = races[0]
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=card_embed(desk, race),
             view=card_view(race["id"], race["status"] == "betting"),
         )
@@ -280,13 +281,14 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
         channel = await self._channel(guild, race)
         if channel is None:
             return
-        msg = await self._post(
-            channel,
-            content="🏇 **競馬** の出走申し込みが始まりました！",
-            embed=card_embed(desk, race),
-            view=card_view(race_id, False),
-        )
+        post_kw = {
+            "content": "🏇 **競馬** の出走申し込みが始まりました！",
+            "embed": card_embed(desk, race),
+            "view": card_view(race_id, False),
+        }
+        msg = await self._post(channel, **post_kw)
         if msg is not None:
+            await ui.pre_edit_message(msg, **post_kw)
             desk.race_set_message(race_id, channel.id, msg.id)
 
     async def _retire(self, guild: discord.Guild, desk: HorseDesk, race: RaceRow) -> None:
@@ -316,13 +318,14 @@ class HorseCog(commands.Cog, IHorseAdminBridge, IHorseButtonBridge):
         race = updated
         channel = await self._channel(guild, race)
         if channel is not None:
-            msg = await self._post(
-                channel,
-                content="🏇 **出馬表とオッズが出ました！** 馬券は、発走の2分前まで買えます。",
-                embed=card_embed(desk, race),
-                view=card_view(race["id"], True),
-            )
+            post_kw = {
+                "content": "🏇 **出馬表とオッズが出ました！** 馬券は、発走の2分前まで買えます。",
+                "embed": card_embed(desk, race),
+                "view": card_view(race["id"], True),
+            }
+            msg = await self._post(channel, **post_kw)
             if msg is not None:
+                await ui.pre_edit_message(msg, **post_kw)
                 desk.race_set_message(race["id"], channel.id, msg.id)  # 発走で書き換えるために、こちらを覚える
 
     async def _run(self, guild: discord.Guild, desk: HorseDesk, race: RaceRow) -> None:

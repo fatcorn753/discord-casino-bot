@@ -29,7 +29,7 @@ class NameModal(discord.ui.Modal):
             return
         assert not isinstance(result, Failure)
         view = AppearanceView(self.stable, result)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
 
 class AppearanceView(discord.ui.View):
@@ -377,7 +377,7 @@ class Stable(ui.OwnerView):
 
     async def _on_gold(self, interaction: discord.Interaction):
         view = GoldCarrotView(self, interaction.user.id)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     async def _on_style(self, interaction: discord.Interaction):
         assert self.horse_id is not None
@@ -385,7 +385,7 @@ class Stable(ui.OwnerView):
         if horse is None or horse["owner_id"] != interaction.user.id:
             return await ui.reply_error(interaction, "自分の馬を選んでください。", title="選べません")
         view = StyleView(self, interaction.user.id, horse)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     async def _on_retire(self, interaction: discord.Interaction):
         assert self.horse_id is not None
@@ -394,7 +394,7 @@ class Stable(ui.OwnerView):
             return await ui.reply_error(interaction, "自分の馬を選んでください。", title="引退させられません")
         value = horse_mod.retire_value(horse["races"], horse["wins"], horse["places"])
         view = RetireView(self, interaction.user.id, horse, value)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     def _next_entry_race(self, desk: HorseDesk):
         return next((r for r in desk.race_open() if r["status"] == "entry"), None)
