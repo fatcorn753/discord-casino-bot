@@ -315,7 +315,10 @@ def test_panel_buttons_open_forms_and_only_the_streamer_gets_the_menu(eco):
     assert viewer.response.modal is None and "配信者だけ" in viewer.response.sent[-1]["embed"].description
     host = _it(HOST, guild, ch)
     asyncio.run(cog.handle_button(host, "menu", sid))
-    assert isinstance(host.response.sent[-1]["view"], StreamerMenu)
+    menu = host.response.sent[-1]["view"]
+    assert isinstance(menu, StreamerMenu)
+    # 勝負の状態にかかわらず全部押せて、時間切れにならない（開き直さなくても、続けて使える）
+    assert menu.timeout is None and all(not item.disabled for item in menu.children)  # type: ignore[attr-defined]
 
 
 def test_bet_via_cog_updates_the_panel_and_timeout_posts_the_refund(eco):
