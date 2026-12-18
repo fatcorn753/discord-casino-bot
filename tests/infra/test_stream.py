@@ -87,7 +87,7 @@ def test_bets_are_held_and_the_winner_side_shares_the_pot(eco, monkeypatch):
         type(eco.streams._bank), "bank_income_for", lambda self, gid, amount, now, **kw: paid_in.append(amount)
     )
     sid = start(eco)
-    before = {u: bal(eco, u) for u in (A, B, C)}
+    before = {u: bal(eco, u) for u in (A, B, C, HOST)}
     opened(eco, sid)
     assert eco.streams.stream_bet(A, sid, stream.WIN, 1000, NOW)[0]
     assert eco.streams.stream_bet(A, sid, stream.WIN, 1000, NOW)[0]  # 同じ側なら足せる
@@ -104,7 +104,7 @@ def test_bets_are_held_and_the_winner_side_shares_the_pot(eco, monkeypatch):
     rake = int(2000 * stream.RAKE)
     assert res["payouts"] == {A: 4000 - rake} and res["rake"] == rake
     assert bal(eco, A) == before[A] + 2000 - rake and bal(eco, B) == before[B] - 2000
-    assert paid_in == [rake]  # 控除は帝愛銀行の収入
+    assert paid_in == [] and bal(eco, HOST) == before[HOST] + rake  # 控除は配信者の取り分（帝愛銀行には入らない）
     assert must(eco.streams.stream_get(sid))["round"] is None  # 次の勝負を始められる
     assert "1戦目" in result_text(res) and "配信者の勝ち" in result_text(res)
     v2 = opened(eco, sid)

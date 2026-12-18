@@ -52,7 +52,7 @@ def panel_embed(s: StreamView) -> discord.Embed:
         embed.set_footer(
             text=(
                 f"スパチャは配信者への送金です（手数料は送金と同じ。1日の上限はありません）。"
-                f"賭けは山分けで、負けた側から帝愛が {stream.RAKE:.0%} を引きます。"
+                f"賭けは山分けで、負けた側から {stream.RAKE:.0%} が配信者の取り分になります。"
                 f"1人 {stream.BET_MAX:,}ペリカ まで。配信者は自分の勝負に賭けられません"
             )
         )
@@ -80,7 +80,7 @@ def result_text(res: StreamSettleResult) -> str:
         lines.append("\n".join(f"<@{uid}> **{ui.pelica(paid)}**" for uid, paid in top))
         if len(res["payouts"]) > len(top):
             lines.append(f"ほか {len(res['payouts']) - len(top)}人")
-        lines.append(f"帝愛の控除: {ui.pelica(res['rake'])}")
+        lines.append(f"配信者の取り分: {ui.pelica(res['rake'])}")
     elif not res["payouts"] and res["winner"] is not None and not res["refunded"]:
         lines.append("当てた人はいませんでした。")
     return "\n".join(lines)
