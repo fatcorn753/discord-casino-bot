@@ -56,6 +56,7 @@
 | [docs/casino.md](docs/casino.md) | チンチロ・パチンコ・クイズ・抽選・突発イベント・還元率レベル |
 | [docs/stocks.md](docs/stocks.md) | 証券 4 銘柄と相関・信用取引・オプション・債券・決算・市場イベント |
 | [docs/teiai.md](docs/teiai.md) | ペリカの流れ・借金と身分・帝愛銀行・破産猶予・CDS・帝愛共済・個人貸付 |
+| [docs/tax.md](docs/tax.md) | 週次のキャピタルゲイン税（対象・税率・繰越・徴収）と、毎日かかる費用の一覧 |
 | [docs/financials.md](docs/financials.md) | 台帳（`ledger`）の `kind` 体系と財務 3 表（B/S・P/L・C/F） |
 | [docs/company.md](docs/company.md) | 会社経営・業種相場・帝愛物産の買取プール・会社債 |
 | [docs/labor.md](docs/labor.md) | 地下作業（手掘り・疲労・作業員・鉱石・発掘品） |
