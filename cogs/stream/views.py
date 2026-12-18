@@ -181,24 +181,26 @@ class RoundModal(discord.ui.Modal, title="勝負を始める"):
 
 
 class StreamerMenu(ui.OwnerView):
-    """配信者だけに見せる操作（勝負の開始・締切・勝敗・無効・配信の終了）。"""
+    """配信者だけに見せる操作（勝負の開始・締切・勝敗・無効・配信の終了）。
+
+    ボタンは、勝負の状態にかかわらず、いつも押せる（押したときに、できるかどうかを確かめて、できなければ理由を返す）。
+    状態に合わせて無効にすると、メニューは開いた時点の状態のままなので、1回押すと古くなり、パネルから開き直すことになる。
+    """
 
     def __init__(self, cog: "StreamCog", streamer: int, s: StreamView):
-        super().__init__(streamer, timeout=600, owner_message="これは配信者だけが使えます。")
+        # 配信が終わるまで使えるように、時間切れにしない（ephemeral なので、本人しか見えない）
+        super().__init__(streamer, timeout=None, owner_message="これは配信者だけが使えます。")
         self._cog, self.stream_id = cog, s["id"]
-        r = s["round"]
-        buttons: list[tuple[str, discord.ButtonStyle, str, bool]] = [
-            ("🎲 勝負を始める", discord.ButtonStyle.primary, "open", r is not None),
-            ("🔒 賭けを締め切る", discord.ButtonStyle.secondary, "lock", r is None or r["status"] != "open"),
-            ("🏆 勝った", discord.ButtonStyle.success, "win", r is None),
-            ("💀 負けた", discord.ButtonStyle.danger, "lose", r is None),
-            ("↩️ 無効にする（全額返す）", discord.ButtonStyle.secondary, "void", r is None),
-            ("⏹️ 配信を終える", discord.ButtonStyle.danger, "end", False),
+        buttons: list[tuple[str, discord.ButtonStyle, str]] = [
+            ("🎲 勝負を始める", discord.ButtonStyle.primary, "open"),
+            ("🔒 賭けを締め切る", discord.ButtonStyle.secondary, "lock"),
+            ("🏆 勝った", discord.ButtonStyle.success, "win"),
+            ("💀 負けた", discord.ButtonStyle.danger, "lose"),
+            ("↩️ 無効にする（全額返す）", discord.ButtonStyle.secondary, "void"),
+            ("⏹️ 配信を終える", discord.ButtonStyle.danger, "end"),
         ]
-        for label, style, act, disabled in buttons:
-            btn = discord.ui.Button(
-                label=label, style=style, disabled=disabled, row=0 if act in ("open", "lock") else 1
-            )
+        for label, style, act in buttons:
+            btn = discord.ui.Button(label=label, style=style, row=0 if act in ("open", "lock") else 1)
             btn.callback = self._make(act)
             self.add_item(btn)
 
