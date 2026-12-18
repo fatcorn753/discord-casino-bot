@@ -594,12 +594,14 @@ class LobbyView(discord.ui.View):
         elif assigned == rules.ROLE_HIDER:
             await self.match.mark_hider_ready(interaction.user.id)
             hview = self.post.ensure_hider_view()
+            hembed = hider_embed(self.match)
             msg = await interaction.followup.send(
-                embed=hider_embed(self.match),
+                embed=hembed,
                 view=hview,
                 ephemeral=True,
                 wait=True,
             )
+            await ui.pre_edit_message(msg, embed=hembed, view=hview)
             self.post.hider_message = msg
             await self.post.notify_host_matched(getattr(interaction, "channel", None), host_is_hider=False)
         else:
@@ -694,7 +696,8 @@ class PublicMatchView(discord.ui.View):
             return await _say(interaction, "最終ターンのため、次ターンの定員操作はできません。")
         if game.capacity_mod_used_this_turn:
             return await _say(interaction, "このターンはすでに定員操作を使用済みです。")
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             "次ターンに適用する部屋定員の変更（±1）を選んでください。",
             view=ModifyCapacityView(self.match),
             ephemeral=True,
@@ -712,7 +715,8 @@ class PublicMatchView(discord.ui.View):
             )
         if game.bullets <= 0:
             return await _say(interaction, "残弾がありません。")
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             f"狙撃対象を選択してください（残弾 {game.bullets}/{rules.BULLETS}）。",
             view=ShootUnitView(self.match),
             ephemeral=True,
@@ -747,12 +751,14 @@ class PublicMatchView(discord.ui.View):
         await interaction.response.defer()
         await self.match.mark_hider_ready(interaction.user.id)
         hview = self.post.ensure_hider_view()
+        hembed = hider_embed(self.match)
         msg = await interaction.followup.send(
-            embed=hider_embed(self.match),
+            embed=hembed,
             view=hview,
             ephemeral=True,
             wait=True,
         )
+        await ui.pre_edit_message(msg, embed=hembed, view=hview)
         self.post.hider_message = msg
 
     async def _show_history(self, interaction: discord.Interaction) -> None:
@@ -883,13 +889,16 @@ async def open_match(
     try:
         if channel is not None and hasattr(channel, "send"):
             try:
-                post.message = await channel.send(embed=lobby_embed(match), view=post.lobby)
+                lembed = lobby_embed(match)
+                sent = await channel.send(embed=lembed, view=post.lobby)
+                post.message = sent
+                await ui.pre_edit_message(sent, embed=lembed, view=post.lobby)
                 await interaction.response.send_message(embed=host_waiting_embed(match), ephemeral=True)
                 post.host_message = await interaction.original_response()
             except discord.HTTPException:
                 post.message = None
         if post.message is None:
-            await interaction.response.send_message(embed=lobby_embed(match), view=post.lobby)
+            await ui.send_pre_edited(interaction, embed=lobby_embed(match), view=post.lobby)
             post.message = await interaction.original_response()
     except Exception:
         ctx.abort()

@@ -380,9 +380,9 @@ class KyosaiPanel(ui.OwnerView):
         if m is None or m["status"] != "open":
             return await ui.reply_error(interaction, "その動議はもう締め切られています。", title="投票できません")
         await interaction.response.defer()  # パネルの選択状態は変えず、あとで元のパネルを描き直せるようにする
-        await interaction.followup.send(
-            embed=motion_embed(m), view=MotionVoteView(self, interaction, motion_id), ephemeral=True
-        )
+        membed, mview = motion_embed(m), MotionVoteView(self, interaction, motion_id)
+        msg = await interaction.followup.send(embed=membed, view=mview, ephemeral=True, wait=True)
+        await ui.pre_edit_message(msg, embed=membed, view=mview)
 
     async def do_vote(self, popup: discord.Interaction, origin: discord.Interaction, motion_id: int, yes: bool) -> None:
         """投票画面のボタンから呼ばれる。告知の投稿と元のパネルを最新の票数に直し、投票画面は閉じる。"""

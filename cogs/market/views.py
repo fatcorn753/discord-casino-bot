@@ -140,7 +140,7 @@ class HoldingsView(ui.OwnerView):
 
     async def _on_scheduled(self, interaction: discord.Interaction) -> None:
         view = ScheduledOrdersView(self.cog, interaction.user.id, self.guild_id)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     async def settle(self, interaction: discord.Interaction, code: str, pct: int) -> None:
         """決済は別のメッセージで答え、そのあと元のパネルを描き直す（古い評価額を残さない）。"""

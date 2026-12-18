@@ -414,7 +414,8 @@ async def open_poker_table(
     )
     table.add_host(got, interaction.user.display_name)
     hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage] = {}
-    await interaction.response.send_message(
+    await ui.send_pre_edited(
+        interaction,
         embed=table_embed(table),
         view=LobbyView(table, hand_messages),
         allowed_mentions=discord.AllowedMentions.none(),

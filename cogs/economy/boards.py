@@ -123,8 +123,12 @@ class RankingView(ui.OwnerView):
             view = FinancialStatementsView(
                 self._financials_svc, self._ranking_svc, self.user_id, self.guild_id, interaction.user.display_name
             )
-            await interaction.response.send_message(
-                embed=view.embed(), view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
+            await ui.send_pre_edited(
+                interaction,
+                embed=view.embed(),
+                view=view,
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
             return
         e = bs_embed(self.repos, self.user_id, interaction.user.display_name)
