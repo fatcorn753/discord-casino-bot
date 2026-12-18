@@ -127,7 +127,8 @@ class LoanCog(commands.Cog, ILoanButtonBridge):
         loan = self._loans.get(guild_id, result)
         assert loan is not None
         credit = self._loans.credit(guild_id, member.id)
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             content=f"<@{member.id}>",
             embed=offer_embed(loan, borrower_note(credit)),
             view=offer_view(result),
@@ -160,7 +161,8 @@ class LoanCog(commands.Cog, ILoanButtonBridge):
         loan = self._loans.get(guild_id, result)
         assert loan is not None
         credit = self._loans.credit(guild_id, interaction.user.id)
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=request_embed(loan, borrower_note(credit)),
             view=request_view(result),
             allowed_mentions=discord.AllowedMentions.none(),
