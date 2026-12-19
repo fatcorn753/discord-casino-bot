@@ -67,6 +67,29 @@ def test_random_stats_are_always_valid():
     assert all(h.valid_stats(h.random_stats(rng)) for _ in range(500))
 
 
+def test_move_points_rejects_nonpositive_carrots():
+    s = dict(h.DEFAULT_STATS)
+    for carrots in (0, -1, -3):
+        ok, res = h.move_points(s, "speed", "guts", carrots=carrots)
+        assert (
+            not ok and isinstance(res, Failure) and res.code == "horse_invalid_carrots"
+        )  # 逆方向移動を通さない（#467）
+    ok, new = h.move_points(s, "speed", "guts", carrots=2)
+    assert ok and not isinstance(new, Failure) and new["speed"] == 40 and new["guts"] == 60  # 正の本数は従来どおり
+
+
+def test_random_stats_rejects_unreachable_totals():
+    rng = random.Random(1)
+    n = len(h.STAT_KEYS)
+    for total in (0, h.STAT_MIN * n - 1, h.STAT_MAX * n + 1, 10**6):
+        with pytest.raises(ValueError):
+            h.random_stats(rng, total=total)  # 範囲外では無限ループせず例外にする（#467）
+    low = h.STAT_MIN * n
+    stats = h.random_stats(rng, total=low)  # 下限ちょうどは全ステータス最低値で作れる
+    assert sum(stats.values()) == low and all(v == h.STAT_MIN for v in stats.values())
+    assert h.valid_stats(h.random_stats(rng))  # 既定値は従来どおり
+
+
 @pytest.mark.parametrize("name", ["", "   ", "あ" * 13, "@everyone", "a<b", "http://x", "a`b", "a*b", "x\ny"])
 def test_bad_horse_names_are_rejected(name):
     assert not h.check_name(name)[0]
@@ -143,6 +166,22 @@ def test_form_moves_the_odds_but_stats_do_not():
     flat = h.make_all_odds(base)["win"]["1"]
     assert h.make_all_odds(good)["win"]["1"] < flat < h.make_all_odds(bad)["win"]["1"]  # 好調ほど低い
     assert h.make_all_odds(strong)["win"]["1"] == flat  # ステータスは、オッズに入らない
+
+
+def test_make_all_odds_guards_zero_denominators(monkeypatch):
+    """少頭数や win[a] == 1.0 でも、1 - win[a] / 1 - win[a] - win[b] のゼロ除算で落ちない（#467）。"""
+    one = [h.Runner(1, "a", 50, 50, 50, 50)]
+    assert h.make_all_odds(one)["win"] == {"1": 1.0}  # 1頭立て
+    two = [h.Runner(1, "a", 50, 50, 50, 50), h.Runner(2, "b", 50, 50, 50, 50)]
+    assert set(h.make_all_odds(two)["quinella"]) == {"1-2"}  # 2頭立て
+    monkeypatch.setattr(h, "_win_weights", lambda runners: [1.0, 0.0])  # win[a] == 1.0
+    odds = h.make_all_odds(two)
+    assert odds["quinella"]["1-2"] == h.MAX_COMBO_ODDS  # 起こり得ない組み合わせは上限倍率
+    assert odds["exacta"]["1>2"] == h.MAX_COMBO_ODDS
+    three = [h.Runner(i + 1, f"h{i}", 50, 50, 50, 50) for i in range(3)]
+    monkeypatch.setattr(h, "_win_weights", lambda runners: [0.5, 0.5, 0.0])  # 1 - win[a] - win[b] == 0
+    odds = h.make_all_odds(three)
+    assert odds["trio"] and all(o == h.MAX_COMBO_ODDS for o in odds["trio"].values())
 
 
 def test_odds_on_a_track_come_from_trial_runs_not_the_record(monkeypatch):

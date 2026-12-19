@@ -10,6 +10,7 @@ from cogs.market.cog import MarketCog
 from cogs.market.embeds import option_target_text
 from domain import market, teiai
 from domain import options as opt
+from domain.errors import Failure
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction, invoke
@@ -492,3 +493,27 @@ def test_unreachable_strike_beyond_price_bounds_is_rejected(eco):
     assert not ok_p and why_p.code == "option_strike_unreachable"
     ok_pw, why_pw = eco.options.option_write(U, opt.PUT, "numa", 1_000, time.time(), strike_pct=0.10)
     assert not ok_pw and why_pw.code == "option_strike_unreachable"
+
+
+# ----------------------------- #467: 境界値ガード ----------------------------- #
+def test_units_for_budget_handles_tiny_per_unit_and_nonpositive_amount_without_overflow():
+    # (1_000, 1e-310) は amount / per_unit が inf になる極小単価、(10**18, 1.0) は口数が安全上限超え
+    for amount, per_unit in ((1_000, 1e-310), (1_000, float("inf")), (10**18, 1.0)):
+        ok, why = opt.units_for_budget(amount, per_unit)
+        assert (
+            not ok and isinstance(why, Failure) and why.code == "option_price_underflow"
+        )  # OverflowError を送出しない（#467）
+    assert opt.units_for_budget(1_000, 0.5) == (True, 2_000)  # 通常の場合は従来どおり
+    assert opt.units_for_budget(0, 0.5) == (True, 0)  # 掛け金が 0 以下なら 0 口（#467）
+    assert opt.units_for_budget(-5, 0.5) == (True, 0)
+
+
+def test_strike_for_never_rounds_to_zero():
+    for kind, pct in ((opt.PUT, 0.999), (opt.CALL, -0.999)):
+        strike = opt.strike_for(kind, 4.0, pct)
+        assert strike > 0.0  # 0.0 に丸めない（#467）
+        assert opt.fair_price(kind, 4.0, strike, 0.01) >= 0.0  # log(spot / strike) がゼロ割りにならない
+        assert opt.fair_price(kind, 4.0, strike, 0.0) >= 0.0
+        assert opt.ask_per_unit(kind, "cs", 4.0, strike, 3600.0) >= 0.0
+        assert opt.bid_per_unit(kind, "cs", 4.0, strike, 3600.0) >= 0.0
+    assert opt.strike_for(opt.CALL, 1000.0) == 1020.0 and opt.strike_for(opt.PUT, 1000.0) == 980.0

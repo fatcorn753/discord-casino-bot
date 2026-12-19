@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+import math
 import time
 from types import SimpleNamespace
 
@@ -393,6 +394,28 @@ def test_unpaid_interest_persists_reduces_equity_and_settles_to_bank_claim(eco):
     assert a.debt.debt(U) >= int(unpaid)
     row = eco.db.conn.execute("SELECT bank_claim FROM teiai_debts WHERE guild_id=? AND user_id=?", (G, U)).fetchone()
     assert row["bank_claim"] >= int(unpaid)
+
+
+def test_margin_close_taxes_net_profit_after_unpaid_interest_and_spread(eco, monkeypatch):
+    """決済の課税対象と profit は、未払い金利と売買スプレッドを控除した純利益（#467）。"""
+    a = eco.for_guild(G)
+    set_price(eco, "cs", 1000.0)
+    a.wallet.credit(U, 50_000, "テスト")
+    assert a.margin.long_open(U, 10_000, 1000.0, 2, "cs").ok  # 建玉 10,000・担保 5,000
+    with eco.db.tx():
+        eco.db.conn.execute(
+            "UPDATE margin_positions SET unpaid_fee = 300 "
+            "WHERE guild_id = ? AND user_id = ? AND symbol = 'cs' AND side = 'long'",
+            (G, U),
+        )
+    monkeypatch.setattr(a.margin, "_spread_for", lambda symbol: 0.01)  # 売買スプレッド 1%
+    res = a.margin.long_close(U, None, 1100.0, "cs")
+    assert res.ok
+    fee = math.ceil(round(10_000 * 1100.0 / market.UNIT * 0.01, 6))  # 決済額 11,000 の 1% = 110
+    expected_net = 1_000 - 300 - fee  # 含み益 1,000 − 未払い金利 300 − スプレッド 110
+    assert res.profit == expected_net  # owe=True でも fee を控除する
+    row = eco.db.conn.execute("SELECT pnl FROM tax_realized_pnl WHERE guild_id = ? AND user_id = ?", (G, U)).fetchone()
+    assert row["pnl"] == expected_net  # 課税対象もグロス pnl（1,000）ではなく純利益
 
 
 def test_stage3_embeds_have_zero_math_jargon_and_show_intuitive_numbers(eco):

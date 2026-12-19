@@ -129,10 +129,19 @@ def forward_factor(symbol: str, seconds: float, risk_free_per_day: float = marke
 
 
 def units_for_budget(amount: int, per_unit: float) -> Outcome[int]:
-    """1口あたり単価の精度下限と口数の安全上限を検証し、budget で扱える口数を返す。"""
+    """1口あたり単価の精度下限と口数の安全上限を検証し、budget で扱える口数を返す。
+
+    amount <= 0 は 0 口（#467）。per_unit が極小の正値で amount / per_unit が inf になる場合も、
+    OverflowError を送出せず option_price_underflow を返す。
+    """
+    if amount <= 0:
+        return True, 0
     if not math.isfinite(per_unit) or per_unit <= 0:
         return False, fail("option_price_underflow")
-    units = int(amount / per_unit)
+    quotient = amount / per_unit
+    if not math.isfinite(quotient):
+        return False, fail("option_price_underflow")
+    units = int(quotient)
     if units > MAX_UNITS:
         return False, fail("option_price_underflow")
     return True, units
@@ -161,9 +170,14 @@ def default_strike_pct(symbol: str) -> float:
 
 
 def strike_for(kind: str, spot: float, pct: float | None = None) -> float:
-    """買った時点の価格から決まる、権利行使価格（小数2桁）。"""
+    """買った時点の価格から決まる、権利行使価格（小数2桁）。
+
+    低価格帯で 0.0 に丸まる場合も 0.01 以上に収め、fair_price の log(spot / strike) が
+    ゼロ割りにならないようにする（#467）。
+    """
     pct = STRIKE_OTM if pct is None else pct
-    return round(spot * (1 + pct if kind == CALL else 1 - pct), 2)
+    strike = round(spot * (1 + pct if kind == CALL else 1 - pct), 2)
+    return max(strike, 0.01)
 
 
 def ask_per_unit(

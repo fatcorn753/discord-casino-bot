@@ -495,10 +495,11 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}",
                 kind="margin_close",
             )
+        net_pnl = pnl - unpaid_int - fee  # 課税対象は、未払い金利とスプレッドを控除した純利益（#467）
         tax = self._tax(
             guild_id,
             user_id,
-            pnl,
+            net_pnl,
             taxable and market_mod.is_taxable_category("margin"),
             self.SIDE_NAME[side] + "決済",
         )
@@ -529,7 +530,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
             units=units,
             money=payout,
             balance=self._account.raw_balance(guild_id, user_id),
-            profit=(pnl - unpaid_int) if owe else payout + tax - part_margin,
+            profit=net_pnl if owe else payout + tax - part_margin,
             tax=tax,
         )
 
@@ -809,44 +810,64 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 self._conn.execute("UPDATE margin_positions SET units = units * ? WHERE symbol = ?", (ratio, symbol))
                 return
             rows = self._all(
-                "SELECT guild_id, user_id, side, units, entry_value, margin FROM margin_positions WHERE symbol = ?",
+                "SELECT guild_id, user_id, side, units, entry_value, margin, unpaid_fee "
+                "FROM margin_positions WHERE symbol = ?",
                 (symbol,),
             )
             for r in rows:
                 self._merge_margin_row(r, symbol, ratio, current_price)
 
     def _merge_margin_row(self, r: dict, symbol: str, ratio: int, current_price: float) -> None:
+        """1建玉分の株式併合反映。端数は現在値で現金精算し、端数に帰属する未払い金利も精算する（#467）。
+
+        従来は unpaid_fee を取得していなかったため、端数消滅（new_units == 0）で建玉が削除される際に
+        未払い金利が帳消しになっていた。残る建玉には、端数を除いた割合の unpaid_fee だけを残す
+        （端数分の金利を、残った建玉に押し付けない）。建玉の更新・削除を先に済ませてから精算する
+        （先に owe_for すると、強制執行がこの建玉を併合後の価格で二重に決済してしまう）。
+        """
         units = int(r["units"])
         entry_val = float(r["entry_value"])
         margin = int(r["margin"])
+        unpaid_fee = float(r["unpaid_fee"])
         side = str(r["side"])
+        guild_id, user_id = int(r["guild_id"]), int(r["user_id"])
         new_units, rem = divmod(units, ratio)
         rem_margin = int(margin * (rem / units)) if rem > 0 else 0
+        payout = paid_fee = shortfall = 0
+        rem_fee_share = 0.0
         if rem > 0:
             rem_entry = entry_val * (rem / units)
             rem_val = current_price * rem / market_mod.UNIT
             pnl = (rem_val - rem_entry) if side == "long" else (rem_entry - rem_val)
-            payout = max(0, round(rem_margin + pnl))
-            if payout > 0:
-                self._account.apply(
-                    int(r["guild_id"]), int(r["user_id"]), payout, f"株式併合端数精算:{symbol}", kind="margin_close"
-                )
+            gross = round(rem_margin + pnl)
+            rem_fee_share = unpaid_fee * (rem / units)
+            unpaid_int = int(round(rem_fee_share))
+            payout = max(0, gross - unpaid_int)
+            paid_fee = min(unpaid_int, max(0, gross))
+            shortfall = unpaid_int - paid_fee  # 担保・損益で払いきれない未払い金利
         if new_units == 0:
             self._conn.execute(
                 "DELETE FROM margin_positions WHERE guild_id = ? AND user_id = ? AND symbol = ? AND side = ?",
                 (r["guild_id"], r["user_id"], symbol, side),
             )
-            return
-        self._conn.execute(
-            "UPDATE margin_positions SET units = ?, entry_value = ?, margin = ? "
-            "WHERE guild_id = ? AND user_id = ? AND symbol = ? AND side = ?",
-            (
-                new_units,
-                entry_val * (new_units / units),
-                max(0, margin - rem_margin),
-                r["guild_id"],
-                r["user_id"],
-                symbol,
-                side,
-            ),
-        )
+        else:
+            self._conn.execute(
+                "UPDATE margin_positions SET units = ?, entry_value = ?, margin = ?, unpaid_fee = ? "
+                "WHERE guild_id = ? AND user_id = ? AND symbol = ? AND side = ?",
+                (
+                    new_units,
+                    entry_val * (new_units / units),
+                    max(0, margin - rem_margin),
+                    max(0.0, unpaid_fee - rem_fee_share),
+                    r["guild_id"],
+                    r["user_id"],
+                    symbol,
+                    side,
+                ),
+            )
+        if paid_fee > 0:
+            self._bank.bank_income_for(guild_id, paid_fee, self._now())
+        if payout > 0:
+            self._account.apply(guild_id, user_id, payout, f"株式併合端数精算:{symbol}", kind="margin_close")
+        if shortfall > 0:
+            self._debt.owe_for(guild_id, user_id, shortfall, f"株式併合端数精算:{symbol}", bank_claim=shortfall)
