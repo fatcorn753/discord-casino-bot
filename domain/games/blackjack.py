@@ -66,17 +66,23 @@ class Game:
             self.finished = True
 
     def hit(self) -> None:
+        if self.finished:  # ナチュラル確定後やスタンド後には、もう引かせない
+            return
         self.player.append(self.deck.pop())
         if value(self.player) >= 21:
             self.stand()
 
     def double(self) -> None:
-        """賭け金を倍にして、1枚だけ引いて終わる。"""
+        """賭け金を倍にして、1枚だけ引いて終わる。最初の2枚のときだけ有効。"""
+        if self.finished or len(self.player) != 2:
+            return
         self.doubled = True
         self.player.append(self.deck.pop())
         self.stand()
 
     def stand(self) -> None:
+        if self.finished:
+            return
         while value(self.dealer) < 17 and value(self.player) <= 21:
             self.dealer.append(self.deck.pop())
         self.finished = True
