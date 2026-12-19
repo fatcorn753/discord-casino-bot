@@ -289,8 +289,9 @@ class MarketService:
         """平時の噂メモのいまの値段（サーモスタットの長期規模 E × 基準割合 × 残り在庫の逓増）。"""
         return self._earnings.for_guild(guild_id).rumor_price(self.clock.now_ts(), capacity)
 
-    def rumor_buy(self, guild_id: int, user_id: int, price: int) -> Outcome[MemoInfo]:
-        return self._earnings.for_guild(guild_id).rumor_buy(user_id, self.clock.now_ts(), price)
+    def rumor_buy(self, guild_id: int, user_id: int, capacity: float) -> Outcome[MemoInfo]:
+        """平時の噂メモを買う。価格はリポジトリが tx 内で capacity から再計算する。"""
+        return self._earnings.for_guild(guild_id).rumor_buy(user_id, self.clock.now_ts(), capacity)
 
     def crypto_holders(self, guild_id: int, rows: int, symbol: str) -> list[tuple[int, int, int]]:
         return self._crypto.for_guild(guild_id).crypto_holders(rows, symbol)
@@ -480,10 +481,18 @@ class MarketService:
     def execute_due_scheduled_orders(
         self, now: float, prices: Mapping[str, float]
     ) -> list[tuple[ScheduledOrderRow, bool, str]]:
-        """約定時刻に達した予約注文を実行し、(注文, 成功か, 結果文) のリストを返す。"""
+        """約定時刻に達した予約注文を実行し、(注文, 成功か, 結果文) のリストを返す。
+
+        対象の注文はリポジトリが排他クレーム済み（#466）。約定処理が例外で終わっても完了更新を
+        必ず行い、次回 tick での二重約定を防ぐ。
+        """
         out: list[tuple[ScheduledOrderRow, bool, str]] = []
         for order in self._market.scheduled_orders_due(now):
-            ok, msg = self._run_one_scheduled(order, prices)
+            try:
+                ok, msg = self._run_one_scheduled(order, prices)
+            except Exception as e:  # 完了更新を必ず行うため、ここでは記録して握りつぶす
+                _log.exception("予約注文の約定処理で例外: id=%s", order["id"])
+                ok, msg = False, f"約定処理でエラーが発生しました（{type(e).__name__}）。"
             self._market.scheduled_order_finish(order["id"], "executed" if ok else "failed", msg)
             out.append((order, ok, msg))
         return out

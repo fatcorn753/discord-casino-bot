@@ -259,12 +259,19 @@ class ShopService:
 
     def rumor_price(self, guild_id: int) -> int | None:
         """平時の噂メモのいまの値段。サーモスタットの長期規模 E に比例する基準額 × 残り在庫の逓増（#155）。"""
-        capacity = (
+        return self._earnings.for_guild(guild_id).rumor_price(self._clock.now_ts(), self._rumor_capacity(guild_id))
+
+    def _rumor_capacity(self, guild_id: int) -> float:
+        """噂メモの価格の基になる、サーモスタットの長期規模 E。"""
+        return (
             self._bank.for_guild(guild_id).bank_status(self._clock.now_ts())["thermostat"]["capacity"]
             if self._bank
             else 0.0
         )
-        return self._earnings.for_guild(guild_id).rumor_price(self._clock.now_ts(), capacity)
 
     def rumor_buy(self, guild_id: int, user_id: int, price: int) -> Outcome[MemoInfo]:
-        return self._earnings.for_guild(guild_id).rumor_buy(user_id, self._clock.now_ts(), price)
+        """平時の噂メモを買う。price は確認画面に表示した値だが、課金はリポジトリが tx 内で
+        capacity から再計算したいまの価格で行う（旧い表示価格のまま買わせない）。"""
+        return self._earnings.for_guild(guild_id).rumor_buy(
+            user_id, self._clock.now_ts(), self._rumor_capacity(guild_id)
+        )
