@@ -294,5 +294,10 @@ class PokerTable:
         self.phase = FINISHED
         for uid, ctx in self.seats.items():
             payout = self.stacks.get(uid, 0)
-            ctx.settle(payout, rtp_done=True)
+            try:
+                ctx.settle(payout, rtp_done=True)
+            except Exception:
+                # 1席の精算失敗で、残りの参加者のエスクロー・セッションが解放されないままにしない
+                _log.exception("ポーカーの精算に失敗しました: user_id=%s", uid)
+                continue
             self.notices[uid] = list(ctx.notices)
