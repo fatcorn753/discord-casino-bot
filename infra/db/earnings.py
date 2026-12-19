@@ -294,10 +294,14 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
             left = stock["left"] if stock else 0
             return rumor_mod.rumor_memo_price(capacity * rumor_mod.SHOP_BASE_PCT, left, rumor_mod.SHOP_STOCK)
 
-    def rumor_buy(self, user_id: int, now: float, price: int, rng: random.Random | None = None) -> Outcome[ea.MemoInfo]:
+    def rumor_buy(
+        self, user_id: int, now: float, capacity: float, rng: random.Random | None = None
+    ) -> Outcome[ea.MemoInfo]:
         """帝愛市で、平時の噂メモを買う。(成功か, 理由かメモの文)。噂ごとに1人1枚、サーバーで SHOP_STOCK 枚まで。
 
         メモの向きはその噂の共通シグナル（hint）。空騒ぎ（発動しても何も起きない）の可能性はメモの文面で示す。
+        価格は tx 内で capacity（サーモスタットの長期規模 E）から再計算する（insider_buy と同じく、
+        確認画面に表示された旧い価格のまま課金させない）。
         """
         rng = rng or random.SystemRandom()
         with self._db.tx():
@@ -314,6 +318,9 @@ class EarningsRepo(ScopedRepo, IEarningsRepo):
             stock = self.rumor_stock(now)
             if stock is None or stock["left"] <= 0:
                 return False, fail("rumor_sold_out")
+            price = self.rumor_price(now, capacity)
+            if price is None or price <= 0:
+                return False, fail("amount_must_be_positive")
             debt = self._account.debt(gid, user_id)
             if debt > 0:
                 return False, fail("debt_blocks", debt=debt, verb="買い物はできません")

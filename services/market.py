@@ -289,8 +289,9 @@ class MarketService:
         """平時の噂メモのいまの値段（サーモスタットの長期規模 E × 基準割合 × 残り在庫の逓増）。"""
         return self._earnings.for_guild(guild_id).rumor_price(self.clock.now_ts(), capacity)
 
-    def rumor_buy(self, guild_id: int, user_id: int, price: int) -> Outcome[MemoInfo]:
-        return self._earnings.for_guild(guild_id).rumor_buy(user_id, self.clock.now_ts(), price)
+    def rumor_buy(self, guild_id: int, user_id: int, capacity: float) -> Outcome[MemoInfo]:
+        """平時の噂メモを買う。価格はリポジトリが tx 内で capacity から再計算する。"""
+        return self._earnings.for_guild(guild_id).rumor_buy(user_id, self.clock.now_ts(), capacity)
 
     def crypto_holders(self, guild_id: int, rows: int, symbol: str) -> list[tuple[int, int, int]]:
         return self._crypto.for_guild(guild_id).crypto_holders(rows, symbol)
