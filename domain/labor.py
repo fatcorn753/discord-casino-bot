@@ -331,9 +331,10 @@ def settle_plan(
 ) -> dict[str, Any]:
     """作業員の稼ぎと契約の決算（DB に触らない）。workers は [{id, kind, expires_at}]。
 
-    稼ぎに数える時間は、最後に数えてから（STOCK_HOURS まで）。契約が切れた人は、
+    稼ぎに数える時間は、最後に数えてから（STOCK_HOURS まで）。契約が切れた人は、更新されても退職しても、
+    切れるまでの分だけ稼ぐ（切れてから いま までの無契約の隙間は、稼ぎに数えない）。
     - 自動更新オンで、契約料が払えれば、更新する（貯まった稼ぎから先に払い、足りなければ手元から）。新しい期限は、いまから CONTRACT_DAYS 日後
-    - 払えない・オフなら、退職する（切れるまでの分だけ稼ぐ）
+    - 払えない・オフなら、退職する
     作業員は、働いた1時間ごとに鉱石を掘る（監督がいるほど、レア鉱石が出やすい）。売値は、gain に入る。
     {gain, ores: {鉱石: 個数}, finds: [(時刻, 作業員の種類, 鉱石, 個数)], pot_spent, balance_spent, renewed: [(id, 新しい期限)], removed: [id]} を返す。
     rng は、random() を持つもの（鉱石・発掘品の抽選。省略なら本物の乱数）。
@@ -350,9 +351,13 @@ def settle_plan(
             c[w["kind"]] += 1
         return c
 
-    avail_pot = pot + int(
-        idle_rate(counts_of(active)) * hours
-    )  # 契約が続く人の稼ぎが入った、貯まった稼ぎ（鉱石は、決算の前は数えない）
+    def worked_hours(w):
+        """この決算で稼ぎに数える、その人の時間。契約が切れた人は、切れるまでだけ（無契約の隙間 [expires_at, now] は数えない）。"""
+        return max(0.0, min(now, w["expires_at"]) - start) / 3600.0
+
+    avail_pot = (
+        pot + int(idle_rate(counts_of(active)) * hours + sum(WORKER_RATE[w["kind"]] * worked_hours(w) for w in expired))
+    )  # 更新原資（貯まった稼ぎ）: 契約が続く人の稼ぎに、切れた人の「切れるまで」の稼ぎを加える（鉱石は、決算の前は数えない）
     pot_spent = balance_spent = 0
     renewed, removed = [], []
     for w in expired:
@@ -367,8 +372,7 @@ def settle_plan(
                 continue
         removed.append(w["id"])
     renewed_ids = {i for i, _ in renewed}
-    staying = active + [w for w in expired if w["id"] in renewed_ids]
-    gain = idle_rate(counts_of(staying)) * hours
+    gain = idle_rate(counts_of(active)) * hours  # 契約が続く人は、まるごと hours 分
     luck = total_luck(0, luck_bonus + wage_bonus)
     relic_luck = luck + max(0.0, relic_luck_bonus)
     ores: dict[str, int] = {}
@@ -391,13 +395,16 @@ def settle_plan(
                 at = min(now, begin + (1 + int(rng.random() * slots)) * 3600.0)
                 finds.append((at, kind, item_id, 1))
 
-    for w in staying:
+    for w in active:
         dig(w["kind"], hours, start)
+    for w in expired:  # 更新された人も、今回は切れるまでしか働いていない（無契約の隙間は稼がない）
+        if w["id"] in renewed_ids:
+            gain += WORKER_RATE[w["kind"]] * worked_hours(w)
+            dig(w["kind"], worked_hours(w), start)
     for w in expired:  # 退職する人は、切れるまでの分だけ働く
         if w["id"] in removed:
-            worked = max(0.0, min(now, w["expires_at"]) - start) / 3600.0
-            gain += WORKER_RATE[w["kind"]] * worked
-            dig(w["kind"], worked, start)
+            gain += WORKER_RATE[w["kind"]] * worked_hours(w)
+            dig(w["kind"], worked_hours(w), start)
     return {
         "gain": int(gain) + ore_gain(ores, ore_big_bonus=ore_big_bonus),
         "ores": ores,
