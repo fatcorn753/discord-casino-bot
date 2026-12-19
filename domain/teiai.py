@@ -27,7 +27,6 @@ ESCAPE_CHANCE = _CFG.escape_chance  # 海外逃亡の成功率
 ESCAPE_MIN_DEBT = _CFG.escape_min_debt  # 逃亡を試せる、帝愛の借金の下限
 ESCAPE_FINE_RATE = _CFG.escape_fine_rate  # 失敗したときの罰金（借金に対する割合）
 ESCAPE_FINE_MIN = _CFG.escape_fine_min  # 罰金の最低額
-ESCAPE_MAX_TRIES = _CFG.escape_max_tries  # 海外逃亡を試せる回数（旧互換定数）
 ESCAPE_COOLDOWN_HOURS = _CFG.escape_cooldown_hours  # 失敗のあと、もう一度試せるまでの最低時間
 ESCAPE_RECOVERY_BASE_DAYS = _CFG.escape_recovery_base_days  # 回復基準時間 T_base（カタギ時間・日。#422）
 ESCAPE_RECOVERY_BACKOFF = _CFG.escape_recovery_backoff  # 残存タイマーのバックオフ倍率 k（#422）
@@ -81,12 +80,7 @@ LOAN_RECOVERY_PER_HOUR = _CFG.loan_recovery_per_hour
 LOCK_DEBT_RATE = _CFG.lock_debt_rate
 LOSS_SHARE = _CFG.loss_share
 TRUST_PREMIUM_PER_DAY = _CFG.trust_premium_per_day  # 帝愛信託の上乗せ金利（#33。r_f に足す）
-# 無リスク金利 r_f の動き（#18。式は domain/rates.py）
-RF_MIN_PCT = _CFG.rf_min_pct
-RF_MAX_PCT = _CFG.rf_max_pct
-RF_ALPHA = _CFG.rf_alpha
-RF_KAPPA_PER_DAY = _CFG.rf_kappa_per_day
-RF_SIGMA = _CFG.rf_sigma
+# 無リスク金利 r_t（#131）: 外生 CIR 短期金利（式は domain/rates.py）
 CIR_KAPPA_PER_DAY = _CFG.cir_kappa_per_day
 CIR_MU_PER_DAY = _CFG.cir_mu_per_day
 CIR_SIGMA = _CFG.cir_sigma
@@ -102,10 +96,7 @@ RUN_WARN_RATIO = _CFG.run_warn_ratio
 RUN_DANGER_RATIO = _CFG.run_danger_ratio
 
 # ---- CDS（破綻保証）----
-CDS_MIN_STAKE = _CFG.cds_min_stake
-CDS_MIN_ODDS, CDS_MAX_ODDS = _CFG.cds_min_odds, _CFG.cds_max_odds
-CDS_TERM_DAYS = _CFG.cds_term_days
-CDS_SELF_CAP = _CFG.cds_self_cap
+# 旧・個人別 CDS は #287 で廃止。cds_payout_cap_rate だけは引当金ロック（infra/db/bank/reserve.py）で現役。
 CDS_PAYOUT_CAP_RATE = _CFG.cds_payout_cap_rate
 
 KATAGI, UNDERGROUND, BANKRUPT = "katagi", "underground", "bankrupt"
@@ -129,14 +120,6 @@ def skim(amount: int) -> int:
 def labor_skim(amount: int) -> int:
     """地下作業の稼ぎから、帝愛がピンハネする額。"""
     return int(amount * LABOR_SKIM_RATE)
-
-
-def cds_odds(status: str, debt: int, margin_ratio: float | None = None) -> float:
-    """CDS のオッズ（倍率）。"""
-    r = 0.04 if status == KATAGI else 0.25 + 0.5 * min(1.0, debt / GRACE_DEBT)
-    if margin_ratio is not None and margin_ratio < 1.5:
-        r += 0.1
-    return round(min(CDS_MAX_ODDS, max(CDS_MIN_ODDS, 0.85 / r)), 1)
 
 
 def debt_interest_cap(principal: int) -> int:

@@ -97,7 +97,6 @@ chinchiro:
 pachinko:
   reel_symbols: ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "🔥"]
   small: ["1️⃣", "2️⃣", "3️⃣"]
-  medium: ["4️⃣", "5️⃣", "6️⃣"]
   balls_per_set: 100
   p_start: 0.07
   max_sets: 10

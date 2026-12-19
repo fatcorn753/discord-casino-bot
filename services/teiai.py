@@ -1,4 +1,4 @@
-"""帝愛ファイナンス（借金・返済・自己破産・海外逃亡・帝愛銀行・CDS・種銭）のアプリケーションサービス。"""
+"""帝愛ファイナンス（借金・返済・自己破産・海外逃亡・帝愛銀行・CDX・種銭）のアプリケーションサービス。"""
 
 import random
 from dataclasses import dataclass
@@ -9,8 +9,6 @@ from domain.ports.clock import IClock
 from domain.ports.contracts import (
     BankruptResult,
     BankStatus,
-    CdsHoldings,
-    CdsQuote,
     CdxBuyResult,
     CdxStatus,
     EscapeResult,
@@ -34,7 +32,6 @@ class TeiaiPanelSnapshot:
     deposit: int
     debt: int
     grace_until: float | None
-    cds: CdsHoldings
     cdx: CdxStatus
     uid: int
     trust: TrustAccountStatus
@@ -103,7 +100,7 @@ class TeiaiService:
     def escape_attempt(self, guild_id: int, user_id: int) -> Outcome[EscapeResult]:
         return self._debt.for_guild(guild_id).escape_attempt(user_id, self._clock.now_ts())
 
-    # ------------------------------ 帝愛銀行・CDS ------------------------------ #
+    # ------------------------------ 帝愛銀行・CDX ------------------------------ #
     def panel(self, guild_id: int, user_id: int) -> TeiaiPanelSnapshot:
         now = self._clock.now_ts()
         bank, debt = self._bank.for_guild(guild_id), self._debt.for_guild(guild_id)
@@ -120,7 +117,6 @@ class TeiaiService:
             deposit=bank.deposit_of(user_id),
             debt=debt.debt(user_id),
             grace_until=bank.grace_until(user_id),
-            cds=bank.cds_list(user_id),
             cdx=bank.cdx_status(user_id, now),
             uid=user_id,
             trust=bank.trust_account_status(user_id, now),
@@ -136,12 +132,6 @@ class TeiaiService:
     def trust_withdraw_quote(self, guild_id: int, user_id: int, amount: int | None) -> TrustWithdrawPreview:
         """帝愛信託の解約見積りを返す（amount が None なら全額）。"""
         return self._bank.for_guild(guild_id).trust_withdraw_quote(user_id, amount, self._clock.now_ts())
-
-    def cds_quote(self, guild_id: int, target_id: int) -> CdsQuote:
-        return self._bank.for_guild(guild_id).cds_quote(target_id, self._clock.now_ts())
-
-    def cds_buy(self, guild_id: int, user_id: int, target_id: int, stake: int) -> Outcome[float]:
-        return self._bank.for_guild(guild_id).cds_buy(user_id, target_id, stake, self._clock.now_ts())
 
     def cdx_status(self, guild_id: int, user_id: int) -> CdxStatus:
         return self._bank.for_guild(guild_id).cdx_status(user_id, self._clock.now_ts())

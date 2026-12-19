@@ -15,8 +15,6 @@ from domain.ports.bridges import (
 from domain.ports.contracts import (
     BankruptResult,
     BankStatus,
-    CdsHoldings,
-    CdsQuote,
     CdxBuyResult,
     CdxStatus,
     EscapeResult,
@@ -117,9 +115,6 @@ class IBankRepo(IGuildScopedRepo, IBankCashFlow, IHouseAccount, IBankCdsBridge):
     def deposit_of(self, user_id: int) -> int:
         raise NotImplementedError
 
-    def bank_values(self) -> dict[int, int]:
-        raise NotImplementedError
-
     def bank_status(self, now: float) -> BankStatus:
         raise NotImplementedError
 
@@ -163,15 +158,6 @@ class IBankRepo(IGuildScopedRepo, IBankCashFlow, IHouseAccount, IBankCdsBridge):
         raise NotImplementedError
 
     def bank_loan_credit_tick(self, now: float, dt_days: float, rng: random.Random | None = None) -> float:
-        raise NotImplementedError
-
-    def cds_quote(self, target_id: int, now: float) -> CdsQuote:
-        raise NotImplementedError
-
-    def cds_buy(self, buyer_id: int, target_id: int, stake: int, now: float) -> Outcome[float]:
-        raise NotImplementedError
-
-    def cds_list(self, user_id: int) -> CdsHoldings:
         raise NotImplementedError
 
     def cds_total_claims(self) -> int:

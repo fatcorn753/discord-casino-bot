@@ -364,7 +364,6 @@ class ProbBonusConfig(ProbBonusContract):
 class PachinkoSection(PachinkoSectionContract):
     reel_symbols: list[str] = Field(min_length=1)
     small: list[str] = Field(min_length=1)
-    medium: list[str] = Field(min_length=1)
     balls_per_set: int = Field(gt=0)
     p_start: float = Field(gt=0, le=1)
     max_sets: int = Field(gt=0)

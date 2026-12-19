@@ -296,7 +296,6 @@ class ProbBonusContract:
 class PachinkoSectionContract:
     reel_symbols: Sequence[str]
     small: Sequence[str]
-    medium: Sequence[str]
     balls_per_set: int
     p_start: float
     max_sets: int

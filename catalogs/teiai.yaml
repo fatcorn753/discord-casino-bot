@@ -11,7 +11,6 @@ escape_chance: 0.01
 escape_min_debt: 5000
 escape_fine_rate: 0.10
 escape_fine_min: 1000
-escape_max_tries: 2
 escape_cooldown_hours: 24
 escape_recovery_base_days: 3.0       # 海外逃亡の回復基準時間 T_base（カタギ時間換算・日。#422）
 escape_recovery_backoff: 2.0         # 海外逃亡ごとの残存タイマー倍率 k（R <- k*R + T_base。#422）
@@ -67,11 +66,6 @@ loss_share: 0.03
 # 帝愛信託（#33）の利息: r_trust = 無リスク金利 r_f + trust_premium_per_day（1日あたり。連続複利）
 trust_premium_per_day: 0.001
 # 無リスク金利 r_t（#131）: 外生 CIR 短期金利＋超過準備ポテンシャル無差別価格＋2層熟成（#142/#127）
-rf_min_pct: 1.5
-rf_max_pct: 8.0
-rf_alpha: 4.25
-rf_kappa_per_day: 2.0     # 平均回帰の速さ（1日あたり。半減期 約8時間）
-rf_sigma: 0.02            # 揺らぎの大きさ（√r に掛ける。1日あたり）
 cir_kappa_per_day: 2.0
 cir_mu_per_day: 0.003
 cir_sigma: 0.02
@@ -85,11 +79,7 @@ loan_tranche_min_amount: 100.0
 run_warn_ratio: 0.15
 run_danger_ratio: 0.05
 
-cds_min_stake: 100
-cds_min_odds: 1.2
-cds_max_odds: 15.0
-cds_term_days: 14
-cds_self_cap: 50000
+# 旧・個人別 CDS は #287 で廃止。cds_payout_cap_rate だけは引当金ロックの配当見込み上限として現役。
 cds_payout_cap_rate: 0.50
 
 # サーバー全体 CDX トランチ（#287。Merton 構造型 × ガウス・コピュラ × HJB）
