@@ -9,7 +9,7 @@ import os
 import sqlite3
 import threading
 from collections.abc import Iterator, Mapping, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Self
 
 from domain.ports.clock import IClock
@@ -43,14 +43,39 @@ class EcoDb:
 
     @contextmanager
     def tx(self) -> Iterator[sqlite3.Connection]:
-        """ロック付き再入可能トランザクション。最外層のみで COMMIT / ROLLBACK する。"""
+        """ロック付き再入可能トランザクション。ネスト時は SAVEPOINT で内側だけを独立にロールバックする。
+
+        最外層は明示的に BEGIN し、正常終了で COMMIT・例外で ROLLBACK する（BEGIN しておくことで、
+        内側の SAVEPOINT が「トランザクションを開始した SAVEPOINT」になって RELEASE 時に早期 COMMIT
+        されるのを防ぐ）。ネストした層は深さごとに一意の SAVEPOINT を張り、例外時は
+        ROLLBACK TO SAVEPOINT してから RELEASE する（呼び出し側が捕捉して続行しても、内側の
+        書き込みだけが巻き戻り、外側の書き込みはコミットされる）。
+        """
         with self.lock:
-            is_outer = self._tx_depth == 0
+            depth = self._tx_depth
             self._tx_depth += 1
             try:
-                # 最外層だけ conn のコンテキストマネージャ（COMMIT/ROLLBACK）で包む
-                with self.conn if is_outer else nullcontext(self.conn):
-                    yield self.conn
+                if depth == 0:
+                    if not self.conn.in_transaction:
+                        self.conn.execute("BEGIN")
+                    try:
+                        yield self.conn
+                    except BaseException:
+                        self.conn.rollback()
+                        raise
+                    else:
+                        self.conn.commit()
+                else:
+                    name = f"sp_{depth}"
+                    self.conn.execute(f"SAVEPOINT {name}")
+                    try:
+                        yield self.conn
+                    except BaseException:
+                        self.conn.execute(f"ROLLBACK TO SAVEPOINT {name}")
+                        self.conn.execute(f"RELEASE SAVEPOINT {name}")
+                        raise
+                    else:
+                        self.conn.execute(f"RELEASE SAVEPOINT {name}")
             finally:
                 self._tx_depth -= 1
 
