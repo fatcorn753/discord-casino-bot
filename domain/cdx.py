@@ -85,6 +85,23 @@ def norm_cdf(x: float) -> float:
     return 0.5 * math.erfc(-x / _SQRT2)
 
 
+_LOG_SQRT_2PI = 0.5 * math.log(2.0 * math.pi)
+
+
+def log_norm_cdf(z: float) -> float:
+    """log Φ(z)。z が大きく負でもアンダーフローせずに評価する（#467: Merton の反射項の連続評価用）。
+
+    z >= -36 では erfc ベースの norm_cdf が正確に非ゼロなのでそのまま対数を取る。
+    それより負では Mills ratio の漸近展開 Φ(z) = φ(z)/(-z)·(1 − z⁻² + 3z⁻⁴ − 15z⁻⁶ + …) を使う
+    （境界 z = -36 で両者は ~1e-11 の相対精度で一致し、不連続にならない）。
+    """
+    if z >= -36.0:
+        return math.log(norm_cdf(z))
+    inv2 = 1.0 / (z * z)
+    series = 1.0 - inv2 + 3.0 * inv2 * inv2 - 15.0 * inv2 * inv2 * inv2
+    return -0.5 * z * z - math.log(-z) - _LOG_SQRT_2PI + math.log(series)
+
+
 def norm_ppf(p: float) -> float:
     """標準正規分布の逆累積分布関数 Φ^{-1}(p)（Acklam 有理近似、精度 ~1e-9）。"""
     p = max(1e-12, min(1.0 - 1e-12, p))
@@ -169,7 +186,12 @@ def merton_default_prob(
     s = sigma * math.sqrt(tau_days)
     term1 = norm_cdf((-x - mu * tau_days) / s)
     expo = -2.0 * mu * x / (sigma * sigma)
-    term2 = math.exp(min(500.0, expo)) * norm_cdf((-x + mu * tau_days) / s) if expo < 500.0 else 0.0
+    z2 = (-x + mu * tau_days) / s
+    # 反射項 exp(expo) * Φ(z2) は、対数空間で log_term2 = expo + log Φ(z2) として評価する（#467）。
+    # expo >= 500 で打ち切ると、負債の増加に対して破産確率が不連続に下がるため。
+    # 真の term2 は確率の一部なので 1 以下（log_term2 <= 0）であり、exp のオーバーフローも起きない。
+    log_term2 = expo + log_norm_cdf(z2)
+    term2 = math.exp(min(0.0, log_term2))
     return max(0.0, min(1.0, term1 + term2))
 
 

@@ -167,6 +167,8 @@ def move_points(stats: dict[str, int], src: str, dst: str, carrots: int = 1) -> 
     """にんじん carrots 本ぶん、src から dst へポイントを動かす。(成功か, Failure か新しいステータス)。"""
     if src == dst or src not in STAT_KEYS or dst not in STAT_KEYS:
         return False, fail("horse_select_distinct_stats")
+    if carrots <= 0:  # 負の本数では逆方向（src が増え dst が減る）の移動になってしまう（#467）
+        return False, fail("horse_invalid_carrots", carrots=carrots)
     pts = CARROT_POINTS * carrots
     if stats[src] - pts < STAT_MIN:
         return False, fail("horse_stat_at_min", stat=src, min=STAT_MIN)
@@ -179,7 +181,14 @@ def move_points(stats: dict[str, int], src: str, dst: str, carrots: int = 1) -> 
 
 
 def random_stats(rng: random.Random, total: int = STAT_TOTAL) -> dict[str, int]:
-    """範囲内で、合計が total になる、ランダムな配分（NPC馬用。にんじんと同じ CARROT_POINTS 刻みにそろえる）。"""
+    """範囲内で、合計が total になる、ランダムな配分（NPC馬用。にんじんと同じ CARROT_POINTS 刻みにそろえる）。
+
+    total が全ステータスの範囲 [STAT_MIN, STAT_MAX] では作れない値だと、抽選が永遠に終わらないため、
+    先に範囲を検査して ValueError を送出する（#467）。
+    """
+    n = len(STAT_KEYS)
+    if not STAT_MIN * n <= total <= STAT_MAX * n:
+        raise ValueError(f"total={total} は、各ステータス {STAT_MIN}〜{STAT_MAX} の {n} 項目では作れません")
     unit = CARROT_POINTS
     while True:
         raw = [rng.random() ** 3.0 + 0.08 for _ in STAT_KEYS]  # 偏りを強めて、特化型のNPCも出るようにする
@@ -442,10 +451,16 @@ def make_all_odds(runners: list[Runner], track: Track | None = None) -> dict[str
     place = dict(zip(lanes, _place_probs(runners), strict=True))
 
     def first_two(a: int, b: int) -> float:  # a が1着・b が2着
-        return win[a] * win[b] / (1 - win[a])
+        denom = 1.0 - win[a]
+        if denom <= 0.0:  # win[a] == 1.0（1頭立てなど）では割れない（#467）
+            return 0.0
+        return win[a] * win[b] / denom
 
     def top3(a: int, b: int, c: int) -> float:  # a・b・c が、この順に1〜3着
-        return first_two(a, b) * win[c] / (1 - win[a] - win[b])
+        denom = 1.0 - win[a] - win[b]
+        if denom <= 0.0:  # 少頭数で win の合計が 1 に達する場合（#467）
+            return 0.0
+        return first_two(a, b) * win[c] / denom
 
     def trio(a: int, b: int, c: int) -> float:
         return sum(top3(*p) for p in itertools.permutations((a, b, c)))
