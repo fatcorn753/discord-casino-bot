@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from cogs.casino.common import BeginFailure, CasinoDeps, GameContext, begin_context
+from cogs.shared.tasks import spawn_guarded_task
 from domain.games import manhunt as rules
 
 _log = logging.getLogger(__name__)
@@ -142,7 +143,7 @@ class ManhuntMatch:
             await asyncio.sleep(self.join_seconds)
             await self.fold_lobby_timeout()
 
-        self._lobby_task = asyncio.get_running_loop().create_task(auto_close())
+        self._lobby_task = spawn_guarded_task(auto_close(), label="黒服狙撃の募集締切タイマー")
 
     async def fold_lobby_timeout(self) -> None:
         async with self._lock:
@@ -209,7 +210,7 @@ class ManhuntMatch:
             await asyncio.sleep(rules.HIDER_READY_SECONDS)
             await self._begin_play_from_awaiting()
 
-        self._phase_task = asyncio.get_running_loop().create_task(auto_begin())
+        self._phase_task = spawn_guarded_task(auto_begin(), label="黒服狙撃の自動開始タイマー")
 
     async def _begin_play_from_awaiting(self) -> None:
         async with self._lock:
@@ -267,7 +268,7 @@ class ManhuntMatch:
             await asyncio.sleep(delay)
             await callback()
 
-        self._phase_task = asyncio.get_running_loop().create_task(runner())
+        self._phase_task = spawn_guarded_task(runner(), label="黒服狙撃のフェーズタイマー")
 
     async def _on_raise_response_timeout(self, turn: int) -> None:
         async with self._lock:
@@ -571,10 +572,28 @@ class ManhuntMatch:
 _MATCHES: dict[tuple[int, int], ManhuntMatch] = {}
 
 
+def prune_finished() -> None:
+    """決着済みの試合を台帳から外す（メモリの蓄積を防ぐ）。
+
+    決着した試合はすぐには外さず、どこかで次の試合が登録されるまで台帳に残す
+    （決着直後の結果照会のため）。登録時と cog_unload 時に呼ぶ。
+    """
+    for key in [k for k, match in _MATCHES.items() if match.finished]:
+        del _MATCHES[key]
+
+
 def register(match: ManhuntMatch, channel_id: int) -> None:
+    prune_finished()
     match.channel_id = channel_id
     _MATCHES[(match.guild_id, channel_id)] = match
 
 
 def match_at(guild_id: int, channel_id: int) -> ManhuntMatch | None:
     return _MATCHES.get((guild_id, channel_id))
+
+
+def cancel_all_matches() -> None:
+    """cog_unload 用: 台帳にある全試合のタイマーを止め、台帳を空にする（預かり金は動かさない）。"""
+    for match in list(_MATCHES.values()):
+        match.close()
+    _MATCHES.clear()

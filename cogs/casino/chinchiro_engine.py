@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from cogs.casino.common import BeginFailure, CasinoDeps, GameContext, begin_context
+from cogs.shared.tasks import spawn_guarded_task
 from domain.games import chinchiro as rules
 
 _log = logging.getLogger(__name__)
@@ -179,7 +180,7 @@ class ChinchiroTable:
             await asyncio.sleep(self.join_seconds)
             await self.play()
 
-        self._task = asyncio.get_running_loop().create_task(auto_start())
+        self._task = spawn_guarded_task(auto_start(), label="チンチロ卓の締切タイマー")
 
     async def play(self) -> None:
         """締切か「始める」で呼ぶ。座るのを締め切り、振る番に移る。二度呼んでも一度だけ。"""
@@ -222,7 +223,7 @@ class ChinchiroTable:
             if self.phase == ROLLING:
                 self._arm_deadline()
 
-        self._roll_task = asyncio.get_running_loop().create_task(roll_deadline())
+        self._roll_task = spawn_guarded_task(roll_deadline(), label="チンチロ卓の持ち時間タイマー")
 
     async def roll(self, uid: int) -> str | None:
         """uid の人が1回振る。振れなかった理由を返す。振れたら None（出目は少し間を置いて出る）。"""
@@ -313,12 +314,30 @@ class ChinchiroTable:
 _TABLES: dict[tuple[int, int], ChinchiroTable] = {}
 
 
+def prune_finished() -> None:
+    """決着済みの卓を台帳から外す（メモリの蓄積を防ぐ）。
+
+    決着した卓はすぐには外さず、どこかで次の卓が登録されるまで台帳に残す
+    （決着直後の結果照会のため）。登録時と cog_unload 時に呼ぶ。
+    """
+    for key in [k for k, table in _TABLES.items() if table.finished]:
+        del _TABLES[key]
+
+
 def register(table: ChinchiroTable, channel_id: int) -> None:
     """卓をチャンネルの台帳に載せる（同じチャンネルの前の卓は、新しい卓に置き換わる）。"""
+    prune_finished()
     table.channel_id = channel_id
     _TABLES[(table.guild_id, channel_id)] = table
 
 
 def table_at(guild_id: int, channel_id: int) -> ChinchiroTable | None:
-    """そのチャンネルのいちばん新しい卓（決着したあとも、次の卓が立つまで残す）。"""
+    """そのチャンネルのいちばん新しい卓（決着したあとも、次の卓が登録されるまで残す）。"""
     return _TABLES.get((guild_id, channel_id))
+
+
+def cancel_all_tables() -> None:
+    """cog_unload 用: 台帳にある全卓のタイマーを止め、台帳を空にする（預かり金は動かさない）。"""
+    for table in list(_TABLES.values()):
+        table.close()
+    _TABLES.clear()
