@@ -1,15 +1,12 @@
-"""`/ペリカ 帝愛` のパネル: 帝愛銀行の金庫メーター・破産猶予の一覧・帝愛信託・種銭・CDS（cogs/economy/cog.py から使う）。
+"""`/ペリカ 帝愛` のパネル: 帝愛銀行の金庫メーター・破産猶予の一覧・帝愛信託・種銭・CDX（cogs/economy/cog.py から使う）。
 
 数字と考え方は domain/teiai.py、処理は services/teiai.py（保存は infra/db/bank.py）。ここは画面の部品だけ（読み込まれる Cog ではない）。
 """
 
-from collections.abc import Mapping
-from typing import Any
-
 import discord
 
 from cogs.shared import ui
-from cogs.shared.amount import AmountModal, reject_bad_amount, typed_amount
+from cogs.shared.amount import AmountModal
 from cogs.shared.bridges import IShopTitleBridge, NoOpShopTitleBridge
 from cogs.shared.messages import format_failure
 from cogs.teiai.escape import run_escape
@@ -19,7 +16,7 @@ from cogs.teiai.texts import THERMOSTAT_OBSERVING, THERMOSTAT_TITLE
 from domain import cdx as cdx_mod
 from domain import teiai
 from domain.errors import Failure
-from domain.ports.contracts import BankStatus, BankThermostat, CdsHoldings, CdxStatus, HouseAccount, TrustAccountStatus
+from domain.ports.contracts import BankStatus, BankThermostat, CdxStatus, HouseAccount, TrustAccountStatus
 from services.teiai import TeiaiService
 
 
@@ -80,7 +77,6 @@ def render_teiai_panel_embed(
     deposit: int,
     debt: int,
     grace_until: float | None,
-    cds: CdsHoldings,
     uid: int,
     trust: TrustAccountStatus | None = None,
     cdx: CdxStatus | None = None,
@@ -143,17 +139,6 @@ def render_teiai_panel_embed(
         me.append(
             f"⚠️ **破産猶予中**。<t:{int(grace_until)}:R> までに借金を {ui.pelica(teiai.GRACE_DEBT)} 未満へ戻さないと、強制破産です。"
         )
-    if cds["bought"]:
-
-        def who(c: Mapping[str, Any]) -> str:
-            return "自分" if c["target_id"] == uid else f"<@{c['target_id']}>"
-
-        me.append(
-            "持っている CDS: "
-            + "、".join(f"{who(c)}（{ui.pelica(c['stake'])}・{c['odds']}倍）" for c in cds["bought"][:5])
-        )
-    if cds["on_me"]:
-        me.append(f"あなたに掛けられている CDS: {cds['on_me']}件")
     e.add_field(name="あなた", value="\n".join(me), inline=False)
     e.set_footer(
         text="帝愛信託はカタギだけ。入れた分は1日ほどで定着し、銀行逼迫中の定着済み解約には留保がかかる場合があります。銀行が払いきれない損失を最初に負います（元本割れあり・借金にはならない）。"
@@ -175,72 +160,10 @@ def panel_embed(teiai_svc: TeiaiService, guild_id: int, uid: int) -> discord.Emb
         deposit=snap.deposit,
         debt=snap.debt,
         grace_until=snap.grace_until,
-        cds=snap.cds,
         uid=snap.uid,
         trust=snap.trust,
         cdx=snap.cdx,
     )
-
-
-class StakeModal(discord.ui.Modal):
-    """CDS の掛け金の入力。"""
-
-    def __init__(self, panel: "TeiaiPanel", target_id: int, odds: float):
-        super().__init__(title=f"CDS を買う（{odds}倍）")
-        self.panel, self.target_id = panel, target_id
-        self.stake = discord.ui.TextInput(label=f"掛け金（{teiai.CDS_MIN_STAKE:,}ペリカ以上）", max_length=12)
-        self.add_item(self.stake)
-
-    async def on_submit(self, interaction: discord.Interaction):
-        stake = typed_amount(self.stake.value)
-        if stake is None:
-            await reject_bad_amount(interaction)
-            return
-        uid = interaction.user.id
-        ok, result = self.panel.teiai.cds_buy(ui.guild_id_of(interaction), uid, self.target_id, stake)
-        if not ok:
-            await ui.reply_error(interaction, format_failure(result), title="買えませんでした")
-            return
-        assert not isinstance(result, Failure)
-        mine = self.target_id == uid
-        text = (
-            f"**{result}倍**で買いました（掛け金 {ui.pelica(stake)}・配当の見込み {ui.pelica(int(stake * result))}）。\n"
-            + (
-                "自分の資産を差し押さえても足りない分を、帝愛が肩代わりする保険（1件、使い切り。先に自分の資産は失います）。"
-                if mine
-                else f"<@{self.target_id}> が**破産猶予の時間切れで強制破産**したとき（猶予に入ってから自分で破産したときも）に配当が出ます。猶予に入る前に自分で破産したときは、出ません。"
-            )
-        )
-        if mine:  # 自分への保険は、戦略が見えるので、本人だけ
-            await ui.reply_ok(interaction, text, title="CDS を買いました")
-            return
-        await interaction.response.send_message(  # 他人への CDS は公開（「あいつの破産に賭けた」）
-            embed=ui.embed(
-                f"💀 {interaction.user.display_name} が、<@{self.target_id}> の破産に賭けた",
-                f"掛け金 **{ui.pelica(stake)}**・**{result}倍**（的中すれば約 {ui.pelica(int(stake * result))}）。\n"
-                f"<@{self.target_id}> が**破産猶予の時間切れで強制破産**したときだけ配当が出ます。",
-                ui.ERROR,
-            )
-        )
-
-
-class TargetSelect(discord.ui.UserSelect):
-    def __init__(self, panel: "TeiaiPanel"):
-        super().__init__(placeholder="CDS の対象を選ぶ（自分も選べる）", min_values=1, max_values=1)
-        self.panel = panel
-
-    async def callback(self, interaction: discord.Interaction):
-        target = self.values[0]
-        if target.bot:
-            return await ui.reply_error(interaction, "Bot は選べません。", title="選べません")
-        quote = self.panel.teiai.cds_quote(ui.guild_id_of(interaction), target.id)
-        await interaction.response.send_modal(StakeModal(self.panel, target.id, quote["odds"]))
-
-
-class TargetView(discord.ui.View):
-    def __init__(self, panel: "TeiaiPanel"):
-        super().__init__(timeout=120)
-        self.add_item(TargetSelect(panel))
 
 
 class TeiaiPanel(ui.OwnerView):

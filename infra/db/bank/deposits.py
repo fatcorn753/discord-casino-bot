@@ -44,11 +44,6 @@ class BankRepo(Base):
     def deposit_of(self, user_id: int) -> int:
         return self.deposit_of_for(self._g(), user_id)
 
-    def bank_values(self) -> dict[int, int]:
-        """{ユーザーID: 帝愛への預金額}（このサーバー。ランキングの総資産に含める）。"""
-        with self._lock:
-            return dict(self._deposits_for(self._g()))
-
     def collect_values(self, guild_id: int, totals: dict[int, int]) -> None:
         with self._lock:
             for uid, amt in self._deposits_for(guild_id):

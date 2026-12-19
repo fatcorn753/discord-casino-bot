@@ -8,11 +8,8 @@ HJB 無差別価格で売買・途中売却できる市場へ刷新した。
 from typing import cast
 
 from domain import cdx as cdx_mod
-from domain import teiai
 from domain.errors import Outcome, fail
 from domain.ports.contracts import (
-    CdsHoldings,
-    CdsQuote,
     CdxBuyResult,
     CdxEpochRow,
     CdxPositionRow,
@@ -27,28 +24,9 @@ _DAY = 86400.0
 
 class BankRepo(Base):
     # ------------------------------------------------------------------ #
-    # 旧・個人別 CDS（廃止済み互換スタブ）
+    # 旧・個人別 CDS の名残（#287 で廃止。cds_cover_self_for・cds_void_for は
+    # infra/db/debt/ からの呼び出しと残存行の DB 互換のため残置）
     # ------------------------------------------------------------------ #
-    def cds_quote(self, target_id: int, now: float) -> CdsQuote:
-        """旧・個人別 CDS のオッズ取得（互換残置・新規購入不可）。"""
-        gid = self._g()
-        status = self._status_reader.status_for(gid, target_id, now)
-        debt = self._account.debt_readonly(gid, target_id)
-        ratio = self._margin_ratio_reader(gid, target_id)
-        return {
-            "odds": teiai.cds_odds(status, debt, ratio),
-            "status": status,
-            "debt": debt,
-            "grace": self.grace_until_for(gid, target_id) is not None,
-        }
-
-    def cds_buy(self, buyer_id: int, target_id: int, stake: int, now: float) -> Outcome[float]:
-        """旧・個人別 CDS は #287 により廃止（サーバー全体 CDX トランチへ移行）。"""
-        return False, fail("cds_deprecated")
-
-    def cds_list(self, user_id: int) -> CdsHoldings:
-        return {"bought": [], "on_me": 0}
-
     def cds_total_claims(self) -> int:
         """サーバー全体 CDX トランチの未精算想定元本合計（パネル表示用）。"""
         with self._lock:

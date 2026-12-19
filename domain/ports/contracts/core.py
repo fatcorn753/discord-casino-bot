@@ -7,8 +7,6 @@ domain/types.py は catalogs を読むため、ポート（domain/ports）から
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Generic, NotRequired, TypedDict, TypeVar
 
-from .teiai import CdsRow
-
 if TYPE_CHECKING:
     from domain.missions import Mission
 
@@ -154,18 +152,6 @@ class LoanBook(TypedDict, Generic[RowT]):
 
     borrowed: list[RowT]
     lent: list[RowT]
-
-
-class CdsQuote(TypedDict):
-    odds: float
-    status: str
-    debt: int
-    grace: bool
-
-
-class CdsHoldings(TypedDict):
-    bought: list[CdsRow]  # 自分が買っている有効な CDS（cds 表の行）
-    on_me: int  # 自分に掛けられている件数
 
 
 class CdxDebtorSnapshot(TypedDict):

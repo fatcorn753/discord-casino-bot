@@ -583,21 +583,6 @@ class LoanRow(TypedDict):
     message_id: int
 
 
-class CdsRow(TypedDict):
-    """CDS（破綻保証。cds 表の行）。"""
-
-    id: int
-    guild_id: int
-    buyer_id: int
-    target_id: int
-    stake: int
-    odds: float
-    ts: float
-    expires: float
-    status: str  # active / paid / expired / void
-    paid: int
-
-
 class KyosaiAuctionEventRow(KyosaiAuctionRow):
     """競りで起きたこと（kyosai_auction_tick の返り値の要素）。"""
 

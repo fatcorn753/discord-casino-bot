@@ -21,7 +21,6 @@ _CFG = get_catalogs().games().pachinko
 
 REEL_SYMBOLS = list(_CFG.reel_symbols)
 SMALL = list(_CFG.small)
-MEDIUM = list(_CFG.medium)
 
 NORMAL, SUPER, PREMIUM = "normal", "super", "premium"
 

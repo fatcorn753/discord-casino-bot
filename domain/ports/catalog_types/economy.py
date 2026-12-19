@@ -19,7 +19,6 @@ class BondKindContract:
 @dataclass(frozen=True)
 class BondsCatalogContract:
     min_amount: int
-    sale_discount_per_hour: float
     sale_fee_rate: float
     crunch_spread_per_day: float  # クレジット・クランチ時の信用スプレッド上限（1日あたり。#190）
     loan_lgd: float
@@ -92,7 +91,6 @@ class TeiaiCatalogContract:
     escape_min_debt: int
     escape_fine_rate: float
     escape_fine_min: int
-    escape_max_tries: int
     escape_cooldown_hours: int
     escape_recovery_base_days: float
     escape_recovery_backoff: float
@@ -133,11 +131,6 @@ class TeiaiCatalogContract:
     lock_debt_rate: float
     loss_share: float
     trust_premium_per_day: float
-    rf_min_pct: float
-    rf_max_pct: float
-    rf_alpha: float
-    rf_kappa_per_day: float
-    rf_sigma: float
     cir_kappa_per_day: float
     cir_mu_per_day: float
     cir_sigma: float
@@ -150,11 +143,6 @@ class TeiaiCatalogContract:
     loan_tranche_min_amount: float
     run_warn_ratio: float
     run_danger_ratio: float
-    cds_min_stake: int
-    cds_min_odds: float
-    cds_max_odds: float
-    cds_term_days: int
-    cds_self_cap: int
     cds_payout_cap_rate: float
     wealthy_assets: int
     statuses: Mapping[str, TeiaiStatusContract]

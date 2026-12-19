@@ -323,23 +323,13 @@ def test_no_automatic_seed_or_topup_during_grace(eco):
     assert eco.wallet.balance(A) == 0
 
 
-# ----------------------------- CDS ----------------------------- #
-def test_odds_follow_the_targets_risk_and_stay_in_range():
-    assert teiai.cds_odds(teiai.KATAGI, 0) == teiai.CDS_MAX_ODDS
-    mid = teiai.cds_odds(teiai.UNDERGROUND, 3_000)
-    high = teiai.cds_odds(teiai.UNDERGROUND, 14_000)
-    assert teiai.CDS_MAX_ODDS > mid > high >= teiai.CDS_MIN_ODDS
-    assert teiai.cds_odds(teiai.KATAGI, 0, 1.2) < teiai.cds_odds(teiai.KATAGI, 0, 2.0)  # 維持率が低いほど危ない
-
-
-def test_personal_cds_is_deprecated_and_cdx_tranche_replaces_it(eco):
-    """#287: 個人別破産 CDS は廃止され、サーバー全体 CDX トランチの売買・途中売却・損失累積へ刷新されている。"""
+# ----------------------------- CDX ----------------------------- #
+def test_cdx_tranche_buy_and_sell_roundtrip(eco):
+    """#287: サーバー全体 CDX トランチの売買・途中売却ができる（旧・個人別 CDS は撤去済み）。"""
     from domain import cdx as cdx_mod
 
     eco.wallet.credit(A, 50_000, "テスト")
     eco.wallet.balance(T)
-    ok_old, err_old = eco.bank.cds_buy(A, T, 500, NOW)
-    assert not ok_old and err_old.code == "cds_deprecated"
 
     # CDX 最低購入額・残高チェック
     assert eco.bank.cdx_buy(A, cdx_mod.MIN_AMOUNT - 1, NOW)[1].code == "cdx_min_amount"
