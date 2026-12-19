@@ -52,21 +52,24 @@ class ConsultRepo(ScopedRepo, IConsultRepo):
             )
 
     def consult_find(self, ticket_id: int) -> ConsultRow | None:
-        return self._one(f"SELECT {_COLS} FROM consult_tickets WHERE id=?", (ticket_id,))
+        with self._lock:
+            return self._one(f"SELECT {_COLS} FROM consult_tickets WHERE id=?", (ticket_id,))
 
     def consult_recent(self, limit: int, status: str | None = None) -> list[ConsultRow]:
-        if status is None:
-            return self._all(f"SELECT {_COLS} FROM consult_tickets ORDER BY id DESC LIMIT ?", (limit,))
-        return self._all(
-            f"SELECT {_COLS} FROM consult_tickets WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit)
-        )
+        with self._lock:
+            if status is None:
+                return self._all(f"SELECT {_COLS} FROM consult_tickets ORDER BY id DESC LIMIT ?", (limit,))
+            return self._all(
+                f"SELECT {_COLS} FROM consult_tickets WHERE status=? ORDER BY id DESC LIMIT ?", (status, limit)
+            )
 
     def consult_open_issues(self) -> list[ConsultRow]:
-        return self._all(
-            f"SELECT {_COLS} FROM consult_tickets "
-            "WHERE guild_id=? AND status='open' AND issue_number IS NOT NULL ORDER BY id",
-            (self._g(),),
-        )
+        with self._lock:
+            return self._all(
+                f"SELECT {_COLS} FROM consult_tickets "
+                "WHERE guild_id=? AND status='open' AND issue_number IS NOT NULL ORDER BY id",
+                (self._g(),),
+            )
 
     def consult_transition(self, ticket_id: int, before: str, after: str, now: float) -> bool:
         closed = now if after in _ENDED else None

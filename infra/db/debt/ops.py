@@ -66,7 +66,8 @@ class DebtRepo(Base):
             if self._bank.grace_until_for(guild_id, user_id) is not None:
                 return False, fail("credit_grace_blocked")
             cap = self.seed_max_debt_for(guild_id, user_id, now)
-            debt = self._account.debt(guild_id, user_id)
+            # 参照専用の判定なので debt_readonly を使う（debt() は利息計上という書き込みを tx() 外に漏らす）
+            debt = self._account.debt_readonly(guild_id, user_id)
             if debt >= cap:
                 return False, fail("credit_debt_limit", limit=cap)
             if need > teiai.SEED:
