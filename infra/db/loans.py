@@ -329,6 +329,9 @@ class LoanRepo(ScopedRepo, ILoanRepo):
                 return False, fail("loan_lender_blocked", inner=lend_block)
             if self._account.raw_balance(gid, loan["lender_id"]) < loan["principal"]:
                 return False, fail("loan_lender_insufficient_balance")
+            active = self._scalar(sql("loans", "count_lender_active"), (gid, loan["lender_id"]))
+            if active >= loans_mod.MAX_LENDER_ACTIVE:
+                return False, fail("loan_max_lender_active", max_active=loans_mod.MAX_LENDER_ACTIVE)
             self._account.apply(
                 gid,
                 loan["lender_id"],

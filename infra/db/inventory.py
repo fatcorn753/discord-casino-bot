@@ -56,7 +56,7 @@ class InventoryCore:
     def holders_of(self, guild_id: int, item_id: str) -> list[int]:
         rows = fetch_all(
             self._conn,
-            "SELECT user_id FROM inventory WHERE guild_id=? AND item_id=?",
+            "SELECT user_id FROM inventory WHERE guild_id=? AND item_id=? AND qty > 0",
             (guild_id, item_id),
         )
         return [int(r["user_id"]) for r in rows]
