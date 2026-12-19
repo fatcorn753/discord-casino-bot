@@ -481,10 +481,18 @@ class MarketService:
     def execute_due_scheduled_orders(
         self, now: float, prices: Mapping[str, float]
     ) -> list[tuple[ScheduledOrderRow, bool, str]]:
-        """約定時刻に達した予約注文を実行し、(注文, 成功か, 結果文) のリストを返す。"""
+        """約定時刻に達した予約注文を実行し、(注文, 成功か, 結果文) のリストを返す。
+
+        対象の注文はリポジトリが排他クレーム済み（#466）。約定処理が例外で終わっても完了更新を
+        必ず行い、次回 tick での二重約定を防ぐ。
+        """
         out: list[tuple[ScheduledOrderRow, bool, str]] = []
         for order in self._market.scheduled_orders_due(now):
-            ok, msg = self._run_one_scheduled(order, prices)
+            try:
+                ok, msg = self._run_one_scheduled(order, prices)
+            except Exception as e:  # 完了更新を必ず行うため、ここでは記録して握りつぶす
+                _log.exception("予約注文の約定処理で例外: id=%s", order["id"])
+                ok, msg = False, f"約定処理でエラーが発生しました（{type(e).__name__}）。"
             self._market.scheduled_order_finish(order["id"], "executed" if ok else "failed", msg)
             out.append((order, ok, msg))
         return out
