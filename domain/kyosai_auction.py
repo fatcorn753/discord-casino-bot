@@ -3,7 +3,7 @@
 数字と考え方の全体像は domain/kyosai.py。ここは、入札を締切で約定へ落とす純粋関数だけ。
 """
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from domain import p2p
@@ -313,14 +313,14 @@ def _owner_cash_limited_pair_units(cash: int, buy_price: int, sell_price: int, c
 
 def _band_buy_bid_cap(
     w: _BandWorkBid,
-    sell_caps: Mapping[int, int],
+    sell_room_of: Callable[[int], int],
     chain_ids: tuple[int, ...],
     buy_room: Mapping[int, int] | None,
     cash_map: Mapping[int, int] | None,
 ) -> int:
     cap = w.rem
     if chain_ids:
-        cap = min(cap, min((sell_caps.get(nid, 0) for nid in chain_ids), default=0))
+        cap = min(cap, min((sell_room_of(nid) for nid in chain_ids), default=0))
     if w.bid.unit_price > 0 and buy_room is not None:
         cap = min(cap, max(0, buy_room.get(w.bid.bidder, 0)) // w.bid.unit_price)
     if cash_map is not None and w.standby and w.bid.unit_price > 0:
@@ -330,14 +330,14 @@ def _band_buy_bid_cap(
 
 def _band_sell_bid_cap(
     w: _BandWorkBid,
-    buy_caps: Mapping[int, int],
+    buy_room_of: Callable[[int], int],
     chain_ids: tuple[int, ...],
     transferable: Mapping[int, int] | None,
     sell_room: Mapping[int, int] | None,
 ) -> int:
     cap = w.rem
     if chain_ids:
-        cap = min(cap, min((buy_caps.get(nid, 0) for nid in chain_ids), default=0))
+        cap = min(cap, min((buy_room_of(nid) for nid in chain_ids), default=0))
     if transferable is not None:
         cap = min(cap, transferable.get(w.bid.bidder, 0))
     if w.bid.unit_price > 0 and sell_room is not None:
@@ -352,7 +352,11 @@ def _shift_band_caps(
     units: int,
     max_cap: int,
 ) -> None:
-    """片側の枠を消費した分、反対側の枠余白（net_delta 変化の反対方向）を同量だけ戻す。"""
+    """片側の枠を消費した分、反対側の枠余白（net_delta 変化の反対方向）を同量だけ戻す。
+
+    caps の値は符号付きの残り余白（範囲外のノードは負）として扱い、クランプせずに加減算する。
+    band_abs ノード（保有口数 H を直接参照するノード）は呼ぶ側で node_ids から除いておくこと
+    （#462: ペア相殺は H を変えないのに caps をシフトすると残枠が水増しされ、H が区間を逸脱しうる）。"""
     for nid in node_ids:
         caps_dec[nid] = caps_dec.get(nid, 0) - units
         if nid in caps_inc:
@@ -375,11 +379,12 @@ def allocate_band_auction_netting(
     seller_transferable: Mapping[int, int] | None = None,
     buyer_pair_room: Mapping[int, int] | None = None,
     seller_pair_room: Mapping[int, int] | None = None,
+    abs_bands: Mapping[int, tuple[int | None, int | None]] | None = None,
 ) -> BandNettingResult:
     """両建て band 競り盤の締切同時ネッティング精算（#239 Phase B。順序不変・可換）。
 
     band の net_delta は [L, U] に収まるよう node_sell_caps / node_buy_caps（バンド自身と全祖先を含む各ノードの
-    残り枠）で表現されている前提。処理順:
+    残り枠。範囲外のノードは負の符号付き余白のまま渡すこと）で表現されている前提。処理順:
     1. active の買い入札（高単価・先着順）と active の売り入札（安単価・先着順）をペアで同時相殺する。
        ペアは net_delta も保有口数 H も不変なので、子枠の個別上限・ペア日次上限・カタギ・売り手の譲渡可能口数・
        オーナーのネットキャッシュ（cash + bid_total - fee_owner - ask_total >= 0）が満たされる限り H=0 でも約定する
@@ -388,9 +393,18 @@ def allocate_band_auction_netting(
        範囲で価格・先着順に約定する
     3. standby（返金/ロック解除済み）もその時点の残高・譲渡可能口数・カタギ・ペア上限で遅延評価し、
        まず残存ペア相殺分を、続いてバンド余白分を約定する
-    """
+
+    abs_bands（#462）: band_abs ノード ID → (H_min, H_max) のマップ。これらのノードの残り枠は net_delta ではなく
+    実行中の保有口数 H から都度導出する（売り残 max(0, H − H_min)・買い残 max(0, H_max − H)）。
+    ペア相殺は H を変えないのに caps をシフトすると残枠が水増し・目減りし、その後の片側精算で H が
+    [H_min, H_max] を逸脱しうるため、band_abs ノードは caps の加減算から除外して H から導出する。"""
     sell_caps = dict(node_sell_caps)
     buy_caps = dict(node_buy_caps)
+    abs_bands = dict(abs_bands) if abs_bands else {}
+    # band_abs ノードは caps から外し、残枠を実行中の H から導出する（#462）
+    for nid in abs_bands:
+        sell_caps.pop(nid, None)
+        buy_caps.pop(nid, None)
     cash = max(0, owner_cash)
     holdings = max(0, owner_holdings)
     cash_map = dict(bidder_cash) if bidder_cash is not None else None
@@ -403,8 +417,29 @@ def allocate_band_auction_netting(
     def eligible(bidder: int) -> bool:
         return eligible_bidders is None or bidder in eligible_bidders
 
-    def chain_cap(caps: Mapping[int, int], chain_ids: tuple[int, ...]) -> int:
-        return min((caps.get(nid, 0) for nid in chain_ids), default=0)
+    def sell_room_of(nid: int) -> int:
+        """ノードの売り側残り枠。band_abs は実行中の保有口数 H から導出する（#462）。"""
+        if nid in abs_bands:
+            h_min = abs_bands[nid][0]
+            return max(0, holdings - h_min) if h_min is not None else total_units
+        return sell_caps.get(nid, 0)
+
+    def buy_room_of(nid: int) -> int:
+        """ノードの買い側残り枠。band_abs は実行中の保有口数 H から導出する（#462）。"""
+        if nid in abs_bands:
+            h_max = abs_bands[nid][1]
+            return max(0, h_max - holdings) if h_max is not None else total_units
+        return buy_caps.get(nid, 0)
+
+    def rel_ids(node_ids: Sequence[int]) -> tuple[int, ...]:
+        """caps を加減算する対象（band_abs ノードを除く。#462）。"""
+        return tuple(nid for nid in node_ids if nid not in abs_bands)
+
+    def sell_chain_cap(chain_ids: tuple[int, ...]) -> int:
+        return min((sell_room_of(nid) for nid in chain_ids), default=0)
+
+    def buy_chain_cap(chain_ids: tuple[int, ...]) -> int:
+        return min((buy_room_of(nid) for nid in chain_ids), default=0)
 
     def consume(
         caps: dict[int, int],
@@ -413,7 +448,7 @@ def allocate_band_auction_netting(
         chain_ids: tuple[int, ...],
         units: int,
     ) -> None:
-        _shift_band_caps(caps, other_caps, chain_ids, units, total_units)
+        _shift_band_caps(caps, other_caps, rel_ids(chain_ids), units, total_units)
         for nid in chain_ids:
             consumed[nid] = consumed.get(nid, 0) + units
 
@@ -438,11 +473,11 @@ def allocate_band_auction_netting(
             shared = set(b.bid.chain_ids) & set(s.bid.chain_ids)
             b_only = tuple(nid for nid in b.bid.chain_ids if nid not in shared)
             s_only = tuple(nid for nid in s.bid.chain_ids if nid not in shared)
-            buy_cap = _band_buy_bid_cap(b, sell_caps, b_only, buy_room, cash_map)
+            buy_cap = _band_buy_bid_cap(b, sell_room_of, b_only, buy_room, cash_map)
             if buy_cap <= 0:
                 i += 1
                 continue
-            sell_cap = _band_sell_bid_cap(s, buy_caps, s_only, transferable, sell_room)
+            sell_cap = _band_sell_bid_cap(s, buy_room_of, s_only, transferable, sell_room)
             if sell_cap <= 0:
                 j += 1
                 continue
@@ -451,8 +486,9 @@ def allocate_band_auction_netting(
                 break  # buy_cap > 0 かつ sell_cap > 0 なので確実にオーナーのネットキャッシュ制約（以降のペアはさらに不利）
             b.rem -= won
             s.rem -= won
-            _shift_band_caps(sell_caps, buy_caps, b_only, won, total_units)
-            _shift_band_caps(buy_caps, sell_caps, s_only, won, total_units)
+            # ペアは net_delta も保有口数 H も変えない。band_abs ノードは caps をシフトせず H から導出する（#462）
+            _shift_band_caps(sell_caps, buy_caps, rel_ids(b_only), won, total_units)
+            _shift_band_caps(buy_caps, sell_caps, rel_ids(s_only), won, total_units)
             for nid in b.bid.chain_ids:
                 consumed_sell[nid] = consumed_sell.get(nid, 0) + won
             for nid in s.bid.chain_ids:
@@ -476,7 +512,7 @@ def allocate_band_auction_netting(
         for w in sorted(buys, key=lambda x: (-x.bid.unit_price, x.bid.bid_id)):
             if w.rem <= 0 or not eligible(w.bid.bidder):
                 continue
-            cap = min(w.rem, chain_cap(sell_caps, w.bid.chain_ids), holdings)
+            cap = min(w.rem, sell_chain_cap(w.bid.chain_ids), holdings)
             if w.bid.unit_price > 0 and buy_room is not None:
                 cap = min(cap, max(0, buy_room.get(w.bid.bidder, 0)) // w.bid.unit_price)
             if cash_map is not None and w.standby and w.bid.unit_price > 0:
@@ -499,7 +535,7 @@ def allocate_band_auction_netting(
         for w in sorted(sells, key=lambda x: (x.bid.unit_price, x.bid.bid_id)):
             if w.rem <= 0 or not eligible(w.bid.bidder):
                 continue
-            cap = min(w.rem, chain_cap(buy_caps, w.bid.chain_ids), total_units - holdings)
+            cap = min(w.rem, buy_chain_cap(w.bid.chain_ids), total_units - holdings)
             if transferable is not None:
                 cap = min(cap, transferable.get(w.bid.bidder, 0))
             if w.bid.unit_price > 0:
