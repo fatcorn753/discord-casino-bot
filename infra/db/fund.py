@@ -351,6 +351,8 @@ class FundRepo(ScopedRepo, IFundRepo):
             holdings = self._holdings(guild_id, owner_id)
             aum = fund_mod.aum_of(float(f["cash"]), holdings, prices)
             nav = fund_mod.nav_per_unit(aum, float(f["total_units"]))
+            if nav <= 0:
+                return False, fail("fund_nav_zero")
             new_units = float(amount) / nav
             self._account.apply(guild_id, investor_id, -amount, f"ファンド購入:{f['company_name']}", kind="fund_buy")
             new_cash = float(f["cash"]) + float(amount)
@@ -413,7 +415,9 @@ class FundRepo(ScopedRepo, IFundRepo):
             aum = fund_mod.aum_of(cash, holdings, prices)
             total_units = float(f["total_units"])
             nav = fund_mod.nav_per_unit(aum, total_units)
-            gross = sell_units * nav
+            # 真の NAV なので原理的には gross <= aum だが、浮動小数点誤差で実資産を超えて
+            # 払い戻さないよう aum でクランプする（ペリカの無からの生成を防止）
+            gross = min(sell_units * nav, aum)
             if cash >= gross:
                 new_cash = cash - gross
                 spread_cost = 0.0
@@ -633,6 +637,9 @@ class FundRepo(ScopedRepo, IFundRepo):
         holdings = self._holdings(guild_id, oid)
         aum = fund_mod.aum_of(float(f["cash"]), holdings, prices)
         nav = fund_mod.nav_per_unit(aum, float(f["total_units"]))
+        if nav <= 0:
+            # NAV が 0 のファンドには積立できない（課金せず安全にスキップ）
+            return
         new_units = float(amount) / nav
         self._account.apply(guild_id, uid, -amount, f"ファンド購入:積立NISA({f['company_name']})", kind="fund_buy")
         self._conn.execute(

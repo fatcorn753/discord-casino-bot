@@ -48,6 +48,7 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "fund_not_found": "そのファンドは見つかりませんでした。",
     "fund_katagi_only": "借金・延滞・ブラックリストがない（カタギの）状態でのみファンドを購入できます。",
     "fund_min_buy": lambda p: f"ファンドの購入は {p['min']:,}ペリカ からです。",
+    "fund_nav_zero": "基準価額が 0 のため、いまはこのファンドを購入できません。",
     "fund_sip_range": lambda p: f"毎日積立額は {p['min']:,}〜{p['max']:,}ペリカ（解除は 0）で指定してください。",
     "schedule_invalid": "予約時刻の形式が読めませんでした。例: `+30m` / `2時間` / `21:30` / `12/16 09:00`",
     "schedule_too_soon": "予約時刻は現在時刻より 1分以上先を指定してください。",
