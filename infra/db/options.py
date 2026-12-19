@@ -519,8 +519,10 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 )
             else:
                 rows = self._all(
-                    "SELECT id, guild_id, user_id, kind, units, strike FROM options "
-                    "WHERE status = 'active' AND symbol = ? AND kind != 'pair'",
+                    "SELECT o.id, o.guild_id, o.user_id, o.kind, o.side, o.units, o.strike, "
+                    "COALESCE(sm.margin, 0) AS margin FROM options AS o "
+                    "LEFT JOIN option_short_margins AS sm ON o.id = sm.option_id "
+                    "WHERE o.status = 'active' AND o.symbol = ? AND o.kind != 'pair'",
                     (symbol,),
                 )
                 for r in rows:
@@ -537,22 +539,57 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             )
 
     def _merge_option_row(self, r: dict, symbol: str, ratio: int, price_mult: float, current_price: float) -> None:
+        """1行分の株式併合反映。端数はイントリンシック価値で現金精算し、端数だけの建玉は消却する（#467）。
+
+        従来は units < ratio の建玉を units = 1 のまま残していたため、strike だけが ratio 倍になり
+        想定元本が実質 ratio 倍に膨張していた。買い建玉の端数は保有者へ現金精算し、売り建玉の端数は
+        イントリンシック価値での買い戻しとして証拠金から精算する（不足は借金）。建玉の更新・消却を
+        先に済ませてから精算する（先に owe_for すると、強制執行がこの建玉を二重に決済してしまう）。
+        """
         units = int(r["units"])
-        new_units = max(1, units // ratio) if units >= ratio else 1
-        rem = units - new_units * ratio if units >= ratio else 0
+        new_units, rem = divmod(units, ratio)
+        strike = float(r["strike"])
+        guild_id, user_id = int(r["guild_id"]), int(r["user_id"])
+        cash = 0
+        back = 0
         if rem > 0:
-            strike = float(r["strike"])
             intrinsic = max(0.0, current_price - strike) if r["kind"] == "call" else max(0.0, strike - current_price)
             cash = round(intrinsic * rem / market_mod.UNIT)
-            if cash > 0:
-                self._account.apply(
-                    int(r["guild_id"]),
-                    int(r["user_id"]),
-                    cash,
-                    f"株式併合オプション端数精算:{symbol}",
-                    kind="option_payout",
+        part_margin = 0
+        if r["side"] == "short":
+            margin = int(r["margin"])
+            part_margin = round(margin * rem / units) if rem > 0 else 0
+            back = part_margin - cash
+        if new_units == 0:
+            # 端数のみの建玉は、精算して消却する（units = 1 のまま残すと想定元本が膨張する・#467）
+            paid = max(0, back) if r["side"] == "short" else cash
+            status = "exercised" if cash > 0 else "expired"
+            self._conn.execute(sql("options", "settle_option"), (status, paid, current_price, r["id"]))
+            if r["side"] == "short" and rem > 0:
+                # 建玉ごと消却するので、証拠金の行も落とす（margin > 0 制約があるため 0 には更新できない）
+                self._conn.execute("DELETE FROM option_short_margins WHERE option_id = ?", (r["id"],))
+        else:
+            self._conn.execute(
+                "UPDATE options SET spot = ROUND(spot * ?, 2), strike = ROUND(strike * ?, 2), units = ? WHERE id = ?",
+                (price_mult, price_mult, new_units, r["id"]),
+            )
+            if r["side"] == "short" and rem > 0:
+                self._conn.execute(
+                    "UPDATE option_short_margins SET margin = ? WHERE option_id = ?",
+                    (max(1, int(r["margin"]) - part_margin), r["id"]),
                 )
-        self._conn.execute(
-            "UPDATE options SET spot = ROUND(spot * ?, 2), strike = ROUND(strike * ?, 2), units = ? WHERE id = ?",
-            (price_mult, price_mult, new_units, r["id"]),
-        )
+        if r["side"] == "short":
+            if back > 0:
+                self._account.apply(
+                    guild_id, user_id, back, f"株式併合オプション端数精算:{symbol}", kind="option_buyback"
+                )
+            elif back < 0:
+                self._debt.owe_for(guild_id, user_id, -back, f"株式併合オプション端数精算:{symbol}")
+        elif cash > 0:
+            self._account.apply(
+                guild_id,
+                user_id,
+                cash,
+                f"株式併合オプション端数精算:{symbol}",
+                kind="option_payout",
+            )
