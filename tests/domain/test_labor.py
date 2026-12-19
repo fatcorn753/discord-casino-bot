@@ -256,7 +256,8 @@ def test_hire_costs_the_contract_fee_and_sets_a_one_day_term(eco):
     assert eco.labor.labor_hire(U, "bogus", T0, DAY)[0] is False
 
 
-def test_workers_earn_while_idle_up_to_the_stock_limit(eco):
+def test_workers_earn_while_idle_only_inside_the_contract(eco):
+    """放置しても稼げるのは、契約のあいだだけ（#464）。切れてからの無契約の時間は、稼ぎに数えない。"""
     eco.wallet.credit(U, 5_000, "テスト")
     eco.labor.labor_hire(U, "miner", T0, DAY)
     eco.labor.labor_hire(U, "miner", T0, DAY)  # 1時間 2ペリカ（作業員の稼ぎ）
@@ -264,8 +265,12 @@ def test_workers_earn_while_idle_up_to_the_stock_limit(eco):
     assert s["rate"] == 2 and s["idle_pending"] == 4 and s["pot_total"] == 4
     assert eco.labor.labor_collect(U, T0 + 2 * H, DAY) == 4
     eco.labor.labor_collect(U, T0 + 2 * H, DAY)
-    assert eco.labor.labor_collect(U, T0 + 100 * H, DAY) == int(2 * lab.STOCK_HOURS)
-    assert eco.labor.labor_state(U, T0 + 100 * H, DAY)["earned_total"] == 4 + 48
+    # 100時間後: 契約は T0+24H で切れているので、数える窓（直近 STOCK_HOURS）は まるごと無契約の時間。稼ぎは 0
+    assert eco.labor.labor_collect(U, T0 + 100 * H, DAY) == 0
+    s = eco.labor.labor_state(U, T0 + 100 * H, DAY)
+    assert s["earned_total"] == 4  # 無契約の時間は、稼ぎに足されない
+    assert s["workers"] == 2  # 自動更新オンなら、契約は いまから更新される
+    assert eco.wallet.balance(U) == 5_000 - 800 + 4 - 800  # 更新料 2人分は、手元から引かれる
 
 
 def test_idle_income_is_taxed_for_debt_and_counts_for_ranking(eco):
@@ -432,7 +437,7 @@ def test_settle_plan_no_renewals_needed():
 def test_settle_plan_renews_from_pot_then_balance():
     now = T0 + 5 * H
     w = [worker(1, "miner", T0 + H)]  # 契約は、1時間で切れた
-    plan = lab.settle_plan(w, True, T0, now, 0, 0)  # 払えない（稼ぎも手元も 0）… 更新前の稼ぎは、貯まらない
+    plan = lab.settle_plan(w, True, T0, now, 0, 0)  # 払えない（手元 0。切れるまでの稼ぎ 1 が原資に入っても、足りない）
     assert plan["removed"] == [1] and plan["renewed"] == [] and plan["gain"] == 1  # 切れるまでの1時間分だけ稼いだ
     paid_pot = lab.settle_plan(
         [worker(1, "miner", T0 + H), worker(2, "miner", T0 + 9 * H)],
@@ -445,7 +450,9 @@ def test_settle_plan_renews_from_pot_then_balance():
     assert paid_pot["renewed"] == [(1, now + W)] and paid_pot["pot_spent"] == FEE["miner"]
     assert paid_pot["balance_spent"] == 0
     paid_bal = lab.settle_plan(w, True, T0, now, 100, 1_000)
-    assert paid_bal["pot_spent"] == 100 and paid_bal["balance_spent"] == FEE["miner"] - 100
+    assert (
+        paid_bal["pot_spent"] == 101 and paid_bal["balance_spent"] == FEE["miner"] - 101
+    )  # 切れるまでの1時間の稼ぎ 1 も、更新原資に数える（#464）
     assert paid_bal["removed"] == []
 
 
@@ -493,8 +500,8 @@ def test_renewal_fee_comes_from_balance_when_the_pot_is_empty(eco):
     eco.labor.labor_collect(U, now, DAY)
     assert eco.labor.labor_state(U, now, DAY)["excavator"] == 1
     assert eco.wallet.balance(U) == 5_000 - fee + int(
-        3.75 * 24
-    )  # 手元から契約料が引かれ、更新した作業員の、24時間分の稼ぎが入る
+        3.75 * 23
+    )  # 手元から契約料が引かれる。稼ぎは 契約内の23時間分（窓にかかる分）だけで、それが更新料に充てられる（#464）
     assert any(
         "契約の更新" in r["reason"] for r in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))
     )
