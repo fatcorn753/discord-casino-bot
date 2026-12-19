@@ -181,12 +181,15 @@ def premium_ok(premium: float) -> bool:
 
 
 def auto_unit_price(parent_effective_units: int, parent_unit_price: int, units: int) -> int:
-    """(親の残口数 × 親の単価) ÷ 指定口数 を切り上げ整数で算出する。"""
+    """(親の残口数 × 親の単価) ÷ 指定口数 を切り上げ整数で算出する。
+
+    親の実効口数か単価が 0 で総額が 0 に退化するときは ValueError を送出する
+    （#462: 実効 0 口の親から単価 0 の子枠を自動生成しない）。units <= 0 も同様に無効。"""
     if units <= 0:
         raise ValueError("units must be positive")
     total_value = max(0, parent_effective_units) * max(0, parent_unit_price)
     if total_value <= 0:
-        return 0
+        raise ValueError("parent total value must be positive")
     return (total_value + units - 1) // units
 
 
@@ -547,6 +550,22 @@ def _parent_effective_units(parent_chain: Sequence[OfferFrame], seller_units: in
     return effective_sell_units(parent_chain, seller_units)
 
 
+def _resolve_auto_price(parent: OfferFrame, parent_eff: int | None, units_specified: int | None) -> Outcome[int]:
+    """同じ向きの直接の親からの単価解決（口数指定ありは auto_unit_price、省略は単純継承）。
+
+    #462: 親の実効口数か単価が 0 で自動算出が単価 0 に退化するときは、単価 0 の枠を作らず
+    親単価の単純継承へ安全にフォールバックする（親単価も 0 のときは単価の明示を求める）。"""
+    if parent.unit_price is None:
+        return False, fail("kyosai_frame_price_required")
+    if units_specified is None:
+        return True, parent.unit_price
+    if (parent_eff or 0) <= 0 or parent.unit_price <= 0:
+        if parent.unit_price <= 0:
+            return False, fail("kyosai_frame_price_required")
+        return True, parent.unit_price
+    return True, auto_unit_price(parent_eff or 0, parent.unit_price, units_specified)
+
+
 def _resolve_create_price(
     *,
     side: OfferSide,
@@ -559,6 +578,7 @@ def _resolve_create_price(
     """作成時の単価を決める。band / band_abs は None 固定。
 
     - 直接の親が同じ向きなら、口数指定ありは auto_unit_price（総額保存の切り上げ）、省略は単純継承
+      （親の実効口数・単価が 0 で自動算出が退化するときは親単価の単純継承へフォールバック。#462）
     - 直接の親が band / band_abs なら、バンドを透過した最近接の同じ向きの祖先から単純継承（自動倍増はしない）
     - 同じ向きの祖先がいない・直接の親が逆向きなら単価の入力が必須
     """
@@ -573,12 +593,10 @@ def _resolve_create_price(
         if parent is None:
             return False, fail("kyosai_frame_price_required")
         if parent.side == side:
-            if parent.unit_price is None:
-                return False, fail("kyosai_frame_price_required")
-            if units_specified is not None:
-                resolved = auto_unit_price(parent_eff or 0, parent.unit_price, units_specified)
-            else:
-                resolved = parent.unit_price
+            ok_auto, resolved = _resolve_auto_price(parent, parent_eff, units_specified)
+            if not ok_auto or isinstance(resolved, Failure):
+                assert isinstance(resolved, Failure)
+                return False, resolved
         else:
             anc = _nearest_same_side_ancestor(parent_chain or (), side)
             if anc is None or anc.unit_price is None:

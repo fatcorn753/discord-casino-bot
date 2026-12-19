@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from domain import kyosai, kyosai_auction, p2p
+from domain import kyosai, kyosai_auction, p2p, teiai
 from domain.errors import Outcome, fail
 from domain.ports.contracts import (
     KyosaiBuyableOffer,
@@ -191,6 +191,15 @@ def _buy_entries(
 
 
 class KyosaiRepo(Base):
+    def _is_katagi_readonly_for(self, guild_id: int, user_id: int, now: float) -> bool:
+        """参照専用のカタギ判定（#463）。with self._lock: だけで動く読み取り系メソッドから呼ぶため、
+        借金の照会に debt_readonly を使い、tx() 外で利息計上・自動差し押さえの書き込みを走らせない
+        （debt_readonly は自身の tx() 内で完結するので conn.in_transaction は False のまま）。"""
+        return (
+            self._status_reader.status_for(guild_id, user_id, now) == teiai.KATAGI
+            and self._account.debt_readonly(guild_id, user_id) == 0
+        )
+
     def _collect_seller_buyable(
         self,
         guild_id: int,
@@ -386,7 +395,7 @@ class KyosaiRepo(Base):
                 by_buyer.setdefault(r["seller"], []).append(r)
             offers: list[KyosaiSellableOffer] = []
             for buyer, buyer_rows in by_buyer.items():
-                if not self._is_katagi_for(gid, buyer, now):
+                if not self._is_katagi_readonly_for(gid, buyer, now):
                     continue
                 budget = self._account.raw_balance(gid, buyer)
                 forest = kyosai.build_offer_forest(buyer_rows, now)
@@ -440,7 +449,7 @@ class KyosaiRepo(Base):
                 forest = kyosai.build_offer_forest(owner_rows, now)
                 owner_units = self.units_of_for(gid, owner)
                 owner_cash = self._account.raw_balance(gid, owner)
-                katagi = self._is_katagi_for(gid, owner, now)
+                katagi = self._is_katagi_readonly_for(gid, owner, now)
                 # #239: 売り気配の実効口数は譲渡可能口数（保有 − ロック）で絞る
                 for frame, eff in _public_fixed_entries(
                     forest, owner_units, owner_cash, now, sell_holdings=self.transferable_units_of_for(gid, owner)
@@ -687,7 +696,11 @@ class KyosaiRepo(Base):
                 continue
             forest = kyosai.build_offer_forest(owner_rows, now)
             for frame, eff in _public_fixed_entries(
-                forest, self.units_of_for(gid, owner), self._account.raw_balance(gid, owner), now
+                forest,
+                self.units_of_for(gid, owner),
+                self._account.raw_balance(gid, owner),
+                now,
+                sell_holdings=self.transferable_units_of_for(gid, owner),  # #462: 譲渡ロック中の口は売らない
             ):
                 if eff <= 0:
                     continue
@@ -729,7 +742,8 @@ class KyosaiRepo(Base):
         """事後交差した売り枠と買い枠を幾何平均単価で約定させる（できなければ None）。双方へお知らせを送る。"""
         (s_frame, _s_eff, s_chain), (b_frame, _b_eff, b_chain), price = pair
         seller, buyer = s_frame.seller, b_frame.seller
-        sell_cap = kyosai.effective_sell_units(s_chain, self.units_of_for(gid, seller))
+        # #462: 売り側の実効は譲渡可能口数（保有 − 逆競り入札のロック）で計算し、ロック中の口の二重売りを防ぐ
+        sell_cap = kyosai.effective_sell_units(s_chain, self.transferable_units_of_for(gid, seller))
         buy_cap = kyosai.effective_buy_units(
             b_chain, self.units_of_for(gid, buyer), self._account.raw_balance(gid, buyer), b_frame.unit_price
         )

@@ -3144,3 +3144,303 @@ def test_post_cross_after_teiai_auction_tick_skips_when_gate_locked(eco):
     assert any(e["event"] == "sold" and e["top_bidder"] == B for e in events)
     assert units(eco, B) == 100 and units(eco, A) == 0
     assert eco.db.conn.execute("SELECT COUNT(*) FROM kyosai_offer_trades").fetchone()[0] == 0
+
+
+# ----------------------------- #462・#463 の回帰テスト ----------------------------- #
+def test_post_cross_scan_respects_reverse_auction_locks_and_settlement_does_not_crash(eco):
+    """#462-1: 逆競りで全口を譲渡ロックした人の公開売り枠を、事後交差スキャンが二重売却しない。
+    ロック中の口をスキャンが売ってしまうと、後の逆競り精算の口の移動で CHECK (units >= 0) 違反になる。"""
+    _bal(eco, B, 100_000)
+    _bal(eco, C, 100_000)
+    give(eco, A, 10)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, c_buy = create(
+        C,
+        NOW,
+        max_delta=10,
+        unit_price=200,
+        target=kyosai.PUBLIC_TARGET,
+        side=kyosai.SIDE_BUY,
+        expiration=NOW + 7 * DAY,
+    )
+    _, board = create(
+        B,
+        NOW,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    ok, res = eco.kyosai.kyosai_offer_ask(A, board.id, 90, 10, NOW)
+    assert ok and res["locked_units"] == 10
+    assert eco.kyosai.transferable_units_of_for(G, A) == 0
+    _, a_sell = create(A, NOW, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 7 * DAY)
+    # 作成時の即時交差も譲渡可能口数 0 なので約定しない
+    assert eco.kyosai.kyosai_offer_cross(A, a_sell.id, NOW) == []
+    # 事後交差スキャンもロック中の口を売らない（修正前はここで A の 10口 が C へ二重売却されていた）
+    assert eco.kyosai.kyosai_post_cross_scan(NOW + 1) == []
+    assert units(eco, A) == 10
+    assert eco.db.conn.execute("SELECT COUNT(*) FROM kyosai_offer_trades").fetchone()[0] == 0
+    # 逆競りの締切精算でロックが解除されて A→B へ 10口 が移り、CHECK 違反（IntegrityError）にならない
+    settled = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
+    assert len(settled) == 1 and settled[0]["status"] == "settled" and settled[0]["sold_units"] == 10
+    assert units(eco, A) == 0 and units(eco, B) == 10
+
+
+def test_child_offer_auto_price_falls_back_to_parent_price_when_parent_effective_zero(eco):
+    """#462-3: 親の実効口数が 0 のとき、口数指定＋単価省略の子枠は単価 0 に退化せず親単価を継承する。"""
+    create = eco.kyosai.kyosai_offer_frame_create
+    # A は口を 1 つも持たない（親の実効口数 0）。作成時の保有チェックはないので親枠は作れる
+    _, parent = create(A, NOW, min_delta=-10, unit_price=100, target=kyosai.PUBLIC_TARGET)
+    ok, child = create(A, NOW, parent_id=parent.id, min_delta=-5, target=kyosai.PUBLIC_TARGET)
+    assert ok and child.unit_price == 100  # 修正前は自動算出が 0 に退化して単価 0 の子枠ができていた
+    ok2, child2 = create(A, NOW, parent_id=parent.id, min_delta=-3, unit_price=250, target=kyosai.PUBLIC_TARGET)
+    assert ok2 and child2.unit_price == 250  # 明示単価はそのまま通る
+
+
+def test_child_offer_auto_price_rejects_when_parent_price_zero(eco):
+    """#462-3: 親単価が 0 のとき自動算出は単価 0 に退化するので、単価省略＋口数指定の子枠はエラーにする。"""
+    give(eco, A, 10)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, parent = create(A, NOW, min_delta=-10, unit_price=0, target=kyosai.PUBLIC_TARGET)
+    ok, why = create(A, NOW, parent_id=parent.id, min_delta=-5, target=kyosai.PUBLIC_TARGET)
+    assert not ok and why.code == "kyosai_frame_price_required"
+
+
+def test_pair_reservation_counts_each_payment_direction_separately(eco):
+    """#462-4: ペア日次上限の予約額は支払方向ごとに集計する（逆方向の入札まで差し引かない）。
+    入札者 SL が枠作成者 OWN の盤に買い入札（SL→OWN の支払い）と売り入札（OWN→SL の支払い）を両方持つとき、
+    買い方向の予約はエスクローだけ・売り方向の予約は代金見込みだけを数える。"""
+    OWN, SL = 5, 6
+    _bal(eco, OWN, 100_000)
+    _bal(eco, SL, 100_000)
+    give(eco, OWN, 20)
+    give(eco, SL, 20)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, sell_board = create(
+        OWN, NOW, min_delta=-10, unit_price=100, auction=True, target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600
+    )
+    _, reverse_board = create(
+        OWN,
+        NOW,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    ok, _ = eco.kyosai.kyosai_offer_bid(SL, sell_board.id, 100, 3, NOW)  # SL→OWN のエスクロー 300
+    assert ok
+    ok, _ = eco.kyosai.kyosai_offer_ask(SL, reverse_board.id, 90, 4, NOW + 1)  # OWN→SL の代金見込み 360
+    assert ok
+    assert eco.kyosai._seller_pair_active_reserved(G, OWN, SL, side="buy") == 300
+    assert eco.kyosai._seller_pair_active_reserved(G, OWN, SL, side="sell") == 360
+    assert eco.kyosai._seller_pair_active_reserved_outside_board(G, OWN, SL, reverse_board.id, side="buy") == 300
+    assert eco.kyosai._seller_pair_active_reserved_outside_board(G, OWN, SL, sell_board.id, side="sell") == 360
+
+
+def test_ask_pair_limit_ignores_reverse_direction_reservations(eco):
+    """#462-4: 逆競りの売り入札時、入札者が同じ枠作成者へ払う買い入札のエスクローは
+    枠作成者（支払う側）のペア上限から差し引かれない（修正前は方向混同で拒否されていた）。"""
+    OWN, SL = 5, 6
+    _bal(eco, OWN, 100_000)
+    _bal(eco, SL, 100_000)
+    give(eco, OWN, 20)
+    give(eco, SL, 20)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, sell_board = create(
+        OWN, NOW, min_delta=-10, unit_price=100, auction=True, target=kyosai.PUBLIC_TARGET, expiration=NOW + 3600
+    )
+    # SL が OWN の売り競り盤に買い入札（SL→OWN 方向のエスクロー 100）。これが OWN の支払上限を食うと誤判定のもと
+    assert eco.kyosai.kyosai_offer_bid(SL, sell_board.id, 100, 1, NOW)[0]
+    # OWN の対 SL 支払上限ちょうどの代金見込みなら、逆方向の予約を数えなければちょうど通る
+    limit_o = eco.kyosai._pair_limit_for(G, OWN, NOW + 2)
+    _, reverse_board = create(
+        OWN,
+        NOW + 1,
+        max_delta=10,
+        unit_price=limit_o,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    ok, res = eco.kyosai.kyosai_offer_ask(SL, reverse_board.id, limit_o, 1, NOW + 2)
+    assert ok and res["unit_price"] == limit_o
+
+
+def test_board_stats_treat_band_abs_like_band(eco):
+    """#462-4: band_abs 競り盤の代表単価も band と同じく買い入札側の最高単価で集計する
+    （修正前は ELSE MAX(b.unit_price) に落ちて売り入札の高単価が代表値になっていた）。"""
+    _bal(eco, B, 100_000)
+    _bal(eco, C, 100_000)
+    give(eco, A, 10)
+    give(eco, C, 10)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, board = create(
+        A,
+        NOW,
+        min_delta=0,
+        max_delta=20,
+        side=kyosai.SIDE_BAND_ABS,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, sc = create(
+        A,
+        NOW,
+        parent_id=board.id,
+        min_delta=-5,
+        unit_price=100,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, bc = create(
+        A,
+        NOW,
+        parent_id=board.id,
+        max_delta=5,
+        unit_price=500,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    assert eco.kyosai.kyosai_offer_bid(B, sc.id, 100, 5, NOW)[0]  # 買い入札 100
+    assert eco.kyosai.kyosai_offer_ask(C, bc.id, 500, 5, NOW + 1)[0]  # 売り入札 500
+    # 代表単価は買い入札側の最高 100（両サイド合算の最大 500 ではない）
+    assert eco.kyosai._board_stats_for(G, {board.id}) == {board.id: (2, 100)}
+
+
+def test_readonly_offer_listings_leave_no_open_transaction(eco):
+    """#463: 売る板・気配板（with self._lock: のみで動く参照系）が、借金照会に伴う書き込み
+    （利息計上・行の整理）を tx() 外に未コミットで残さない。"""
+    _bal(eco, A, 100_000)
+    _bal(eco, B, 100_000)
+    give(eco, B, 10)
+    create = eco.kyosai.kyosai_offer_frame_create
+    create(
+        A, NOW, max_delta=5, unit_price=100, side=kyosai.SIDE_BUY, target=kyosai.PUBLIC_TARGET, expiration=NOW + 7 * DAY
+    )
+    create(B, NOW, min_delta=-5, unit_price=100, target=kyosai.PUBLIC_TARGET, expiration=NOW + 7 * DAY)
+    # 借金照会が書き込みを起こす状態（debt=0 の残存行: 照会時に行整理の DELETE が走る）
+    with eco.db.tx():
+        eco.wallet.balance(A)
+        eco.db.conn.execute(
+            "INSERT INTO teiai_debts (guild_id, user_id, debt, principal, interest_at, bank_claim) "
+            "VALUES (?, ?, 0, 0, ?, 0)",
+            (G, A, NOW - 2 * DAY),
+        )
+    assert eco.db.conn.in_transaction is False
+    eco.kyosai.kyosai_sellable_offers(B, NOW)
+    assert eco.db.conn.in_transaction is False  # 修正前はここで True（tx() 外の書き込みが残留）
+    eco.kyosai.kyosai_depth_quotes(NOW)
+    assert eco.db.conn.in_transaction is False
+
+
+def test_band_abs_auction_netting_keeps_holdings_within_absolute_band(eco):
+    """#462: band 競り盤のネッティング精算で、band_abs 祖先の絶対バンド [H_min, H_max] を保有口数 H が逸脱しない。
+    入札から締切までの間に H が増えて真の買い残が縮んでいても、ペア相殺時の caps シフトで水増しされた
+    残枠で過剰約定しない（修正前は H=13 のところ売り入札が 5口 約定して H=18 > H_max=15 になった）。"""
+    D, E = 4, 7
+    _bal(eco, A, 100_000)
+    for uid in (B, C, D, E):
+        _bal(eco, uid, 100_000)
+    give(eco, A, 10)
+    for uid in (C, D, E):
+        give(eco, uid, 20)
+    create = eco.kyosai.kyosai_offer_frame_create
+    _, root = create(
+        A,
+        NOW,
+        min_delta=-100,
+        max_delta=100,
+        side=kyosai.SIDE_BAND,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7 * DAY,
+    )
+    _, board = create(
+        A,
+        NOW,
+        parent_id=root.id,
+        min_delta=-10,
+        max_delta=10,
+        side=kyosai.SIDE_BAND,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, ba = create(
+        A,
+        NOW,
+        parent_id=board.id,
+        min_delta=5,
+        max_delta=15,
+        side=kyosai.SIDE_BAND_ABS,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, sc = create(
+        A,
+        NOW,
+        parent_id=ba.id,
+        min_delta=-5,
+        unit_price=200,
+        side=kyosai.SIDE_SELL,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, bc = create(
+        A,
+        NOW,
+        parent_id=board.id,
+        max_delta=5,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, bc2 = create(
+        A,
+        NOW,
+        parent_id=ba.id,
+        max_delta=10,
+        unit_price=100,
+        side=kyosai.SIDE_BUY,
+        auction=True,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 3600,
+    )
+    _, fixbuy = create(
+        A,
+        NOW,
+        parent_id=root.id,
+        max_delta=10,
+        unit_price=50,
+        side=kyosai.SIDE_BUY,
+        auction=False,
+        target=kyosai.PUBLIC_TARGET,
+        expiration=NOW + 7 * DAY,
+    )
+    # 入札: B が sc 経由で買い入札 200×3、C が bc 経由で売り入札 100×3、D が bc2 経由で売り入札 100×5
+    assert eco.kyosai.kyosai_offer_bid(B, sc.id, 200, 3, NOW)[0]
+    assert eco.kyosai.kyosai_offer_ask(C, bc.id, 100, 3, NOW + 1)[0]
+    assert eco.kyosai.kyosai_offer_ask(D, bc2.id, 100, 5, NOW + 1)[0]
+    # 締切までに A が別の買い定価枠で 3口 買い、H が 10→13 に増える（band_abs の真の買い残は 15−13=2 に縮む）
+    ok, _ = eco.kyosai.kyosai_offer_sell(E, fixbuy.id, 3, NOW + 2)
+    assert ok and units(eco, A) == 13
+    # 締切のネッティング精算: ペア B×C が 3口（H 不変）、D の売り入札は真の買い残 2口 までしか約定しない
+    settled = eco.kyosai.kyosai_settle_offer_auctions(NOW + 3601)
+    assert len(settled) == 1 and settled[0]["status"] == "settled"
+    d_row = _ask_row(eco, D, board.id)
+    assert d_row["won_units"] == 2 and d_row["status"] == "partial"  # 修正前は 5口 約定していた
+    assert units(eco, A) == 15  # H は絶対バンド [5, 15] の内側に収まる（修正前は 18 で逸脱）
