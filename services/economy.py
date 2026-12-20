@@ -3,7 +3,7 @@
 import datetime
 from dataclasses import dataclass, field
 
-from domain import living_cost
+from domain import living_cost, teiai
 from domain import missions as missions_mod
 from domain.earnings import MemoInfo
 from domain.errors import Notice
@@ -120,9 +120,11 @@ class EconomyService:
         stats = wallet.stats(target_id) if target_id == viewer_id else wallet.peek_stats(target_id)
         if stats is None:
             return None
-        # display_status は借金の利息（トイチ）を計上してから数えるので、純資産より先に読む
-        display_status = wallet.display_status(target_id)
+        # 利息（トイチ）を反映したうえで B/S を1回だけ集計し、富豪判定・現物・債券もその結果から使い回す（#471）
+        wallet.accrue_debts()
         ranked = self._assets.for_guild(guild_id).net_assets()
+        wealthy = {uid for uid, net, _parts in ranked if net >= teiai.WEALTHY_ASSETS}
+        display_status = wallet.display_status(target_id, wealthy=wealthy)
         mine = next(((i + 1, parts) for i, (uid, _net, parts) in enumerate(ranked) if uid == target_id), None)
         rank = (mine[0], ranked[mine[0] - 1][1], len(ranked)) if mine else None
         groups = asset_groups(mine[1]) if mine else None
@@ -136,8 +138,8 @@ class EconomyService:
             profile=profile,
             has_frozen_equipment=bool(profile["frozen"]) and any(raw[slot] for slot in shop_repo.SLOTS),
             inventory=shop_repo.inventory(target_id),
-            crypto_held=self._crypto.for_guild(guild_id).crypto_values().get(target_id, 0),
-            bonds_held=self._bonds.for_guild(guild_id).bond_values().get(target_id, 0),
+            crypto_held=mine[1].get("crypto", 0) if mine else 0,
+            bonds_held=mine[1].get("bonds", 0) if mine else 0,
             play=self._records.for_guild(guild_id).play_summary(target_id),
         )
 

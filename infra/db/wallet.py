@@ -254,20 +254,28 @@ class WalletRepo(ScopedRepo, IWalletRepo):
     # ------------------------------------------------------------------ #
     # ランキング・統計・履歴                                              #
     # ------------------------------------------------------------------ #
+    def _accrue_debts_in_tx(self, guild_id: int, user_ids: set[int] | None) -> None:
+        targets = (
+            [
+                r["user_id"]
+                for r in self._all("SELECT user_id FROM teiai_debts WHERE guild_id=? AND debt>0", (guild_id,))
+            ]
+            if user_ids is None
+            else user_ids
+        )
+        now = self._now()
+        for uid in targets:
+            self._debt.accrue_debt_interest_for(guild_id, uid, now)
+
+    def accrue_debts(self, user_ids: set[int] | None = None) -> None:
+        """借金がある人の利息（トイチ）を現在時刻まで反映する（B/S 評価は走らせない）。"""
+        with self._db.tx():
+            self._accrue_debts_in_tx(self._g(), user_ids)
+
     def _ranked(self, guild_id: int, user_ids: set[int] | None) -> list[tuple[int, int]]:
         """[(ユーザーID, 純資産)] を多い順に。純資産は B/S と同じ（現金 − 借金 ＋ 預金・株式・信用・債券・オプション・会社・持ち物・馬・貸付などの評価額 − 借入）。"""
         with self._db.tx():
-            targets = (
-                [
-                    r["user_id"]
-                    for r in self._all("SELECT user_id FROM teiai_debts WHERE guild_id=? AND debt>0", (guild_id,))
-                ]
-                if user_ids is None
-                else user_ids
-            )
-            for uid in targets:
-                # 残高表示と同じく、純資産にも溜まった利息（トイチ）を反映する
-                self._debt.accrue_debt_interest_for(guild_id, uid, self._now())
+            self._accrue_debts_in_tx(guild_id, user_ids)
             rows = self._all(
                 "SELECT a.user_id, a.balance - COALESCE(d.debt, 0) AS balance "
                 "FROM accounts a LEFT JOIN teiai_debts d ON d.guild_id=a.guild_id AND d.user_id=a.user_id "

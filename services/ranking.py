@@ -40,8 +40,8 @@ class RankingService:
 
     def net_assets(self, user_ids: set[int] | None = None) -> list[tuple[int, int, dict[str, int]]]:
         """[(ユーザーID, 純資産, 内訳)] を多い順に。"""
-        # 富豪の判定は、借金の利息（トイチ）を計上してから数える。先に呼んで、負債にも利息を反映させる
-        self._wallet.wealthy_ids()
+        # 負債にも溜まった利息（トイチ）を反映してから B/S を1回だけ集計する（#471）
+        self._wallet.accrue_debts(user_ids)
         return self._assets.net_assets(user_ids)
 
     def ranked_assets(self, measure: str, user_ids: set[int] | None = None) -> list[tuple[int, int, dict[str, int]]]:

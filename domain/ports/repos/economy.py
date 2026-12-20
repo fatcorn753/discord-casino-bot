@@ -196,6 +196,10 @@ class IWalletBalanceRepo(IGuildScopedRepo):
 class IWalletRankingReader(IGuildScopedRepo):
     """サーバーの参加者・身分表示・純資産の順位（読み取り）。"""
 
+    def accrue_debts(self, user_ids: set[int] | None = None) -> None:
+        """借金がある人の利息（トイチ）を現在時刻まで反映する（B/S 評価は走らせない）。"""
+        raise NotImplementedError
+
     def wealthy_ids(self) -> set[int]:
         raise NotImplementedError
 
