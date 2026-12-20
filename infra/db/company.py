@@ -933,20 +933,26 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             return out
 
     def _to_bond_views(self, gid: int, rows: list[dict[str, Any]], now: float) -> list[CompanyBondView]:
-        out: list[CompanyBondView] = []
+        if not rows:
+            return []
         settled_owners: set[int] = set()
         for r in rows:
             owner_id = r["owner_id"]
             if owner_id not in settled_owners:
                 self._current(gid, owner_id, now)
                 settled_owners.add(owner_id)
-        for r in rows:
-            fresh = self._one(
-                "SELECT b.*, c.name AS company_name, c.kind AS company_kind "
-                "FROM company_bonds b JOIN companies c ON c.guild_id=b.guild_id AND c.user_id=b.owner_id "
-                "WHERE b.id=? AND b.status IN ('active', 'overdue')",
-                (r["id"],),
-            )
+        ids = [r["id"] for r in rows]
+        placeholders = ",".join("?" for _ in ids)
+        fresh_rows = self._all(
+            "SELECT b.*, c.name AS company_name, c.kind AS company_kind "
+            "FROM company_bonds b JOIN companies c ON c.guild_id=b.guild_id AND c.user_id=b.owner_id "
+            f"WHERE b.id IN ({placeholders}) AND b.status IN ('active', 'overdue')",
+            tuple(ids),
+        )
+        by_id = {r["id"]: r for r in fresh_rows}
+        out: list[CompanyBondView] = []
+        for bid in ids:
+            fresh = by_id.get(bid)
             if fresh is None:
                 continue
             rem = company_mod.bond_remaining(

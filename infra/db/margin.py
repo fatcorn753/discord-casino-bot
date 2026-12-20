@@ -596,6 +596,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                 for side, symbol, units, _entry, _margin in self.margin_positions_for(gid, uid)
                 if symbol in prices
             ]
+            jump = self._jump_map()
             for uid, side, symbol, units in positions:
                 spot = prices[symbol]
                 notional = units * spot / market_mod.UNIT
@@ -605,7 +606,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
                     move: float, uid: int = uid, symbol: str = symbol, spot: float = spot, sign: int = sign
                 ) -> bool:
                     status = self._margin_status_locked_for(
-                        gid, uid, {**prices, symbol: spot * (1 + sign * move)}, jump=self._jump_map()
+                        gid, uid, {**prices, symbol: spot * (1 + sign * move)}, jump=jump
                     )
                     return status["ratio"] is not None and status["ratio"] < market_mod.LOSSCUT_RATIO
 

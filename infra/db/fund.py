@@ -40,12 +40,12 @@ class FundRepo(ScopedRepo, IFundRepo):
 
     def _prices(self) -> dict[str, float]:
         out = {s.key: float(s.start) for s in market_mod.SYMBOLS}
-        for sym in fund_mod.SYMBOLS:
-            row = self._one(
-                "SELECT price FROM market_prices WHERE symbol=? ORDER BY rowid DESC LIMIT 1",
-                (sym,),
-            )
-            if row is not None and float(row["price"]) > 0:
+        for row in self._all(
+            "SELECT symbol, price FROM market_prices "
+            "WHERE rowid IN (SELECT MAX(rowid) FROM market_prices GROUP BY symbol)"
+        ):
+            sym = str(row["symbol"])
+            if sym in out and float(row["price"]) > 0:
                 out[sym] = float(row["price"])
         return out
 
@@ -331,6 +331,39 @@ class FundRepo(ScopedRepo, IFundRepo):
                 "holdings": self._holdings(guild_id, owner_id),
             }
 
+    def _mint_buy_locked(
+        self,
+        guild_id: int,
+        f: dict[str, Any],
+        investor_id: int,
+        amount: int,
+        prices: dict[str, float],
+        now: float,
+        note: str,
+    ) -> tuple[float, float] | None:
+        """トランザクション内で報酬精算→現金引落→ファンド口数発行を行う。NAV<=0 なら None。"""
+        owner_id = int(f["owner_id"])
+        settled = self._settle_fees_locked(dict(f), prices, now)
+        holdings = self._holdings(guild_id, owner_id)
+        aum = fund_mod.aum_of(float(settled["cash"]), holdings, prices)
+        nav = fund_mod.nav_per_unit(aum, float(settled["total_units"]))
+        if nav <= 0:
+            return None
+        new_units = float(amount) / nav
+        self._account.apply(guild_id, investor_id, -amount, note, kind="fund_buy")
+        self._conn.execute(
+            "UPDATE funds SET cash=?, total_units=total_units+? WHERE guild_id=? AND owner_id=?",
+            (float(settled["cash"]) + float(amount), new_units, guild_id, owner_id),
+        )
+        self._conn.execute(
+            "INSERT INTO fund_positions (guild_id, owner_id, investor_id, units, cost_basis) "
+            "VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT(guild_id, owner_id, investor_id) DO UPDATE SET "
+            "units=units+excluded.units, cost_basis=cost_basis+excluded.cost_basis",
+            (guild_id, owner_id, investor_id, new_units, float(amount)),
+        )
+        return new_units, nav
+
     def buy_for(
         self, guild_id: int, owner_id: int, investor_id: int, amount: int, now: float
     ) -> Outcome[FundTradeResult]:
@@ -346,36 +379,18 @@ class FundRepo(ScopedRepo, IFundRepo):
             bal = self._account.raw_balance(guild_id, investor_id)
             if bal < amount:
                 return False, fail("insufficient_balance", balance=bal)
-            prices = self._prices()
-            f = self._settle_fees_locked(dict(f), prices, now)
-            holdings = self._holdings(guild_id, owner_id)
-            aum = fund_mod.aum_of(float(f["cash"]), holdings, prices)
-            nav = fund_mod.nav_per_unit(aum, float(f["total_units"]))
-            if nav <= 0:
+            minted = self._mint_buy_locked(
+                guild_id,
+                dict(f),
+                investor_id,
+                amount,
+                self._prices(),
+                now,
+                f"ファンド購入:{f['company_name']}",
+            )
+            if minted is None:
                 return False, fail("fund_nav_zero")
-            new_units = float(amount) / nav
-            self._account.apply(guild_id, investor_id, -amount, f"ファンド購入:{f['company_name']}", kind="fund_buy")
-            new_cash = float(f["cash"]) + float(amount)
-            self._conn.execute(
-                "UPDATE funds SET cash=?, total_units=total_units+? WHERE guild_id=? AND owner_id=?",
-                (new_cash, new_units, guild_id, owner_id),
-            )
-            pos = self._one(
-                "SELECT units, cost_basis FROM fund_positions WHERE guild_id=? AND owner_id=? AND investor_id=?",
-                (guild_id, owner_id, investor_id),
-            )
-            if pos is None:
-                self._conn.execute(
-                    "INSERT INTO fund_positions (guild_id, owner_id, investor_id, units, cost_basis) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (guild_id, owner_id, investor_id, new_units, float(amount)),
-                )
-            else:
-                self._conn.execute(
-                    "UPDATE fund_positions SET units=units+?, cost_basis=cost_basis+? "
-                    "WHERE guild_id=? AND owner_id=? AND investor_id=?",
-                    (new_units, float(amount), guild_id, owner_id, investor_id),
-                )
+            new_units, nav = minted
             return True, {
                 "owner_id": owner_id,
                 "name": str(f["company_name"]),
@@ -633,25 +648,14 @@ class FundRepo(ScopedRepo, IFundRepo):
         f = self._load_fund(guild_id, oid)
         if f is None:
             return
-        f = self._settle_fees_locked(dict(f), prices, now)
-        holdings = self._holdings(guild_id, oid)
-        aum = fund_mod.aum_of(float(f["cash"]), holdings, prices)
-        nav = fund_mod.nav_per_unit(aum, float(f["total_units"]))
-        if nav <= 0:
-            # NAV が 0 のファンドには積立できない（課金せず安全にスキップ）
-            return
-        new_units = float(amount) / nav
-        self._account.apply(guild_id, uid, -amount, f"ファンド購入:積立NISA({f['company_name']})", kind="fund_buy")
-        self._conn.execute(
-            "UPDATE funds SET cash=?, total_units=total_units+? WHERE guild_id=? AND owner_id=?",
-            (float(f["cash"]) + float(amount), new_units, guild_id, oid),
-        )
-        self._conn.execute(
-            "INSERT INTO fund_positions (guild_id, owner_id, investor_id, units, cost_basis) "
-            "VALUES (?, ?, ?, ?, ?) "
-            "ON CONFLICT(guild_id, owner_id, investor_id) DO UPDATE SET "
-            "units=units+excluded.units, cost_basis=cost_basis+excluded.cost_basis",
-            (guild_id, oid, uid, new_units, float(amount)),
+        self._mint_buy_locked(
+            guild_id,
+            dict(f),
+            uid,
+            amount,
+            prices,
+            now,
+            f"ファンド購入:積立NISA({f['company_name']})",
         )
 
     def tick_guild(self, guild_id: int, now: float) -> int:
