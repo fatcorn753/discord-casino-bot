@@ -6,7 +6,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.casino import chinchiro_engine
+from cogs.casino import chinchiro_engine, manhunt_engine
 from cogs.casino.blackjack import play_blackjack
 from cogs.casino.chinchiro import play_chinchiro
 from cogs.casino.chinchiro_table import open_table
@@ -46,6 +46,16 @@ class Casino(commands.Cog):
             guild_repo=guild_repo,
             config=config,
         )
+
+    async def cog_unload(self) -> None:
+        """アンロード時に、稼働中のチンチロ卓・黒服狙撃マッチのタイマーをすべて止める。
+
+        預かっている賭け金は動かさない（Bot の起動時に全額返る仕組みに任せる）。
+        ポーカー卓は poker_engine に台帳・停止ヘルパがなく、poker_ui の閉じた参照だけで
+        保持されているため、ここでは止められない（#465 の PR で対応予定）。
+        """
+        chinchiro_engine.cancel_all_tables()
+        manhunt_engine.cancel_all_matches()
 
     casino = app_commands.Group(name="カジノ", description="🎰 ペリカを賭けて遊ぶ（遊びのゲーム用の仮想通貨です）")
 
