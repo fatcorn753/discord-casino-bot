@@ -294,7 +294,7 @@ async def open_table(
     table.seat_host(ctx)
     post = TablePost(table)
     try:
-        await interaction.response.send_message(embed=lobby_embed(table), view=post.lobby)
+        await ui.send_pre_edited(interaction, embed=lobby_embed(table), view=post.lobby)
         post.message = await interaction.original_response()
     except Exception:
         ctx.abort()

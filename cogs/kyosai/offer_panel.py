@@ -211,11 +211,10 @@ class OfferFramePanel(ui.OwnerView):
             "（どちらも単価を持たず、それ自体では約定しません）です。\n"
             "選ぶと、反対側でいま出ている枠（半板）を参考に見ながら、対象を選べます。"
         )
-        await interaction.followup.send(
-            embed=ui.embed(heading, desc),
-            view=OfferSidePickerView(self, interaction, parent),
-            ephemeral=True,
-        )
+        picker_embed = ui.embed(heading, desc)
+        picker_view = OfferSidePickerView(self, interaction, parent)
+        msg = await interaction.followup.send(embed=picker_embed, view=picker_view, ephemeral=True, wait=True)
+        await ui.pre_edit_message(msg, embed=picker_embed, view=picker_view)
 
     async def _on_edit(self, interaction: discord.Interaction) -> None:
         if not await approval_guard.feature_guard(interaction, self._guild_repo, "kyosai"):
@@ -234,15 +233,14 @@ class OfferFramePanel(ui.OwnerView):
             return
         mode_str = _saved_tag(frame)
         await interaction.response.defer()  # パネルは変えず、枠を直したあとで元のパネルを描き直せるようにする
-        await interaction.followup.send(
-            embed=ui.embed(
-                f"✏️ 枠 #{frame.id} の公開対象・方式・条件を編集",
-                f"現在: **{mode_str}**・{_frame_result_note(frame)}・{format_target(frame.target)}。\n"
-                "方式（定価/競り）と相手を選び、「対象そのまま編集」等で設定上限・単価・有効期限を変更できます。",
-            ),
-            view=OfferEditTargetView(self, interaction, frame),
-            ephemeral=True,
+        edit_embed = ui.embed(
+            f"✏️ 枠 #{frame.id} の公開対象・方式・条件を編集",
+            f"現在: **{mode_str}**・{_frame_result_note(frame)}・{format_target(frame.target)}。\n"
+            "方式（定価/競り）と相手を選び、「対象そのまま編集」等で設定上限・単価・有効期限を変更できます。",
         )
+        edit_view = OfferEditTargetView(self, interaction, frame)
+        msg = await interaction.followup.send(embed=edit_embed, view=edit_view, ephemeral=True, wait=True)
+        await ui.pre_edit_message(msg, embed=edit_embed, view=edit_view)
 
     async def _on_delete(self, interaction: discord.Interaction) -> None:
         if self.selected_id is None:

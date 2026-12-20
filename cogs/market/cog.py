@@ -276,8 +276,8 @@ class MarketCog(commands.Cog):
             embed, png = self.summary_payload(gid)
             if png is not None:
                 chart = discord.File(io.BytesIO(png), filename="market_summary.png")
-                return await interaction.response.send_message(embed=embed, file=chart, view=view, ephemeral=True)
-            return await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
+                return await ui.send_pre_edited(interaction, embed=embed, file=chart, view=view, ephemeral=True)
+            return await ui.send_pre_edited(interaction, embed=embed, view=view, ephemeral=True)
         await self._post_chart(interaction, symbol.value, period.value if period else "24h")
 
     async def _post_chart(self, interaction: discord.Interaction, sym: str, key: str) -> None:
@@ -505,13 +505,13 @@ class MarketCog(commands.Cog):
         """本人にだけ、保有パネルを出す（/証券 保有 と、市況の「保有を見る」ボタンから）。"""
         uid, gid = interaction.user.id, ui.guild_id_of(interaction)
         view = HoldingsView(self, uid, gid, origin=interaction)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     async def open_market(self, interaction: discord.Interaction) -> None:
         """本人にだけ、全銘柄の市況（チャートの切り替えつき）を出す。"""
         gid = ui.guild_id_of(interaction)
         view = MarketView(self, interaction.user.id, gid)
-        await interaction.response.send_message(embed=self.summary_embed(gid), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=self.summary_embed(gid), view=view, ephemeral=True)
 
     @group.command(
         name="保有", description="現物・信用取引・オプション・債券をまとめて見る（パネルから、すぐ決済できる）"
@@ -606,7 +606,7 @@ class MarketCog(commands.Cog):
         if rendered is None:
             return await ui.reply_error(interaction, "ファンドが見つかりませんでした。")
         embed, chart = rendered
-        await interaction.response.send_message(embed=embed, file=chart, view=panel, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=embed, file=chart, view=panel, ephemeral=True)
 
     @commands.Cog.listener()
     async def on_guild_remove(self, guild: discord.Guild):

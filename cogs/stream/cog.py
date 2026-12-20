@@ -101,7 +101,7 @@ class StreamCog(commands.Cog, IStreamButtonBridge):
         assert not isinstance(result, Failure)
         s = self._stream.get(gid, result)
         assert s is not None
-        await interaction.response.send_message(embed=panel_embed(s), view=panel_view(result), allowed_mentions=NONE)
+        await ui.send_pre_edited(interaction, embed=panel_embed(s), view=panel_view(result), allowed_mentions=NONE)
         try:
             message = await interaction.original_response()
             self._stream.set_message(gid, result, channel_id, message.id)
@@ -165,8 +165,8 @@ class StreamCog(commands.Cog, IStreamButtonBridge):
             return
         if s["streamer"] != interaction.user.id:
             return await ui.reply_error(interaction, "配信者メニューは、配信者だけが使えます。")
-        await interaction.response.send_message(
-            "🎛️ 配信者メニュー", view=StreamerMenu(self, interaction.user.id, s), ephemeral=True
+        await ui.send_pre_edited(
+            interaction, "🎛️ 配信者メニュー", view=StreamerMenu(self, interaction.user.id, s), ephemeral=True
         )
 
     async def do_tip(self, interaction: discord.Interaction, stream_id: int, amount: int, message: str) -> None:

@@ -172,22 +172,35 @@ async def safe_edit_message(
             pass
 
 
-async def send_pre_edited(
-    interaction: discord.Interaction,
-    *,
-    embed: discord.Embed,
-    view: discord.ui.View,
-    ephemeral: bool = False,
-) -> None:
-    """ボタン付きの盤面を出し、直後に同じ内容で1回だけ編集して、最初から「(編集済)」を付ける（#444）。
+_PRE_EDIT_DROP = frozenset({"ephemeral", "wait", "file", "files", "delete_after"})
+
+
+def _pre_edit_kwargs(kwargs: dict[str, Any]) -> dict[str, Any]:
+    """編集 API に渡せない引数（ephemeral・wait・添付ファイル系）を除いた複製を返す。添付は編集で指定しなければそのまま残る。"""
+    return {k: v for k, v in kwargs.items() if k not in _PRE_EDIT_DROP}
+
+
+async def send_pre_edited(interaction: discord.Interaction, *args: Any, **kwargs: Any) -> None:
+    """send_message と同じ引数で盤面を出し、直後に同じ内容で1回だけ編集して、最初から「(編集済)」を付ける（#444）。
 
     Discord は最初の編集で「(編集済)」の行を足すので、ボタンの位置がそこでずれる。先に付けておけば、以降の更新でずれない。
     編集に失敗しても盤面は出ているので、黙って続ける。
     """
-    await interaction.response.send_message(embed=embed, view=view, ephemeral=ephemeral)
+    await interaction.response.send_message(*args, **kwargs)
     try:
-        await interaction.edit_original_response(embed=embed, view=view)
+        await interaction.edit_original_response(*args, **_pre_edit_kwargs(kwargs))
     except (discord.HTTPException, AttributeError):  # AttributeError: テストの偽 interaction
+        pass
+
+
+async def pre_edit_message(msg: discord.Message, *args: Any, **kwargs: Any) -> None:
+    """送信済みの盤面に同じ内容で1回だけ編集して、「(編集済)」を最初から付ける（#444）。channel.send・followup.send(wait=True)・DM 送信用。
+
+    編集に失敗しても盤面は出ているので、黙って続ける。
+    """
+    try:
+        await msg.edit(*args, **_pre_edit_kwargs(kwargs))
+    except (discord.HTTPException, AttributeError):  # AttributeError: テストの偽メッセージ
         pass
 
 

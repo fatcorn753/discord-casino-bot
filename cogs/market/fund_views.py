@@ -339,7 +339,8 @@ class FundPanel(ui.OwnerView):
     async def _on_buy(self, interaction: discord.Interaction) -> None:
         bal = self._economy.balance_of(self._guild_id, interaction.user.id)
         view = FundQuickBuyView(self, interaction.user.id, bal)
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=ui.embed("🟢 ファンドを購入", f"手元残高: **{bal:,} P**\n購入する金額を選んでください。"),
             view=view,
             ephemeral=True,
@@ -347,7 +348,8 @@ class FundPanel(ui.OwnerView):
 
     async def _on_sell(self, interaction: discord.Interaction) -> None:
         view = FundQuickSellView(self, interaction.user.id)
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=ui.embed("🔴 ファンドを解約", "解約する割合を選んでください。"),
             view=view,
             ephemeral=True,
@@ -628,7 +630,8 @@ class FundOwnerPanel(ui.OwnerView):
         if detail is None:
             return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
         view = FundAssetPickView(self, interaction.user.id, "buy", detail)
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=ui.embed(
                 "🟢 銘柄を買う",
                 f"ファンド内の現金: **{int(detail['cash']):,} P**\n購入する銘柄を選んで金額（ペリカ）を指定してください。",
@@ -644,7 +647,8 @@ class FundOwnerPanel(ui.OwnerView):
         view = FundAssetPickView(self, interaction.user.id, "sell", detail)
         if not view.children:
             return await ui.reply_warn(interaction, "現在売却できる保有銘柄がありません。", title="🔴 銘柄を売る")
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=ui.embed("🔴 銘柄を売る", "売却してファンド現金へ戻す銘柄を選んでください。"),
             view=view,
             ephemeral=True,
@@ -700,7 +704,8 @@ class FundOwnerPanel(ui.OwnerView):
 
     async def _on_withdraw(self, interaction: discord.Interaction) -> None:
         view = FundOwnerWithdrawView(self, interaction.user.id)
-        await interaction.response.send_message(
+        await ui.send_pre_edited(
+            interaction,
             embed=ui.embed(
                 "💸 ファンドから引き出す", "引き出す割合を選んでください（社長の最低保有ロック分は残ります）。"
             ),
@@ -760,7 +765,7 @@ class FundOwnerPanel(ui.OwnerView):
         from cogs.company.views import KindView
 
         view = KindView(self._company, interaction.user.id, fund_mod.FUND_KIND)
-        await interaction.response.send_message(embed=view.embed(), view=view, ephemeral=True)
+        await ui.send_pre_edited(interaction, embed=view.embed(), view=view, ephemeral=True)
 
     async def execute_rebalance(self, interaction: discord.Interaction, weights: dict[str, int], comment: str) -> None:
         ok, res = self._fund.rebalance(self._guild_id, self.owner_id, weights, comment)
