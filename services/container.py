@@ -98,6 +98,7 @@ def build_services(
             options_repo=repos.options,
             clock=clock,
             bank=repos.bank,
+            event_book=repos.event_book,
         ),
         horse=HorseService(races=repos.races, clock=clock, horses=repos.horses, shop=repos.shop),
         economy=EconomyService(

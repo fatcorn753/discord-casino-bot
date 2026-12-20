@@ -156,9 +156,26 @@ class RumorSectionContract:
 
 
 @dataclass(frozen=True)
+class EventBookSectionContract:
+    """イベント時の全参加者共通な連続二面擬似板パラメータ（#441）。"""
+
+    normal_flow_ratio: float
+    risk_capacity_ratio: float
+    inventory_cap_mult: float
+    max_inventory_impact: float
+    resilience_half_life_min: float
+    holding_horizon_hours: float
+    liquidity_stress_weight: float
+    option_min_delta: float
+    active_guild_days: int
+    keep_days: int
+
+
+@dataclass(frozen=True)
 class MarketCatalogContract:
     market: MarketSectionContract
     options: OptionsSectionContract
     events: MarketEventsSectionContract
     earnings: EarningsSectionContract
     rumor: RumorSectionContract
+    event_book: EventBookSectionContract

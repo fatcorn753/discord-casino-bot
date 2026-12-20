@@ -66,6 +66,7 @@ from infra.db.debt import (
 )
 from infra.db.earnings import EarningsRepo
 from infra.db.escrow import EscrowRepo
+from infra.db.event_book import EventBookRepo
 from infra.db.events import EventRepo
 from infra.db.fund import FundRepo, fund_asset_collector
 from infra.db.guild import GuildRepo
@@ -124,6 +125,7 @@ class RepositoryBundle(IRepositoryBundle):
     relics: RelicRepo
     market: MarketDataRepo
     market_events: MarketEventRepo
+    event_book: EventBookRepo
     records: RecordRepo
     raffle: RaffleRepo
     polls: PollRepo
@@ -170,6 +172,7 @@ class RepositoryBundle(IRepositoryBundle):
             relics=self.relics.for_guild(guild_id),
             market=self.market.for_guild(guild_id),
             market_events=self.market_events.for_guild(guild_id),
+            event_book=self.event_book.for_guild(guild_id),
             records=self.records.for_guild(guild_id),
             raffle=self.raffle.for_guild(guild_id),
             polls=self.polls.for_guild(guild_id),
@@ -341,6 +344,7 @@ def open_repositories(
         strict=strict,
     )
     earnings = EarningsRepo(db, account, bank, strict=strict)
+    event_book = EventBookRepo(db, strict=strict)
 
     crypto = CryptoRepo(
         db,
@@ -349,6 +353,7 @@ def open_repositories(
         tax=bank.charge_gains_tax_for,
         collateral_guard=LazyMarginCollateralGuard(lambda: margin),
         market_events=market_events,
+        event_book=event_book,
         strict=strict,
     )
     margin = MarginRepo(
@@ -362,6 +367,7 @@ def open_repositories(
         debt,
         market_events=market_events,
         earnings=earnings,
+        event_book=event_book,
         strict=strict,
     )
 
@@ -375,7 +381,16 @@ def open_repositories(
         tax=bank.charge_gains_tax_for,
     )
     options = OptionRepo(
-        db, account, market, market_events, earnings, bank, debt, strict=strict, tax=bank.charge_gains_tax_for
+        db,
+        account,
+        market,
+        market_events,
+        earnings,
+        bank,
+        debt,
+        strict=strict,
+        tax=bank.charge_gains_tax_for,
+        event_book=event_book,
     )
     p2p = P2PRepo(
         db,
@@ -487,6 +502,7 @@ def open_repositories(
         relics=relics,
         market=market,
         market_events=market_events,
+        event_book=event_book,
         records=records,
         raffle=raffle,
         polls=polls,

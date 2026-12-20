@@ -9,6 +9,7 @@ from pydantic.dataclasses import dataclass as pydantic_dataclass
 from domain.ports.catalog_types.market import (
     CorrelationContract,
     EarningsSectionContract,
+    EventBookSectionContract,
     MarketCatalogContract,
     MarketEventsSectionContract,
     MarketSectionContract,
@@ -175,12 +176,27 @@ class RumorSection(RumorSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class EventBookSection(EventBookSectionContract):
+    normal_flow_ratio: float = Field(gt=0)
+    risk_capacity_ratio: float = Field(gt=0)
+    inventory_cap_mult: float = Field(ge=0)
+    max_inventory_impact: float = Field(gt=0, lt=0.5)
+    resilience_half_life_min: float = Field(gt=0)
+    holding_horizon_hours: float = Field(gt=0)
+    liquidity_stress_weight: float = Field(ge=0)
+    option_min_delta: float = Field(gt=0, le=1)
+    active_guild_days: int = Field(gt=0)
+    keep_days: int = Field(gt=0)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class MarketCatalog(MarketCatalogContract):
     market: MarketSection
     options: OptionsSection
     events: MarketEventsSection
     earnings: EarningsSection
     rumor: RumorSection
+    event_book: EventBookSection
 
 
 @lru_cache(maxsize=1)

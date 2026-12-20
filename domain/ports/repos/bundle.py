@@ -18,6 +18,7 @@ from domain.ports.repos.market import (
     IBondRepo,
     ICryptoRepo,
     IEarningsRepo,
+    IEventBookRepo,
     IFundRepo,
     IMarginRepo,
     IMarketDataRepo,
@@ -49,6 +50,7 @@ class IRepositoryBundle(IGuildScopedRepo):
     relics: IRelicRepo
     market: IMarketDataRepo
     market_events: IMarketEventRepo
+    event_book: IEventBookRepo
     records: IRecordRepo
     raffle: IRaffleRepo
     polls: IPollRepo

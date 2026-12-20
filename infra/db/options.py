@@ -5,9 +5,10 @@
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
+from domain import event_book as eb
 from domain import market as market_mod
 from domain import options as opt
 from domain.errors import Failure, Outcome, fail
@@ -25,9 +26,22 @@ from domain.ports.repos import IOptionRepo
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
 from infra.db.earnings import EarningsRepo
+from infra.db.event_book import EventBookRepo
 from infra.db.market import MarketDataRepo
 from infra.db.market_events import MarketEventRepo
 from infra.db.sql_loader import sql
+
+
+def _bisect_event_units(amount: int, hi_units: int, rate_of: Callable[[int], float]) -> int:
+    """予算 amount に収まる最大口数を二分探索で求める（イベント擬似板の単調価格曲線用）。"""
+    lo, hi = 0, hi_units
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if math.ceil(round(mid * rate_of(mid), 6)) <= amount:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
 
 
 class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
@@ -46,6 +60,7 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         strict: bool = False,
         *,
         tax: GainsTaxCollector | None = None,
+        event_book: EventBookRepo | None = None,
     ) -> None:
         super().__init__(db, guild_id, strict)
         self._account = account
@@ -55,6 +70,97 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         self._bank = bank
         self._debt: IDebtOps = debt or NoOpDebtOps()
         self._tax: GainsTaxCollector = tax or noop_gains_tax_collector
+        self._event_book = event_book
+
+    def _single_event_quote_locked(
+        self,
+        kind: str,
+        action: str,
+        symbol: str,
+        spot: float,
+        strike: float,
+        units: int,
+        seconds: float,
+        now: float,
+        events: list[Any],
+        rf: float,
+    ) -> tuple[float, eb.EventSignalSpec, eb.QuoteResult] | None:
+        """単銘柄オプションのイベント擬似板見積もり（#441）。イベント外なら None。"""
+        if self._event_book is None:
+            return None
+        spec = self._event_book.active_spec_locked(symbol, now)
+        if spec is None:
+            return None
+        tot_var = opt.total_variance(symbol, seconds, now, events)
+        forward = spot * opt.forward_factor(symbol, seconds, rf)
+        q_eq = eb.equivalent_option_notional(kind, action, spot, forward, strike, units, tot_var)
+        hit = self._event_book.quote_locked(symbol, spot, q_eq, now)
+        if hit is None:
+            return None
+        spec, qr = hit
+        fn = opt.ask_per_unit_event if action in ("buy", "buyback") else opt.bid_per_unit_event
+        per_unit = fn(
+            kind,
+            symbol,
+            spot,
+            strike,
+            seconds,
+            now,
+            events,
+            risk_free_per_day=rf,
+            p_hint_up=qr.posterior_up_avg,
+            truth=spec.truth,
+            real_prob=spec.real_prob,
+            mean_tanh=spec.mean_tanh,
+            jump_var=spec.jump_var,
+            inventory_mult=qr.inventory_mult_avg,
+        )
+        return per_unit, spec, qr
+
+    def _pair_event_quote_locked(
+        self,
+        action: str,
+        a: str,
+        b: str,
+        rel_a: float,
+        rel_b: float,
+        notional: int,
+        seconds: float,
+        now: float,
+        events: list[Any],
+        rf: float,
+    ) -> tuple[float, list[tuple[eb.EventSignalSpec, eb.QuoteResult]]] | None:
+        """ペア・ワラントのイベント擬似板見積もり（#441）。A・B ともにイベント外なら None。"""
+        if self._event_book is None:
+            return None
+        spec_a = self._event_book.active_spec_locked(a, now)
+        spec_b = self._event_book.active_spec_locked(b, now)
+        if spec_a is None and spec_b is None:
+            return None
+        pair_var = opt.pair_variance(a, b, seconds, now, events)
+        fa = rel_a * opt.forward_factor(a, seconds, rf)
+        fb = rel_b * opt.forward_factor(b, seconds, rf)
+        q_a, q_b = eb.equivalent_pair_notional(action, notional, fa, fb, pair_var)
+        updates: list[tuple[eb.EventSignalSpec, eb.QuoteResult]] = []
+        mult_a, mult_b = 1.0, 1.0
+        prices = self._market.latest_prices()
+        if spec_a is not None:
+            hit_a = self._event_book.quote_locked(a, prices.get(a, 1.0), q_a, now)
+            if hit_a is not None:
+                mult_a = hit_a[1].avg_multiplier
+                updates.append(hit_a)
+        if spec_b is not None:
+            hit_b = self._event_book.quote_locked(b, prices.get(b, 1.0), q_b, now)
+            if hit_b is not None:
+                mult_b = hit_b[1].avg_multiplier
+                updates.append(hit_b)
+        if action == "buy":
+            rate = opt.pair_ask_rate(a, b, seconds, now, events, risk_free_per_day=rf, mult_a=mult_a, mult_b=mult_b)
+        else:
+            rate = opt.pair_bid_rate(
+                a, b, rel_a, rel_b, seconds, now, events, risk_free_per_day=rf, mult_a=mult_a, mult_b=mult_b
+            )
+        return rate, updates
 
     def _option_events(self, now: float) -> list[Any]:
         """オプションの値付けに入れる出来事: ボラティリティ予告 + 満期までにある決算の発表（OPTION_HOURS の間）+ 各銘柄の情報漏洩度 π（#155）。"""
@@ -69,6 +175,179 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         if v is not None:
             return v
         return self._market.latest_prices().get(symbol)
+
+    def _quote_buy_pair_locked(
+        self,
+        symbol: str,
+        symbol2: str,
+        spot: float,
+        amount: int,
+        seconds: float,
+        now: float,
+        events: list[Any],
+        rf: float,
+    ) -> tuple[Failure | None, float, int, int, list[tuple[eb.EventSignalSpec, eb.QuoteResult]]]:
+        """ペア・ワラント購入の口数・費用・板更新リストを計算する。"""
+        strike = spot
+        hit0 = self._pair_event_quote_locked("buy", symbol, symbol2, 1.0, 1.0, 0, seconds, now, events, rf)
+        if hit0 is None:
+            per_unit = opt.pair_ask_rate(symbol, symbol2, seconds, now, events, risk_free_per_day=rf)
+            ok_u, quoted = opt.units_for_budget(amount, per_unit)
+            if not ok_u:
+                assert isinstance(quoted, Failure)
+                return quoted, strike, 0, 0, []
+            assert isinstance(quoted, int)
+            return None, strike, quoted, math.ceil(round(quoted * per_unit, 6)), []
+        ok_hi, hi_units = opt.units_for_budget(amount, hit0[0])
+        if not ok_hi:
+            assert isinstance(hi_units, Failure)
+            return hi_units, strike, 0, 0, []
+        assert isinstance(hi_units, int)
+
+        def rate_of(u: int) -> float:
+            mh = self._pair_event_quote_locked("buy", symbol, symbol2, 1.0, 1.0, u, seconds, now, events, rf)
+            assert mh is not None
+            return mh[0]
+
+        units = _bisect_event_units(amount, hi_units, rate_of)
+        if units < 1:
+            return None, strike, 0, 0, []
+        final_hit = self._pair_event_quote_locked("buy", symbol, symbol2, 1.0, 1.0, units, seconds, now, events, rf)
+        assert final_hit is not None
+        return None, strike, units, math.ceil(round(units * final_hit[0], 6)), final_hit[1]
+
+    def _quote_buy_single_locked(
+        self,
+        kind: str,
+        symbol: str,
+        spot: float,
+        amount: int,
+        seconds: float,
+        now: float,
+        events: list[Any],
+        rf: float,
+        strike_pct: float | None,
+    ) -> tuple[Failure | None, float, int, int, list[tuple[eb.EventSignalSpec, eb.QuoteResult]]]:
+        """単銘柄オプション購入の口数・費用・板更新リストを計算する。"""
+        strike = opt.strike_for(kind, spot, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct)
+        if strike <= 0:
+            return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0, []
+        if not opt.is_reachable_strike(kind, strike):
+            return (
+                fail("option_strike_unreachable", min_price=market_mod.MIN_PRICE, max_price=market_mod.MAX_PRICE),
+                strike,
+                0,
+                0,
+                [],
+            )
+        hit0 = self._single_event_quote_locked(kind, "buy", symbol, spot, strike, 0, seconds, now, events, rf)
+        if hit0 is None:
+            per_unit = opt.ask_per_unit(kind, symbol, spot, strike, seconds, now, events, risk_free_per_day=rf)
+            ok_u, quoted = opt.units_for_budget(amount, per_unit)
+            if not ok_u:
+                assert isinstance(quoted, Failure)
+                return quoted, strike, 0, 0, []
+            assert isinstance(quoted, int)
+            return None, strike, quoted, math.ceil(round(quoted * per_unit, 6)), []
+        ok_hi, hi_units = opt.units_for_budget(amount, hit0[0])
+        if not ok_hi:
+            assert isinstance(hi_units, Failure)
+            return hi_units, strike, 0, 0, []
+        assert isinstance(hi_units, int)
+
+        def rate_of(u: int) -> float:
+            mh = self._single_event_quote_locked(kind, "buy", symbol, spot, strike, u, seconds, now, events, rf)
+            assert mh is not None
+            return mh[0]
+
+        units = _bisect_event_units(amount, hi_units, rate_of)
+        if units < 1:
+            return None, strike, 0, 0, []
+        final_hit = self._single_event_quote_locked(kind, "buy", symbol, spot, strike, units, seconds, now, events, rf)
+        assert final_hit is not None
+        return None, strike, units, math.ceil(round(units * final_hit[0], 6)), [(final_hit[1], final_hit[2])]
+
+    def option_buy_quote(
+        self,
+        kind: str,
+        symbol: str,
+        amount: int,
+        now: float,
+        symbol2: str | None = None,
+        strike_pct: float | None = None,
+    ) -> tuple[Failure | None, float, int, int]:
+        """オプション買いの確認画面用見積もり（イベント擬似板込み・読み取り専用）。(Failure|None, strike, units, cost)。"""
+        with self._lock:
+            gid = self._g()
+            prices = self._market.latest_prices()
+            spot = prices.get(symbol)
+            if spot is None:
+                return fail("market_no_price"), 0.0, 0, 0
+            seconds, events = opt.OPTION_HOURS * 3600, self._option_events(now)
+            rf = self._bank.risk_free_per_day_for(gid, now)
+            if kind == opt.PAIR:
+                if symbol2 is None or symbol2 not in prices:
+                    return fail("market_no_price"), spot, 0, 0
+                err, strike, units, cost, _ = self._quote_buy_pair_locked(
+                    symbol, symbol2, spot, amount, seconds, now, events, rf
+                )
+                return err, strike, units, cost
+            err, strike, units, cost, _ = self._quote_buy_single_locked(
+                kind, symbol, spot, amount, seconds, now, events, rf, strike_pct
+            )
+            return err, strike, units, cost
+
+    def option_write_quote(
+        self,
+        kind: str,
+        symbol: str,
+        amount: int,
+        now: float,
+        strike_pct: float | None = None,
+    ) -> tuple[Failure | None, float, int, int, int, str | None]:
+        """オプション売りの確認画面用見積もり（イベント擬似板込み・読み取り専用）。(Failure|None, strike, units, margin, premium, elevation)。"""
+        with self._lock:
+            gid = self._g()
+            spot = self._market.latest_prices().get(symbol)
+            if spot is None:
+                return fail("market_no_price"), 0.0, 0, 0, 0, None
+            strike = opt.strike_for(kind, spot, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct)
+            if strike <= 0:
+                return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0, 0, None
+            if not opt.is_reachable_strike(kind, strike):
+                return (
+                    fail("option_strike_unreachable", min_price=market_mod.MIN_PRICE, max_price=market_mod.MAX_PRICE),
+                    strike,
+                    0,
+                    0,
+                    0,
+                    None,
+                )
+            seconds, events = opt.OPTION_HOURS * 3600, self._option_events(now)
+            rf = self._bank.risk_free_per_day_for(gid, now)
+            per_margin = opt.margin_per_unit(kind, symbol, spot, strike, seconds, now, events)
+            ok_units, quoted = opt.units_for_budget(amount, per_margin)
+            if not ok_units:
+                assert isinstance(quoted, Failure)
+                return quoted, strike, 0, 0, 0, None
+            assert isinstance(quoted, int)
+            ev_write = self._single_event_quote_locked(
+                kind, "write", symbol, spot, strike, quoted, seconds, now, events, rf
+            )
+            bid = (
+                ev_write[0]
+                if ev_write is not None
+                else opt.bid_per_unit(kind, symbol, spot, strike, seconds, now, events, risk_free_per_day=rf)
+            )
+            elevation = opt.margin_elevation_kind(kind, symbol, spot, strike, seconds, now, events)
+            return (
+                None,
+                strike,
+                quoted,
+                math.ceil(round(quoted * per_margin, 6)),
+                max(0, int(bid * quoted)),
+                elevation,
+            )
 
     def option_buy(
         self,
@@ -114,33 +393,23 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             rf = self._bank.risk_free_per_day_for(gid, now)
             if kind == opt.PAIR:
                 assert symbol2 is not None
-                strike = spot
-                per_unit = opt.pair_ask_rate(symbol, symbol2, seconds, now, events, risk_free_per_day=rf)
-            else:
-                strike = opt.strike_for(
-                    kind, spot, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct
+                err, strike, units, cost, book_updates = self._quote_buy_pair_locked(
+                    symbol, symbol2, spot, amount, seconds, now, events, rf
                 )
-                if strike <= 0:
-                    return False, fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT)
-                if not opt.is_reachable_strike(kind, strike):
-                    return False, fail(
-                        "option_strike_unreachable",
-                        min_price=market_mod.MIN_PRICE,
-                        max_price=market_mod.MAX_PRICE,
-                    )
-                per_unit = opt.ask_per_unit(kind, symbol, spot, strike, seconds, now, events, risk_free_per_day=rf)
-            ok_units, quoted = opt.units_for_budget(amount, per_unit)
-            if not ok_units:
-                assert isinstance(quoted, Failure)
-                return False, quoted
-            assert isinstance(quoted, int)
-            units = quoted
-            cost = math.ceil(round(units * per_unit, 6))
+            else:
+                err, strike, units, cost, book_updates = self._quote_buy_single_locked(
+                    kind, symbol, spot, amount, seconds, now, events, rf, strike_pct
+                )
+            if err is not None:
+                return False, err
             if units < 1:
                 return False, fail("option_buy_too_small")
             bal = self._account.raw_balance(gid, user_id)
             if bal < cost:
                 return False, fail("option_insufficient_balance", cost=cost, balance=bal)
+            if self._event_book is not None:
+                for spec, qr in book_updates:
+                    self._event_book.save_state_locked(spec, qr.next_state)
             label = opt.KINDS[kind][0]
             self._account.apply(gid, user_id, -cost, f"{label}購入:{market_mod.BY_KEY[symbol].name}", kind="option_buy")
             self._bank.bank_income_for(gid, cost, now)
@@ -215,7 +484,13 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             if units < 1:
                 return False, fail("option_write_too_small")
             margin = math.ceil(round(units * per_margin, 6))
-            bid = opt.bid_per_unit(kind, symbol, spot, strike, seconds, now, events, risk_free_per_day=rf)
+            ev_write = self._single_event_quote_locked(
+                kind, "write", symbol, spot, strike, units, seconds, now, events, rf
+            )
+            if ev_write is not None:
+                bid = ev_write[0]
+            else:
+                bid = opt.bid_per_unit(kind, symbol, spot, strike, seconds, now, events, risk_free_per_day=rf)
             premium = max(0, int(bid * units))
             bal = self._account.raw_balance(gid, user_id)
             if bal < margin:
@@ -223,6 +498,8 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
             available = int(self._bank.bank_sync_for(gid, now)["cash"] - self._bank.bank_locks_for(gid, now))
             if premium > available:
                 return False, fail("option_bank_no_cash")
+            if ev_write is not None and self._event_book is not None:
+                self._event_book.save_state_locked(ev_write[1], ev_write[2].next_state)
             self._account.apply(
                 gid,
                 user_id,
@@ -260,72 +537,118 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 "spot": spot,
             }
 
-    def option_close_cost(self, row: OptionRow, now: float, prices: Mapping[str, float]) -> int:
-        """オプション売りを、いま買い戻すのにかかる額（買値。満期を過ぎていれば、満期の配当そのもの）。"""
+    def _option_close_cost_with_updates(
+        self, row: OptionRow, now: float, prices: Mapping[str, float]
+    ) -> tuple[int, list[tuple[eb.EventSignalSpec, eb.QuoteResult]]]:
+        """オプション売りの買い戻し費用と、確定時に適用すべきイベント板更新一覧を返す。"""
         spot = prices.get(row["symbol"])
         if spot is None:
-            return 0
+            return 0, []
         if row["expiry"] <= now:
-            return opt.intrinsic(row["kind"], row["units"], spot, row["strike"])
+            return opt.intrinsic(row["kind"], row["units"], spot, row["strike"]), []
         rf = self._bank.risk_free_per_day_for(int(row["guild_id"]), now)
+        events = self._option_events(now)
+        seconds = row["expiry"] - now
+        ev_hit = self._single_event_quote_locked(
+            row["kind"], "buyback", row["symbol"], spot, row["strike"], row["units"], seconds, now, events, rf
+        )
+        if ev_hit is not None:
+            return math.ceil(round(ev_hit[0] * row["units"], 6)), [(ev_hit[1], ev_hit[2])]
         ask = opt.ask_per_unit(
             row["kind"],
             row["symbol"],
             spot,
             row["strike"],
-            row["expiry"] - now,
+            seconds,
             now,
-            self._option_events(now),
+            events,
             risk_free_per_day=rf,
         )
-        return math.ceil(round(ask * row["units"], 6))
+        return math.ceil(round(ask * row["units"], 6)), []
 
-    def option_value(self, row: OptionRow, now: float, prices: Mapping[str, float]) -> int:
-        """いま手放したときの価値。買いは売値の手取り（満期を過ぎていれば、満期の価格での配当）。オプション売りは、証拠金 − 買い戻しの費用（マイナスもある）。"""
-        if row["side"] == "short":
-            return row["margin"] - self.option_close_cost(row, now, prices)
+    def option_close_cost(self, row: OptionRow, now: float, prices: Mapping[str, float]) -> int:
+        """オプション売りを、いま買い戻すのにかかる額（買値。満期を過ぎていれば、満期の配当そのもの）。"""
+        return self._option_close_cost_with_updates(row, now, prices)[0]
+
+    def _option_long_value_with_updates(
+        self, row: OptionRow, now: float, prices: Mapping[str, float]
+    ) -> tuple[int, list[tuple[eb.EventSignalSpec, eb.QuoteResult]]]:
+        """買いオプションの途中売却額と、確定時に適用すべきイベント板更新一覧を返す。"""
         spot = prices.get(row["symbol"])
         if spot is None:
-            return 0
+            return 0, []
+        updates: list[tuple[eb.EventSignalSpec, eb.QuoteResult]] = []
         if row["kind"] == opt.PAIR:
             symbol2 = row["symbol2"]
             row_spot2 = row["spot2"]
             if symbol2 is None or row_spot2 is None:
-                return 0
+                return 0, []
             spot2 = prices.get(symbol2)
             if spot2 is None:
-                return 0
+                return 0, []
             if row["expiry"] <= now:
                 value = opt.pair_intrinsic(row["units"], row["spot"], row_spot2, spot, spot2)
             else:
                 rf = self._bank.risk_free_per_day_for(int(row["guild_id"]), now)
-                rate = opt.pair_bid_rate(
+                events = self._option_events(now)
+                seconds = row["expiry"] - now
+                pair_hit = self._pair_event_quote_locked(
+                    "sell",
                     row["symbol"],
                     symbol2,
                     spot / row["spot"],
                     spot2 / row_spot2,
-                    row["expiry"] - now,
+                    row["units"],
+                    seconds,
                     now,
-                    self._option_events(now),
-                    risk_free_per_day=rf,
+                    events,
+                    rf,
                 )
+                if pair_hit is not None:
+                    rate, updates = pair_hit
+                else:
+                    rate = opt.pair_bid_rate(
+                        row["symbol"],
+                        symbol2,
+                        spot / row["spot"],
+                        spot2 / row_spot2,
+                        seconds,
+                        now,
+                        events,
+                        risk_free_per_day=rf,
+                    )
                 value = int(rate * row["units"])
         elif row["expiry"] <= now:
             value = opt.intrinsic(row["kind"], row["units"], spot, row["strike"])
         else:
             rf = self._bank.risk_free_per_day_for(int(row["guild_id"]), now)
-            bid = opt.bid_per_unit(
-                row["kind"],
-                row["symbol"],
-                spot,
-                row["strike"],
-                row["expiry"] - now,
-                now,
-                self._option_events(now),
-                risk_free_per_day=rf,
+            events = self._option_events(now)
+            seconds = row["expiry"] - now
+            ev_hit = self._single_event_quote_locked(
+                row["kind"], "sell", row["symbol"], spot, row["strike"], row["units"], seconds, now, events, rf
             )
+            if ev_hit is not None:
+                bid = ev_hit[0]
+                updates = [(ev_hit[1], ev_hit[2])]
+            else:
+                bid = opt.bid_per_unit(
+                    row["kind"],
+                    row["symbol"],
+                    spot,
+                    row["strike"],
+                    seconds,
+                    now,
+                    events,
+                    risk_free_per_day=rf,
+                )
             value = int(bid * row["units"])
-        return min(value, row["premium"] * opt.PAYOUT_CAP_MULT)
+        return min(value, row["premium"] * opt.PAYOUT_CAP_MULT), updates
+
+    def option_value(self, row: OptionRow, now: float, prices: Mapping[str, float]) -> int:
+        """いま手放したときの価値。買いは売値の手取り（満期を過ぎていれば、満期の価格での配当）。オプション売りは、証拠金 − 買い戻しの費用（マイナスもある）。"""
+        if row["side"] == "short":
+            return row["margin"] - self.option_close_cost(row, now, prices)
+        return self._option_long_value_with_updates(row, now, prices)[0]
 
     def option_values(self) -> dict[int, int]:
         """{ユーザーID: 持っているオプションの評価額の合計}（このサーバー。ランキングの総資産に含める。オプション売りの分は、マイナスになりうる）。"""
@@ -378,7 +701,10 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
         prices = self._market.latest_prices()
         opt_taxable = taxable and market_mod.is_taxable_category("options")
         if row["side"] == "short":
-            cost = self.option_close_cost(row, now, prices)
+            cost, updates = self._option_close_cost_with_updates(row, now, prices)
+            if not fee_free and self._event_book is not None:
+                for spec, qr in updates:
+                    self._event_book.save_state_locked(spec, qr.next_state)
             back = row["margin"] - cost
             if not fee_free:
                 self._bank.bank_income_for(guild_id, cost, now)  # 買い戻しの費用は、銀行に入る
@@ -407,7 +733,10 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                     ref_id=option_id,
                 )
             return True, back
-        value = self.option_value(row, now, prices)
+        value, updates = self._option_long_value_with_updates(row, now, prices)
+        if not fee_free and self._event_book is not None:
+            for spec, qr in updates:
+                self._event_book.save_state_locked(spec, qr.next_state)
         if fee_free:
             paid = max(0, value)
         else:

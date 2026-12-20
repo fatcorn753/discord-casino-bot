@@ -247,10 +247,11 @@ def test_v35_to_v36_migrates_ledger_and_tax_realized_pnl(tmp_path):
 
         report = initialize_db(conn, path)
         assert report.start_version == 35
-        assert report.end_version == 36
-        assert report.applied == ("v35_to_v36_realized_pnl_entries",)
+        assert report.end_version == CURRENT_SCHEMA_VERSION
+        assert "v35_to_v36_realized_pnl_entries" in report.applied
+        assert "v36_to_v37_market_event_book" in report.applied
         assert report.invariants_checked is True
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 36
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == CURRENT_SCHEMA_VERSION
         assert (
             conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tax_realized_pnl'").fetchone()
             is None
