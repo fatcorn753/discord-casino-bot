@@ -102,6 +102,7 @@ class CasinoService:
         if reason:
             return BeginGameResult(False, reason_kind="session", reason=reason)
         escrow_id: int | None = None
+        started = False
         try:
             if bet < self._rtp_policy.min_bet:
                 return BeginGameResult(False, reason_kind="min_bet")
@@ -113,9 +114,16 @@ class CasinoService:
             if escrow_id is None:
                 return BeginGameResult(False, reason_kind="place_bet", balance=wallet.balance(user_id))
             skin = skins.skin_for(shop_repo.get_profile(user_id), game, self.clock.now())
+            started = True
             return BeginGameResult(True, escrow_id=escrow_id, skin=skin, balance=balance)
         finally:
-            if escrow_id is None:
+            if not started:
+                # 預かりに成功したあとの失敗（スキン取得など）でも、預かり金の返金とセッションの解放を必ず行う
+                if escrow_id is not None:
+                    try:
+                        escrow_repo.refund(escrow_id)
+                    except Exception:
+                        _log.exception("ゲーム開始失敗時の預かり金の返金に失敗: escrow=%s", escrow_id)
                 self.sessions.end(user_id)
 
     def settle_game(
@@ -142,41 +150,43 @@ class CasinoService:
         notice_repo = self._notices.for_guild(guild_id)
         record_repo = self._records.for_guild(guild_id)
         current_now = self.clock.now() if now is None else now
-        rtp_shift = 0
-        level = rtp_repo.rtp_level_get(game)
-        if level != self._rtp_policy.default_level and not rtp_done:
-            adjusted = self._rtp_policy.adjust(game, level, escrow_repo.escrow_amount(escrow_id), payout, rtp_kind)
-            rtp_shift, payout = adjusted - payout, adjusted
-        event_bonus = 0
-        event_loss_cut = 0
-        event_cap = 0
-        boost, _event_key = events_mod.best_event(
-            game,
-            events_mod.active(guild_id, current_now),
-            event_repo.manual_event_get(current_now.timestamp()),
-            rtp_kind=rtp_kind,
-        )
-        if boost:
-            if event_payouts is not None:
-                win_total = 0
-                for item_bet, item_payout in event_payouts:
-                    adj_i, win_i, loss_i, _ = events_mod.event_adjustment(
-                        game, item_bet, item_payout, boost=boost, rtp_kind=rtp_kind
-                    )
-                    event_bonus += adj_i
-                    win_total += win_i
-                    event_loss_cut += loss_i
-                c_pos, c_neg = events_mod.caps_for(game, rtp_kind, boost=boost)
-                n_sets = max(1, len(event_payouts))
-                event_cap = (c_pos * n_sets) if win_total > 0 else ((c_neg * n_sets) if event_loss_cut > 0 else 0)
-            else:
-                event_bonus, _win_bonus, event_loss_cut, event_cap = events_mod.event_adjustment(
-                    game, bet, payout, penalty=penalty, boost=boost, rtp_kind=rtp_kind
-                )
-            payout += event_bonus
         try:
+            rtp_shift = 0
+            level = rtp_repo.rtp_level_get(game)
+            if level != self._rtp_policy.default_level and not rtp_done:
+                adjusted = self._rtp_policy.adjust(game, level, escrow_repo.escrow_amount(escrow_id), payout, rtp_kind)
+                rtp_shift, payout = adjusted - payout, adjusted
+            event_bonus = 0
+            event_loss_cut = 0
+            event_cap = 0
+            boost, _event_key = events_mod.best_event(
+                game,
+                events_mod.active(guild_id, current_now),
+                event_repo.manual_event_get(current_now.timestamp()),
+                rtp_kind=rtp_kind,
+            )
+            if boost:
+                if event_payouts is not None:
+                    win_total = 0
+                    for item_bet, item_payout in event_payouts:
+                        adj_i, win_i, loss_i, _ = events_mod.event_adjustment(
+                            game, item_bet, item_payout, boost=boost, rtp_kind=rtp_kind
+                        )
+                        event_bonus += adj_i
+                        win_total += win_i
+                        event_loss_cut += loss_i
+                    c_pos, c_neg = events_mod.caps_for(game, rtp_kind, boost=boost)
+                    n_sets = max(1, len(event_payouts))
+                    event_cap = (c_pos * n_sets) if win_total > 0 else ((c_neg * n_sets) if event_loss_cut > 0 else 0)
+                else:
+                    event_bonus, _win_bonus, event_loss_cut, event_cap = events_mod.event_adjustment(
+                        game, bet, payout, penalty=penalty, boost=boost, rtp_kind=rtp_kind
+                    )
+                payout += event_bonus
             result = escrow_repo.settle_with_penalty(escrow_id, payout, game, penalty)
         except Exception:
+            # RTP・イベント計算や精算そのものが失敗しても、セッションは必ず解放する（再起動までロックさせない）。
+            # 預かり金はここでは返金せず、呼び出し側の abort()・再精算・起動時の一括返金に委ねる（二重払いを防ぐ）。
             self.sessions.end(user_id)
             raise
         if not keep_session:

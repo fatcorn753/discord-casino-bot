@@ -125,6 +125,8 @@ class ChinchiroView(GameOwnerView):
         self.dealer_rolls = dealer_rolls
         self.player_rolls = []
         self._busy = False
+        self._roll_finished = asyncio.Event()  # 振りの演出が終わったことを、タイムアウト処理へ伝える
+        self._roll_finished.set()
         self._final = None  # 精算した結果の表示。精算は一度きりなので、2回目以降はこれを返す
 
     # --------------------------- 表示 --------------------------- #
@@ -220,21 +222,27 @@ class ChinchiroView(GameOwnerView):
             self._busy = False
 
     async def _roll(self, interaction: discord.Interaction):
-        dice = rules.roll_dice(RNG)
-        hand = rules.classify(dice)
-        await ui.safe_edit_message(interaction, embed=self.embed(rolling=True), view=None)
-        await asyncio.sleep(STEP)
-        if self.ctx.done:  # 振っている間に時間切れで精算された
-            return await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
-        self.player_rolls.append((dice, hand))
-        if hand.kind == rules.MENASHI and len(self.player_rolls) < rules.MAX_ROLLS:
-            await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
-        else:
-            self.stop()
-            await interaction.edit_original_response(embed=self.final_embed(), view=self.replay_view())
+        self._roll_finished.clear()
+        try:
+            dice = rules.roll_dice(RNG)
+            hand = rules.classify(dice)
+            await ui.safe_edit_message(interaction, embed=self.embed(rolling=True), view=None)
+            await asyncio.sleep(STEP)
+            if self.ctx.done:  # 振っている間に時間切れで精算された
+                return await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
+            self.player_rolls.append((dice, hand))
+            if hand.kind == rules.MENASHI and len(self.player_rolls) < rules.MAX_ROLLS:
+                await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
+            else:
+                self.stop()
+                await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
+        finally:
+            self._roll_finished.set()
 
     async def on_timeout(self) -> None:
         """振らずに放置したら、目なし扱いで精算する（賭け金を預かったままにしない）。"""
+        # 振りの演出中は、その結果が出るまで待ってから精算する（期限内に押された最後の一振りを目なし扱いで潰さない）
+        await self._roll_finished.wait()
         if self.ctx.done:
             return
         try:
