@@ -142,6 +142,15 @@ async def reply_ok(interaction: discord.Interaction, text: str, *, title: str = 
     await reply_embed(interaction, ok_embed(title, text), ephemeral=ephemeral)
 
 
+async def reply_text(interaction: discord.Interaction, text: str, *, ephemeral: bool = True) -> None:
+    """テキストのみの返信（応答済みなら followup で送る）。"""
+    is_done = getattr(interaction.response, "is_done", None)
+    if callable(is_done) and is_done():
+        await interaction.followup.send(text, ephemeral=ephemeral)
+    else:
+        await interaction.response.send_message(text, ephemeral=ephemeral)
+
+
 async def post_public(
     interaction: discord.Interaction,
     content: str | None = None,

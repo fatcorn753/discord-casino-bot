@@ -191,10 +191,7 @@ def _jackpot_lines(seats) -> list[str]:
 
 async def _say(interaction: discord.Interaction, text: str) -> None:
     """本人だけに一言（応答済みなら followup で）。"""
-    if interaction.response.is_done():
-        await interaction.followup.send(text, ephemeral=True)
-    else:
-        await interaction.response.send_message(text, ephemeral=True)
+    await ui.reply_text(interaction, text, ephemeral=True)
 
 
 class TablePost:

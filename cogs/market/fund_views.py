@@ -7,6 +7,7 @@ import discord
 from cogs.company.pick import owner_name
 from cogs.market.fund_chart import render_fund_chart
 from cogs.shared import ui
+from cogs.shared.amount import typed_amount
 from cogs.shared.messages import format_failure
 from domain import fund as fund_mod
 from domain.errors import Failure
@@ -100,10 +101,10 @@ class FundSipModal(discord.ui.Modal):
         self.add_item(self.amount)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw = self.amount.value.replace(",", "").strip()
-        if not raw.isdigit():
-            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。", title="設定できません")
-        await self._panel.execute_sip(interaction, int(raw))
+        amount = typed_amount(self.amount.value)
+        if amount is None:
+            return await ui.reply_error(interaction, "数字で金額を入力してください。", title="設定できません")
+        await self._panel.execute_sip(interaction, amount)
 
 
 class FundBuyModal(discord.ui.Modal):
@@ -120,10 +121,10 @@ class FundBuyModal(discord.ui.Modal):
         self.add_item(self.amount)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw = self.amount.value.replace(",", "").strip()
-        if not raw.isdigit():
-            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。", title="購入できません")
-        await self._panel.execute_buy(interaction, int(raw))
+        amount = typed_amount(self.amount.value)
+        if amount is None:
+            return await ui.reply_error(interaction, "数字で金額を入力してください。", title="購入できません")
+        await self._panel.execute_buy(interaction, amount)
 
 
 class FundQuickBuyView(ui.OwnerView):
@@ -416,10 +417,10 @@ class FundAssetTradeModal(discord.ui.Modal):
         self.add_item(self.amount)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw = self.amount.value.replace(",", "").strip()
-        if not raw.isdigit():
-            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。")
-        await self._panel.execute_asset_trade(interaction, self._symbol, self._side, int(raw))
+        amount = typed_amount(self.amount.value)
+        if amount is None:
+            return await ui.reply_error(interaction, "数字で金額を入力してください。")
+        await self._panel.execute_asset_trade(interaction, self._symbol, self._side, amount)
 
 
 class FundAssetPickView(ui.OwnerView):
@@ -494,10 +495,10 @@ class FundOwnerDepositModal(discord.ui.Modal):
         self.add_item(self.amount)
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        raw = self.amount.value.replace(",", "").strip()
-        if not raw.isdigit():
-            return await ui.reply_error(interaction, "半角の数字で金額を入力してください。", title="投入できません")
-        await self._panel.execute_deposit(interaction, int(raw))
+        amount = typed_amount(self.amount.value)
+        if amount is None:
+            return await ui.reply_error(interaction, "数字で金額を入力してください。", title="投入できません")
+        await self._panel.execute_deposit(interaction, amount)
 
 
 class FundOwnerWithdrawView(ui.OwnerView):
@@ -506,10 +507,16 @@ class FundOwnerWithdrawView(ui.OwnerView):
     def __init__(self, owner_panel: "FundOwnerPanel", user_id: int) -> None:
         super().__init__(user_id, timeout=120)
         self._panel = owner_panel
+        self._done = False
         for label, ratio in (("25% 引出", 0.25), ("50% 引出", 0.50), ("引出可能全額", 1.0)):
             btn = discord.ui.Button(label=label, style=discord.ButtonStyle.danger, row=0)
 
             async def _cb(interaction: discord.Interaction, r: float = ratio) -> None:
+                if self._done:
+                    await ui.reply_error(interaction, "すでに引き出し処理を実行済みです。", title="処理済み")
+                    return
+                self._done = True
+                self.stop()
                 await self._panel.execute_withdraw(interaction, r)
 
             btn.callback = _cb

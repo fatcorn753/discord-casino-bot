@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 import discord
 
 from cogs.shared import ui
+from cogs.shared.amount import typed_amount
 from cogs.shared.bridges import IPollButtonBridge, NoOpPollButtonBridge
 from domain import poll
 from domain.ports.contracts import PollView
@@ -78,11 +79,11 @@ def poll_view(poll_id: int) -> discord.ui.View:
 
 
 def parse_count(text: str) -> int:
-    """票数の入力を読む。読めなければ ValueError（文面はそのまま利用者に見せる）。"""
-    t = text.strip().replace(",", "")
-    if not t.isdigit():
+    """票数の入力を読む（全角・カンマ可）。読めなければ ValueError（文面はそのまま利用者に見せる）。"""
+    val = typed_amount(text)
+    if val is None:
         raise ValueError("票数は 0 以上の整数で書いてください。")
-    return int(t)
+    return val
 
 
 class RigModal(discord.ui.Modal, title="票数を書き換える"):

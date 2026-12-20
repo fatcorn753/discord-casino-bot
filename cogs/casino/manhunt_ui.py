@@ -361,10 +361,7 @@ def result_embed(match: ManhuntMatch) -> discord.Embed:
 
 
 async def _say(interaction: discord.Interaction, text: str) -> None:
-    if interaction.response.is_done():
-        await interaction.followup.send(text, ephemeral=True)
-    else:
-        await interaction.response.send_message(text, ephemeral=True)
+    await ui.reply_text(interaction, text, ephemeral=True)
 
 
 async def _handle_result(interaction: discord.Interaction, err: str | None) -> None:
