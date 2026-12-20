@@ -46,6 +46,9 @@ from domain.games.ecard import (
 _log = logging.getLogger(__name__)
 GAME_NAME = "Eカード"
 TURN_TIMEOUT = 120.0
+AI_THINK_DELAY = 1.2  # プレイヤー先攻時、利根川が考え込むタメ（秒）
+REVEAL_DELAY = 1.6  # 両者セット完了→オープンまでのタメ（秒）
+ROUND_GAP_DELAY = 2.2  # 対人戦で第1戦決着→第2戦開始までの余韻（秒）
 
 
 def _pick_quote(rng: random.Random, key: str) -> str:
@@ -155,6 +158,38 @@ def _board_embed(
     return emb
 
 
+def _tension_embed(
+    host_ctx: GameContext,
+    guest_ctx: GameContext | None,
+    match: ECardMatch,
+    stage_text: str,
+    *,
+    both_locked: bool,
+) -> discord.Embed:
+    """カードオープン前の緊張（タメ）を演出する盤面。"""
+    rnd = match.current
+    emp_name = _name_of(rnd.emperor_uid, host_ctx, guest_ctx)
+    slv_name = _name_of(rnd.slave_uid, host_ctx, guest_ctx)
+    emp_st = "🃏 伏せ済み" if both_locked or rnd.emperor_uid in rnd.picks else "🤔 思考中…"
+    slv_st = "🃏 伏せ済み" if both_locked or rnd.slave_uid in rnd.picks else "🤔 思考中…"
+    header = (
+        f"🕴️ **利根川AI戦**（賭け金: **{ui.pelica(host_ctx.bet)}**）"
+        if match.vs_ai
+        else f"⚔️ **第{match.round_num}戦 / 全2戦**（賭け金: 各 **{ui.pelica(host_ctx.bet)}**）"
+    )
+    desc = (
+        f"{header}\n\n"
+        f"**ターン {rnd.turn} / 5**\n"
+        f"👑 皇帝側: **{emp_name}**（残: {_hand_text(rnd, rnd.emperor_uid)}）— {emp_st}\n"
+        f"⛓️ 奴隷側: **{slv_name}**（残: {_hand_text(rnd, rnd.slave_uid)}）— {slv_st}\n\n"
+        f"### {stage_text}\n"
+        f"\n**これまでの盤面**\n{_history_lines(rnd)}"
+    )
+    emb = ui.embed(game_title("🃏 Eカード", host_ctx), desc, ui.GOLD)
+    emb.set_footer(text="ざわ…… ざわ……")
+    return emb
+
+
 def _ai_result_embed(
     host_ctx: GameContext,
     match: ECardMatch,
@@ -240,14 +275,15 @@ class ECardGameView(discord.ui.View):
         else:
             self.quote = _pick_quote(self.rng, "draw" if after_draw else "player_first")
 
-    def _sync_buttons(self) -> None:
+    def _sync_buttons(self, *, disabled: bool = False) -> None:
         rnd = self.match.current
         if self.match.vs_ai:
             trump = rnd.trump_of(self.host_ctx.user_id)
             self.play_trump.label = f"{CARD_LABEL[trump]} を伏せる"
         else:
             self.play_trump.label = "🃏 切り札（皇帝／奴隷）を伏せる"
-        self.play_citizen.disabled = rnd.emp_citizens <= 0 and rnd.slv_citizens <= 0
+        self.play_trump.disabled = disabled
+        self.play_citizen.disabled = disabled or (rnd.emp_citizens <= 0 and rnd.slv_citizens <= 0)
 
     def _abort_all(self) -> None:
         self.host_ctx.abort()
@@ -298,9 +334,53 @@ class ECardGameView(discord.ui.View):
             embed, view = self._settle_ai()
         else:
             embed, view = self._settle_pvp(), None
-        await ui.safe_edit_message(interaction, embed=embed, view=view)
+        await self.message.edit(embed=embed, view=view)
         if isinstance(view, ReplayView):
             view.origin = interaction
+
+    async def _play_reveal_suspense(
+        self,
+        interaction: discord.Interaction,
+        ai_responded_second: bool,
+    ) -> None:
+        """両者のカードが揃う瞬間〜オープンまでの「ざわ…ざわ…」タメ演出。"""
+        self._sync_buttons(disabled=True)
+        if ai_responded_second:
+            await ui.safe_edit_message(
+                interaction,
+                embed=_tension_embed(
+                    self.host_ctx,
+                    self.guest_ctx,
+                    self.match,
+                    "ざわ…ざわ… 利根川がじっとこちらを見つめている……",
+                    both_locked=False,
+                ),
+                view=self,
+            )
+            await asyncio.sleep(AI_THINK_DELAY)
+            await self.message.edit(
+                embed=_tension_embed(
+                    self.host_ctx,
+                    self.guest_ctx,
+                    self.match,
+                    "🃏 両者セット完了……！ オープンっ……！！",
+                    both_locked=True,
+                ),
+                view=self,
+            )
+        else:
+            await ui.safe_edit_message(
+                interaction,
+                embed=_tension_embed(
+                    self.host_ctx,
+                    self.guest_ctx,
+                    self.match,
+                    "🃏 両者セット完了……！ ざわ…ざわ… オープンっ……！！",
+                    both_locked=True,
+                ),
+                view=self,
+            )
+        await asyncio.sleep(REVEAL_DELAY)
 
     async def _handle_pick(self, interaction: discord.Interaction, is_trump: bool) -> None:
         uid = interaction.user.id
@@ -325,22 +405,12 @@ class ECardGameView(discord.ui.View):
                 )
                 return
             card = rnd.trump_of(uid) if is_trump else CITIZEN
-            ok, turn_rec = rnd.submit(uid, card)
-            if not ok:
+            if not rnd.can_play(uid, card):
                 await ui.reply_error(interaction, "そのカードはもう残っていません。", title="出せません")
                 return
 
-            if self.match.vs_ai and turn_rec is None:
-                ai_side = rnd.side_of(TONEGAWA_UID) or SIDE_EMPEROR
-                ai_card = tonegawa_pick(
-                    ai_side,
-                    rnd.citizens_left(TONEGAWA_UID),
-                    rnd.has_trump(TONEGAWA_UID),
-                    self.rng,
-                )
-                _, turn_rec = rnd.submit(TONEGAWA_UID, ai_card)
-
-            if turn_rec is None:
+            if not self.match.vs_ai and uid == rnd.first_uid:
+                rnd.submit(uid, card)
                 await interaction.response.send_message(
                     f"✅ 先攻として **{CARD_LABEL[card]}** を伏せました。後攻の選択を待っています…",
                     ephemeral=True,
@@ -351,11 +421,28 @@ class ECardGameView(discord.ui.View):
                 )
                 return
 
+            ai_responded_second = self.match.vs_ai and uid == rnd.first_uid
+            if ai_responded_second:
+                rnd.submit(uid, card)
+
+            await self._play_reveal_suspense(interaction, ai_responded_second)
+
+            if ai_responded_second:
+                ai_side = rnd.side_of(TONEGAWA_UID) or SIDE_EMPEROR
+                ai_card = tonegawa_pick(
+                    ai_side,
+                    rnd.citizens_left(TONEGAWA_UID),
+                    rnd.has_trump(TONEGAWA_UID),
+                    self.rng,
+                )
+                rnd.submit(TONEGAWA_UID, ai_card)
+            else:
+                rnd.submit(uid, card)
+
             if rnd.winner_side is None:
                 self._prepare_ai_turn(after_draw=True)
                 self._sync_buttons()
-                await ui.safe_edit_message(
-                    interaction,
+                await self.message.edit(
                     embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote),
                     view=self,
                 )
@@ -367,9 +454,17 @@ class ECardGameView(discord.ui.View):
                 await self._finish(interaction)
                 return
 
+            await self.message.edit(
+                embed=ui.embed(
+                    game_title("🃏 Eカード（第1戦 決着）", self.host_ctx),
+                    f"### {banner}\n\n**第1戦 盤面**\n{_history_lines(rnd)}\n\n*陣営を交代して第2戦を開始します……*",
+                    ui.GOLD,
+                ),
+                view=self,
+            )
+            await asyncio.sleep(ROUND_GAP_DELAY)
             self._sync_buttons()
-            await ui.safe_edit_message(
-                interaction,
+            await self.message.edit(
                 embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote, last_round_banner=banner),
                 view=self,
             )
