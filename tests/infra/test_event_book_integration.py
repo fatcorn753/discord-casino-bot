@@ -6,6 +6,7 @@ import pytest
 
 from domain import market
 from domain import options as opt
+from domain.errors import Failure
 from infra.clock import ConfigClock
 from infra.db.repositories import open_repositories
 from infra.db.schema.runner import CURRENT_SCHEMA_VERSION, initialize_db
@@ -114,6 +115,7 @@ def test_cross_instrument_no_bypass_spot_margin_option(tmp_path):
 
     ok_opt, res_opt = g2.options.option_buy(20, opt.CALL, "teio", 10_000, now)
     assert ok_opt
+    assert not isinstance(res_opt, Failure)
     assert res_opt["units"] == units_after
 
     # さらにコール購入自体も板の log_odds を押し上げている
