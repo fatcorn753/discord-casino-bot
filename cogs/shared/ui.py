@@ -149,24 +149,26 @@ async def post_public(
     embed: discord.Embed | None = None,
     allowed_mentions: discord.AllowedMentions | None = None,
     file: discord.File | None = None,
+    wait: bool = False,
 ) -> discord.Message | discord.WebhookMessage:
     """チャンネルへ公開で投稿する（ephemeral 初回応答後の followup.send は Discord 仕様で強制 ephemeral になるため）。"""
+    args: tuple[str, ...] = (content,) if content is not None else ()
     kw: dict[str, Any] = {}
-    if content is not None:
-        kw["content"] = content
     if embed is not None:
         kw["embed"] = embed
     if allowed_mentions is not None:
         kw["allowed_mentions"] = allowed_mentions
     if file is not None:
         kw["file"] = file
-    channel = interaction.channel
+    channel = getattr(interaction, "channel", None)
     if isinstance(channel, discord.abc.Messageable):
         try:
-            return await channel.send(**kw)
+            return await channel.send(*args, **kw)
         except discord.HTTPException:
             pass
-    return await interaction.followup.send(**kw, wait=True)
+    if wait:
+        kw["wait"] = True
+    return await interaction.followup.send(*args, **kw)
 
 
 async def safe_edit_message(
@@ -234,12 +236,7 @@ async def pre_edit_message(msg: discord.Message, *args: Any, **kwargs: Any) -> N
 class OwnerView(discord.ui.View):
     """開いた本人（owner_id）だけが操作できる View の基底クラス。"""
 
-    def __init__(
-        self,
-        owner_id: int,
-        timeout: float | None = 300,
-        owner_message: str = "この画面を使えるのは、コマンドを使った本人だけです。",
-    ):
+    def __init__(self, owner_id: int, timeout: float | None = 300, owner_message: str = ""):
         super().__init__(timeout=timeout)
         self.owner_id = owner_id
         self._owner_message = owner_message

@@ -195,7 +195,8 @@ def test_confirmed_reply_branches():
         assert called == []
 
         r2 = await confirmed_reply(as_interaction(it), True, "t", "d", "ok", confirm_fn=yes)
-        assert r2 == it.followup.send
+        assert callable(r2)
+        await r2(content="公開結果")
         assert len(called) == 1
 
         r3 = await confirmed_reply(as_interaction(it), True, "t", "d", "ok", confirm_fn=no)

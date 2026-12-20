@@ -47,7 +47,7 @@ async def post_public(
     interaction: discord.Interaction, embed: discord.Embed
 ) -> discord.Message | discord.WebhookMessage:
     """チャンネルに公開で投稿する（実体は cogs/shared/ui.py の post_public）。"""
-    return await ui.post_public(interaction, embed=embed)
+    return await ui.post_public(interaction, embed=embed, wait=True)
 
 
 async def run_escape(
