@@ -122,10 +122,14 @@ def aum_of(cash: float, holdings: Mapping[str, float], prices: Mapping[str, floa
 
 
 def nav_per_unit(aum: float, total_units: float) -> float:
-    """1口あたりの基準価額（NAV）。口数 0 なら INITIAL_NAV。"""
+    """1口あたりの基準価額（NAV）。口数 0 なら INITIAL_NAV。
+
+    真の NAV（= 純資産総額 ÷ 総口数）を返す。1.0 への下限クランプはしない
+    （クランプすると解約払戻しが実資産を超え、ペリカが無から生成されてしまう）。
+    """
     if total_units <= 1e-9:
         return INITIAL_NAV
-    return max(1.0, aum / total_units)
+    return max(0.0, aum / total_units)
 
 
 def actual_weights(cash: float, holdings: Mapping[str, float], prices: Mapping[str, float]) -> dict[str, float]:

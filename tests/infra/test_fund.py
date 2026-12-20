@@ -202,3 +202,103 @@ def test_market_png_charts_render_cleanly():
     sum_png = render_market_summary_chart(hist_24h, latest)
     assert sum_png is not None
     assert Image.open(io.BytesIO(sum_png)).size == (960, 440)
+
+
+def _force_fund_state(repos, cash: float, total_units: float, positions: list[tuple[int, float, float]]) -> None:
+    """テスト用にファンドの現金・総口数・ポジションを直接書き換える（NAV<1.0 の状態を再現する）。"""
+    with repos.db.tx() as conn:
+        conn.execute(
+            "UPDATE funds SET cash=?, total_units=?, owner_locked_units=0 WHERE guild_id=? AND owner_id=?",
+            (cash, total_units, G, OWNER),
+        )
+        conn.execute("DELETE FROM fund_positions WHERE guild_id=? AND owner_id=?", (G, OWNER))
+        conn.execute("DELETE FROM fund_holdings WHERE guild_id=? AND owner_id=?", (G, OWNER))
+        for investor_id, units, cost_basis in positions:
+            conn.execute(
+                "INSERT INTO fund_positions (guild_id, owner_id, investor_id, units, cost_basis) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (G, OWNER, investor_id, units, cost_basis),
+            )
+
+
+def test_fund_nav_below_one_full_redemption_never_exceeds_aum(env):
+    """issue #461 回帰: NAV<1.0 でも解約払戻しが実資産（aum）を超え、ペリカが無から生成されない。"""
+    repos, svc, clock = env
+    repos.wallet.credit(OWNER, 100_000, "テスト")
+    repos.wallet.credit(INV1, 100_000, "テスト")
+    assert repos.company.company_found(OWNER, "割れファンド", fund_mod.FUND_KIND, clock.ts)[0]
+
+    # aum=500 / total_units=1000 → 真の NAV=0.5 の状態を直接再現する
+    _force_fund_state(repos, cash=500.0, total_units=1000.0, positions=[(INV1, 1000.0, 1000.0)])
+
+    detail = svc.detail(G, OWNER, INV1, "24h")
+    assert detail is not None and detail["summary"]["nav"] == pytest.approx(0.5)
+    assert detail["viewer_value"] == 500
+
+    # 全口解約: 払戻しは aum=500 をちょうど上限とし、それを超えない
+    bal_before = repos.wallet.balance(INV1)
+    ok_s, sold = svc.sell(G, OWNER, INV1, 1.0)
+    assert ok_s and not isinstance(sold, Failure)
+    assert sold["amount"] == 500
+    assert repos.wallet.balance(INV1) == bal_before + 500
+
+    # ファンド側も現金・口数とも 0 になり、負の資産や口数の残留がない
+    with repos.db.tx() as conn:
+        row = conn.execute("SELECT cash, total_units FROM funds WHERE guild_id=? AND owner_id=?", (G, OWNER)).fetchone()
+    assert row is not None
+    assert row["cash"] == pytest.approx(0.0) and row["total_units"] == pytest.approx(0.0)
+
+
+def test_fund_buy_at_nav_below_one_charges_true_nav(env):
+    """NAV<1.0 の購入は真の NAV で口数が付与され、購入の前後で NAV が変わらない。"""
+    repos, svc, clock = env
+    repos.wallet.credit(OWNER, 100_000, "テスト")
+    repos.wallet.credit(INV1, 100_000, "テスト")
+    assert repos.company.company_found(OWNER, "割れファンド", fund_mod.FUND_KIND, clock.ts)[0]
+    _force_fund_state(repos, cash=500.0, total_units=1000.0, positions=[(INV1, 1000.0, 1000.0)])
+
+    bal_before = repos.wallet.balance(INV1)
+    ok_b, bought = svc.buy(G, OWNER, INV1, 1_000)
+    assert ok_b and not isinstance(bought, Failure)
+    assert bought["nav"] == pytest.approx(0.5)
+    assert bought["units"] == pytest.approx(2000.0)
+    assert repos.wallet.balance(INV1) == bal_before - 1_000
+
+    # 購入後も NAV は 0.5 のまま（(500+1000) / (1000+2000) = 0.5）
+    detail = svc.detail(G, OWNER, INV1, "24h")
+    assert detail is not None and detail["summary"]["nav"] == pytest.approx(0.5)
+
+
+def test_fund_nav_zero_buy_sell_sip_collect_are_safe(env):
+    """aum=0（NAV=0）でも購入・積立・解約・B/S 集計がクラッシュせず、資産を水増ししない。"""
+    repos, svc, clock = env
+    repos.wallet.credit(OWNER, 100_000, "テスト")
+    repos.wallet.credit(INV1, 100_000, "テスト")
+    assert repos.company.company_found(OWNER, "空ファンド", fund_mod.FUND_KIND, clock.ts)[0]
+    _force_fund_state(repos, cash=0.0, total_units=1000.0, positions=[(INV1, 1000.0, 1000.0)])
+
+    detail = svc.detail(G, OWNER, INV1, "24h")
+    assert detail is not None and detail["summary"]["nav"] == 0.0
+
+    # 購入は fund_nav_zero で拒否され、ZeroDivisionError にならず課金もされない
+    bal_before = repos.wallet.balance(INV1)
+    ok_b, err_b = svc.buy(G, OWNER, INV1, 1_000)
+    assert not ok_b and isinstance(err_b, Failure) and err_b.code == "fund_nav_zero"
+    assert repos.wallet.balance(INV1) == bal_before
+
+    # B/S 集計: NAV=0 なので資産計上されない（水増しなし・クラッシュなし）
+    added: list[tuple[int, str, int]] = []
+    repos.fund.collect_fund_assets(G, lambda uid, kind, val: added.append((uid, kind, val)))
+    assert added == []
+
+    # 毎日積立（SIP）: NAV=0 では課金せず安全にスキップされる
+    ok_set, _amt = svc.set_sip(G, OWNER, INV1, 1_000)
+    assert ok_set
+    clock.ts += 86400
+    svc.tick_guild(G)
+    assert repos.wallet.balance(INV1) == bal_before
+
+    # 解約: 払戻し 0 でクラッシュしない
+    ok_s, sold = svc.sell(G, OWNER, INV1, 1.0)
+    assert ok_s and not isinstance(sold, Failure) and sold["amount"] == 0
+    assert repos.wallet.balance(INV1) == bal_before
