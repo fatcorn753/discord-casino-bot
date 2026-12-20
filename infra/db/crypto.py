@@ -10,6 +10,7 @@ from domain.ports.repos import ICryptoRepo
 from domain.types import CryptoResult
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
+from infra.db.event_book import EventBookRepo
 from infra.db.market import MarketDataRepo
 from infra.db.market_events import MarketEventRepo
 
@@ -25,6 +26,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         tax: GainsTaxCollector,
         collateral_guard: IMarginCollateralGuard | None = None,
         market_events: MarketEventRepo | None = None,
+        event_book: EventBookRepo | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -34,6 +36,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         self._tax = tax
         self._collateral_guard: IMarginCollateralGuard = collateral_guard or NoOpMarginCollateralGuard()
         self._market_events = market_events
+        self._event_book = event_book
 
     def _spread_for(self, symbol: str) -> float:
         """いまの情報漏洩度（#155 の PIN）に応じた動的売買スプレッド（取引額にかかる割合）。時計が回っていなければ 0。"""
@@ -119,14 +122,25 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
                     fail("crypto_insufficient_balance", balance=bal),
                     balance=bal,
                 )
-            units, total, fee = market_mod.buy_quote(amount, price, self._spread_for(symbol))
+            spread = self._spread_for(symbol)
+            exec_price = price
+            eb_res = (
+                self._event_book.apply_spot_buy_locked(symbol, price, amount, spread, self._now())
+                if self._event_book is not None
+                else None
+            )
+            if eb_res is not None:
+                units, total, fee, qr = eb_res
+                exec_price = qr.exec_price
+            else:
+                units, total, fee = market_mod.buy_quote(amount, price, spread)
             if units < 1:
                 return CryptoResult(False, fail("crypto_amount_too_small"), balance=bal)
             self._account.apply(
                 gid,
                 user_id,
                 -total,
-                f"{market_mod.BY_KEY[symbol].name}購入:{market_mod.lots(units)}@{market_mod.fmt(price)}",
+                f"{market_mod.BY_KEY[symbol].name}購入:{market_mod.lots(units)}@{market_mod.fmt(exec_price)}",
                 kind="crypto_buy",
             )
             self._conn.execute(
@@ -173,10 +187,16 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
         units = have if units is None else units
         if units < 1 or units > have:
             return CryptoResult(False, fail("crypto_sell_range", max_lots=market_mod.lots(have)))
+        exec_price = price
         if fee_free:
             proceeds, fee = market_mod.sell_gross(units, price), 0
         else:
-            proceeds, fee = market_mod.sell_quote(units, price, self._spread_for(symbol))
+            if self._event_book is not None:
+                signed_notional = -(units * price / market_mod.UNIT)
+                eb_hit = self._event_book.apply_flow_locked(symbol, price, signed_notional, self._now())
+                if eb_hit is not None:
+                    exec_price = eb_hit[1].exec_price
+            proceeds, fee = market_mod.sell_quote(units, exec_price, self._spread_for(symbol))
         if proceeds < 1 and units != have:
             return CryptoResult(False, fail("crypto_proceeds_too_small"))
         removed = (
@@ -188,7 +208,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
             guild_id,
             user_id,
             proceeds,
-            f"{name}売却:{market_mod.lots(units)}@{market_mod.fmt(price)}",
+            f"{name}売却:{market_mod.lots(units)}@{market_mod.fmt(exec_price)}",
             kind="crypto_sell",
             pnl=(
                 "crypto_sell_pnl",

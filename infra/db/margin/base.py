@@ -29,6 +29,7 @@ from domain.ports.repos import IMarginRepo
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
 from infra.db.earnings import EarningsRepo
+from infra.db.event_book import EventBookRepo
 from infra.db.market import MarketDataRepo
 from infra.db.market_events import MarketEventRepo
 from infra.db.sql_loader import sql
@@ -55,6 +56,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         debt: IDebtOps | None = None,
         market_events: MarketEventRepo | None = None,
         earnings: EarningsRepo | None = None,
+        event_book: EventBookRepo | None = None,
         guild_id: int = 0,
         strict: bool = False,
     ) -> None:
@@ -68,6 +70,7 @@ class MarginRepo(ScopedRepo, IMarginRepo):
         self._debt: IDebtOps = debt or NoOpDebtOps()
         self._market_events = market_events
         self._earnings = earnings
+        self._event_book = event_book
 
     def _spread_for(self, symbol: str) -> float:
         """いまの情報漏洩度（#155 の PIN）に応じた動的売買スプレッド。建てる/閉じるときの取引額にかかる（スナイプ防止）。"""

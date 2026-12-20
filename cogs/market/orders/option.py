@@ -1,6 +1,5 @@
 """オプション（コール/プット/ペア）の買い・オプション売り（旧「裸売り」）・途中決済。"""
 
-import math
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -61,34 +60,18 @@ async def option_buy(
         return
     other = market.BY_KEY[symbol2] if pair and symbol2 is not None else None
     title_sym = f"{sym.name} vs {other.name}" if other is not None else sym.name
-    seconds = opt.OPTION_HOURS * 3600
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
     def quote(gid: int, price: float) -> tuple[Failure | None, float, int, int]:
-        now = cog._market_svc.clock.now_ts()
-        events = cog._market_svc.option_events(now)
-        rf = cog._market_svc.risk_free_per_day(gid)
-        if pair and symbol2 is not None:
-            per = opt.pair_ask_rate(sym.key, symbol2, seconds, now, events, risk_free_per_day=rf)
-            strike = price
-        else:
-            strike = opt.strike_for(kind, price, strike_pct)
-            if strike <= 0:
-                return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0
-            if not opt.is_reachable_strike(kind, strike):
-                return (
-                    fail("option_strike_unreachable", min_price=market.MIN_PRICE, max_price=market.MAX_PRICE),
-                    strike,
-                    0,
-                    0,
-                )
-            per = opt.ask_per_unit(kind, sym.key, price, strike, seconds, now, events, risk_free_per_day=rf)
-        ok_units, quoted = opt.units_for_budget(amount, per)
-        if not ok_units:
-            assert isinstance(quoted, Failure)
-            return quoted, strike, 0, 0
-        assert isinstance(quoted, int)
-        return None, strike, quoted, math.ceil(round(quoted * per, 6))
+        del price
+        return cog._market_svc.option_buy_quote(
+            gid,
+            kind,
+            sym.key,
+            amount,
+            symbol2=symbol2,
+            strike_pct=None if pair else strike_pct,
+        )
 
     def target_text(price: float, strike: float, units: int, cost: int) -> str:
         return option_target_text(kind, sym, other, strike_pct, price, strike, units, cost)
@@ -156,41 +139,11 @@ async def option_write(
         )
         return
     sign = 1 if kind == opt.CALL else -1
-    seconds = opt.OPTION_HOURS * 3600
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
     def quote(gid: int, price: float) -> tuple[Failure | None, float, int, int, int, str | None]:
-        now = cog._market_svc.clock.now_ts()
-        events = cog._market_svc.option_events(now)
-        rf = cog._market_svc.risk_free_per_day(gid)
-        strike = opt.strike_for(kind, price, strike_pct)
-        if strike <= 0:
-            return fail("option_target_pct_range", max_pct=opt.MAX_TARGET_PCT), strike, 0, 0, 0, None
-        if not opt.is_reachable_strike(kind, strike):
-            return (
-                fail("option_strike_unreachable", min_price=market.MIN_PRICE, max_price=market.MAX_PRICE),
-                strike,
-                0,
-                0,
-                0,
-                None,
-            )
-        per_margin = opt.margin_per_unit(kind, sym.key, price, strike, seconds, now, events)
-        ok_units, quoted = opt.units_for_budget(amount, per_margin)
-        if not ok_units:
-            assert isinstance(quoted, Failure)
-            return quoted, strike, 0, 0, 0, None
-        assert isinstance(quoted, int)
-        bid = opt.bid_per_unit(kind, sym.key, price, strike, seconds, now, events, risk_free_per_day=rf)
-        elevation = opt.margin_elevation_kind(kind, sym.key, price, strike, seconds, now, events)
-        return (
-            None,
-            strike,
-            quoted,
-            math.ceil(round(quoted * per_margin, 6)),
-            max(0, int(bid * quoted)),
-            elevation,
-        )
+        del price
+        return cog._market_svc.option_write_quote(gid, kind, sym.key, amount, strike_pct=strike_pct)
 
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)

@@ -106,6 +106,92 @@ def fair_price(kind: str, spot: float, strike: float, variance: float) -> float:
     return max(0.0, strike * phi(-d2) - spot * phi(-d1))
 
 
+def event_conditional_fair_price(
+    kind: str,
+    forward: float,
+    strike: float,
+    total_var: float,
+    jump_var: float,
+    mean_tanh: float,
+    p_hint_up: float,
+    truth: float,
+    real_prob: float = 1.0,
+) -> float:
+    """イベント方向シグナルの事後確率 p_hint_up を織り込んだ条件付きオプション公正価格（#441）。
+
+    ジャンプ方向 D ∈ {+1, -1} の事後確率:
+      P(D = +1 | flow) = p_hint_up * truth + (1 - p_hint_up) * (1 - truth)
+      P(D = -1 | flow) = 1 - P(D = +1 | flow)
+    本物確率 real_prob とジャンプ期待倍率 (1 ± mean_tanh) を使い、ジャンプ以外の残余分散
+    v_rem = max(0, total_var - jump_var) で 3 状態混合（本物上 / 本物下 / ガセ）の期待価値を算出する。
+    """
+    p = min(1.0, max(0.0, p_hint_up))
+    p_up = p * truth + (1.0 - p) * (1.0 - truth)
+    p_down = 1.0 - p_up
+    v_rem = max(0.0, total_var - max(0.0, jump_var))
+    up_mult = 1.0 + mean_tanh
+    down_mult = max(0.01, 1.0 - mean_tanh)
+    val_real = p_up * fair_price(kind, forward * up_mult, strike, v_rem) + p_down * fair_price(
+        kind, forward * down_mult, strike, v_rem
+    )
+    if real_prob >= 1.0:
+        return val_real
+    val_fake = fair_price(kind, forward, strike, v_rem)
+    return real_prob * val_real + (1.0 - real_prob) * val_fake
+
+
+def ask_per_unit_event(
+    kind: str,
+    symbol: str,
+    spot: float,
+    strike: float,
+    seconds: float,
+    now: float = 0.0,
+    events=(),
+    *,
+    risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
+    p_hint_up: float = 0.5,
+    truth: float = 0.5,
+    real_prob: float = 1.0,
+    mean_tanh: float = 0.0,
+    jump_var: float = 0.0,
+    inventory_mult: float = 1.0,
+) -> float:
+    """イベント擬似板の事後確率と在庫調整を織り込んだ 1 口あたり買値（#441）。"""
+    forward = spot * forward_factor(symbol, seconds, risk_free_per_day) * inventory_mult
+    tot_v = total_variance(symbol, seconds, now, events)
+    fair = event_conditional_fair_price(
+        kind, forward, strike, tot_v, jump_var, mean_tanh, p_hint_up, truth, real_prob
+    )
+    return fair * (1 + effective_spread(pin_of(events, symbol))) / market.UNIT
+
+
+def bid_per_unit_event(
+    kind: str,
+    symbol: str,
+    spot: float,
+    strike: float,
+    seconds: float,
+    now: float = 0.0,
+    events=(),
+    *,
+    risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
+    p_hint_up: float = 0.5,
+    truth: float = 0.5,
+    real_prob: float = 1.0,
+    mean_tanh: float = 0.0,
+    jump_var: float = 0.0,
+    inventory_mult: float = 1.0,
+) -> float:
+    """イベント擬似板の事後確率と在庫調整を織り込んだ 1 口あたり売値（#441）。"""
+    forward = spot * forward_factor(symbol, seconds, risk_free_per_day) * inventory_mult
+    tot_v = total_variance(symbol, seconds, now, events)
+    fair = event_conditional_fair_price(
+        kind, forward, strike, tot_v, jump_var, mean_tanh, p_hint_up, truth, real_prob
+    )
+    return fair * (1 - effective_spread(pin_of(events, symbol))) / market.UNIT
+
+
 STRIKE_BY_SYMBOL = dict(_CFG.strike_by_symbol)  # 目標割合を省略したときの、銘柄ごとのずれ（6時間の値動きの約1〜1.5倍）
 MAX_TARGET_PCT = _CFG.max_target_pct  # 目標割合（%）のコマンド上の最大幅（±MAX_TARGET_PCT）
 
@@ -279,11 +365,13 @@ def pair_ask_rate(
     events=(),
     *,
     risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
+    mult_a: float = 1.0,
+    mult_b: float = 1.0,
 ) -> float:
-    """買うときの、想定元本 1 ペリカあたりの値段（買った直後。A も B も 1）。各銘柄のフォワード倍率を反映（#155・#312）。"""
+    """買うときの、想定元本 1 ペリカあたりの値段（買った直後。A も B も 1）。各銘柄のフォワード倍率とイベント板倍率を反映（#155・#312・#441）。"""
     spread = effective_spread(max(pin_of(events, a), pin_of(events, b)))
-    fa = forward_factor(a, seconds, risk_free_per_day)
-    fb = forward_factor(b, seconds, risk_free_per_day)
+    fa = forward_factor(a, seconds, risk_free_per_day) * mult_a
+    fb = forward_factor(b, seconds, risk_free_per_day) * mult_b
     return pair_fair_rate(fa, fb, pair_variance(a, b, seconds, now, events)) * (1 + spread)
 
 
@@ -297,11 +385,13 @@ def pair_bid_rate(
     events=(),
     *,
     risk_free_per_day: float = market.BASE_RISK_FREE_PER_DAY,
+    mult_a: float = 1.0,
+    mult_b: float = 1.0,
 ) -> float:
-    """売るときの、想定元本 1 ペリカあたりの値段（いまの相対価格に各銘柄のフォワード倍率を反映・#155・#312）。"""
+    """売るときの、想定元本 1 ペリカあたりの値段（いまの相対価格に各銘柄のフォワード倍率とイベント板倍率を反映・#155・#312・#441）。"""
     spread = effective_spread(max(pin_of(events, a), pin_of(events, b)))
-    fa = rel_a * forward_factor(a, seconds, risk_free_per_day)
-    fb = rel_b * forward_factor(b, seconds, risk_free_per_day)
+    fa = rel_a * forward_factor(a, seconds, risk_free_per_day) * mult_a
+    fb = rel_b * forward_factor(b, seconds, risk_free_per_day) * mult_b
     return pair_fair_rate(fa, fb, pair_variance(a, b, seconds, now, events)) * (1 - spread)
 
 

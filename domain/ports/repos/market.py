@@ -2,7 +2,7 @@
 
 import random
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 from domain.errors import Outcome
 from domain.ports.bridges import (
@@ -123,6 +123,19 @@ class IMarketDataRepo(IGuildScopedRepo):
         raise NotImplementedError
 
     def scheduled_order_finish(self, order_id: int, status: str, result_msg: str) -> None:
+        raise NotImplementedError
+
+
+class IEventBookRepo(IGuildScopedRepo):
+    """イベント時の全サーバー共通な連続二面擬似板の抽象ポート（#441）。"""
+
+    def quote(self, symbol: str, spot: float, signed_notional: float, now: float) -> Any | None:
+        raise NotImplementedError
+
+    def spot_buy_quote(self, symbol: str, spot: float, amount: int, spread: float, now: float) -> Any | None:
+        raise NotImplementedError
+
+    def prune(self, now: float) -> None:
         raise NotImplementedError
 
 

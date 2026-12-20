@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from infra.db.schema.ddl import create_all_tables
 from infra.db.schema.invariants import capture_invariants, verify_invariants
 from infra.db.schema.migrations_v36 import migrate_v35_to_v36
+from infra.db.schema.migrations_v37 import migrate_v36_to_v37
 
-CURRENT_SCHEMA_VERSION = 36
+CURRENT_SCHEMA_VERSION = 37
 MIN_SUPPORTED_SCHEMA_VERSION = 35
 
 
@@ -43,6 +44,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=36,
         name="v35_to_v36_realized_pnl_entries",
         fn=migrate_v35_to_v36,
+    ),
+    MigrationStep(
+        version=37,
+        name="v36_to_v37_market_event_book",
+        fn=migrate_v36_to_v37,
     ),
 )
 

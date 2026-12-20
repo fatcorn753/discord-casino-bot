@@ -61,6 +61,7 @@ class MarketService:
         options_repo: IOptionRepo,
         clock: IClock,
         bank: IBankRepo | None = None,
+        event_book: Any | None = None,
     ) -> None:
         self._market = market_data
         self._market_events = market_events_repo
@@ -71,6 +72,7 @@ class MarketService:
         self._options = options_repo
         self.clock = clock
         self._bank = bank
+        self._event_book = event_book
 
     def latest_price(self, symbol: str = market.DEFAULT) -> float:
         latest = self._market.market_latest(symbol)
@@ -217,9 +219,24 @@ class MarketService:
         return self._margin.margin_losscut(prices)
 
     def prune(self, before: float) -> None:
-        """古い価格の記録とチャート掲示の記録を消す。"""
+        """古い価格の記録・チャート掲示の記録・解決済みイベント板の記録を消す。"""
         self._market.market_prune(before)
         self._market.prune_chart_posts(before)
+        if self._event_book is not None:
+            self._event_book.prune(self.clock.now_ts())
+
+    def event_book_quote(self, symbol: str, spot: float, signed_notional: float) -> Any | None:
+        """イベント擬似板の読み取り専用見積もり（#441）。イベント外なら None。"""
+        if self._event_book is None:
+            return None
+        return self._event_book.quote(symbol, spot, signed_notional, self.clock.now_ts())
+
+    def event_book_spot_buy_quote(self, symbol: str, spot: float, amount: int) -> Any | None:
+        """イベント擬似板を使った現物買いの読み取り専用見積もり（#441）。イベント外なら None。"""
+        if self._event_book is None:
+            return None
+        spread = self.trade_spread_rate(symbol)
+        return self._event_book.spot_buy_quote(symbol, spot, amount, spread, self.clock.now_ts())
 
     def settle_maturities(self, guild_id: int, now: float, rng: random.Random) -> None:
         """満期の債券の入金・倒産抽選と、満期のオプションの決済。"""
@@ -359,6 +376,42 @@ class MarketService:
         return self._margin.for_guild(guild_id).margin_rates_info(ts)
 
     # ------------------------------ オプション ------------------------------ #
+    def option_buy_quote(
+        self,
+        guild_id: int,
+        kind: str,
+        symbol: str,
+        amount: int,
+        *,
+        symbol2: str | None = None,
+        strike_pct: float | None = None,
+    ) -> tuple[Failure | None, float, int, int]:
+        """オプション買いの確認画面用見積もり（イベント擬似板込み・#441）。"""
+        repo = self._options.for_guild(guild_id)
+        quote_fn = getattr(repo, "option_buy_quote", None)
+        if quote_fn is not None:
+            return quote_fn(kind, symbol, amount, self.clock.now_ts(), symbol2=symbol2, strike_pct=strike_pct)
+        # スタブ/モック環境向けフォールバック
+        now = self.clock.now_ts()
+        price = self.latest_price(symbol)
+        seconds = opt.OPTION_HOURS * 3600
+        events = self.option_events(now)
+        rf = self.risk_free_per_day(guild_id)
+        if kind == opt.PAIR and symbol2 is not None:
+            per = opt.pair_ask_rate(symbol, symbol2, seconds, now, events, risk_free_per_day=rf)
+            strike = price
+        else:
+            strike = opt.strike_for(kind, price, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct)
+            per = opt.ask_per_unit(kind, symbol, price, strike, seconds, now, events, risk_free_per_day=rf)
+        ok_units, quoted = opt.units_for_budget(amount, per)
+        if not ok_units:
+            assert isinstance(quoted, Failure)
+            return quoted, strike, 0, 0
+        assert isinstance(quoted, int)
+        import math
+
+        return None, strike, quoted, math.ceil(round(quoted * per, 6))
+
     def option_buy(
         self,
         guild_id: int,
@@ -372,6 +425,45 @@ class MarketService:
     ) -> Outcome[OptionBuyResult]:
         return self._options.for_guild(guild_id).option_buy(
             uid, kind, symbol, amount, self.clock.now_ts(), symbol2=symbol2, strike_pct=strike_pct
+        )
+
+    def option_write_quote(
+        self,
+        guild_id: int,
+        kind: str,
+        symbol: str,
+        amount: int,
+        *,
+        strike_pct: float | None = None,
+    ) -> tuple[Failure | None, float, int, int, int, str | None]:
+        """オプション売りの確認画面用見積もり（イベント擬似板込み・#441）。"""
+        repo = self._options.for_guild(guild_id)
+        quote_fn = getattr(repo, "option_write_quote", None)
+        if quote_fn is not None:
+            return quote_fn(kind, symbol, amount, self.clock.now_ts(), strike_pct=strike_pct)
+        import math
+
+        now = self.clock.now_ts()
+        price = self.latest_price(symbol)
+        seconds = opt.OPTION_HOURS * 3600
+        events = self.option_events(now)
+        rf = self.risk_free_per_day(guild_id)
+        strike = opt.strike_for(kind, price, opt.default_strike_pct(symbol) if strike_pct is None else strike_pct)
+        per_margin = opt.margin_per_unit(kind, symbol, price, strike, seconds, now, events)
+        ok_units, quoted = opt.units_for_budget(amount, per_margin)
+        if not ok_units:
+            assert isinstance(quoted, Failure)
+            return quoted, strike, 0, 0, 0, None
+        assert isinstance(quoted, int)
+        bid = opt.bid_per_unit(kind, symbol, price, strike, seconds, now, events, risk_free_per_day=rf)
+        elevation = opt.margin_elevation_kind(kind, symbol, price, strike, seconds, now, events)
+        return (
+            None,
+            strike,
+            quoted,
+            math.ceil(round(quoted * per_margin, 6)),
+            max(0, int(bid * quoted)),
+            elevation,
         )
 
     def option_write(

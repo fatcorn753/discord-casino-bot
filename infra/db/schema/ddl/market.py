@@ -114,6 +114,15 @@ MARKET_PIN_DDL = """
         updated_at  REAL NOT NULL DEFAULT 0
     )"""
 
+MARKET_EVENT_BOOK_DDL = """
+    CREATE TABLE IF NOT EXISTS market_event_book (  -- イベント時の全サーバー共通な連続二面擬似板状態（#441）
+        event_key   TEXT PRIMARY KEY,
+        symbol      TEXT NOT NULL,
+        log_odds    REAL NOT NULL DEFAULT 0,
+        inventory   REAL NOT NULL DEFAULT 0,
+        updated_at  REAL NOT NULL
+    )"""
+
 RUMOR_MEMOS_DDL = """
     CREATE TABLE IF NOT EXISTS rumor_memos (        -- デイリーで届けた平時の噂メモ（1つの噂に、1人1回まで）
         symbol   TEXT    NOT NULL,
@@ -215,6 +224,7 @@ STATEMENTS: tuple[str, ...] = (
     EARNINGS_SHOP_DDL,
     MARKET_RUMORS_DDL,
     MARKET_PIN_DDL,
+    MARKET_EVENT_BOOK_DDL,
     RUMOR_MEMOS_DDL,
     RUMOR_SHOP_DDL,
     SCHEDULED_ORDERS_DDL,

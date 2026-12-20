@@ -198,3 +198,16 @@ rumor:
   shop_stock: 3                    # 噂メモの1サーバーあたりの在庫
   shop_base_pct: 0.001             # 噂メモの基準額 = サーモスタットの長期規模 E × この割合
   shop_step_pct: 0.25              # 噂メモの逓増: 残り在庫が減るほど (1+step) 倍ずつ上がる
+
+# イベント時の全参加者共通な連続二面擬似板（#441）
+event_book:
+  normal_flow_ratio: 0.25          # 通常注文フロー尺度 c_N: Q_N = c_N × E_global（ペリカ）
+  risk_capacity_ratio: 0.50        # リスク許容量係数 ρ_E: W_risk = ρ_E × E_global（ペリカ）
+  inventory_cap_mult: 0.50         # 在庫プレミアム上限係数（最大幅 κ_inv = min(max_inventory_impact, mult × δ)）
+  max_inventory_impact: 0.03       # 在庫プレミアムの絶対上限（基準価格比 ±3%）
+  resilience_half_life_min: 30.0   # 無注文時の在庫回復半減期 τ_{1/2}（分。決定論的減衰）
+  holding_horizon_hours: 1.0       # 仮想 MM の基準在庫保有期間の上限 T_hold（時間）
+  liquidity_stress_weight: 5.0     # 超過準備逼迫 (r_eff - r_t) を在庫コストへ反映する係数 β_liq
+  option_min_delta: 0.10           # オプションのデルタ等価フロー下限（ディープ OTM 迂回防止）
+  active_guild_days: 30            # E_global 集約で稼働サーバーとみなす直近更新ウィンドウ（日）
+  keep_days: 14                    # 解決済みイベント板レコードの保持日数

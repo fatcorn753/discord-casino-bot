@@ -40,12 +40,20 @@ async def buy_spot(
                 title="ペリカが足りません",
             )
             return
-        units = market.buy_quote(amount, price)[0]
+        eb_spot = cog._market_svc.event_book_spot_buy_quote(sym.key, price, amount)
+        if eb_spot is not None:
+            units, _tot, _fee, qr = eb_spot
+            est_price = qr.exec_price
+            eb_note = f"\n📊 イベント中の共通板が適用されます（見積もり実効価格: **{market.pel(est_price)}**）"
+        else:
+            units = market.buy_quote(amount, price)[0]
+            est_price = price
+            eb_note = ""
         reply = await fn(
             interaction,
             amount >= CONFIRM_FROM,
             "買いますか？",
-            f"**{sym.name}** を、いまの価格 **{market.pel(price)}** で、約 **{market.lots(units)}** 買います。\n{ui.pelica(amount)} 以内。価格は動くので、実際の価格で買います。{spread_note(cog, sym.key)}",
+            f"**{sym.name}** を、いまの価格 **{market.pel(est_price)}** で、約 **{market.lots(units)}** 買います。\n{ui.pelica(amount)} 以内。価格は動くので、実際の価格で買います。{spread_note(cog, sym.key)}{eb_note}",
             "買う",
         )
         if reply is None:

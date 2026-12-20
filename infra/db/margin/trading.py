@@ -47,7 +47,16 @@ class MarginRepo(Base):
                     ),
                     balance=self._account.raw_balance(gid, user_id),
                 )
-            notional = units * price / market_mod.UNIT
+            now = self._now()
+            exec_price = price
+            eb_quote = None
+            if self._event_book is not None:
+                sign = 1.0 if side == "long" else -1.0
+                signed_notional = sign * (units * price / market_mod.UNIT)
+                eb_quote = self._event_book.quote_locked(symbol, price, signed_notional, now)
+                if eb_quote is not None:
+                    exec_price = eb_quote[1].exec_price
+            notional = units * exec_price / market_mod.UNIT
             margin = math.ceil(round(notional / leverage, 6))
             fee = math.ceil(
                 round(notional * self._spread_for(symbol), 6)
@@ -81,17 +90,19 @@ class MarginRepo(Base):
                     fail("margin_ratio_too_low", ratio=after["ratio"], open_ratio=market_mod.OPEN_RATIO),
                     balance=bal,
                 )
+            if eb_quote is not None and self._event_book is not None:
+                self._event_book.save_state_locked(eb_quote[0], eb_quote[1].next_state)
             name = market_mod.BY_KEY[symbol].name
             self._account.apply(
                 gid,
                 user_id,
                 -margin,
-                f"{name}{label}担保:{market_mod.lots(units)}@{market_mod.fmt(price)}（{leverage}倍）",
+                f"{name}{label}担保:{market_mod.lots(units)}@{market_mod.fmt(exec_price)}（{leverage}倍）",
                 kind="margin_deposit",
             )
             if fee > 0:  # 動的スプレッドは帝愛銀行の収入（往復で取られるので、発表直前のスナイプは回避できない・#155）
                 self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド", kind="margin_spread")
-                self._bank.bank_income_for(gid, fee, self._now())
+                self._bank.bank_income_for(gid, fee, now)
             self._conn.execute(
                 sql("margin/queries", "upsert_position"),
                 (gid, user_id, symbol, side, units, notional, margin),
@@ -142,9 +153,16 @@ class MarginRepo(Base):
         part_entry = entry_value if whole else entry_value * units / have
         part_unpaid = unpaid_fee if whole else unpaid_fee * units / have
         unpaid_int = 0 if fee_free else int(round(part_unpaid))
-        pnl = market_mod.margin_pnl(side, units, part_entry, price)
+        exec_price = price
+        if not fee_free and self._event_book is not None:
+            close_sign = -1.0 if side == "long" else 1.0
+            signed_notional = close_sign * (units * price / market_mod.UNIT)
+            eb_hit = self._event_book.apply_flow_locked(symbol, price, signed_notional, self._now())
+            if eb_hit is not None:
+                exec_price = eb_hit[1].exec_price
+        pnl = market_mod.margin_pnl(side, units, part_entry, exec_price)
         spread = 0.0 if fee_free else self._spread_for(symbol)
-        fee = math.ceil(round(units * price / market_mod.UNIT * spread, 6))  # 動的スプレッド（#155）
+        fee = math.ceil(round(units * exec_price / market_mod.UNIT * spread, 6))  # 動的スプレッド（#155）
         net_before_tax = part_margin + pnl - unpaid_int - fee
         payout_gross = max(0, net_before_tax)
         paid_fee_now = min(unpaid_int, max(0, part_margin + pnl)) if unpaid_int > 0 else 0
@@ -160,7 +178,7 @@ class MarginRepo(Base):
                 guild_id,
                 user_id,
                 payout_gross,
-                f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}",
+                f"{label}:{market_mod.lots(units)}@{market_mod.fmt(exec_price)}",
                 kind="margin_close",
                 pnl=("margin_close_pnl", net_pnl, margin_taxable, "margin", None),
             )
