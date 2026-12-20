@@ -1,8 +1,10 @@
 """サーバー全体 CDX トランチの純粋数理テスト（#287: Merton 構造型 × ガウス・コピュラ × HJB）。"""
 
+import math
+
 import pytest
 
-from domain import cdx, rates
+from domain import cdx, rates, teiai
 
 
 def test_tranche_payoff_rate_piecewise_linear():
@@ -25,6 +27,32 @@ def test_merton_default_prob_monotonicity_and_boundaries():
     p_risky = cdx.merton_default_prob(0.0, 30_000, 3_000, 14.0)
     p_high_vol = cdx.merton_default_prob(0.0, 30_000, 15_000, 14.0)
     assert 0.0 < p_safe < p_risky < p_high_vol <= 1.0
+
+
+def test_merton_reflection_term_is_continuous_and_monotonic_across_the_old_cutoff():
+    """expo = 500 で反射項を 0 に打ち切っていた頃は、負債増加で破産確率が約 1.2% 不連続に下がった（#467）。"""
+    sigma, tau = 5_000.0, 14.0
+    x = 316_500.0  # 破産境界までの距離（liquid_net - barrier）
+    liquid_net = x - teiai.GRACE_DEBT
+    # expo = 2 * debt * DEBT_RATE_PER_DAY * x / sigma^2 = 500 となる負債
+    debt_edge = 500.0 * sigma * sigma / (2.0 * teiai.DEBT_RATE_PER_DAY * x)
+    debts = [debt_edge + d for d in range(-5_000, 5_001, 10)]
+    probs = [cdx.merton_default_prob(liquid_net, d, sigma, tau) for d in debts]
+    # 境界をまたいでも連続（旧コードはここで約 1.2e-3 の段差があった）
+    assert max(abs(b - a) for a, b in zip(probs, probs[1:], strict=False)) < 1e-4
+    # 負債が増えるほど破産確率は単調非減少
+    assert all(b >= a - 1e-12 for a, b in zip(probs, probs[1:], strict=False))
+    # expo < 500 の領域では、従来の閉形式 exp(expo) * Φ(z2) と一致する
+    for d in (debt_edge - 4_000.0, debt_edge - 2_000.0):
+        mu = -d * teiai.DEBT_RATE_PER_DAY
+        s = sigma * math.sqrt(tau)
+        expo = -2.0 * mu * x / (sigma * sigma)
+        assert expo < 500.0
+        reference = cdx.norm_cdf((-x - mu * tau) / s) + math.exp(expo) * cdx.norm_cdf((-x + mu * tau) / s)
+        assert cdx.merton_default_prob(liquid_net, d, sigma, tau) == pytest.approx(reference, rel=1e-9, abs=1e-15)
+    # expo が 500 を大きく超えても、例外なく [0, 1] に収まり単調性も保つ
+    p_far = cdx.merton_default_prob(liquid_net, debt_edge * 100, sigma, tau)
+    assert 0.0 <= p_far <= 1.0 and p_far >= probs[-1] - 1e-12
 
 
 def test_portfolio_daily_sigma_uses_covariance_and_negative_correlation_hedges():
