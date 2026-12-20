@@ -204,7 +204,10 @@ class IEarningsRepo(IGuildScopedRepo):
         """平時の噂メモのいまの値段。サーモスタットの長期規模 E（capacity）に比例する基準額 × 残り在庫の逓増（#155）。"""
         raise NotImplementedError
 
-    def rumor_buy(self, user_id: int, now: float, price: int, rng: random.Random | None = None) -> "Outcome[MemoInfo]":
+    def rumor_buy(
+        self, user_id: int, now: float, capacity: float, rng: random.Random | None = None
+    ) -> "Outcome[MemoInfo]":
+        """平時の噂メモを買う。価格は tx 内で capacity から再計算する（確認画面の表示価格をそのまま課金しない）。"""
         raise NotImplementedError
 
 

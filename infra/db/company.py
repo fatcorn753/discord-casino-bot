@@ -620,7 +620,9 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             if c["kind"] == kind:
                 return False, fail("company_same_kind")
             from_fund = c["kind"] == fund_mod.FUND_KIND
-            if (from_fund or to_fund) and (self._active_bonds(gid, user_id) or self._open_offer_view(gid, c, now)):
+            # 未償還社債・募集中の枠がある間の事業変更は、ファンド絡みかどうかに関わらず禁じる。
+            # 通常業種どうしの転業でも level=1 に戻って建設費を引くため、社債償還の引当資金を流用できてしまう
+            if self._active_bonds(gid, user_id) or self._open_offer_view(gid, c, now):
                 return False, fail("company_change_has_bonds")
             if from_fund and self._fund_has_external is not None and self._fund_has_external(gid, user_id):
                 return False, fail("fund_change_has_investors")
@@ -735,6 +737,9 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             c = self._current(gid, owner_id, now)
             if c is None:
                 return False, fail("company_none")
+            if c["kind"] == fund_mod.FUND_KIND:
+                # ファンドは _settle()・_company_dissolve_for() が別経路のため、社債の満期償還も倒産弁済も走らない。募集自体を禁じる
+                return False, fail("company_bond_fund")
             if self._status_reader.status_for(gid, owner_id, now) != teiai.KATAGI:
                 return False, fail("company_katagi_only")
             self._expire_offers_for(gid, now, owner_id)
@@ -783,6 +788,8 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             if c is None:
                 return False, fail("company_none")
             self._expire_offers_for(gid, now, owner_id)
+            # 募集枠は company_bond_offer() が tx 内で BOND_MAX_OPEN_OFFERS（=1）件までしか開けないため、
+            # open な枠は高々1件。ORDER BY id DESC LIMIT 1 で最新1件を取る実装と矛盾しない
             row = self._one(
                 "SELECT id FROM company_bond_offers WHERE guild_id=? AND owner_id=? AND status='open' ORDER BY id DESC LIMIT 1",
                 (gid, owner_id),
@@ -809,6 +816,8 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             if c is None:
                 return False, fail("stake_no_company")
             self._expire_offers_for(gid, now, owner_id)
+            # open な募集枠は高々1件（BOND_MAX_OPEN_OFFERS=1・company_bond_offer() が tx 内で強制）なので、
+            # 最新1件を引き当て先にしてよい
             offer = self._one(
                 "SELECT * FROM company_bond_offers WHERE guild_id=? AND owner_id=? AND status='open' ORDER BY id DESC LIMIT 1",
                 (gid, owner_id),

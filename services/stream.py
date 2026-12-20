@@ -1,6 +1,7 @@
 """配信（/配信）のアプリケーションサービス。スパチャ（送金と同じ規則）と、勝敗の賭け。"""
 
 import datetime
+import logging
 
 from domain import stream
 from domain.errors import Outcome, fail
@@ -9,6 +10,8 @@ from domain.ports.clock import IClock
 from domain.ports.contracts import StreamSettleResult, StreamView
 from domain.ports.repos import IStreamRepo, IWalletBalanceRepo
 from domain.types import TransferResult
+
+_log = logging.getLogger(__name__)
 
 _TRANSFER = get_catalogs().economy().transfer
 
@@ -40,7 +43,11 @@ class StreamService:
         return self._wallet.for_guild(guild_id).balance(user_id)
 
     def tip(self, guild_id: int, user_id: int, stream_id: int, amount: int) -> tuple[TransferResult, StreamView | None]:
-        """スパチャ。配信者への送金として送る（手数料・遊んだ回数の条件は送金と同じ。1日の上限はない）。"""
+        """スパチャ。配信者への送金として送る（手数料・遊んだ回数の条件は送金と同じ。1日の上限はない）。
+
+        状態の確認・送金・Tip 記録は別々の tx に分かれるため（#466）、送金後に配信が終了して
+        いないか確かめ、終わっていたり記録に失敗したりしたら逆送金で戻す。
+        """
         s = self.get(guild_id, stream_id)
         if s is None or s["status"] != "live":
             return TransferResult(False, fail("stream_ended")), s
@@ -61,8 +68,30 @@ class StreamService:
         )
         if not res.ok:
             return res, s
-        self._streams.for_guild(guild_id).stream_add_tip(stream_id, amount)
+        current = self.get(guild_id, stream_id)
+        if current is None or current["status"] != "live":
+            # 送金と記録の間に配信が終わっていた。Tip として成立させないため、送金を戻す
+            self._refund_tip(guild_id, user_id, s["streamer"], amount, day_start)
+            return TransferResult(False, fail("stream_ended")), current
+        try:
+            self._streams.for_guild(guild_id).stream_add_tip(stream_id, amount)
+        except Exception:
+            self._refund_tip(guild_id, user_id, s["streamer"], amount, day_start)
+            raise
         return res, self.get(guild_id, stream_id)
+
+    def _refund_tip(self, guild_id: int, tipper: int, streamer: int, amount: int, day_start: float) -> None:
+        """成立しなかったスパチャの送金を、手数料なしの逆送金で戻す。戻せなかった場合はログに残す。"""
+        back = self._wallet.for_guild(guild_id).transfer(streamer, tipper, amount, 0.0, None, day_start, 0)
+        if not back.ok:
+            _log.error(
+                "スパチャの返金に失敗しました: guild_id=%s streamer=%s tipper=%s amount=%s reason=%s",
+                guild_id,
+                streamer,
+                tipper,
+                amount,
+                back.reason,
+            )
 
     def open_round(self, guild_id: int, streamer: int, stream_id: int, label: str) -> Outcome[StreamView]:
         return self._streams.for_guild(guild_id).stream_round_open(streamer, stream_id, label, self._now())

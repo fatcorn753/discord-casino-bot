@@ -13,6 +13,12 @@ from infra.db.base import EcoDb, ScopedRepo
 
 CorporateActionHook = Callable[[str, str, int, float], None]
 
+# 予約注文の実行中クレーム（#466）: status の CHECK 制約を変えずに排他するため、
+# result_msg に一時的なマーカーを記録する。未約定注文の一覧 UI は result_msg を表示しないため不可視。
+_CLAIM_PREFIX = "claim:"
+# クレームのリース秒数。実行中にプロセスが落ちてマーカーが残っても、この時間が過ぎれば再クレームしてやり直す
+_CLAIM_LEASE_SECONDS = 300.0
+
 
 class MarketDataRepo(ScopedRepo, IMarketDataRepo):
     """銘柄の価格履歴・理論価格・張り付き状態・チャート投稿管理。"""
@@ -189,29 +195,67 @@ class MarketDataRepo(ScopedRepo, IMarketDataRepo):
                 ),
             )
 
+    def _claimed_at(self, result_msg: str) -> float | None:
+        """result_msg が実行中クレームのマーカーなら、その時刻を返す（マーカーでなければ None）。"""
+        if not result_msg.startswith(_CLAIM_PREFIX):
+            return None
+        try:
+            return float(result_msg[len(_CLAIM_PREFIX) :])
+        except ValueError:
+            return None
+
     def scheduled_order_cancel(self, guild_id: int, user_id: int, order_id: int) -> bool:
         with self._db.tx():
-            cur = self._conn.execute(
-                "UPDATE scheduled_orders SET status='cancelled' "
-                "WHERE id=? AND guild_id=? AND user_id=? AND status='pending'",
+            row = self._one(
+                "SELECT status, result_msg FROM scheduled_orders WHERE id=? AND guild_id=? AND user_id=?",
                 (order_id, guild_id, user_id),
+            )
+            if row is None or row["status"] != "pending":
+                return False
+            msg = str(row["result_msg"] or "")
+            claimed_at = self._claimed_at(msg)
+            if claimed_at is not None and self._now() - claimed_at < _CLAIM_LEASE_SECONDS:
+                return False  # いま約定処理がクレーム中。約定後の 'cancelled' を防ぐ
+            cur = self._conn.execute(
+                "UPDATE scheduled_orders SET status='cancelled', result_msg='' "
+                "WHERE id=? AND status='pending' AND result_msg=?",
+                (order_id, msg),
             )
             return cur.rowcount > 0
 
     def scheduled_orders_due(self, now: float) -> list[ScheduledOrderRow]:
-        with self._lock:
-            return cast(
-                "list[ScheduledOrderRow]",
-                self._all(
-                    "SELECT * FROM scheduled_orders WHERE status='pending' AND execute_at <= ? "
-                    "ORDER BY execute_at ASC, id ASC",
-                    (now,),
-                ),
+        """約定時刻に達した予約注文を、排他クレームして返す（#466）。
+
+        1 つの tx 内で 'pending' の行の result_msg をクレームマーカーに条件付き更新し、
+        更新できた行だけを返す。ほかの実行がクレーム中（リース内のマーカーあり）の注文は返さない。
+        リースを過ぎたマーカーはクラッシュの取り残しとみなし、再クレームする。
+        """
+        with self._db.tx():
+            rows = self._all(
+                "SELECT * FROM scheduled_orders WHERE status='pending' AND execute_at <= ? "
+                "ORDER BY execute_at ASC, id ASC",
+                (now,),
             )
+            claimed: list[ScheduledOrderRow] = []
+            for r in rows:
+                msg = str(r["result_msg"] or "")
+                claimed_at = self._claimed_at(msg)
+                if claimed_at is not None and now - claimed_at < _CLAIM_LEASE_SECONDS:
+                    continue  # ほかの実行がクレーム中
+                token = f"{_CLAIM_PREFIX}{now}"
+                cur = self._conn.execute(
+                    "UPDATE scheduled_orders SET result_msg=? WHERE id=? AND status='pending' AND result_msg=?",
+                    (token, r["id"], msg),
+                )
+                if cur.rowcount > 0:
+                    claimed.append(cast("ScheduledOrderRow", {**r, "result_msg": token}))
+            return claimed
 
     def scheduled_order_finish(self, order_id: int, status: str, result_msg: str) -> None:
+        """クレームした注文の完了更新。クレームマーカーが付いた 'pending' の行だけを確定する。"""
         with self._db.tx():
             self._conn.execute(
-                "UPDATE scheduled_orders SET status=?, result_msg=? WHERE id=? AND status='pending'",
-                (status, result_msg[:300], order_id),
+                "UPDATE scheduled_orders SET status=?, result_msg=? "
+                "WHERE id=? AND status='pending' AND result_msg LIKE ?",
+                (status, result_msg[:300], order_id, f"{_CLAIM_PREFIX}%"),
             )

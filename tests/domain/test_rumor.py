@@ -259,12 +259,11 @@ def test_rumor_memo_shop_scales_with_capacity_and_sells_out(eco):
     assert p1 == max(1, round(1_000_000 * rumor.SHOP_BASE_PCT))  # 基準額 = E × 割合
     for uid in range(1, rumor.SHOP_STOCK + 1):
         g.wallet.credit(uid, 1_000_000, "テスト")
-        price = g.earnings.rumor_price(t, 1_000_000)
-        ok, memo = g.earnings.rumor_buy(uid, t, price, random.Random(uid))
+        ok, memo = g.earnings.rumor_buy(uid, t, 1_000_000, random.Random(uid))
         assert ok and memo.kind == "rumor" and memo.hint == r["hint"]
     assert g.earnings.rumor_stock(t)["left"] == 0
     assert g.earnings.rumor_price(t, 1_000_000) > p1  # 残りが減って逓増
     g.wallet.credit(99, 1_000_000, "テスト")
-    ok, why = g.earnings.rumor_buy(99, t, 10**9, random.Random(99))
+    ok, why = g.earnings.rumor_buy(99, t, 1_000_000, random.Random(99))
     assert not ok and why.code == "rumor_sold_out"
     assert g.earnings.rumor_stock(now - 10**9) is None  # 噂がなければ売っていない
