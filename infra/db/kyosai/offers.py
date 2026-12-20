@@ -52,32 +52,6 @@ def _bid_summaries(rows: Sequence[KyosaiOfferBidRow], limit: int = 5) -> list[Ky
     ]
 
 
-def _to_buyable(frame: OfferFrame, eff: int) -> KyosaiBuyableOffer:
-    return {
-        "id": frame.id,
-        "seller": frame.seller,
-        "min_delta": frame.min_delta,
-        "max_delta": frame.max_delta,
-        "net_delta": frame.net_delta,
-        "effective_units": eff,
-        "unit_price": frame.unit_price or 0,
-        "target_kind": frame.target.kind,
-        "target_user_id": frame.target.user_id,
-        "expiration": frame.expiration,
-        "auction": frame.auction,
-        "board_id": None,
-        "board_min_delta": frame.min_delta,
-        "board_max_delta": frame.max_delta,
-        "board_net_delta": frame.net_delta,
-        "board_effective_units": eff,
-        "board_expiration": frame.expiration,
-        "buyout_of_id": None,
-        "min_bid_unit_price": frame.unit_price or 0,
-        "bid_count": 0,
-        "top_bids": [],
-    }
-
-
 def _to_sellable(
     frame: OfferFrame,
     eff: int,
@@ -208,19 +182,8 @@ class KyosaiRepo(Base):
         buyer: int,
         now: float,
     ) -> list[KyosaiBuyableOffer]:
-        seller_units = self.units_of_for(guild_id, seller)
-        if seller_units <= 0:
-            return []
-        # #239: 売り側の実効口数は譲渡可能口数（保有 − 売り入札のロック）で絞る
-        seller_sellable = self.transferable_units_of_for(guild_id, seller)
-        out: list[KyosaiBuyableOffer] = []
-        for root in kyosai.build_offer_forest(rows, now):
-            for entry in root.collect_available_offers(
-                buyer, seller_units, now, total_units=kyosai.TOTAL_UNITS, sell_holdings=seller_sellable
-            ):
-                if entry.board is None and entry.frame.side == kyosai.SIDE_SELL:
-                    out.append(_to_buyable(entry.frame, entry.effective_units))
-        return out
+        """実体は下流の offer_auctions.KyosaiRepo._collect_seller_buyable で実装する（#472）。"""
+        raise NotImplementedError("Implemented in infra.db.kyosai.offer_auctions.KyosaiRepo")
 
     def kyosai_buyable_offers(self, buyer: int, now: float) -> list[KyosaiBuyableOffer]:
         """買い手 buyer が購入・入札可能な売りオファーの一覧を返す（中間ノード・残0は除く）。
@@ -723,6 +686,20 @@ class KyosaiRepo(Base):
             (e for e in entries if e[0].side == kyosai.SIDE_SELL),
             key=lambda e: (e[0].unit_price or 0, e[0].id),
         )
+        pair_limits: dict[int, int] = {}
+        pair_totals: dict[tuple[int, int], int] = {}
+
+        def _limit_of(buyer_id: int) -> int:
+            if buyer_id not in pair_limits:
+                pair_limits[buyer_id] = self._pair_limit_for(gid, buyer_id, now)
+            return pair_limits[buyer_id]
+
+        def _total_of(seller_id: int, buyer_id: int) -> int:
+            key = (seller_id, buyer_id)
+            if key not in pair_totals:
+                pair_totals[key] = self._pair_total_for(gid, seller_id, buyer_id, now)
+            return pair_totals[key]
+
         for b_frame, b_eff, b_chain in buys:
             for s_frame, s_eff, s_chain in sells:
                 if s_frame.seller == b_frame.seller:
@@ -731,9 +708,7 @@ class KyosaiRepo(Base):
                 if not kyosai.offers_cross(buy_price, sell_price):
                     break  # 売りは安い順なので、これより高い売り単価では交差しない
                 price = kyosai.geometric_cross_price(sell_price, buy_price)
-                room = self._pair_limit_for(gid, b_frame.seller, now) - self._pair_total_for(
-                    gid, s_frame.seller, b_frame.seller, now
-                )
+                room = _limit_of(b_frame.seller) - _total_of(s_frame.seller, b_frame.seller)
                 if kyosai.fill_units(sell_cap=s_eff, buy_cap=b_eff, pair_room=room, unit_price=price) > 0:
                     return (s_frame, s_eff, s_chain), (b_frame, b_eff, b_chain), price
         return None
