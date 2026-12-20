@@ -206,10 +206,6 @@ class BankRepo(ScopedRepo, IBankRepo):
                 rf_obs.append((face, tau))
         return rf_obs, credit_rows
 
-    def _bond_obligations_for_sync(self, guild_id: int, now: float) -> list[tuple[float, float]]:
-        rows = self._all(sql("bank/base", "list_active_bonds_full"), (guild_id,))
-        return [(self._bond_face_of(r), max(0.0, (float(r["due"]) - now) / _DAY)) for r in rows]
-
     def _deploy_surplus_tranche(
         self, guild_id: int, cash: float, active_principal: float, req_reserve: float, dt_days: float, now: float
     ) -> tuple[float, float]:

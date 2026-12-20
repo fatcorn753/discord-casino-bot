@@ -15,13 +15,6 @@ class BankRepo(Base):
         """帝愛社債（保有中の債券）の元本残高。銀行の負債として準備率に数える（#35）。"""
         return self._scalar(sql("bank/reserve", "sum_active_bond_principal"), (guild_id,))
 
-    def _bonds_maturity_liability_for(self, guild_id: int) -> float:
-        """保有中の社債の満期償還債務合計（`face_value` または `principal*(1+rate/100)`）。"""
-        total = 0.0
-        for face, _tau in self._bond_obligations_for_sync(guild_id, 0.0):
-            total += face
-        return total
-
     def bank_locks_for(self, guild_id: int, now: float) -> float:
         """引当金のロック額: 破産猶予中の人への CDS の配当見込み（対象の借金の上限つき）+ 借金のある人の借金の LOCK_DEBT_RATE。"""
         locks = 0.0
