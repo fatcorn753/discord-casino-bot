@@ -1,0 +1,539 @@
+"""Eカード（`/カジノ Eカード`）の Discord UI（募集ロビー・対人2戦交代＆利根川AI戦）。"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import random
+from typing import Any
+
+import discord
+
+from cogs.casino.common import (
+    BeginFailure,
+    CasinoDeps,
+    GameContext,
+    ReplayView,
+    begin_context,
+    game_title,
+    result_color,
+    result_lines,
+    signed,
+    start_game,
+)
+from cogs.shared import approval_guard, ui
+from domain.games.ecard import (
+    AI_MAX_BET,
+    CARD_LABEL,
+    CITIZEN,
+    EMPEROR_MULT,
+    LOBBY_SECONDS,
+    PVP_RAKE,
+    SIDE_EMPEROR,
+    SIDE_LABEL,
+    SIDE_SLAVE,
+    SLAVE_MULT,
+    TONEGAWA_LINES,
+    TONEGAWA_NAME,
+    TONEGAWA_UID,
+    ECardMatch,
+    ECardRound,
+    ai_payout,
+    pvp_payout,
+    tonegawa_pick,
+)
+
+_log = logging.getLogger(__name__)
+GAME_NAME = "Eカード"
+TURN_TIMEOUT = 120.0
+
+
+def _pick_quote(rng: random.Random, key: str) -> str:
+    lines = TONEGAWA_LINES[key]
+    return lines[rng.randrange(len(lines))]
+
+
+def _name_of(uid: int, host_ctx: GameContext, guest_ctx: GameContext | None) -> str:
+    if uid == TONEGAWA_UID:
+        return TONEGAWA_NAME
+    if uid == host_ctx.user_id:
+        return host_ctx.name or f"<@{uid}>"
+    if guest_ctx is not None and uid == guest_ctx.user_id:
+        return guest_ctx.name or f"<@{uid}>"
+    return f"<@{uid}>"
+
+
+def _hand_text(rnd: ECardRound, uid: int) -> str:
+    trump_icon = "👑" if uid == rnd.emperor_uid else "⛓️"
+    trump_part = f"{trump_icon}×1" if rnd.has_trump(uid) else f"{trump_icon}×0"
+    return f"{trump_part} / 👤×{rnd.citizens_left(uid)}"
+
+
+def _history_lines(rnd: ECardRound) -> str:
+    if not rnd.history:
+        return "（まだカードは伏せられていません）"
+    lines: list[str] = []
+    for turn, emp_c, slv_c, outcome in rnd.history:
+        if outcome == "draw":
+            mark = "引き分け"
+        elif outcome == SIDE_EMPEROR:
+            mark = "👑 皇帝側 勝利！"
+        else:
+            mark = "⛓️ 奴隷側 下剋上！"
+        lines.append(f"T{turn}: {CARD_LABEL[emp_c]} vs {CARD_LABEL[slv_c]} → **{mark}**")
+    return "\n".join(lines)
+
+
+def _lobby_embed(ctx: GameContext, side: str) -> discord.Embed:
+    ai_ok = ctx.bet <= AI_MAX_BET
+    mult = SLAVE_MULT if side == SIDE_SLAVE else EMPEROR_MULT
+    ai_note = (
+        f"相手が来なければ {LOBBY_SECONDS}秒後に **{TONEGAWA_NAME}** と自動開戦（{SIDE_LABEL[side]} / 勝利で **×{mult:g}**）"
+        if ai_ok
+        else f"賭け金が {ui.pelica(AI_MAX_BET)} 超のため対人戦専用（締切時に相手不在なら全額返金）"
+    )
+    desc = (
+        f"主催: **{ctx.name or f'<@{ctx.user_id}>'}** ｜ 賭け金: **{ui.pelica(ctx.bet)}**\n\n"
+        "⚔️ **対人戦（2戦交代マッチ）**\n"
+        f"第1戦（主催=👑皇帝 / 挑戦者=⛓️奴隷）＋ 第2戦（陣営交代）\n"
+        f"2勝0敗で **{ui.pelica(pvp_payout(ctx.bet))}** 獲得（場代 {int(PVP_RAKE * 100)}%）、1勝1敗は全額返金\n\n"
+        f"🕴️ **利根川AI戦（1戦勝負）**\n{ai_note}"
+    )
+    emb = ui.embed(game_title("🃏 Eカード — 対戦相手を募集中", ctx), desc, ui.GOLD)
+    emb.set_footer(text=f"受付は {LOBBY_SECONDS}秒間 ｜ 皇帝 ＞ 市民 ＞ 奴隷 ＞ 皇帝")
+    return emb
+
+
+def _board_embed(
+    host_ctx: GameContext,
+    guest_ctx: GameContext | None,
+    match: ECardMatch,
+    quote: str,
+    last_round_banner: str = "",
+) -> discord.Embed:
+    rnd = match.current
+    emp_name = _name_of(rnd.emperor_uid, host_ctx, guest_ctx)
+    slv_name = _name_of(rnd.slave_uid, host_ctx, guest_ctx)
+
+    header = (
+        f"🕴️ **利根川AI戦**（賭け金: **{ui.pelica(host_ctx.bet)}**）"
+        if match.vs_ai
+        else f"⚔️ **第{match.round_num}戦 / 全2戦**（賭け金: 各 **{ui.pelica(host_ctx.bet)}**）"
+    )
+    parts: list[str] = [header]
+    if last_round_banner:
+        parts.append(f"> {last_round_banner}")
+    if match.vs_ai and quote:
+        parts.append(f"*{quote}*")
+
+    emp_status = "✅ セット完了…！" if rnd.emperor_uid in rnd.picks else "⏳ 選択中"
+    slv_status = "✅ セット完了…！" if rnd.slave_uid in rnd.picks else "⏳ 選択中"
+    if match.vs_ai:
+        if rnd.emperor_uid == TONEGAWA_UID:
+            emp_status = "🃏 伏せ済み"
+        else:
+            slv_status = "🃏 伏せ済み"
+
+    parts.append(
+        f"\n**ターン {rnd.turn} / 5**\n"
+        f"👑 皇帝側: **{emp_name}**（残: {_hand_text(rnd, rnd.emperor_uid)}）— {emp_status}\n"
+        f"⛓️ 奴隷側: **{slv_name}**（残: {_hand_text(rnd, rnd.slave_uid)}）— {slv_status}"
+    )
+    parts.append(f"\n**これまでの盤面**\n{_history_lines(rnd)}")
+    if not match.vs_ai and match.round_results:
+        parts.append("\n**対戦スコア**\n" + "\n".join(match.round_results))
+
+    footer = "下のボタンから伏せるカードを選んでください（相手には公開されません）"
+    emb = ui.embed(game_title("🃏 Eカード", host_ctx), "\n".join(parts), ui.INFO)
+    emb.set_footer(text=footer)
+    return emb
+
+
+def _ai_result_embed(
+    host_ctx: GameContext,
+    match: ECardMatch,
+    payout: int,
+    net: int,
+    quote: str,
+) -> discord.Embed:
+    rnd = match.current
+    won = match.winner_uid == host_ctx.user_id
+    headline = "🎉 **勝利！！** 利根川を打ち破った！" if won else "💀 **敗北…** 帝愛の壁は厚い…"
+    extra = f"{headline}\n*{quote}*\n\n**最終盤面**\n{_history_lines(rnd)}\n"
+    body = result_lines(host_ctx, payout, net, extra=extra)
+    color = result_color(host_ctx.bet, net, ui.OK if won else ui.ERROR)
+    return ui.embed(game_title("🃏 Eカード（決着）", host_ctx), body, color)
+
+
+def _pvp_result_embed(
+    host_ctx: GameContext,
+    guest_ctx: GameContext,
+    match: ECardMatch,
+    payout: int,
+) -> discord.Embed:
+    host_name = _name_of(host_ctx.user_id, host_ctx, guest_ctx)
+    guest_name = _name_of(guest_ctx.user_id, host_ctx, guest_ctx)
+    if match.winner_uid is None:
+        title_line = "🤝 **1勝1敗 — 引き分け！**（両者に賭け金を全額返金しました）"
+        color = ui.GOLD
+    else:
+        win_name = _name_of(match.winner_uid, host_ctx, guest_ctx)
+        net = payout - host_ctx.bet
+        title_line = f"🏆 **{win_name} の完全勝利（2勝0敗）！**\n獲得: **{ui.pelica(payout)}**（純損益 **{signed(net)}ペリカ** / 場代{int(PVP_RAKE * 100)}%）"
+        color = ui.OK
+    rounds_text = "\n".join(f"・{line}" for line in match.round_results)
+    final_board = _history_lines(match.current)
+    desc = (
+        f"{title_line}\n\n"
+        f"**対戦カード**: {host_name} vs {guest_name}（各 {ui.pelica(host_ctx.bet)}）\n"
+        f"**試合経過**\n{rounds_text}\n\n"
+        f"**第2戦 盤面**\n{final_board}"
+    )
+    return ui.embed("🃏 Eカード（対人戦 決着）", desc, color)
+
+
+class ECardGameView(discord.ui.View):
+    """Eカード対戦中の盤面 View（AI 1戦勝負 / PvP 2戦交代）。"""
+
+    def __init__(
+        self,
+        host_ctx: GameContext,
+        guest_ctx: GameContext | None,
+        match: ECardMatch,
+        message: discord.Message,
+        host_side: str,
+    ) -> None:
+        super().__init__(timeout=TURN_TIMEOUT)
+        self.host_ctx = host_ctx
+        self.guest_ctx = guest_ctx
+        self.match = match
+        self.message = message
+        self.host_side = host_side
+        self.rng = random.Random()
+        self.lock = asyncio.Lock()
+        self.closed = False
+        self.quote = _pick_quote(self.rng, "think") if match.vs_ai else ""
+        self._sync_buttons()
+
+    def _sync_buttons(self) -> None:
+        rnd = self.match.current
+        if self.match.vs_ai:
+            trump = rnd.trump_of(self.host_ctx.user_id)
+            self.play_trump.label = f"{CARD_LABEL[trump]} を伏せる"
+        else:
+            self.play_trump.label = "🃏 切り札（皇帝／奴隷）を伏せる"
+        self.play_citizen.disabled = rnd.emp_citizens <= 0 and rnd.slv_citizens <= 0
+
+    def _abort_all(self) -> None:
+        self.host_ctx.abort()
+        if self.guest_ctx is not None:
+            self.guest_ctx.abort()
+
+    def _round_summary(self, rnd: ECardRound, round_num: int) -> str:
+        assert rnd.winner_uid is not None and rnd.winner_side is not None
+        win_name = _name_of(rnd.winner_uid, self.host_ctx, self.guest_ctx)
+        turn, emp_c, slv_c, _ = rnd.history[-1]
+        return f"第{round_num}戦: **{win_name}**（{SIDE_LABEL[rnd.winner_side]}）勝利 [{turn}T: {CARD_LABEL[emp_c]} vs {CARD_LABEL[slv_c]}]"
+
+    def _settle_ai(self) -> tuple[discord.Embed, discord.ui.View | None]:
+        won = self.match.winner_uid == self.host_ctx.user_id
+        payout = ai_payout(self.host_ctx.bet, self.host_side, won)
+        net = self.host_ctx.settle(payout)
+        quote = _pick_quote(self.rng, "ai_lose" if won else "ai_win")
+        embed = _ai_result_embed(self.host_ctx, self.match, payout, net, quote)
+        deps = self.host_ctx.deps
+        side = self.host_side
+
+        async def _replay(inter: discord.Interaction, bet: int) -> None:
+            await open_ecard(inter, deps, bet, side)
+
+        replay_view = ReplayView(
+            deps, self.host_ctx.user_id, self.host_ctx.bet, _replay, guild_id=self.host_ctx.guild_id
+        )
+        return embed, replay_view
+
+    def _settle_pvp(self) -> discord.Embed:
+        assert self.guest_ctx is not None
+        if self.match.winner_uid is None:
+            self._abort_all()
+            return _pvp_result_embed(self.host_ctx, self.guest_ctx, self.match, 0)
+        payout = pvp_payout(self.host_ctx.bet)
+        if self.match.winner_uid == self.host_ctx.user_id:
+            self.host_ctx.settle(payout)
+            self.guest_ctx.settle(0)
+        else:
+            self.host_ctx.settle(0)
+            self.guest_ctx.settle(payout)
+        return _pvp_result_embed(self.host_ctx, self.guest_ctx, self.match, payout)
+
+    async def _finish(self, interaction: discord.Interaction) -> None:
+        self.closed = True
+        self.stop()
+        if self.match.vs_ai:
+            embed, view = self._settle_ai()
+        else:
+            embed, view = self._settle_pvp(), None
+        await ui.safe_edit_message(interaction, embed=embed, view=view)
+        if isinstance(view, ReplayView):
+            view.origin = interaction
+
+    async def _handle_pick(self, interaction: discord.Interaction, is_trump: bool) -> None:
+        uid = interaction.user.id
+        participants = (self.host_ctx.user_id, self.match.guest_uid)
+        if uid not in participants:
+            await ui.reply_error(interaction, "この対戦の参加者ではありません。", title="操作できません")
+            return
+
+        async with self.lock:
+            if self.closed or self.match.finished:
+                await ui.reply_error(interaction, "この勝負はすでに終了しています。", title="終了済み")
+                return
+            rnd = self.match.current
+            if uid in rnd.picks:
+                await ui.reply_error(
+                    interaction,
+                    "このターンはすでにカードを伏せています。相手の選択を待っています…",
+                    title="待機中",
+                )
+                return
+            card = rnd.trump_of(uid) if is_trump else CITIZEN
+            ok, turn_rec = rnd.submit(uid, card)
+            if not ok:
+                await ui.reply_error(interaction, "そのカードはもう残っていません。", title="出せません")
+                return
+
+            if self.match.vs_ai:
+                ai_side = rnd.side_of(TONEGAWA_UID) or SIDE_EMPEROR
+                ai_card = tonegawa_pick(
+                    ai_side,
+                    rnd.citizens_left(TONEGAWA_UID),
+                    rnd.has_trump(TONEGAWA_UID),
+                    self.rng,
+                )
+                _, turn_rec = rnd.submit(TONEGAWA_UID, ai_card)
+
+            if turn_rec is None:
+                await interaction.response.send_message(
+                    f"✅ **{CARD_LABEL[card]}** を伏せました。相手の選択を待っています…",
+                    ephemeral=True,
+                )
+                await self.message.edit(
+                    embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote),
+                    view=self,
+                )
+                return
+
+            if rnd.winner_side is None:
+                if self.match.vs_ai:
+                    self.quote = _pick_quote(self.rng, "draw")
+                self._sync_buttons()
+                await ui.safe_edit_message(
+                    interaction,
+                    embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote),
+                    view=self,
+                )
+                return
+
+            banner = self._round_summary(rnd, self.match.round_num)
+            self.match.advance_after_round(banner)
+            if self.match.finished:
+                await self._finish(interaction)
+                return
+
+            self._sync_buttons()
+            await ui.safe_edit_message(
+                interaction,
+                embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote, last_round_banner=banner),
+                view=self,
+            )
+
+    @discord.ui.button(label="🃏 切り札を伏せる", style=discord.ButtonStyle.danger)
+    async def play_trump(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        await self._handle_pick(interaction, is_trump=True)
+
+    @discord.ui.button(label="👤 市民を伏せる", style=discord.ButtonStyle.secondary)
+    async def play_citizen(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        await self._handle_pick(interaction, is_trump=False)
+
+    async def on_timeout(self) -> None:
+        async with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            self._abort_all()
+        try:
+            await self.message.edit(
+                embed=ui.embed(
+                    "🃏 Eカード（時間切れ）",
+                    "一定時間操作がなかったため勝負を中止し、賭け金を全額返金しました。",
+                    ui.DARK,
+                ),
+                view=None,
+            )
+        except discord.HTTPException:
+            pass
+
+    async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item[Any]) -> None:
+        if isinstance(error, discord.NotFound) and error.code == 10062:
+            _log.info("Eカード操作が3秒超過で失効しました（ゲームは続行）")
+            return
+        _log.warning("Eカード中のエラー: %r", error)
+        async with self.lock:
+            if not self.closed:
+                self.closed = True
+                self._abort_all()
+        self.stop()
+        try:
+            await ui.send_channel(
+                interaction.channel,
+                embed=ui.error_embed(
+                    "エラーが発生しました",
+                    "Eカードを中止しました。精算前なら賭け金はお返ししています（`/ペリカ 履歴` で確認できます）。",
+                ),
+            )
+        except discord.HTTPException:
+            pass
+
+
+class ECardLobbyView(discord.ui.View):
+    """対戦相手を募集するロビー View（対人参加 / 利根川AI即開始 / キャンセル）。"""
+
+    def __init__(self, host_ctx: GameContext, host_side: str) -> None:
+        super().__init__(timeout=float(LOBBY_SECONDS))
+        self.host_ctx = host_ctx
+        self.host_side = host_side
+        self.message: discord.Message | None = None
+        self.lock = asyncio.Lock()
+        self.closed = False
+        if host_ctx.bet > AI_MAX_BET:
+            self.start_ai.disabled = True
+
+    async def _launch_game(
+        self,
+        guest_ctx: GameContext | None,
+        interaction: discord.Interaction | None,
+    ) -> None:
+        assert self.message is not None
+        vs_ai = guest_ctx is None
+        match = ECardMatch(
+            host_uid=self.host_ctx.user_id,
+            guest_uid=TONEGAWA_UID if vs_ai else guest_ctx.user_id,
+            vs_ai=vs_ai,
+            host_initial_side=self.host_side,
+        )
+        view = ECardGameView(self.host_ctx, guest_ctx, match, self.message, self.host_side)
+        embed = _board_embed(self.host_ctx, guest_ctx, match, view.quote)
+        if interaction is not None:
+            await ui.safe_edit_message(interaction, embed=embed, view=view)
+        else:
+            await self.message.edit(embed=embed, view=view)
+
+    @discord.ui.button(label="⚔️ 対戦に参加", style=discord.ButtonStyle.primary)
+    async def join_pvp(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        if interaction.user.id == self.host_ctx.user_id:
+            await ui.reply_error(interaction, "自分の募集には参加できません。", title="参加できません")
+            return
+        if not await approval_guard.allow_component(
+            interaction,
+            self.host_ctx.deps.guild_repo,
+            self.host_ctx.deps.config,
+            title="使えません",
+            text="このサーバーでは、いまは遊べません。",
+        ):
+            return
+        async with self.lock:
+            if self.closed:
+                await ui.reply_error(interaction, "この募集はすでに締め切られました。", title="締切済み")
+                return
+            got = begin_context(
+                self.host_ctx.deps,
+                self.host_ctx.guild_id,
+                interaction.user.id,
+                getattr(interaction.user, "display_name", "") or "",
+                self.host_ctx.bet,
+                GAME_NAME,
+            )
+            if isinstance(got, BeginFailure):
+                await ui.reply_error(interaction, got.text, title=got.title)
+                return
+            self.closed = True
+            self.stop()
+        await self._launch_game(got, interaction)
+
+    @discord.ui.button(label="🕴️ 利根川AIと今すぐ対戦", style=discord.ButtonStyle.secondary)
+    async def start_ai(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        if interaction.user.id != self.host_ctx.user_id:
+            await ui.reply_error(interaction, "AI戦の開始は主催者だけが押せます。", title="操作できません")
+            return
+        if self.host_ctx.bet > AI_MAX_BET:
+            await ui.reply_error(
+                interaction,
+                f"利根川AI戦の賭け金上限は **{ui.pelica(AI_MAX_BET)}** です。",
+                title="上限超過",
+            )
+            return
+        async with self.lock:
+            if self.closed:
+                await ui.reply_error(interaction, "この募集はすでに終了しています。", title="終了済み")
+                return
+            self.closed = True
+            self.stop()
+        await self._launch_game(None, interaction)
+
+    @discord.ui.button(label="❌ キャンセル", style=discord.ButtonStyle.danger)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        if interaction.user.id != self.host_ctx.user_id:
+            await ui.reply_error(interaction, "キャンセルできるのは主催者だけです。", title="操作できません")
+            return
+        async with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            self.stop()
+            self.host_ctx.abort()
+        await ui.safe_edit_message(
+            interaction,
+            embed=ui.embed("🃏 Eカード（キャンセル）", "募集をキャンセルし、賭け金を返金しました。", ui.DARK),
+            view=None,
+        )
+
+    async def on_timeout(self) -> None:
+        async with self.lock:
+            if self.closed:
+                return
+            self.closed = True
+            start_ai = self.host_ctx.bet <= AI_MAX_BET
+            if not start_ai:
+                self.host_ctx.abort()
+        if self.message is None:
+            return
+        try:
+            if start_ai:
+                await self._launch_game(None, None)
+            else:
+                await self.message.edit(
+                    embed=ui.embed(
+                        "🃏 Eカード（募集終了）",
+                        "対戦相手が集まらなかったため中止し、賭け金を返金しました。",
+                        ui.DARK,
+                    ),
+                    view=None,
+                )
+        except discord.HTTPException:
+            if start_ai:
+                self.host_ctx.abort()
+
+
+async def open_ecard(
+    interaction: discord.Interaction,
+    deps: CasinoDeps,
+    bet: int,
+    side: str = SIDE_SLAVE,
+) -> None:
+    """/カジノ Eカード の入口。"""
+    ctx = await start_game(interaction, deps, bet, GAME_NAME)
+    if ctx is None:
+        return
+    view = ECardLobbyView(ctx, side)
+    await interaction.response.send_message(embed=_lobby_embed(ctx, side), view=view)
+    view.message = await interaction.original_response()

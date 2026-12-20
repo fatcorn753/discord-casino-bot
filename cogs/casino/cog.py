@@ -11,11 +11,13 @@ from cogs.casino.blackjack import play_blackjack
 from cogs.casino.chinchiro import play_chinchiro
 from cogs.casino.chinchiro_table import open_table
 from cogs.casino.common import MIN_BET, CasinoDeps
+from cogs.casino.ecard_ui import open_ecard
 from cogs.casino.manhunt_ui import open_match
 from cogs.casino.pachinko import play_pachinko
 from cogs.casino.poker_ui import open_poker_table
 from cogs.casino.simple import play_roulette, play_slot
 from cogs.shared.amount import balance_choices
+from domain.games import ecard as ecard_game
 from domain.games import manhunt as manhunt_game
 from domain.games import pachinko as pachinko_game
 from domain.games import poker as poker_game
@@ -219,6 +221,30 @@ class Casino(commands.Cog):
             join.value if join else None,
             hands.value if hands else None,
         )
+
+    @casino.command(
+        name="eカード",
+        description="🃏 Eカード（皇帝＞市民＞奴隷＞皇帝）。対人2戦交代マッチ／利根川AIと1戦勝負",
+    )
+    @app_commands.rename(bet="賭け金", side="ai戦陣営")
+    @app_commands.describe(
+        bet=f"賭け金（{MIN_BET:,}以上。利根川AI戦は{ecard_game.AI_MAX_BET:,}まで）",
+        side="利根川AI戦の陣営（省略で奴隷側 ×4.8）",
+    )
+    @app_commands.choices(
+        side=[
+            app_commands.Choice(name="⛓️ 奴隷側（勝利で×4.8）", value=ecard_game.SIDE_SLAVE),
+            app_commands.Choice(name="👑 皇帝側（勝利で×1.2）", value=ecard_game.SIDE_EMPEROR),
+        ]
+    )
+    @app_commands.autocomplete(bet=_bet_autocomplete)
+    async def ecard(
+        self,
+        interaction: discord.Interaction,
+        bet: app_commands.Range[int, MIN_BET],
+        side: app_commands.Choice[str] | None = None,
+    ):
+        await open_ecard(interaction, self._deps, bet, side.value if side else ecard_game.SIDE_SLAVE)
 
 
 async def setup(bot: "CasinoBot") -> None:

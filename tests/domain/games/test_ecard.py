@@ -1,0 +1,141 @@
+"""Eカード（domain/games/ecard.py）の単体テスト。"""
+
+import random
+
+import pytest
+
+from domain.games.ecard import (
+    CITIZEN,
+    EMPEROR,
+    EMPEROR_MULT,
+    PVP_RAKE,
+    SIDE_EMPEROR,
+    SIDE_SLAVE,
+    SLAVE,
+    SLAVE_MULT,
+    TONEGAWA_UID,
+    ECardMatch,
+    ECardRound,
+    ai_payout,
+    pvp_payout,
+    resolve_cards,
+    tonegawa_pick,
+)
+
+
+class TestResolveCards:
+    def test_emperor_beats_citizen(self):
+        assert resolve_cards(EMPEROR, CITIZEN) == SIDE_EMPEROR
+
+    def test_citizen_beats_slave(self):
+        assert resolve_cards(CITIZEN, SLAVE) == SIDE_EMPEROR
+
+    def test_slave_beats_emperor(self):
+        assert resolve_cards(EMPEROR, SLAVE) == SIDE_SLAVE
+
+    def test_citizen_vs_citizen_is_draw(self):
+        assert resolve_cards(CITIZEN, CITIZEN) == "draw"
+
+
+class TestECardRound:
+    def test_five_turn_forced_slave_win(self):
+        """4ターン連続市民引き分けのあと、5ターン目は必然的に皇帝 vs 奴隷で奴隷が勝つ。"""
+        rnd = ECardRound(emperor_uid=1, slave_uid=2)
+        for t in range(1, 5):
+            ok1, res1 = rnd.submit(1, CITIZEN)
+            assert ok1 and res1 is None
+            ok2, res2 = rnd.submit(2, CITIZEN)
+            assert ok2 and res2 == (t, CITIZEN, CITIZEN, "draw")
+            assert rnd.winner_side is None
+            assert rnd.turn == t + 1
+        assert rnd.emp_citizens == 0 and rnd.slv_citizens == 0
+        assert not rnd.can_play(1, CITIZEN)
+        assert not rnd.can_play(2, CITIZEN)
+        assert rnd.can_play(1, EMPEROR)
+        assert rnd.can_play(2, SLAVE)
+
+        ok1, _ = rnd.submit(1, EMPEROR)
+        ok2, res = rnd.submit(2, SLAVE)
+        assert ok1 and ok2
+        assert res == (5, EMPEROR, SLAVE, SIDE_SLAVE)
+        assert rnd.winner_side == SIDE_SLAVE
+        assert rnd.winner_uid == 2
+
+    def test_duplicate_pick_and_wrong_card_rejected(self):
+        rnd = ECardRound(emperor_uid=1, slave_uid=2)
+        assert not rnd.can_play(1, SLAVE)  # 皇帝側は奴隷を出せない
+        assert not rnd.can_play(2, EMPEROR)  # 奴隷側は皇帝を出せない
+        assert not rnd.can_play(999, CITIZEN)
+        ok, _ = rnd.submit(1, CITIZEN)
+        assert ok
+        ok_dup, _ = rnd.submit(1, EMPEROR)
+        assert not ok_dup
+
+
+class TestTonegawaAIAndPayouts:
+    def test_ai_payout_values(self):
+        assert ai_payout(1000, SIDE_SLAVE, True) == int(round(1000 * SLAVE_MULT))
+        assert ai_payout(1000, SIDE_EMPEROR, True) == int(round(1000 * EMPEROR_MULT))
+        assert ai_payout(1000, SIDE_SLAVE, False) == 0
+        assert ai_payout(1000, SIDE_EMPEROR, False) == 0
+
+    def test_pvp_payout_has_two_percent_rake(self):
+        assert pvp_payout(10_000) == int(20_000 * (1.0 - PVP_RAKE))
+        assert pvp_payout(10_000) == 19_600
+
+    @pytest.mark.parametrize("player_side", [SIDE_SLAVE, SIDE_EMPEROR])
+    def test_nash_equilibrium_ev_near_096(self, player_side: str):
+        """利根川 AI（ナッシュ均衡）に対してどんな固定ターン戦略でも期待値が 0.96 前後に収束する。"""
+        rng = random.Random(42)
+        trials = 10_000
+        bet = 100
+        total_return = 0
+        ai_side = SIDE_EMPEROR if player_side == SIDE_SLAVE else SIDE_SLAVE
+        for i in range(trials):
+            # プレイヤーは「kターン目に切り札を出す」戦略を均等に混ぜる（どの固定kでも理論EVは同一の0.96）
+            target_turn = (i % 5) + 1
+            emp_uid, slv_uid = (1, TONEGAWA_UID) if player_side == SIDE_EMPEROR else (TONEGAWA_UID, 1)
+            rnd = ECardRound(emperor_uid=emp_uid, slave_uid=slv_uid)
+            while rnd.winner_side is None:
+                p_card = rnd.trump_of(1) if rnd.turn == target_turn else CITIZEN
+                a_card = tonegawa_pick(ai_side, rnd.citizens_left(TONEGAWA_UID), rnd.has_trump(TONEGAWA_UID), rng)
+                rnd.submit(1, p_card)
+                rnd.submit(TONEGAWA_UID, a_card)
+            total_return += ai_payout(bet, player_side, rnd.winner_uid == 1)
+        ev = total_return / (trials * bet)
+        assert 0.92 <= ev <= 1.00
+
+
+class TestECardMatch:
+    def test_pvp_two_round_sweep(self):
+        match = ECardMatch(host_uid=10, guest_uid=20, vs_ai=False)
+        assert match.total_rounds == 2
+        assert match.current.emperor_uid == 10 and match.current.slave_uid == 20
+        # 第1戦: 10(皇帝) が 20(市民) に勝利
+        match.current.submit(10, EMPEROR)
+        match.current.submit(20, CITIZEN)
+        match.advance_after_round("R1")
+        assert not match.finished
+        assert match.round_num == 2
+        assert match.current.emperor_uid == 20 and match.current.slave_uid == 10
+        # 第2戦: 10(奴隷) が 20(皇帝) に下剋上勝利
+        match.current.submit(20, EMPEROR)
+        match.current.submit(10, SLAVE)
+        match.advance_after_round("R2")
+        assert match.finished
+        assert match.winner_uid == 10
+        assert match.scores == {10: 2, 20: 0}
+
+    def test_pvp_one_all_draw(self):
+        match = ECardMatch(host_uid=10, guest_uid=20, vs_ai=False)
+        # 第1戦: 10(皇帝) 勝利
+        match.current.submit(10, EMPEROR)
+        match.current.submit(20, CITIZEN)
+        match.advance_after_round("R1")
+        # 第2戦: 20(皇帝) 勝利
+        match.current.submit(20, EMPEROR)
+        match.current.submit(10, CITIZEN)
+        match.advance_after_round("R2")
+        assert match.finished
+        assert match.winner_uid is None
+        assert match.scores == {10: 1, 20: 1}

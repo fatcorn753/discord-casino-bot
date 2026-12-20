@@ -1,0 +1,225 @@
+"""Eカード（`/カジノ Eカード`）の純粋なルール・ナッシュ均衡 利根川AI・状態機械。Discord と DB に依存しない。
+
+ルール（カイジ原作準拠）:
+- 皇帝側: 👑 皇帝 ×1、👤 市民 ×4（計5枚）
+- 奴隷側: ⛓️ 奴隷 ×1、👤 市民 ×4（計5枚）
+- 三すくみ: 皇帝 ＞ 市民 ＞ 奴隷 ＞ 皇帝（市民 vs 市民 は引き分けで次ターンへ）
+- 理論勝率: 皇帝側 80%（4/5） / 奴隷側 20%（1/5）
+- 利根川AI戦（1戦勝負・期待値 0.96）: 奴隷勝利 ×4.8 / 皇帝勝利 ×1.20
+- PvP 対戦（2戦交代マッチ・場代 2%）: 第1戦（A=皇帝/B=奴隷）＋第2戦（A=奴隷/B=皇帝）。2勝0敗で勝利、1勝1敗は引き分け全額返金。
+"""
+
+import random
+from dataclasses import dataclass, field
+
+EMPEROR = "emperor"
+CITIZEN = "citizen"
+SLAVE = "slave"
+
+SIDE_EMPEROR = "emperor"
+SIDE_SLAVE = "slave"
+
+TONEGAWA_UID = -2
+TONEGAWA_NAME = "🕴️ 利根川（帝愛幹部AI）"
+
+SLAVE_MULT = 4.8  # 奴隷側勝利の倍率（0.20 × 4.8 = 0.96）
+EMPEROR_MULT = 1.2  # 皇帝側勝利の倍率（0.80 × 1.2 = 0.96）
+AI_MAX_BET = 20_000  # 利根川AI戦の賭け金上限
+PVP_RAKE = 0.02  # PvP ポット合計の場代 2%
+LOBBY_SECONDS = 45
+
+CARD_LABEL: dict[str, str] = {
+    EMPEROR: "👑 皇帝",
+    CITIZEN: "👤 市民",
+    SLAVE: "⛓️ 奴隷",
+}
+SIDE_LABEL: dict[str, str] = {
+    SIDE_EMPEROR: "👑 皇帝側",
+    SIDE_SLAVE: "⛓️ 奴隷側",
+}
+
+TONEGAWA_LINES: dict[str, tuple[str, ...]] = {
+    "think": (
+        "「ククク…見え透いているぞ…お前の思考など…！」",
+        "「ざわ…ざわ… さあ、どのカードを伏せる…？」",
+        "「圧倒的じゃないか…我が帝愛の戦略は…！」",
+        "「迷っているな…その迷いが命取りになるぞ…」",
+    ),
+    "draw": (
+        "「ほう…市民同士か。まだ小手調べだな…」",
+        "「クク…互いの腹を探り合う…いい緊張感だ…」",
+    ),
+    "ai_win": (
+        "「フハハハ！言ったはずだ…お前の手など読めていると！」",
+        "「勝負ありだ…！帝愛に逆らうなど百年早い！」",
+    ),
+    "ai_lose": (
+        "「なっ……バカなっ……！この俺が……読まれただと……！？」",
+        "「ぐぬぬ……やりおる……！まさかここで切り札を切るとは……！」",
+    ),
+}
+
+
+def resolve_cards(emp_card: str, slv_card: str) -> str:
+    """(皇帝側のカード, 奴隷側のカード) → 'emperor' | 'slave' | 'draw'。"""
+    if emp_card == CITIZEN and slv_card == CITIZEN:
+        return "draw"
+    if emp_card == EMPEROR and slv_card == SLAVE:
+        return SIDE_SLAVE  # 下剋上！
+    return SIDE_EMPEROR  # 皇帝 vs 市民、または 市民 vs 奴隷
+
+
+def tonegawa_pick(side: str, citizens_left: int, has_trump: bool, rng: random.Random) -> str:
+    """ナッシュ均衡に基づくフェアな利根川 AI のカード選択（相手の手札は一切見ない）。"""
+    trump = EMPEROR if side == SIDE_EMPEROR else SLAVE
+    if not has_trump:
+        return CITIZEN
+    if citizens_left <= 0:
+        return trump
+    remaining = citizens_left + 1
+    return trump if rng.randrange(remaining) == 0 else CITIZEN
+
+
+def ai_payout(bet: int, player_side: str, won: bool) -> int:
+    """利根川 AI 戦の払い戻し額。"""
+    if not won:
+        return 0
+    mult = SLAVE_MULT if player_side == SIDE_SLAVE else EMPEROR_MULT
+    return int(round(bet * mult))
+
+
+def pvp_payout(bet: int) -> int:
+    """PvP 勝者の総受取額（総ポット 2*bet から場代 2% を差し引く）。"""
+    return int(bet * 2 * (1.0 - PVP_RAKE))
+
+
+@dataclass
+class ECardRound:
+    """Eカード 1戦（最大5ターン）の状態。"""
+
+    emperor_uid: int
+    slave_uid: int
+    emp_citizens: int = 4
+    slv_citizens: int = 4
+    emp_has_trump: bool = True
+    slv_has_trump: bool = True
+    turn: int = 1
+    picks: dict[int, str] = field(default_factory=dict)
+    history: list[tuple[int, str, str, str]] = field(default_factory=list)  # (turn, emp_card, slv_card, outcome)
+    winner_side: str | None = None
+
+    def side_of(self, uid: int) -> str | None:
+        if uid == self.emperor_uid:
+            return SIDE_EMPEROR
+        if uid == self.slave_uid:
+            return SIDE_SLAVE
+        return None
+
+    def trump_of(self, uid: int) -> str:
+        return EMPEROR if uid == self.emperor_uid else SLAVE
+
+    def citizens_left(self, uid: int) -> int:
+        return self.emp_citizens if uid == self.emperor_uid else self.slv_citizens
+
+    def has_trump(self, uid: int) -> bool:
+        return self.emp_has_trump if uid == self.emperor_uid else self.slv_has_trump
+
+    def can_play(self, uid: int, card: str) -> bool:
+        if self.winner_side is not None or uid in self.picks:
+            return False
+        side = self.side_of(uid)
+        if side is None:
+            return False
+        if card == CITIZEN:
+            return self.citizens_left(uid) > 0
+        return card == self.trump_of(uid) and self.has_trump(uid)
+
+    def submit(self, uid: int, card: str) -> tuple[bool, tuple[int, str, str, str] | None]:
+        """カードを伏せる。(受理されたか, 両者揃って解決したターン結果 or None)。"""
+        if not self.can_play(uid, card):
+            return False, None
+        self.picks[uid] = card
+        if self.emperor_uid in self.picks and self.slave_uid in self.picks:
+            return True, self._resolve_turn()
+        return True, None
+
+    def _resolve_turn(self) -> tuple[int, str, str, str]:
+        emp_card = self.picks.pop(self.emperor_uid)
+        slv_card = self.picks.pop(self.slave_uid)
+        if emp_card == CITIZEN:
+            self.emp_citizens -= 1
+        else:
+            self.emp_has_trump = False
+        if slv_card == CITIZEN:
+            self.slv_citizens -= 1
+        else:
+            self.slv_has_trump = False
+        outcome = resolve_cards(emp_card, slv_card)
+        rec = (self.turn, emp_card, slv_card, outcome)
+        self.history.append(rec)
+        if outcome in (SIDE_EMPEROR, SIDE_SLAVE):
+            self.winner_side = outcome
+        else:
+            self.turn += 1
+        return rec
+
+    @property
+    def winner_uid(self) -> int | None:
+        if self.winner_side == SIDE_EMPEROR:
+            return self.emperor_uid
+        if self.winner_side == SIDE_SLAVE:
+            return self.slave_uid
+        return None
+
+
+@dataclass
+class ECardMatch:
+    """Eカードマッチ（AI 1戦勝負 / PvP 2戦交代制）。"""
+
+    host_uid: int
+    guest_uid: int
+    vs_ai: bool
+    host_initial_side: str = SIDE_SLAVE
+    round_num: int = 1
+    scores: dict[int, int] = field(default_factory=dict)
+    round_results: list[str] = field(default_factory=list)
+    current: ECardRound = field(init=False)
+    finished: bool = False
+    winner_uid: int | None = None  # None かつ finished=True なら引き分け
+
+    def __post_init__(self) -> None:
+        self.scores = {self.host_uid: 0, self.guest_uid: 0}
+        self._start_round()
+
+    @property
+    def total_rounds(self) -> int:
+        return 1 if self.vs_ai else 2
+
+    def _start_round(self) -> None:
+        if self.vs_ai:
+            emp = self.host_uid if self.host_initial_side == SIDE_EMPEROR else self.guest_uid
+            slv = self.guest_uid if self.host_initial_side == SIDE_EMPEROR else self.host_uid
+        elif self.round_num == 1:
+            emp, slv = self.host_uid, self.guest_uid
+        else:
+            emp, slv = self.guest_uid, self.host_uid
+        self.current = ECardRound(emperor_uid=emp, slave_uid=slv)
+
+    def advance_after_round(self, summary_line: str) -> None:
+        """現在のラウンド決着後にスコアを加算し、次ラウンドへ進むかマッチを終了する。"""
+        win_uid = self.current.winner_uid
+        if win_uid is not None:
+            self.scores[win_uid] = self.scores.get(win_uid, 0) + 1
+        self.round_results.append(summary_line)
+        if self.round_num < self.total_rounds:
+            self.round_num += 1
+            self._start_round()
+            return
+        self.finished = True
+        hs, gs = self.scores[self.host_uid], self.scores[self.guest_uid]
+        if hs > gs:
+            self.winner_uid = self.host_uid
+        elif gs > hs:
+            self.winner_uid = self.guest_uid
+        else:
+            self.winner_uid = None
