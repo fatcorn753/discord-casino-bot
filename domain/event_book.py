@@ -401,9 +401,7 @@ def option_direction_sign(kind: str, action: str) -> int:
     action は "buy"（新規買い）, "sell"（買い建玉の途中売却）,
     "write"（新規売り）, "buyback"（売り建玉の買い戻し）。
     """
-    is_bullish = (kind == "call" and action in ("buy", "buyback")) or (
-        kind == "put" and action in ("sell", "write")
-    )
+    is_bullish = (kind == "call" and action in ("buy", "buyback")) or (kind == "put" and action in ("sell", "write"))
     return 1 if is_bullish else -1
 
 

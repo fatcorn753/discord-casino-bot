@@ -189,7 +189,9 @@ def test_fixed_seed_monte_carlo_informed_pnl_earnings_and_rumor():
         pnl_no_book += hint * notional * (realized - entry_no) / spot
         # 連続擬似板あり
         spec = eb.earnings_spec(ev["symbol"], ev["release_at"], ev["announce_at"])
-        qr = eb.execution_quote(spot, hint * notional, eb.BookState(0.0, 0.0, ev["announce_at"]), spec, liq, ev["announce_at"])
+        qr = eb.execution_quote(
+            spot, hint * notional, eb.BookState(0.0, 0.0, ev["announce_at"]), spec, liq, ev["announce_at"]
+        )
         entry_with = qr.exec_price * (1.0 + spread) if hint > 0 else qr.exec_price * (1.0 - spread)
         pnl_with_book += hint * notional * (realized - entry_with) / spot
 
@@ -228,20 +230,60 @@ def test_option_conditional_pricing_prevents_bypass():
     events = [{"symbol": "teio", "jump_at": 1000.0 + 3600.0, "jump_var": spec.jump_var}]
 
     call_neutral = opt.ask_per_unit_event(
-        opt.CALL, "teio", spot, strike_call, seconds, 1000.0, events,
-        p_hint_up=0.5, truth=spec.truth, real_prob=spec.real_prob, mean_tanh=spec.mean_tanh, jump_var=spec.jump_var,
+        opt.CALL,
+        "teio",
+        spot,
+        strike_call,
+        seconds,
+        1000.0,
+        events,
+        p_hint_up=0.5,
+        truth=spec.truth,
+        real_prob=spec.real_prob,
+        mean_tanh=spec.mean_tanh,
+        jump_var=spec.jump_var,
     )
     call_bull = opt.ask_per_unit_event(
-        opt.CALL, "teio", spot, strike_call, seconds, 1000.0, events,
-        p_hint_up=0.95, truth=spec.truth, real_prob=spec.real_prob, mean_tanh=spec.mean_tanh, jump_var=spec.jump_var,
+        opt.CALL,
+        "teio",
+        spot,
+        strike_call,
+        seconds,
+        1000.0,
+        events,
+        p_hint_up=0.95,
+        truth=spec.truth,
+        real_prob=spec.real_prob,
+        mean_tanh=spec.mean_tanh,
+        jump_var=spec.jump_var,
     )
     put_neutral = opt.ask_per_unit_event(
-        opt.PUT, "teio", spot, strike_put, seconds, 1000.0, events,
-        p_hint_up=0.5, truth=spec.truth, real_prob=spec.real_prob, mean_tanh=spec.mean_tanh, jump_var=spec.jump_var,
+        opt.PUT,
+        "teio",
+        spot,
+        strike_put,
+        seconds,
+        1000.0,
+        events,
+        p_hint_up=0.5,
+        truth=spec.truth,
+        real_prob=spec.real_prob,
+        mean_tanh=spec.mean_tanh,
+        jump_var=spec.jump_var,
     )
     put_bull = opt.ask_per_unit_event(
-        opt.PUT, "teio", spot, strike_put, seconds, 1000.0, events,
-        p_hint_up=0.95, truth=spec.truth, real_prob=spec.real_prob, mean_tanh=spec.mean_tanh, jump_var=spec.jump_var,
+        opt.PUT,
+        "teio",
+        spot,
+        strike_put,
+        seconds,
+        1000.0,
+        events,
+        p_hint_up=0.95,
+        truth=spec.truth,
+        real_prob=spec.real_prob,
+        mean_tanh=spec.mean_tanh,
+        jump_var=spec.jump_var,
     )
     assert call_bull > call_neutral * 1.15
     assert put_bull < put_neutral

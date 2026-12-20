@@ -160,9 +160,7 @@ def ask_per_unit_event(
     """イベント擬似板の事後確率と在庫調整を織り込んだ 1 口あたり買値（#441）。"""
     forward = spot * forward_factor(symbol, seconds, risk_free_per_day) * inventory_mult
     tot_v = total_variance(symbol, seconds, now, events)
-    fair = event_conditional_fair_price(
-        kind, forward, strike, tot_v, jump_var, mean_tanh, p_hint_up, truth, real_prob
-    )
+    fair = event_conditional_fair_price(kind, forward, strike, tot_v, jump_var, mean_tanh, p_hint_up, truth, real_prob)
     return fair * (1 + effective_spread(pin_of(events, symbol))) / market.UNIT
 
 
@@ -186,9 +184,7 @@ def bid_per_unit_event(
     """イベント擬似板の事後確率と在庫調整を織り込んだ 1 口あたり売値（#441）。"""
     forward = spot * forward_factor(symbol, seconds, risk_free_per_day) * inventory_mult
     tot_v = total_variance(symbol, seconds, now, events)
-    fair = event_conditional_fair_price(
-        kind, forward, strike, tot_v, jump_var, mean_tanh, p_hint_up, truth, real_prob
-    )
+    fair = event_conditional_fair_price(kind, forward, strike, tot_v, jump_var, mean_tanh, p_hint_up, truth, real_prob)
     return fair * (1 - effective_spread(pin_of(events, symbol))) / market.UNIT
 
 

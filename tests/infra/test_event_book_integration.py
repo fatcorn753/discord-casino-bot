@@ -172,9 +172,7 @@ def test_v36_to_v37_migration_creates_market_event_book(tmp_path):
         assert report.end_version == CURRENT_SCHEMA_VERSION
         assert report.applied == ("v36_to_v37_market_event_book",)
         assert report.invariants_checked is True
-        exists = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_event_book'"
-        ).fetchone()
+        exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='market_event_book'").fetchone()
         assert exists is not None
     finally:
         conn.close()

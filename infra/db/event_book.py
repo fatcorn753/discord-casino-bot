@@ -66,7 +66,11 @@ class EventBookRepo(ScopedRepo, IEventBookRepo):
 
         if not active_e:
             rf_row = self._one("SELECT AVG(rf) AS avg_rf FROM teiai_trust WHERE rf > 0")
-            rf = float(rf_row["avg_rf"]) if (rf_row and rf_row["avg_rf"] is not None) else market_mod.BASE_RISK_FREE_PER_DAY
+            rf = (
+                float(rf_row["avg_rf"])
+                if (rf_row and rf_row["avg_rf"] is not None)
+                else market_mod.BASE_RISK_FREE_PER_DAY
+            )
             return eb.LiquidityContext(e_global=float(thermostat.E_MIN), r_t=rf, r_eff=rf)
 
         e_global = sum(active_e.values())
