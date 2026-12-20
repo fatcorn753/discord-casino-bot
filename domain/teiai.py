@@ -6,7 +6,7 @@
 - 借金がある人の手元が空なら、帝愛が種銭 SEED を貸し付ける（借金に加算）。デイリーでも、手元が SEED 未満なら補充する
 - 入ってきた収入（ゲームの純利益・デイリー・ミッション報酬など）の REPAY_RATE を、借金の返済へ天引きする。残りは手元に残る
 - デイリーは、先に SKIM_RATE を帝愛が没収する（借金の元本は減らない）
-- 身分: カタギ（借金・延滞なし）／地下労働者（借金か延滞がある）／破産者（自己破産のあと、完済して BLACKLIST_DAYS 日たつまで）
+- 身分: カタギ（借金・延滞なし）／地下労働者（借金か延滞がある）／破産者（自己破産のあと、帝愛の借金を完済するまで。完済後は身分が戻り、別に BLACKLIST_DAYS 日のブラックリスト期間が続く）
 - 自己破産: 全財産とショップの全品を差し押さえ、換金して債権者へ配当する。貸付の残りは免責、帝愛の借金は BANKRUPT_FLOOR まで圧縮
 """
 
@@ -22,7 +22,18 @@ HORSE_PRIZE_SKIM_RATE = _CFG.horse_prize_skim_rate  # 競馬の賞金が出た�
 SKIM_RATE = _CFG.skim_rate  # 借金中のデイリーから、帝愛が没収する割合
 REPAY_RATE = _CFG.repay_rate  # 収入から、借金の返済へ天引きする割合
 BANKRUPT_FLOOR = _CFG.bankrupt_floor  # 自己破産のあとに残る、帝愛の借金の上限
-BLACKLIST_DAYS = _CFG.blacklist_days  # 破産者の身分が続く、完済後の日数
+BLACKLIST_DAYS = _CFG.blacklist_days  # 自己破産の完済後に続くブラックリスト日数（身分とは別）
+BLACKLIST_BRIBE_PER_DAY = _CFG.blacklist_bribe_per_day  # ブラックリストを賄賂で揉み消すときの1日あたり相場
+BLACKLIST_BRIBE_MIN = _CFG.blacklist_bribe_min  # 賄賂の最低額
+
+
+def blacklist_bribe_cost(remaining_sec: float) -> int:
+    """ブラックリストの残り秒数から、一括揉み消しの賄賂額を算出する。"""
+    if remaining_sec <= 0:
+        return 0
+    return max(BLACKLIST_BRIBE_MIN, math.ceil(remaining_sec / 86400.0 * BLACKLIST_BRIBE_PER_DAY))
+
+
 ESCAPE_CHANCE = _CFG.escape_chance  # 海外逃亡の成功率
 ESCAPE_MIN_DEBT = _CFG.escape_min_debt  # 逃亡を試せる、帝愛の借金の下限
 ESCAPE_FINE_RATE = _CFG.escape_fine_rate  # 失敗したときの罰金（借金に対する割合）

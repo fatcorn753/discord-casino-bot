@@ -1235,3 +1235,48 @@ def test_escape_recovery_pauses_on_seed_borrow_owe_and_overdue_loan(eco, monkeyp
     now[0] += 1.0 * DAY
     wait_end, rec_end = eco.debt.escape_recovery_status(U, now=now[0])
     assert wait_end == pytest.approx(0.0) and rec_end == pytest.approx(0.0)
+
+
+def test_blacklist_bribe_cost_and_clear(eco, monkeypatch):
+    """完済後のブラックリストは残り日数に応じた賄賂で一括解除でき、借金残存中・残高不足は拒否される。"""
+    assert teiai.blacklist_bribe_cost(0) == 0
+    assert teiai.blacklist_bribe_cost(7 * DAY) == 7 * teiai.BLACKLIST_BRIBE_PER_DAY
+    assert teiai.blacklist_bribe_cost(3.5 * DAY) == int(3.5 * teiai.BLACKLIST_BRIBE_PER_DAY)
+    assert teiai.blacklist_bribe_cost(60) == teiai.BLACKLIST_BRIBE_MIN
+
+    now = [1_700_000_000.0]
+    _interest_clock(monkeypatch, eco, now)
+
+    # ブラックリスト外は拒否
+    assert eco.debt.blacklist_until(U, now[0]) is None
+    assert eco.debt.bribe_clear_blacklist(U, now[0])[1].code == "bribe_not_blacklisted"
+
+    # 破産直後（借金残存中）は拒否
+    indebt(eco, U, debt=50_000, balance=0)
+    assert eco.debt.bankrupt(U)[0]
+    assert eco.debt.bribe_clear_blacklist(U, now[0])[1].code == "bribe_has_debt"
+
+    # 完済するとブラックリスト期間が開始し、blacklist_until が取得できる
+    eco.wallet.credit(U, 20_000, "テスト")
+    assert eco.debt.repay_debt(U)[0]
+    until = eco.debt.blacklist_until(U, now[0])
+    assert until is not None and until == pytest.approx(now[0] + teiai.BLACKLIST_DAYS * DAY, abs=2.0)
+
+    # 残高不足では賄賂不可（残り 7 日で 35,000P 必要だが残高 10,000P）
+    err_short = eco.debt.bribe_clear_blacklist(U, now[0])
+    assert not err_short[0] and err_short[1].code == "insufficient_balance_need"
+
+    # 3日経過 → 残り4日（20,000P）→ 十分な現金を用意して賄賂で一括揉み消し
+    now[0] += 3 * DAY
+    expected_cost = teiai.blacklist_bribe_cost(until - now[0])
+    assert expected_cost == 4 * teiai.BLACKLIST_BRIBE_PER_DAY
+    eco.wallet.credit(U, 30_000, "テスト")
+    bal_before = eco.wallet.balance(U)
+    bank_before = eco.bank.bank_status(now[0])["cash"]
+
+    ok_bribe, paid = eco.debt.bribe_clear_blacklist(U, now[0])
+    assert ok_bribe and paid == expected_cost
+    assert eco.wallet.balance(U) == bal_before - expected_cost
+    assert eco.bank.bank_status(now[0])["cash"] > bank_before
+    assert not eco.debt.loan_blacklisted(U, now[0])
+    assert eco.debt.blacklist_until(U, now[0]) is None

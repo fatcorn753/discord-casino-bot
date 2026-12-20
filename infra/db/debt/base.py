@@ -106,6 +106,18 @@ class DebtRepo(ScopedRepo, IDebtRepo):
     def loan_blacklisted(self, user_id: int, now: float | None = None) -> bool:
         return self.loan_blacklisted_for(self._g(), user_id, self._now() if now is None else now)
 
+    def blacklist_until_for(self, guild_id: int, user_id: int, now: float) -> float | None:
+        """完済後のブラックリスト解除予定時刻（BL 中でなければ None）。"""
+        with self._lock:
+            row = self._one(sql("debt/base", "get_bankruptcy_row"), (guild_id, user_id))
+        if row is None or row["bankrupt_at"] is None or row["blacklist_until"] is None:
+            return None
+        until = float(row["blacklist_until"])
+        return until if now < until else None
+
+    def blacklist_until(self, user_id: int, now: float | None = None) -> float | None:
+        return self.blacklist_until_for(self._g(), user_id, self._now() if now is None else now)
+
     def clear_blacklist(self, user_id: int) -> bool:
         """破産ブラックリストを解除する（管理者用）。解除できたら True。"""
         with self._db.tx():

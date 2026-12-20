@@ -88,6 +88,7 @@ KIND_SPECS: dict[str, KindSpec] = {
     "debt_repay": KindSpec(CF_FINANCING, PL_EXCLUDED, FLOW_DRAIN, "帝愛への返済"),
     "debt_withhold": KindSpec(CF_OPERATING, PL_EXCLUDED, FLOW_DRAIN, "収入からの天引き返済"),
     "escape_fine_memo": KindSpec(CF_FINANCING, PL_EXCLUDED, FLOW_INTERNAL, "海外逃亡の罰金（メモ）"),
+    "teiai_bribe": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_DRAIN, "帝愛への賄賂（BL揉み消し）"),
     "gains_tax": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_DRAIN, "キャピタルゲイン税"),
     "gains_tax_memo": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_INTERNAL, "源泉徴収（メモ）"),
     "game_bet": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_DRAIN, "ゲームの賭け金"),

@@ -4,6 +4,7 @@
 """
 
 from domain import teiai
+from domain.errors import Outcome, fail
 from infra.db.sql_loader import sql
 
 from .base import DebtRepo as Base
@@ -154,6 +155,37 @@ class DebtRepo(Base):
                 (ts + teiai.BLACKLIST_DAYS * 86400, guild_id, user_id),
             )
         self._sync_escape_recovery_for(guild_id, user_id, ts)
+
+    def bribe_clear_blacklist_for(self, guild_id: int, user_id: int, now: float) -> Outcome[int]:
+        """完済済みのブラックリスト期間中、帝愛へ賄賂を払って名簿から一括揉み消しする。払った額を返す。"""
+        with self._db.tx():
+            debt = self._account.debt_readonly(guild_id, user_id)
+            if debt > 0:
+                return False, fail("bribe_has_debt", debt=debt)
+            row = self._one(sql("debt/base", "get_bankruptcy_row"), (guild_id, user_id))
+            if row is None or row["bankrupt_at"] is None or row["blacklist_until"] is None:
+                return False, fail("bribe_not_blacklisted")
+            until = float(row["blacklist_until"])
+            if now >= until:
+                return False, fail("bribe_not_blacklisted")
+            cost = teiai.blacklist_bribe_cost(until - now)
+            bal = self._account.raw_balance(guild_id, user_id)
+            if bal < cost:
+                return False, fail("insufficient_balance_need", need=cost, balance=bal)
+            self._account.apply(
+                guild_id,
+                user_id,
+                -cost,
+                "帝愛への賄賂（ブラックリスト揉み消し）",
+                kind="teiai_bribe",
+            )
+            self._debt_recovery(guild_id, cost, now)
+            self._conn.execute(sql("debt/base", "delete_bankruptcy"), (guild_id, user_id))
+            self._sync_escape_recovery_for(guild_id, user_id, now)
+            return True, cost
+
+    def bribe_clear_blacklist(self, user_id: int, now: float | None = None) -> Outcome[int]:
+        return self.bribe_clear_blacklist_for(self._g(), user_id, self._now() if now is None else now)
 
     def withhold_income(self, guild_id: int, user_id: int, income: int) -> int:
         """収入 income の REPAY_RATE を、借金の返済へ天引きする。先に帝愛、残りを延滞中の貸付へ。天引きした合計を返す。"""

@@ -6,6 +6,8 @@ skim_rate: 0.20
 repay_rate: 0.30
 bankrupt_floor: 10000
 blacklist_days: 7
+blacklist_bribe_per_day: 5000
+blacklist_bribe_min: 1000
 
 escape_chance: 0.01
 escape_min_debt: 5000

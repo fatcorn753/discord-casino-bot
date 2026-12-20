@@ -196,6 +196,12 @@ class IDebtRepo(
     def loan_blacklisted(self, user_id: int, now: float | None = None) -> bool:
         raise NotImplementedError
 
+    def blacklist_until(self, user_id: int, now: float | None = None) -> float | None:
+        raise NotImplementedError
+
+    def bribe_clear_blacklist(self, user_id: int, now: float | None = None) -> Outcome[int]:
+        raise NotImplementedError
+
     def clear_blacklist(self, user_id: int) -> bool:
         raise NotImplementedError
 

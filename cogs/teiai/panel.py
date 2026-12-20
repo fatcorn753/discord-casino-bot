@@ -8,8 +8,9 @@ import discord
 from cogs.shared import ui
 from cogs.shared.amount import AmountModal
 from cogs.shared.bridges import IShopTitleBridge, NoOpShopTitleBridge
+from cogs.shared.confirm import confirm_action
 from cogs.shared.messages import format_failure
-from cogs.teiai.escape import run_escape
+from cogs.teiai.escape import post_public, run_escape
 from cogs.teiai.texts import LEVEL_MARK as LEVEL_MARK
 from cogs.teiai.texts import LEVEL_TEXT as LEVEL_TEXT
 from cogs.teiai.texts import THERMOSTAT_OBSERVING, THERMOSTAT_TITLE
@@ -80,6 +81,8 @@ def render_teiai_panel_embed(
     uid: int,
     trust: TrustAccountStatus | None = None,
     cdx: CdxStatus | None = None,
+    blacklist_until: float | None = None,
+    now: float = 0.0,
 ) -> discord.Embed:
     """帝愛銀行と自分の状況の画面を組み立てる（純粋な Base）。"""
     color = {"safe": ui.OK, "warn": ui.GOLD, "danger": ui.ERROR, "frozen": ui.ERROR}[bank["level"]]
@@ -139,6 +142,11 @@ def render_teiai_panel_embed(
         me.append(
             f"⚠️ **破産猶予中**。<t:{int(grace_until)}:R> までに借金を {ui.pelica(teiai.GRACE_DEBT)} 未満へ戻さないと、強制破産です。"
         )
+    if blacklist_until is not None:
+        me.append(f"🚫 **ブラックリスト中**（解除: <t:{int(blacklist_until)}:R> ／ 貸付・種銭・帝愛の信用不可）")
+        if debt == 0 and now > 0 and blacklist_until > now:
+            bribe = teiai.blacklist_bribe_cost(blacklist_until - now)
+            me.append(f"　💼 賄賂 **{ui.pelica(bribe)}** で名簿から即揉み消しできます（「💼 賄賂」ボタン）")
     e.add_field(name="あなた", value="\n".join(me), inline=False)
     e.set_footer(
         text="帝愛信託はカタギだけ。入れた分は1日ほどで定着し、銀行逼迫中の定着済み解約には留保がかかる場合があります。銀行が払いきれない損失を最初に負います（元本割れあり・借金にはならない）。"
@@ -163,6 +171,8 @@ def panel_embed(teiai_svc: TeiaiService, guild_id: int, uid: int) -> discord.Emb
         uid=snap.uid,
         trust=snap.trust,
         cdx=snap.cdx,
+        blacklist_until=snap.blacklist_until,
+        now=snap.now,
     )
 
 
@@ -306,7 +316,48 @@ class TeiaiPanel(ui.OwnerView):
 
         await run_escape(interaction, self.teiai, after_success)
 
-    @discord.ui.button(label="更新", style=discord.ButtonStyle.secondary)
+    @discord.ui.button(label="💼 賄賂（BL揉み消し）", style=discord.ButtonStyle.secondary, row=1)
+    async def bribe(self, interaction: discord.Interaction, button: discord.ui.Button):
+        gid, uid = ui.guild_id_of(interaction), interaction.user.id
+        snap = self.teiai.panel(gid, uid)
+        if snap.debt > 0:
+            return await ui.reply_error(
+                interaction,
+                f"帝愛への借金（{ui.pelica(snap.debt)}）が残っている間は、賄賂でブラックリストを揉み消せません。先に完済してください。",
+                title="使えません",
+            )
+        if snap.blacklist_until is None or snap.blacklist_until <= snap.now:
+            return await ui.reply_error(
+                interaction,
+                "現在、完済後のブラックリスト期間中ではありません。",
+                title="対象外です",
+            )
+        cost = teiai.blacklist_bribe_cost(snap.blacklist_until - snap.now)
+        ok_confirm = await confirm_action(
+            interaction,
+            "帝愛の黒服に賄賂を渡しますか？",
+            f"黒服に **{ui.pelica(cost)}** の賄賂を掴ませ、ブラックリスト（解除予定 <t:{int(snap.blacklist_until)}:R>）から名前を即座に揉み消します。\n"
+            f"（相場: 1日あたり {ui.pelica(teiai.BLACKLIST_BRIBE_PER_DAY)}・最低 {ui.pelica(teiai.BLACKLIST_BRIBE_MIN)} ／ 支払額は帝愛銀行の収入になります）",
+            f"賄賂を渡す（{cost:,}P）",
+        )
+        if ok_confirm is not True:
+            return
+        done, result = self.teiai.bribe_clear_blacklist(gid, uid)
+        if not done:
+            await ui.reply_error(interaction, format_failure(result), title="揉み消せませんでした")
+            return
+        assert not isinstance(result, Failure)
+        await post_public(
+            interaction,
+            ui.embed(
+                f"💼 {interaction.user.display_name} が帝愛に賄賂を掴ませました",
+                f"黒服へ **{ui.pelica(result)}** を渡し、ブラックリストから自分の名前を揉み消させました……！\n"
+                "（貸付・種銭・帝愛の信用が再び利用できるようになりました）",
+                ui.GOLD,
+            ),
+        )
+
+    @discord.ui.button(label="更新", style=discord.ButtonStyle.secondary, row=1)
     async def refresh(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.edit_message(
             embed=panel_embed(self.teiai, ui.guild_id_of(interaction), interaction.user.id),

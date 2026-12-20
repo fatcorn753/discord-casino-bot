@@ -87,6 +87,8 @@ class TeiaiCatalogContract:
     repay_rate: float
     bankrupt_floor: int
     blacklist_days: int
+    blacklist_bribe_per_day: int
+    blacklist_bribe_min: int
     escape_chance: float
     escape_min_debt: int
     escape_fine_rate: float

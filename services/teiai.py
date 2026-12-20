@@ -35,6 +35,8 @@ class TeiaiPanelSnapshot:
     cdx: CdxStatus
     uid: int
     trust: TrustAccountStatus
+    blacklist_until: float | None = None
+    now: float = 0.0
 
 
 class TeiaiService:
@@ -90,6 +92,10 @@ class TeiaiService:
     def take_notices(self, guild_id: int, user_id: int) -> None:
         self._notices.for_guild(guild_id).take_notices(user_id)
 
+    def bribe_clear_blacklist(self, guild_id: int, user_id: int) -> Outcome[int]:
+        """帝愛へ賄賂を払い、完済後のブラックリストを一括解除する。"""
+        return self._debt.for_guild(guild_id).bribe_clear_blacklist(user_id, self._clock.now_ts())
+
     # ------------------------------ 海外逃亡 ------------------------------ #
     def escape_recovery_status(self, guild_id: int, user_id: int) -> tuple[float, float]:
         return self._debt.for_guild(guild_id).escape_recovery_status(user_id, self._clock.now_ts())
@@ -120,6 +126,8 @@ class TeiaiService:
             cdx=bank.cdx_status(user_id, now),
             uid=user_id,
             trust=bank.trust_account_status(user_id, now),
+            blacklist_until=debt.blacklist_until(user_id, now),
+            now=now,
         )
 
     def deposit(self, guild_id: int, user_id: int, amount: int) -> Outcome[int]:

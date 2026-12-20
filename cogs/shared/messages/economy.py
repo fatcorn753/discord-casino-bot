@@ -4,6 +4,7 @@ from typing import Any
 
 from cogs.shared.messages.base import MessageEntry
 from cogs.shared.messages.base import MessageFormatter as BaseMessageFormatter
+from domain import teiai
 
 FailureFormatter = MessageEntry
 
@@ -266,14 +267,14 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "cdx_min_amount": lambda p: f"CDX トランチの購入は {p['min_amount']:,}ペリカ 以上からです。",
     "cdx_no_position": "現在エポックで保有中の CDX トランチはありません。",
     "seed_bankrupt_blocked": "破産者は、完済するまで、帝愛から借りられません。",
-    "seed_blacklisted": "破産・海外逃亡のブラックリスト期間中（完済から7日）は、種銭を借りられません。",
+    "seed_blacklisted": f"破産・海外逃亡のブラックリスト期間中（完済から{teiai.BLACKLIST_DAYS}日）は、種銭を借りられません。",
     "seed_debt_limit": lambda p: f"貸付後の借金上限（{p['limit']:,}ペリカ）に達しているため、新しく借りられません。",
     "seed_grace_blocked": "破産猶予の間は、新しく借りられません。",
     "seed_not_needed": lambda p: (
         f"手元が {p['seed']:,}ペリカ 以上あるので、借りられません（借りられるのは、枠の {p['seed']:,}ペリカ に足りない分まで）。"
     ),
     "credit_bankrupt_blocked": "破産者は、帝愛の信用を使えません。",
-    "credit_blacklisted": "破産・海外逃亡のブラックリスト期間中（完済から7日）は、帝愛の信用を使えません。",
+    "credit_blacklisted": f"破産・海外逃亡のブラックリスト期間中（完済から{teiai.BLACKLIST_DAYS}日）は、帝愛の信用を使えません。",
     "credit_debt_limit": lambda p: f"貸付後の借金上限（{p['limit']:,}ペリカ）を超えるため、帝愛の信用を使えません。",
     "credit_grace_blocked": "破産猶予の間は、帝愛の信用を使えません。",
     "credit_limit_exceeded": lambda p: (
@@ -295,10 +296,14 @@ ECONOMY_FAILURES: dict[str, FailureFormatter] = {
     "escape_cooldown": lambda p: f"警戒が厳しく、次に試せるのは <t:{int(p['ready'])}:R> です。",
     "bankrupt_already": "すでに破産者です。",
     "bankrupt_no_debt": "借金も貸付の借り入れもないので、破産できません。",
+    "bribe_has_debt": lambda p: (
+        f"帝愛への借金（{p['debt']:,}ペリカ）が残っている間は、賄賂でブラックリストを揉み消せません。先に完済してください。"
+    ),
+    "bribe_not_blacklisted": "現在、完済後のブラックリスト期間中ではありません。",
     # 貸付
     "loan_lender_blacklisted": "破産のブラックリストの間は、貸付の貸し手になれません。",
     "loan_lender_min_games": lambda p: f"貸し手になれるのは、ゲームを {p['min_games']} 回以上遊んだ人だけです。",
-    "loan_blacklisted": "破産のブラックリストの間は、貸付を借りられません（完済して7日たつと解除されます）。",
+    "loan_blacklisted": f"破産のブラックリストの間は、貸付を借りられません（完済して{teiai.BLACKLIST_DAYS}日たつと解除されます）。",
     "loan_has_overdue": "延滞中の貸付があるので、借りられません。先に返してください。",
     "loan_min_principal": lambda p: f"金額は {p['min_principal']:,}ペリカ 以上にしてください。",
     "loan_min_rate": "日利は 0 以上にしてください。",

@@ -120,6 +120,8 @@ class TeiaiCatalog(TeiaiCatalogContract):
     repay_rate: float = Field(ge=0, le=1)
     bankrupt_floor: int = Field(ge=0)
     blacklist_days: int = Field(gt=0)
+    blacklist_bribe_per_day: int = Field(gt=0)
+    blacklist_bribe_min: int = Field(ge=0)
     escape_chance: float = Field(gt=0, le=1)
     escape_min_debt: int = Field(gt=0)
     escape_fine_rate: float = Field(ge=0)
