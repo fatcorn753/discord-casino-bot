@@ -209,6 +209,9 @@ class LaborRepo(ScopedRepo, ILaborRepo):
     ) -> None:
         """作業員の稼ぎを pot に足し、切れた契約を決算する（更新なら契約料を払い、払えなければ退職）。"""
         workers = self._workers_of(guild_id, user_id)
+        row["_settled"] = bool(
+            workers
+        )  # 決算が DB に直接書く分（更新料・labor_workers・labor_finds）があるか。呼び出し側は、早期リターンでも _labor_save で行の更新を保存する
         if workers:
             bal = self._one("SELECT balance FROM accounts WHERE guild_id=? AND user_id=?", (guild_id, user_id))
             plan = labor_mod.settle_plan(
@@ -418,6 +421,8 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             self._account.ensure(gid, user_id)
             row = self._labor_row(gid, user_id, now, day)
             if now - row["last_click"] < labor_mod.CLICK_INTERVAL:
+                if row["_settled"]:
+                    self._labor_save(gid, user_id, row)  # 決算で動いた idle_at・pot などを、先に保存する
                 early: LaborClickFail = {"ok": False, "reason": "押すのが早すぎます。", "quiet": True}
                 return early
             terrain = labor_mod.terrain_today(day)
@@ -530,7 +535,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             for item_id, n in relics.items():
                 self._inventory.add(gid, user_id, item_id, n)
             row["relics"] = {}
-            if row["_existed"] or amount > 0 or relics or self._workers_of(gid, user_id):
+            if row["_settled"] or row["_existed"] or amount > 0 or relics or self._workers_of(gid, user_id):
                 self._labor_save(gid, user_id, row)
             if not detail:
                 return amount
@@ -550,11 +555,11 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             gid = self._g()
             row = self._labor_row(gid, user_id, now, day)
             if row["fatigue"] < 1:
-                if row["_existed"] or self._workers_of(gid, user_id):
+                if row["_settled"] or row["_existed"] or self._workers_of(gid, user_id):
                     self._labor_save(gid, user_id, row)
                 return False, fail("labor_not_tired")
             if not self._consume_drink(gid, user_id):
-                if row["_existed"] or self._workers_of(gid, user_id):
+                if row["_settled"] or row["_existed"] or self._workers_of(gid, user_id):
                     self._labor_save(gid, user_id, row)
                 return False, fail("labor_no_drink")
             row["fatigue"] = max(0.0, row["fatigue"] - labor_mod.DRINK_RECOVER)
@@ -571,8 +576,12 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             row = self._labor_row(gid, user_id, now, day)
             cost = labor_mod.upgrade_cost(row[tool])
             if cost is None:
+                if row["_settled"]:
+                    self._labor_save(gid, user_id, row)
                 return False, fail("labor_tool_max", tool_name=labor_mod.TOOL_NAME[tool])
             if self._account.raw_balance(gid, user_id) < cost:
+                if row["_settled"]:
+                    self._labor_save(gid, user_id, row)
                 return False, fail("labor_insufficient_balance", cost=cost)
             self._account.apply(
                 gid, user_id, -cost, f"地下作業:{labor_mod.TOOL_NAME[tool]}の強化", kind="labor_tool_upgrade"
@@ -621,7 +630,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             gid = self._g()
             row = self._labor_row(gid, user_id, now, day)
             target = next((w for w in self._workers_of(gid, user_id) if w["kind"] == kind), None)
-            if row["_existed"] or target is not None or self._workers_of(gid, user_id):
+            if row["_settled"] or row["_existed"] or target is not None or self._workers_of(gid, user_id):
                 self._labor_save(gid, user_id, row)
             if target is None:
                 return False, fail("labor_worker_absent", worker_name=labor_mod.WORKER_NAME[kind])
@@ -636,11 +645,11 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             row = self._labor_row(gid, user_id, now, day)
             cost = labor_mod.dorm_cost(row["dorm"])
             if cost is None:
-                if row["_existed"] or self._workers_of(gid, user_id):
+                if row["_settled"] or row["_existed"] or self._workers_of(gid, user_id):
                     self._labor_save(gid, user_id, row)
                 return False, fail("labor_dorm_max")
             if self._account.raw_balance(gid, user_id) < cost:
-                if row["_existed"] or self._workers_of(gid, user_id):
+                if row["_settled"] or row["_existed"] or self._workers_of(gid, user_id):
                     self._labor_save(gid, user_id, row)
                 return False, fail("labor_insufficient_balance", cost=cost)
             self._account.apply(gid, user_id, -cost, "地下作業:寮の強化", kind="labor_dorm_upgrade")
