@@ -153,6 +153,8 @@ class MarginRepo(Base):
             self._bank.bank_income_for(guild_id, paid_fee_now, self._now())
         if fee > 0:
             self._bank.bank_income_for(guild_id, min(fee, max(0, part_margin + pnl - paid_fee_now)), self._now())
+        net_pnl = pnl - unpaid_int - fee  # 課税対象は、未払い金利とスプレッドを控除した純利益（#467）
+        margin_taxable = taxable and market_mod.is_taxable_category("margin")
         if payout_gross:
             self._account.apply(
                 guild_id,
@@ -160,15 +162,18 @@ class MarginRepo(Base):
                 payout_gross,
                 f"{label}:{market_mod.lots(units)}@{market_mod.fmt(price)}",
                 kind="margin_close",
+                pnl=("margin_close_pnl", net_pnl, margin_taxable, "margin", None),
             )
-        net_pnl = pnl - unpaid_int - fee  # 課税対象は、未払い金利とスプレッドを控除した純利益（#467）
-        tax = self._tax(
-            guild_id,
-            user_id,
-            net_pnl,
-            taxable and market_mod.is_taxable_category("margin"),
-            self.SIDE_NAME[side] + "決済",
-        )
+        else:
+            self._account.record_pnl(
+                guild_id,
+                user_id,
+                "margin_close_pnl",
+                net_pnl,
+                taxable=margin_taxable,
+                ref_type="margin",
+            )
+        tax = 0
         payout = max(0, payout_gross - tax)
         if whole:
             self._conn.execute(

@@ -213,3 +213,61 @@ def test_invariants_and_backup_helpers(tmp_path):
         assert backup_database(conn, path, "snap") == bak
     finally:
         conn.close()
+
+
+def test_v35_to_v36_migrates_ledger_and_tax_realized_pnl(tmp_path):
+    """#307: v35 DB から v36 へ無損失移行し、ledger の P/L 行と tax_realized_pnl が realized_pnl_entries へ統合される。"""
+    path = str(tmp_path / "v35.db")
+    conn = _open(path)
+    try:
+        # 現行テーブルを作成したあと v35 形状（realized_pnl_entries なし・tax_realized_pnl あり）へ戻す
+        initialize_db(conn, path)
+        conn.executescript(
+            """
+            DROP TABLE realized_pnl_entries;
+            CREATE TABLE tax_realized_pnl (
+                guild_id INTEGER NOT NULL,
+                user_id  INTEGER NOT NULL,
+                week     TEXT    NOT NULL,
+                pnl      INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id, week)
+            );
+            INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (1, 10, 5000, 100.0);
+            INSERT INTO ledger (guild_id, user_id, delta, balance_after, reason, ts, kind)
+                VALUES (1, 10, 3000, 3000, '初期支給', 100.0, 'initial_grant'),
+                       (1, 10, -500, 2500, '賭け:スロット', 110.0, 'game_bet'),
+                       (1, 10, 2500, 5000, '払い戻し:スロット', 120.0, 'game_payout');
+            INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl)
+                VALUES (1, 10, '2026-12-14', 12000),
+                       (1, 10, '2026-12-07', -3000);
+            PRAGMA user_version = 35;
+            """
+        )
+        conn.commit()
+
+        report = initialize_db(conn, path)
+        assert report.start_version == 35
+        assert report.end_version == 36
+        assert report.applied == ("v35_to_v36_realized_pnl_entries",)
+        assert report.invariants_checked is True
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 36
+        assert (
+            conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tax_realized_pnl'").fetchone()
+            is None
+        )
+
+        # ledger の P/L 対象（game_bet / game_payout）は taxable=0、initial_grant は除外
+        non_tax = conn.execute(
+            "SELECT kind, amount FROM realized_pnl_entries WHERE guild_id=1 AND user_id=10 AND taxable=0 ORDER BY id"
+        ).fetchall()
+        assert [(r["kind"], r["amount"]) for r in non_tax] == [("game_bet", -500), ("game_payout", 2500)]
+
+        # tax_realized_pnl は taxable=1 として無損失移行
+        tax_rows = dict(
+            conn.execute(
+                "SELECT week, SUM(amount) FROM realized_pnl_entries WHERE guild_id=1 AND user_id=10 AND taxable=1 GROUP BY week"
+            ).fetchall()
+        )
+        assert tax_rows == {"2026-12-14": 12000, "2026-12-07": -3000}
+    finally:
+        conn.close()

@@ -54,6 +54,29 @@ LEDGER_INDEX_DDL = """
 LEDGER_KIND_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_ledger_user_kind_ts ON ledger (guild_id, user_id, kind, ts)"""
 
+REALIZED_PNL_ENTRIES_DDL = """
+    CREATE TABLE IF NOT EXISTS realized_pnl_entries (  -- 実現損益明細（P/L・週次キャピタルゲイン課税の統合 SSOT。#307）
+        id        INTEGER PRIMARY KEY AUTOINCREMENT,
+        guild_id  INTEGER NOT NULL,
+        user_id   INTEGER NOT NULL,
+        ts        REAL    NOT NULL,
+        week      TEXT    NOT NULL,            -- 週次課税キー ('YYYY-MM-DD')
+        kind      TEXT    NOT NULL,            -- 実現損益の細目 kind
+        amount    INTEGER NOT NULL,            -- 符号付き実現損益（+ 収益 / - 費用・損失）
+        taxable   INTEGER NOT NULL DEFAULT 0 CHECK (taxable IN (0, 1)),
+        ref_type  TEXT    NOT NULL DEFAULT '', -- 'bond' | 'crypto' | 'margin' | 'option' | 'debt' | 'ledger' 等
+        ref_id    INTEGER,                     -- 対象建玉・債券 ID（追跡・二重計上防止）
+        ledger_id INTEGER,                     -- 対応する現金行があれば紐付け（非現金は NULL）
+        FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE,
+        FOREIGN KEY (ledger_id) REFERENCES ledger (id) ON DELETE SET NULL
+    )"""
+
+REALIZED_PNL_USER_TS_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_pnl_user_ts ON realized_pnl_entries (guild_id, user_id, ts)"""
+
+REALIZED_PNL_TAX_WEEK_INDEX_DDL = """
+    CREATE INDEX IF NOT EXISTS idx_pnl_tax_week ON realized_pnl_entries (guild_id, user_id, week) WHERE taxable = 1"""
+
 JACKPOT_DDL = """
     CREATE TABLE IF NOT EXISTS jackpot (          -- 共有ジャックポット（サーバーごと。domain/games/jackpot.py）
         guild_id    INTEGER PRIMARY KEY,
@@ -138,6 +161,9 @@ STATEMENTS: tuple[str, ...] = (
     LEDGER_DDL,
     LEDGER_INDEX_DDL,
     LEDGER_KIND_INDEX_DDL,
+    REALIZED_PNL_ENTRIES_DDL,
+    REALIZED_PNL_USER_TS_INDEX_DDL,
+    REALIZED_PNL_TAX_WEEK_INDEX_DDL,
     JACKPOT_DDL,
     ESCROW_DDL,
     PLAY_STATE_DDL,

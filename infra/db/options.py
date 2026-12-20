@@ -384,19 +384,35 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 self._bank.bank_income_for(guild_id, cost, now)  # 買い戻しの費用は、銀行に入る
             # 先に決済済みにする（超えた分の支払いで差し押さえが走っても、同じ建玉を、もう一度買い戻そうとしない）
             self._conn.execute(sql("options", "mark_sold"), (max(0, back), option_id))
+            short_pnl = row["premium"] + back - row["margin"]
             if back > 0:
                 self._account.apply(
-                    guild_id, user_id, back, f"{name_of(row)}の買い戻し（証拠金の戻り）", kind="option_buyback"
+                    guild_id,
+                    user_id,
+                    back,
+                    f"{name_of(row)}の買い戻し（証拠金の戻り）",
+                    kind="option_buyback",
+                    pnl=("option_pnl", short_pnl, opt_taxable, "option", option_id),
                 )
-            elif back < 0:  # 買い戻しの費用が証拠金を超えた分は、強制執行と借金で払う
-                self._debt.owe_for(guild_id, user_id, -back, f"{name_of(row)}の買い戻し")
-            self._tax(guild_id, user_id, row["premium"] + back - row["margin"], opt_taxable, f"{name_of(row)}買い戻し")
+            else:
+                if back < 0:  # 買い戻しの費用が証拠金を超えた分は、強制執行と借金で払う
+                    self._debt.owe_for(guild_id, user_id, -back, f"{name_of(row)}の買い戻し")
+                self._account.record_pnl(
+                    guild_id,
+                    user_id,
+                    "option_pnl",
+                    short_pnl,
+                    taxable=opt_taxable,
+                    ref_type="option",
+                    ref_id=option_id,
+                )
             return True, back
         value = self.option_value(row, now, prices)
         if fee_free:
             paid = max(0, value)
         else:
             paid = self._bank.bank_pay_for(guild_id, value, now) if value > 0 else 0
+        long_pnl = paid - row["premium"]
         if paid:
             self._account.apply(
                 guild_id,
@@ -404,8 +420,18 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                 paid,
                 f"{name_of(row)}売却:{market_mod.BY_KEY[row['symbol']].name}",
                 kind="option_sell",
+                pnl=("option_pnl", long_pnl, opt_taxable, "option", option_id),
             )
-        self._tax(guild_id, user_id, paid - row["premium"], opt_taxable, f"{name_of(row)}売却")
+        else:
+            self._account.record_pnl(
+                guild_id,
+                user_id,
+                "option_pnl",
+                long_pnl,
+                taxable=opt_taxable,
+                ref_type="option",
+                ref_id=option_id,
+            )
         self._conn.execute(sql("options", "mark_sold"), (paid, option_id))
         return True, paid
 
@@ -463,25 +489,36 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                     paid_of = {lr["id"]: p for (lr, _), p in zip(longs, pays, strict=True)}
                 self._account.ensure(gid, r["user_id"])
                 status = "exercised" if gross > 0 else "expired"
+                opt_taxable = market_mod.is_taxable_category("options")
                 match r["side"]:
                     case "short":
                         paid = max(0, r["margin"] - gross)  # 証拠金の戻り
                         self._bank.bank_income_for(gid, gross, now, thermo=False)
+                        short_pnl = r["premium"] - gross
                         if paid:
                             self._account.apply(
-                                gid, r["user_id"], paid, f"{name_of(r)}の満期（証拠金の戻り）", kind="option_expiry"
+                                gid,
+                                r["user_id"],
+                                paid,
+                                f"{name_of(r)}の満期（証拠金の戻り）",
+                                kind="option_expiry",
+                                pnl=("option_pnl", short_pnl, opt_taxable, "option", r["id"]),
                             )
-                        self._tax(
-                            gid,
-                            r["user_id"],
-                            r["premium"] - gross,
-                            market_mod.is_taxable_category("options"),
-                            f"{name_of(r)}満期",
-                        )
+                        else:
+                            self._account.record_pnl(
+                                gid,
+                                r["user_id"],
+                                "option_pnl",
+                                short_pnl,
+                                taxable=opt_taxable,
+                                ref_type="option",
+                                ref_id=r["id"],
+                            )
                         if gross > r["margin"]:  # 損失が証拠金を超えた分は、全建玉の確定後に強制執行と借金で払う
                             shortfalls.append((r["user_id"], gross - r["margin"], f"{name_of(r)}の損失"))
                     case _:
                         paid = paid_of[r["id"]]
+                        long_pnl = paid - r["premium"]
                         if paid:
                             self._account.apply(
                                 gid,
@@ -490,14 +527,18 @@ class OptionRepo(ScopedRepo, IOptionRepo, IOptionHoldings):
                                 f"{name_of(r)}の配当:{market_mod.BY_KEY[r['symbol']].name}",
                                 income=max(0, paid - r["premium"]),
                                 kind="option_payout",
+                                pnl=("option_pnl", long_pnl, opt_taxable, "option", r["id"]),
                             )
-                        self._tax(
-                            gid,
-                            r["user_id"],
-                            paid - r["premium"],
-                            market_mod.is_taxable_category("options"),
-                            f"{name_of(r)}満期配当",
-                        )
+                        else:
+                            self._account.record_pnl(
+                                gid,
+                                r["user_id"],
+                                "option_pnl",
+                                long_pnl,
+                                taxable=opt_taxable,
+                                ref_type="option",
+                                ref_id=r["id"],
+                            )
                 self._conn.execute(sql("options", "settle_option"), (status, paid, final, r["id"]))
                 out.append({**r, "status": status, "paid": paid, "final": final, "gross": gross})
             if not longs and inflow:

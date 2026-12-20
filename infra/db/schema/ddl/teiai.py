@@ -361,15 +361,6 @@ TEIAI_MARKET_DAYS_DDL = """
         PRIMARY KEY (guild_id, day)
     )"""
 
-TAX_REALIZED_PNL_DDL = """
-    CREATE TABLE IF NOT EXISTS tax_realized_pnl (  -- 週次期間課税用の実現損益の集計（#280）
-        guild_id INTEGER NOT NULL,
-        user_id  INTEGER NOT NULL,
-        week     TEXT    NOT NULL,
-        pnl      INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (guild_id, user_id, week)
-    )"""
-
 TAX_LOSS_CARRY_DDL = """
     CREATE TABLE IF NOT EXISTS tax_loss_carry (    -- 週次期間課税の繰越損失（#280: 最大4期・FIFO）
         guild_id  INTEGER NOT NULL,
@@ -455,7 +446,6 @@ STATEMENTS: tuple[str, ...] = (
     TEIAI_MARKET_DAYS_DDL,
     TEIAI_MARKET_DDL,
     TEIAI_MARKET_INDEX_DDL,
-    TAX_REALIZED_PNL_DDL,
     TAX_LOSS_CARRY_DDL,
     TAX_SETTLEMENTS_DDL,
     CDX_EPOCHS_DDL,

@@ -88,13 +88,22 @@ class MarginRepo(Base):
         charge_event: tuple[int, int, str, str, int] | None = None
         if charge > 0:
             name = market_mod.BY_KEY[symbol].name
-            self._account.ledger(
+            ledger_id = self._account.ledger(
                 raw_gid,
                 user_id,
                 0,
                 self._account.raw_balance(raw_gid, user_id),
                 f"帝愛の信用金利（{self.SIDE_NAME[side]} {name}）担保から-{charge:,}",
                 kind="margin_interest_memo",
+            )
+            self._account.record_pnl(
+                raw_gid,
+                user_id,
+                "margin_interest",
+                -charge,
+                taxable=False,
+                ref_type="margin",
+                ledger_id=ledger_id,
             )
             charge_event = (raw_gid, user_id, symbol, side, charge)
         return charge, rebate_payout, charge_event
@@ -151,13 +160,22 @@ class MarginRepo(Base):
                     (paid, gid, uid, sym),
                 )
                 name = market_mod.BY_KEY[sym].name
-                self._account.ledger(
+                ledger_id = self._account.ledger(
                     gid,
                     uid,
                     0,
                     self._account.raw_balance(gid, uid),
                     f"帝愛の空売りリベート（{name}）担保へ+{paid:,}",
                     kind="margin_rebate_memo",
+                )
+                self._account.record_pnl(
+                    gid,
+                    uid,
+                    "margin_rebate",
+                    paid,
+                    taxable=False,
+                    ref_type="margin",
+                    ledger_id=ledger_id,
                 )
                 events.append((gid, uid, sym, "short", -paid))
         elif inflow_total > 0:
@@ -231,7 +249,7 @@ class MarginRepo(Base):
         guild_id, user_id = int(r["guild_id"]), int(r["user_id"])
         new_units, rem = divmod(units, ratio)
         rem_margin = int(margin * (rem / units)) if rem > 0 else 0
-        payout = paid_fee = shortfall = 0
+        payout = paid_fee = shortfall = rem_pnl = 0
         rem_fee_share = 0.0
         if rem > 0:
             rem_entry = entry_val * (rem / units)
@@ -240,6 +258,7 @@ class MarginRepo(Base):
             gross = round(rem_margin + pnl)
             rem_fee_share = unpaid_fee * (rem / units)
             unpaid_int = int(round(rem_fee_share))
+            rem_pnl = round(pnl) - unpaid_int
             payout = max(0, gross - unpaid_int)
             paid_fee = min(unpaid_int, max(0, gross))
             shortfall = unpaid_int - paid_fee  # 担保・損益で払いきれない未払い金利
@@ -266,6 +285,15 @@ class MarginRepo(Base):
         if paid_fee > 0:
             self._bank.bank_income_for(guild_id, paid_fee, self._now())
         if payout > 0:
-            self._account.apply(guild_id, user_id, payout, f"株式併合端数精算:{symbol}", kind="margin_close")
+            self._account.apply(
+                guild_id,
+                user_id,
+                payout,
+                f"株式併合端数精算:{symbol}",
+                kind="margin_close",
+                pnl=("margin_close_pnl", rem_pnl, False, "margin", None) if rem_pnl else None,
+            )
+        elif rem_pnl:
+            self._account.record_pnl(guild_id, user_id, "margin_close_pnl", rem_pnl, taxable=False, ref_type="margin")
         if shortfall > 0:
             self._debt.owe_for(guild_id, user_id, shortfall, f"株式併合端数精算:{symbol}", bank_claim=shortfall)

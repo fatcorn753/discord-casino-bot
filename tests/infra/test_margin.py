@@ -394,7 +394,10 @@ def test_margin_close_taxes_net_profit_after_unpaid_interest_and_spread(eco, mon
     fee = math.ceil(round(10_000 * 1100.0 / market.UNIT * 0.01, 6))  # 決済額 11,000 の 1% = 110
     expected_net = 1_000 - 300 - fee  # 含み益 1,000 − 未払い金利 300 − スプレッド 110
     assert res.profit == expected_net  # owe=True でも fee を控除する
-    row = eco.db.conn.execute("SELECT pnl FROM tax_realized_pnl WHERE guild_id = ? AND user_id = ?", (G, U)).fetchone()
+    row = eco.db.conn.execute(
+        "SELECT SUM(amount) AS pnl FROM realized_pnl_entries WHERE guild_id = ? AND user_id = ? AND taxable = 1",
+        (G, U),
+    ).fetchone()
     assert row["pnl"] == expected_net  # 課税対象もグロス pnl（1,000）ではなく純利益
 
 

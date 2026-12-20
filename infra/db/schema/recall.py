@@ -467,7 +467,7 @@ class RecallRunner:
         - 稼ぎの内訳（labor_pot.pot_workers）: pot と同じ rᵤ で縮め、pot を超えないようにする
         - 出資額（company_stakes.amount）: 社長の rᵤ。会社の資金と同じ比率で縮め、出資者どうしの持ち分の比を保つ（#360）
         - 会社の在庫（companies.stock）: 社長の rᵤ（出荷すると会社の資金になる）
-        - 未精算の週の実現損益（tax_realized_pnl.pnl）: 本人の rᵤ。損失（負）も縮める。精算済みの週は履歴なので据え置く
+        - 未精算の週の課税実現損益（realized_pnl_entries.amount WHERE taxable=1）: 本人の rᵤ。損失（負）も縮める。精算済みの週は履歴なので据え置く
         - 繰越損失（tax_loss_carry.remaining）: 本人の rᵤ（旧い額のまま残すと、回収後の非課税枠が大きすぎる）
         - 消耗品の残り回数（user_buffs.charges）: 本人の rᵤ。旧い値段で買い込んで、回収後に使うと現金に戻せるため（#373）。
           最低 1 回は残る（1 回で戻る額には上限がある）
@@ -492,21 +492,20 @@ class RecallRunner:
                 )
             )
         for row in self._conn.execute(
-            "SELECT user_id, week, pnl FROM tax_realized_pnl p WHERE guild_id=? AND pnl != 0 AND NOT EXISTS "
+            "SELECT id, user_id, amount FROM realized_pnl_entries p "
+            "WHERE guild_id=? AND taxable=1 AND amount != 0 AND NOT EXISTS "
             "(SELECT 1 FROM tax_settlements s WHERE s.guild_id=p.guild_id AND s.week=p.week)",
             (gid,),
         ).fetchall():
-            new_pnl = int(int(row["pnl"]) * ratios.get(row["user_id"], 1.0))  # 0 に向けて切り捨て
-            keys = (gid, row["user_id"], row["week"])
-            self._conn.execute(
-                "UPDATE tax_realized_pnl SET pnl=? WHERE guild_id=? AND user_id=? AND week=?", (new_pnl, *keys)
-            )
+            new_amount = int(int(row["amount"]) * ratios.get(row["user_id"], 1.0))  # 0 に向けて切り捨て
+            entry_id = int(row["id"])
+            self._conn.execute("UPDATE realized_pnl_entries SET amount=? WHERE id=?", (new_amount, entry_id))
             self._expected.append(
                 (
-                    "SELECT pnl FROM tax_realized_pnl WHERE guild_id=? AND user_id=? AND week=?",
-                    keys,
-                    new_pnl,
-                    "tax_realized_pnl.pnl",
+                    "SELECT amount FROM realized_pnl_entries WHERE id=?",
+                    (entry_id,),
+                    new_amount,
+                    "realized_pnl_entries.amount",
                 )
             )
 

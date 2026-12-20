@@ -7,8 +7,9 @@ from dataclasses import dataclass
 
 from infra.db.schema.ddl import create_all_tables
 from infra.db.schema.invariants import capture_invariants, verify_invariants
+from infra.db.schema.migrations_v36 import migrate_v35_to_v36
 
-CURRENT_SCHEMA_VERSION = 35
+CURRENT_SCHEMA_VERSION = 36
 MIN_SUPPORTED_SCHEMA_VERSION = 35
 
 
@@ -37,7 +38,13 @@ class MigrationReport:
 
 # v0〜v35 の歴史的マイグレーションは v35 ベースライン統合時に削除済み（#339）。
 # 今後のスキーマ変更（v36 以降）はここに MigrationStep を追記する。
-MIGRATIONS: tuple[MigrationStep, ...] = ()
+MIGRATIONS: tuple[MigrationStep, ...] = (
+    MigrationStep(
+        version=36,
+        name="v35_to_v36_realized_pnl_entries",
+        fn=migrate_v35_to_v36,
+    ),
+)
 
 
 def backup_database(conn: sqlite3.Connection, db_path: str, tag: str) -> str | None:

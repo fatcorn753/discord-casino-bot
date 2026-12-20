@@ -133,10 +133,14 @@ def test_run_compresses_records_tied_to_money(db):
         conn.execute("INSERT INTO tax_settlements (guild_id, week, settled_at) VALUES (?, '2026-11-30', 0)", (G,))
         for week, pnl in (("2026-11-30", 90_000), ("2026-12-07", 90_000)):
             conn.execute(
-                "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, ?, ?)", (G, RICH, week, pnl)
+                "INSERT INTO realized_pnl_entries (guild_id, user_id, ts, week, kind, amount, taxable) "
+                "VALUES (?, ?, 0.0, ?, 'crypto_sell_pnl', ?, 1)",
+                (G, RICH, week, pnl),
             )
         conn.execute(
-            "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, '2026-12-07', -5000)", (G, MID)
+            "INSERT INTO realized_pnl_entries (guild_id, user_id, ts, week, kind, amount, taxable) "
+            "VALUES (?, ?, 0.0, '2026-12-07', 'crypto_sell_pnl', -5000, 1)",
+            (G, MID),
         )
         conn.execute(
             "INSERT INTO tax_loss_carry (guild_id, user_id, week, remaining) VALUES (?, ?, '2026-11-30', 8000)",
@@ -157,11 +161,16 @@ def test_run_compresses_records_tied_to_money(db):
         assert stakes == {MID: recall.scale(40_000, r_rich), POOR: recall.scale(40_000, r_rich)}
         pot, workers = conn.execute("SELECT pot, pot_workers FROM labor_pot WHERE user_id=?", (POOR,)).fetchone()
         assert workers == recall.scale(400, r_poor) and workers <= pot
-        pnl = dict(conn.execute("SELECT week, pnl FROM tax_realized_pnl WHERE user_id=?", (RICH,)).fetchall())
-        assert pnl == {"2026-11-30": 90_000, "2026-12-07": int(90_000 * r_rich)}  # 精算済みの週は据え置く
-        assert conn.execute("SELECT pnl FROM tax_realized_pnl WHERE user_id=?", (MID,)).fetchone()[0] == int(
-            -5000 * r_mid
+        pnl = dict(
+            conn.execute(
+                "SELECT week, SUM(amount) FROM realized_pnl_entries WHERE user_id=? AND taxable=1 GROUP BY week",
+                (RICH,),
+            ).fetchall()
         )
+        assert pnl == {"2026-11-30": 90_000, "2026-12-07": int(90_000 * r_rich)}  # 精算済みの週は据え置く
+        assert conn.execute(
+            "SELECT SUM(amount) FROM realized_pnl_entries WHERE user_id=? AND taxable=1", (MID,)
+        ).fetchone()[0] == int(-5000 * r_mid)
         assert conn.execute("SELECT remaining FROM tax_loss_carry").fetchone()[0] == recall.scale(8000, r_mid)
     finally:
         repos.close()

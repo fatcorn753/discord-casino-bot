@@ -349,10 +349,19 @@ class WalletRepo(ScopedRepo, IWalletRepo):
             )
 
     def ledger_rows_between(self, user_id: int, since: float, until: float) -> list[LedgerEntry]:
-        """期間 [since, until) の台帳行（古い順）。財務 3 表（P/L・C/F）の集計に使う（#185）。"""
+        """期間 [since, until) の台帳行（古い順）。財務 3 表（C/F）の集計に使う（#185）。"""
         with self._lock:
             return self._all(
                 "SELECT delta, balance_after, reason, ts, kind, counterparty_id FROM ledger "
+                "WHERE guild_id=? AND user_id=? AND ts>=? AND ts<? ORDER BY id",
+                (self._g(), user_id, since, until),
+            )
+
+    def realized_pnl_rows_between(self, user_id: int, since: float, until: float) -> list[dict[str, object]]:
+        """期間 [since, until) の実現損益明細（古い順）。P/L の集計に使う（#307）。"""
+        with self._lock:
+            return self._all(
+                "SELECT kind, amount, taxable, ts, week, ref_type, ref_id, ledger_id FROM realized_pnl_entries "
                 "WHERE guild_id=? AND user_id=? AND ts>=? AND ts<? ORDER BY id",
                 (self._g(), user_id, since, until),
             )

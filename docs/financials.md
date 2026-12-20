@@ -2,7 +2,7 @@
 
 [← README に戻る](../README.md)　／　[ドキュメントの一覧](../README.md#詳しい仕様docs)
 
-ペリカの増減はすべて `ledger` テーブルの 1 行ずつに記録されます（`infra/db/account.py` の `AccountCore` が唯一の書き込み口）。各行は `kind`（取引の種別）・`reason`（人間向けの文言）・`delta`（残高の増減）・`ts`（時刻）を持ちます。このドキュメントは、`kind` の語彙と、そこから期間集計する **P/L（損益計算書）** と **C/F（キャッシュフロー計算書）** の定義（#185）、およびそれを表示する財務 3 表の画面（#186）をまとめたものです。
+ペリカの現金増減はすべて `ledger` テーブルに、実現損益（P/L および週次キャピタルゲイン課税の元データ）は `realized_pnl_entries` テーブルに記録されます（いずれも `infra/db/account.py` の `AccountCore` が唯一の書き込み口。#307）。このドキュメントは、`kind` の語彙と、2 軸 SSOT から期間集計する **P/L（損益計算書）** と **C/F（キャッシュフロー計算書）** の定義（#185・#307）、およびそれを表示する財務 3 表の画面（#186）をまとめたものです。
 
 ## ledger.kind の語彙
 
@@ -22,18 +22,18 @@ v7 移行（`infra/db/schema/migrations_v7.py`）で既知の reason は backfil
 
 **不変条件**: すべての kind が 3 区分のちょうど 1 つに属するため、`営業 CF + 投資 CF + 財務 CF == 期間内の現金増減（期末残高 - 期首残高）` が常に成り立ちます（恒等式テストは `tests/infra/test_ledger_financials.py`）。期首・期末の残高は `balance_at(ts)`（その時刻より前の最後の台帳行の `balance_after`）で読むので、台帳の `delta` の和と残高の差分は常に一致します。
 
-## P/L（損益計算書）
+## P/L（損益計算書）と週次課税の統合 SSOT（#307）
 
-`ledger` から **資産・負債の単なる振替**（信託への預入/引出・借入/返済・証券/オプション/暗号資産/債券の元本にあたる売買・馬や工具/寮への出資・会社への出資・送金・個人間貸借など、投資・財務区分の行）を除外し、**実現ベースの収益・費用**だけを集計します（`aggregate_profit_loss`）。
+P/L は `ledger` ではなく **実現損益明細テーブル `realized_pnl_entries`** から集計します（`aggregate_realized_pnl`）。これにより、現金移動の有無（`delta == 0` の非現金損益を含む）や元本回収との混在に影響されず、確定した純資産の増減を正確に記録できます。また、旧 `tax_realized_pnl` テーブルは `realized_pnl_entries`（`WHERE taxable = 1`）へ統合・廃止されており、P/L 表示と週次キャピタルゲイン課税の数値源が単一化されています。
 
-- **収益（revenue）**: ゲームの払戻（賭け金を含む総額。賭け金側が費用なので純損益は正しい）・ジャックポット・競馬の配当・賞金・配信の賭けの配当・CDS の配当・地下作業の稼ぎ・デイリー・ミッション報酬・クイズ報酬/出題報酬・抽選当選・会社の配当・信託/共済の利息配当など
-- **費用（expense）**: ゲームの賭け/追加の支払い・競馬/配信の賭け・CDS の掛け金・出走料・抽選参加費・投票の書き換え・ショップ/競売/帝愛市の購入・裏情報/噂メモの購入・作業員の契約費・送金手数料・証券の売買スプレッド・共済の超過損失の負担・資産比例の生活費など
-- **除外（excluded）**: 上記の振替すべて。`当期純損益 = 収益 - 費用` は、これら振替を含めない実現ベースの損益です
-
-### 既知の限界
-
-- 債券の償還（元本＋利息が 1 行）や信用決済（担保戻り＋損益が 1 行）は、元本部分が優占するため P/L から除外しています（利息・損益の分離は台帳の行分割が必要で、別 Issue で扱います）。信託/共済の利息（`trust_interest`・`kyosai_dividend`）は行が分かれているので P/L に計上されます。
-- 帝愛の利息（トイチ）や信用金利は台帳では `delta=0` のメモ行なので、現金の増減としては C/F の恒等式に影響せず、P/L の費用としては計上していません（実際の現金への影響は天引き返済の行に表れます）。
+- **営業損益（`AccountCore.ledger` から自動同期）**: `pl_role(kind)` が `revenue` / `expense` かつ `delta != 0` の台帳行（ゲーム勝敗・競馬・配信・CDS・地下作業・デイリー・ミッション・クイズ・抽選・会社配当・信託/共済の利息配当・ショップ/競売・送金手数料・キャピタルゲイン税・資産比例の生活費など）は、`ledger` 書き込み時に自動で `realized_pnl_entries` にも記録されます。
+- **投資・金融の実現損益（`AccountCore.apply(..., pnl=...)` / `record_pnl(...)`）**:
+  - 帝愛社債: 満期利息（`bond_interest`）・途中売却損益（`bond_sell_pnl`）・倒産/保護失効の非現金損失（`bond_default_loss`）
+  - 現物株: 売却損益（`crypto_sell_pnl`）
+  - 信用取引: 決済損益（`margin_close_pnl`）・担保から引かれた信用金利（`margin_interest`）・空売りリベート（`margin_rebate`）
+  - オプション: 売却・買い戻し・満期配当・0円失効の実現損益（`option_pnl`）
+  - 帝愛借金: 日次複利の非現金利息（`debt_interest`）
+- **振替の除外**: 信託預入/引出・借入/返済・元本部分の売買・送金本体・初期支給・運営付与などは `realized_pnl_entries` に記録されないため、`当期純損益 = 収益 - 費用` は純粋な実現損益のみを表します。
 
 ## 資産比例の生活費（#259・#369）
 
@@ -60,7 +60,7 @@ v7 移行（`infra/db/schema/migrations_v7.py`）で既知の reason は backfil
 ## コードの場所
 
 - 語彙・分類・フォールバック・集計の純粋ロジック: `domain/financials.py`
-- 期間の台帳行の読み出し: `IWalletRepo.ledger_rows_between` / `balance_at`（`infra/db/wallet.py`）
+- 期間の台帳行・実現損益明細の読み出し: `IWalletRepo.ledger_rows_between` / `realized_pnl_rows_between` / `balance_at`（`infra/db/wallet.py`）
 - ユースケース調整（期間指定の C/F・P/L 集計）: `services/financials.py`（`FinancialsService`）
 - 画面・導線（財務 3 表ビュー・残高の 📊 ボタン・`/ペリカ 財務`）: `cogs/economy/financials.py`・`cogs/economy/cog.py`（#186）
 - テスト: `tests/domain/test_financials.py`（純粋ロジック）・`tests/infra/test_ledger_financials.py`（網羅性・恒等式・フォールバック・P/L 除外）・`tests/cogs/test_financial_statements.py`（タブ/期間切替・プライバシー・導線。#186）

@@ -3,6 +3,8 @@
 クエリ定義は infra/db/sql/account.sql にある。
 """
 
+from domain import financials as fin
+from domain import weekly
 from domain.ports.bridges import IDebtLifecycleHook, NoOpDebtLifecycleHook
 from domain.types import INITIAL_BALANCE
 from infra.db.base import EcoDb, fetch_scalar
@@ -28,6 +30,30 @@ class AccountCore:
             self.ledger(guild_id, user_id, INITIAL_BALANCE, INITIAL_BALANCE, "初期支給", kind="initial_grant")
             # 帝愛共済の口は配らない（総口数は固定。新しい人は、譲渡か帝愛の競りで手に入れる。#93）
 
+    def record_pnl(
+        self,
+        guild_id: int,
+        user_id: int,
+        kind: str,
+        amount: int,
+        *,
+        taxable: bool = False,
+        ref_type: str = "",
+        ref_id: int | None = None,
+        ledger_id: int | None = None,
+        ts: float | None = None,
+        week: str | None = None,
+    ) -> None:
+        """実現損益明細（realized_pnl_entries）に 1 件記録する（#307）。amount == 0 は記録しない。"""
+        if amount == 0:
+            return
+        now_ts = self._db.now_ts() if ts is None else ts
+        wk = weekly.week_id(self._db.clock.today()) if week is None else week
+        self._conn.execute(
+            sql("account", "insert_realized_pnl"),
+            (guild_id, user_id, now_ts, wk, kind, amount, 1 if taxable else 0, ref_type, ref_id, ledger_id),
+        )
+
     def ledger(
         self,
         guild_id: int,
@@ -39,11 +65,30 @@ class AccountCore:
         kind: str = "",
         counterparty_id: int | None = None,
         ref_id: int | None = None,
-    ) -> None:
-        self._conn.execute(
+        taxable: bool = False,
+        record_pnl: bool = True,
+    ) -> int:
+        now_ts = self._db.now_ts()
+        cur = self._conn.execute(
             sql("account", "insert_ledger"),
-            (guild_id, user_id, delta, balance_after, reason, self._db.now_ts(), kind, counterparty_id, ref_id),
+            (guild_id, user_id, delta, balance_after, reason, now_ts, kind, counterparty_id, ref_id),
         )
+        ledger_id = int(cur.lastrowid or 0)
+        if record_pnl and delta != 0:
+            resolved = fin.resolve_kind(kind, reason)
+            if fin.pl_role(resolved) in (fin.PL_REVENUE, fin.PL_EXPENSE):
+                self.record_pnl(
+                    guild_id,
+                    user_id,
+                    resolved,
+                    delta,
+                    taxable=taxable,
+                    ref_type="ledger",
+                    ref_id=ref_id,
+                    ledger_id=ledger_id,
+                    ts=now_ts,
+                )
+        return ledger_id
 
     def raw_balance(self, guild_id: int, user_id: int) -> int:
         return fetch_scalar(self._conn, sql("account", "select_balance"), (guild_id, user_id))
@@ -131,13 +176,16 @@ class AccountCore:
         kind: str = "",
         counterparty_id: int | None = None,
         ref_id: int | None = None,
+        taxable: bool = False,
+        pnl: tuple[str, int, bool, str, int | None] | None = None,
     ) -> int:
         """残高に delta を足す（0 未満にはならない）。実際に変化した量を返す。"""
         before = self.raw_balance(guild_id, user_id)
         after = max(0, before + delta)
         self._conn.execute(sql("account", "set_balance"), (after, guild_id, user_id))
+        ledger_id: int | None = None
         if after != before:
-            self.ledger(
+            ledger_id = self.ledger(
                 guild_id,
                 user_id,
                 after - before,
@@ -146,6 +194,20 @@ class AccountCore:
                 kind=kind,
                 counterparty_id=counterparty_id,
                 ref_id=ref_id,
+                taxable=taxable,
+                record_pnl=(pnl is None),
+            )
+        if pnl is not None:
+            pnl_kind, pnl_amount, pnl_taxable, pnl_ref_type, pnl_ref_id = pnl
+            self.record_pnl(
+                guild_id,
+                user_id,
+                pnl_kind,
+                pnl_amount,
+                taxable=pnl_taxable,
+                ref_type=pnl_ref_type,
+                ref_id=pnl_ref_id,
+                ledger_id=ledger_id,
             )
         if delta > 0 and income > 0:
             self._debt_hook.withhold_income(guild_id, user_id, min(income, delta))

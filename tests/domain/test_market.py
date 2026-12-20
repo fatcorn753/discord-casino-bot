@@ -927,8 +927,9 @@ def test_periodic_tax_loss_offset_carryover_expiry_and_shortfall_debt(eco):
     a.wallet.debit_up_to(U, a.wallet.balance(U) - 100, "テスト")
     next_week = "2027-01-04"
     eco.db.conn.execute(
-        "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, ?, ?)",
-        (G, U, next_week, 60_000),
+        "INSERT INTO realized_pnl_entries (guild_id, user_id, ts, week, kind, amount, taxable) "
+        "VALUES (?, ?, ?, ?, 'crypto_sell_pnl', ?, 1)",
+        (G, U, now, next_week, 60_000),
     )
     eco.db.conn.commit()
     res = a.bank.settle_weekly_gains_tax(next_week, now + 1)

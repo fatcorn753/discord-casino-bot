@@ -621,6 +621,7 @@ def test_all_repositories_enforce_single_table_write_ownership():
         "user_buffs": {"profile.py"},
         "accounts": {"account.py"},
         "ledger": {"account.py"},
+        "realized_pnl_entries": {"account.py"},
         "teiai_debts": {"account.py"},
         "user_play_stats": {"account.py"},
         "discord_posts": {"discord_posts.py"},

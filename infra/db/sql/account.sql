@@ -1,4 +1,4 @@
--- 台帳・口座残高プリミティブ（accounts / ledger / teiai_debts / user_play_stats）
+-- 台帳・口座残高プリミティブ（accounts / ledger / realized_pnl_entries / teiai_debts / user_play_stats）
 
 -- name: insert_account
 INSERT OR IGNORE INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, ?, ?);
@@ -6,6 +6,10 @@ INSERT OR IGNORE INTO accounts (guild_id, user_id, balance, created_at) VALUES (
 -- name: insert_ledger
 INSERT INTO ledger (guild_id, user_id, delta, balance_after, reason, ts, kind, counterparty_id, ref_id)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- name: insert_realized_pnl
+INSERT INTO realized_pnl_entries (guild_id, user_id, ts, week, kind, amount, taxable, ref_type, ref_id, ledger_id)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: select_balance
 SELECT balance

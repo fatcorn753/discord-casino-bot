@@ -1258,7 +1258,7 @@ def test_default_labor_skim_is_zero_and_tax_tracks_net_income_excluding_upgrades
     assert eco.labor.labor_upgrade(U, "pick", T0 + 1, DAY)[0]
     assert eco.labor.labor_dorm(U, T0 + 2, DAY)[0]
     pnl_after_hire = eco.db.conn.execute(
-        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (U,)
+        "SELECT COALESCE(SUM(amount), 0) FROM realized_pnl_entries WHERE user_id=? AND taxable=1", (U,)
     ).fetchone()[0]
     assert pnl_after_hire == -fee
 
@@ -1267,7 +1267,7 @@ def test_default_labor_skim_is_zero_and_tax_tracks_net_income_excluding_upgrades
     assert got["skimmed"] == 0
     state = eco.labor.labor_state(U, T0 + 24 * H, DAY)
     pnl_after_collect = eco.db.conn.execute(
-        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (U,)
+        "SELECT COALESCE(SUM(amount), 0) FROM realized_pnl_entries WHERE user_id=? AND taxable=1", (U,)
     ).fetchone()[0]
     # 24時間ちょうどで自動更新 1 回（pot_spent + balance_spent = fee）
     # 課税純所得 = -fee + (earned_total - pot_spent) - balance_spent = earned_total - 2*fee
@@ -1294,10 +1294,10 @@ def test_daily_collect_and_pot_auto_renew_produce_identical_weekly_taxable_incom
     eco.labor.labor_collect(u_pot, T0 + 24 * H, DAY)
 
     pnl_daily = eco.db.conn.execute(
-        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (u_daily,)
+        "SELECT COALESCE(SUM(amount), 0) FROM realized_pnl_entries WHERE user_id=? AND taxable=1", (u_daily,)
     ).fetchone()[0]
     pnl_pot = eco.db.conn.execute(
-        "SELECT COALESCE(SUM(pnl), 0) FROM tax_realized_pnl WHERE user_id=?", (u_pot,)
+        "SELECT COALESCE(SUM(amount), 0) FROM realized_pnl_entries WHERE user_id=? AND taxable=1", (u_pot,)
     ).fetchone()[0]
     assert pnl_daily == pnl_pot
 

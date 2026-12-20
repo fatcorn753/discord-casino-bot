@@ -140,24 +140,28 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                         self._conn.execute(sql("bonds", "upsert_default_check"), (row["id"], until))
                     if row["due"] <= now:
                         self._conn.execute(sql("bonds", "mark_defaulted"), (row["id"],))
-                        self._tax(
+                        self._account.record_pnl(
                             gid,
                             row["user_id"],
+                            "bond_default_loss",
                             -row["principal"],
-                            market_mod.is_taxable_category("bonds"),
-                            f"{kind.name}失効",
+                            taxable=market_mod.is_taxable_category("bonds"),
+                            ref_type="bond",
+                            ref_id=row["id"],
                         )
                         offset += row["principal"]
                         out.append({**row, "status": "defaulted", "paid": 0})
                     continue
                 if triggered:
                     self._conn.execute(sql("bonds", "mark_defaulted"), (row["id"],))
-                    self._tax(
+                    self._account.record_pnl(
                         gid,
                         row["user_id"],
+                        "bond_default_loss",
                         -row["principal"],
-                        market_mod.is_taxable_category("bonds"),
-                        f"{kind.name}倒産",
+                        taxable=market_mod.is_taxable_category("bonds"),
+                        ref_type="bond",
+                        ref_id=row["id"],
                     )
                     offset += row["principal"]  # 返さなくてよくなった元本は、銀行の儲け（流入）になる
                     out.append({**row, "status": "defaulted", "paid": 0})
@@ -182,10 +186,19 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
                 paid = row["principal"] + interest
                 self._account.ensure(gid, row["user_id"])
                 self._account.apply(
-                    gid, row["user_id"], paid, f"債券償還:{kind.name}", income=interest, kind="bond_redemption"
-                )
-                self._tax(
-                    gid, row["user_id"], interest, market_mod.is_taxable_category("bonds"), f"{kind.name}満期利息"
+                    gid,
+                    row["user_id"],
+                    paid,
+                    f"債券償還:{kind.name}",
+                    income=interest,
+                    kind="bond_redemption",
+                    pnl=(
+                        "bond_interest",
+                        interest,
+                        market_mod.is_taxable_category("bonds"),
+                        "bond",
+                        row["id"],
+                    ),
                 )
                 self._debt_repay(gid, row["user_id"], row["principal"], f"帝愛への返済（債券の元本:{kind.name}）")
                 self._conn.execute(sql("bonds", "mark_paid"), (paid, row["id"]))
@@ -272,7 +285,16 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         self._conn.execute(sql("bonds", "mark_cancelled"), (payout, bond_id))
 
     def _settle_early_for(
-        self, guild_id: int, user_id: int, principal: int, payout: int, now: float, reason: str, kind: str = "bond_sell"
+        self,
+        guild_id: int,
+        user_id: int,
+        principal: int,
+        payout: int,
+        now: float,
+        reason: str,
+        kind: str = "bond_sell",
+        *,
+        pnl: tuple[str, int, bool, str, int | None] | None = None,
     ) -> None:
         """満期の前に payout で払い戻す（売却・破産の換金）。
 
@@ -280,7 +302,7 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         上乗せなら流出）だけをサーモスタットに通す。払えない分は 現金 → 信託 → 熱浴・共済 の順で負担する（#33・#35）。
         """
         self._bank.bank_pay_batch_for(guild_id, [payout], now, offset=principal)
-        self._account.apply(guild_id, user_id, payout, reason, kind=kind)
+        self._account.apply(guild_id, user_id, payout, reason, kind=kind, pnl=pnl)
 
     def bond_cancel_locked_for(
         self, guild_id: int, user_id: int, bond_id: int, now: float | None = None, *, taxable: bool = False
@@ -298,13 +320,20 @@ class BondRepo(ScopedRepo, IBondRepo, IBondHoldings):
         at = self._now() if now is None else now
         refund = self._sale_value_for(guild_id, row, at)
         # もともと自分のお金なので、借金の徴収はしない
-        self._settle_early_for(guild_id, user_id, row["principal"], refund, at, "返金:債券売却")
-        self._tax(
+        self._settle_early_for(
             guild_id,
             user_id,
-            refund - row["principal"],
-            taxable and market_mod.is_taxable_category("bonds"),
-            f"{kind.name}売却",
+            row["principal"],
+            refund,
+            at,
+            "返金:債券売却",
+            pnl=(
+                "bond_sell_pnl",
+                refund - row["principal"],
+                taxable and market_mod.is_taxable_category("bonds"),
+                "bond",
+                bond_id,
+            ),
         )
         self._conn.execute(sql("bonds", "mark_cancelled"), (refund, bond_id))
         return True, refund

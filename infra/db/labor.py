@@ -229,14 +229,12 @@ class LaborRepo(ScopedRepo, ILaborRepo):
             )
             if plan["balance_spent"] > 0:
                 self._account.apply(
-                    guild_id, user_id, -plan["balance_spent"], "地下作業:契約の更新", kind="labor_renew"
-                )
-                self._tax(
                     guild_id,
                     user_id,
                     -plan["balance_spent"],
-                    market_mod.is_taxable_category("labor"),
                     "地下作業:契約の更新",
+                    kind="labor_renew",
+                    taxable=market_mod.is_taxable_category("labor"),
                 )
             for wid, expires in plan["renewed"]:
                 self._conn.execute("UPDATE labor_workers SET expires_at=? WHERE id=?", (expires, wid))
@@ -312,8 +310,10 @@ class LaborRepo(ScopedRepo, ILaborRepo):
         self._account.ensure(guild_id, user_id)
         skimmed = teiai.labor_skim(amount)  # 地下労働なので、帝愛がピンハネする（借金の有無に関わらず）
         net = amount - skimmed
-        self._account.apply(guild_id, user_id, amount, "地下作業:稼ぎ", income=net, kind="labor_earn")
-        self._tax(guild_id, user_id, net, market_mod.is_taxable_category("labor"), "地下作業:稼ぎ")
+        labor_taxable = market_mod.is_taxable_category("labor")
+        self._account.apply(
+            guild_id, user_id, amount, "地下作業:稼ぎ", income=net, kind="labor_earn", taxable=labor_taxable
+        )
         if skimmed:
             self._account.apply(
                 guild_id,
@@ -321,6 +321,7 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 -skimmed,
                 f"慈善団体への寄付（地下作業のピンハネ {skimmed:,}ペリカ）",
                 kind="pinhane",
+                taxable=labor_taxable,
             )
             self._bank.bank_income_for(guild_id, skimmed, self._now())  # 帝愛銀行へ入る（サーモスタット経由）
         row["pot"] = 0
@@ -606,14 +607,12 @@ class LaborRepo(ScopedRepo, ILaborRepo):
                 self._labor_save(gid, user_id, row)
                 return False, fail("labor_hire_insufficient_balance", cost=cost)
             self._account.apply(
-                gid, user_id, -cost, f"地下作業:{labor_mod.WORKER_NAME[kind]}と契約", kind="labor_contract"
-            )
-            self._tax(
                 gid,
                 user_id,
                 -cost,
-                market_mod.is_taxable_category("labor"),
                 f"地下作業:{labor_mod.WORKER_NAME[kind]}と契約",
+                kind="labor_contract",
+                taxable=market_mod.is_taxable_category("labor"),
             )
             self._conn.execute(
                 "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (?, ?, ?, ?)",

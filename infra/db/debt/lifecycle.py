@@ -77,13 +77,22 @@ class DebtRepo(Base):
         if add <= 0:
             return 0
         balance = self._account.raw_balance(guild_id, user_id)
-        self._account.ledger(
+        ledger_id = self._account.ledger(
             guild_id,
             user_id,
             0,
             balance,
             f"帝愛の利息（トイチ・日利{teiai.DEBT_RATE_PER_DAY:.0%}の日次複利・{days}日分）+{add:,}",
             kind="debt_interest_memo",
+        )
+        self._account.record_pnl(
+            guild_id,
+            user_id,
+            "debt_interest",
+            -add,
+            taxable=False,
+            ref_type="debt",
+            ledger_id=ledger_id,
         )
         self._notices.note_for(guild_id, user_id, "debt_interest", add=add, rate=teiai.DEBT_RATE_PER_DAY)
         if new_debt >= teiai.GRACE_DEBT and row["grace_until"] is None:

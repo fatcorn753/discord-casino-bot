@@ -47,8 +47,15 @@ class KyosaiRepo(Base):
                 payouts = [(uid, s) for uid, s in shares.items() if uid != kyosai.HOUSE and s > 0]
                 for user_id, share in payouts:  # 帝愛の持ち口の分は、銀行に残す
                     self._account.ensure(gid, user_id)
-                    self._account.apply(gid, user_id, share, "共済:配当", income=share, kind="kyosai_dividend")
-                    self._tax(gid, user_id, share, market_mod.is_taxable_category("kyosai_dividend"), "共済配当")
+                    self._account.apply(
+                        gid,
+                        user_id,
+                        share,
+                        "共済:配当",
+                        income=share,
+                        kind="kyosai_dividend",
+                        taxable=market_mod.is_taxable_category("kyosai_dividend"),
+                    )
                     paid += share
                 self._conn.execute(sql("kyosai/daily", "add_paid"), (paid, gid))
             result: KyosaiDaily = {"pool": pool, "paid": paid, "recovered": recovered}

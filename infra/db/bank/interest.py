@@ -84,9 +84,14 @@ class BankRepo(Base):
                 if gain:
                     credited += gain
                     self._account.ensure(gid, uid)
-                    self._account.apply(gid, uid, gain, "帝愛信託:利息", income=gain, kind="trust_interest")
-                    self.charge_gains_tax_for(
-                        gid, uid, gain, market_mod.is_taxable_category("trust_interest"), "帝愛信託利息"
+                    self._account.apply(
+                        gid,
+                        uid,
+                        gain,
+                        "帝愛信託:利息",
+                        income=gain,
+                        kind="trust_interest",
+                        taxable=market_mod.is_taxable_category("trust_interest"),
                     )
 
             # 端数（按分の切り捨て）は手元へ戻し、未払いの小数は次回へ持ち越す
@@ -101,17 +106,21 @@ class BankRepo(Base):
             return credited
 
     def charge_gains_tax_for(self, guild_id: int, user_id: int, profit: int, taxable: bool, what: str) -> int:
-        """実現損益 profit を当週の期間課税テーブルへ記録する（#280: 都度源泉徴収を廃止し週次損益通算へ移行）。
+        """実現損益 profit を realized_pnl_entries（taxable=1）へ記録する互換ヘルパー（#280・#307）。
 
         決済時の即時天引き額は常に 0 を返す。実際の課税・徴収は settle_weekly_gains_tax で行う。
         """
+        del what
         if not taxable or profit == 0:
             return 0
-        week = weekly.week_id(self._db.clock.today())
-        self._conn.execute(
-            "INSERT INTO tax_realized_pnl (guild_id, user_id, week, pnl) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(guild_id, user_id, week) DO UPDATE SET pnl = pnl + excluded.pnl",
-            (guild_id, user_id, week, profit),
+        self._account.ensure(guild_id, user_id)
+        self._account.record_pnl(
+            guild_id,
+            user_id,
+            "legacy_tax_pnl",
+            profit,
+            taxable=True,
+            ref_type="tax",
         )
         return 0
 
@@ -154,7 +163,8 @@ class BankRepo(Base):
             if self._one("SELECT 1 FROM tax_settlements WHERE guild_id=? AND week=?", (gid, week)) is not None:
                 return None
             rows = self._all(
-                "SELECT user_id, pnl FROM tax_realized_pnl WHERE guild_id=? AND week=? ORDER BY user_id",
+                "SELECT user_id, SUM(amount) AS pnl FROM realized_pnl_entries "
+                "WHERE guild_id=? AND week=? AND taxable=1 GROUP BY user_id HAVING pnl != 0 ORDER BY user_id",
                 (gid, week),
             )
             total_tax = 0

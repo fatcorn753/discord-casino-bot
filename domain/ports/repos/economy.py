@@ -226,7 +226,11 @@ class IWalletStatsReader(IGuildScopedRepo):
         raise NotImplementedError
 
     def ledger_rows_between(self, user_id: int, since: float, until: float) -> list[LedgerEntry]:
-        """期間 [since, until) の台帳行（古い順）。財務 3 表（P/L・C/F）の集計に使う（#185）。"""
+        """期間 [since, until) の台帳行（古い順）。財務 3 表（C/F）の集計に使う（#185）。"""
+        raise NotImplementedError
+
+    def realized_pnl_rows_between(self, user_id: int, since: float, until: float) -> list[dict[str, object]]:
+        """期間 [since, until) の実現損益明細（古い順）。P/L の集計に使う（#307）。"""
         raise NotImplementedError
 
     def balance_at(self, user_id: int, ts: float) -> int | None:

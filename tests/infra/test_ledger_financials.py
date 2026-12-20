@@ -186,17 +186,14 @@ def test_profit_loss_excludes_transfers_end_to_end(eco):
 
 
 def _legacy_row(eco, user_id: int, delta: int, reason: str, ts: float) -> None:
-    """旧バージョン相当の台帳行（kind=''）を直接挿入する。残高も合わせて動かす。"""
+    """旧バージョン相当の台帳行（kind=''）を挿入する。残高と実現損益明細も合わせて動かす。"""
     with eco.db.tx():
         bal = eco.account.raw_balance(0, user_id)
         after = max(0, bal + delta)
         eco.db.conn.execute("UPDATE accounts SET balance=? WHERE guild_id=0 AND user_id=?", (after, user_id))
-        cur = eco.db.conn.execute(
-            "INSERT INTO ledger (guild_id, user_id, delta, balance_after, reason, ts, kind) "
-            "VALUES (0, ?, ?, ?, ?, ?, '')",
-            (user_id, after - bal, after, reason, ts),
-        )
-        assert cur.lastrowid is not None
+        lid = eco.account.ledger(0, user_id, after - bal, after, reason, kind="")
+        eco.db.conn.execute("UPDATE ledger SET ts=? WHERE id=?", (ts, lid))
+        eco.db.conn.execute("UPDATE realized_pnl_entries SET ts=? WHERE ledger_id=?", (ts, lid))
 
 
 def test_legacy_empty_kind_rows_are_classified_by_reason(eco):
@@ -255,6 +252,9 @@ def test_gains_tax_is_recorded_as_actual_expense_and_operating_cf(eco):
     pl = svc.profit_loss(0, 1, 0.0, now + 100.0)
     cf = svc.cash_flow(0, 1, 0.0, now + 100.0)
     assert pl.statement.expense.by_kind["gains_tax"] == total_tax
+    assert pl.statement.revenue.by_kind["crypto_sell_pnl"] == sell.profit
+    assert pl.statement.revenue.by_kind["margin_close_pnl"] == close.profit
+    assert pl.statement.net > 0
     assert cf.statement.operating.by_kind["gains_tax"] == -total_tax
     assert cf.statement.investing.by_kind["crypto_sell"] == sell.money
     assert cf.statement.net == (cf.cash_end or 0)
@@ -288,3 +288,77 @@ def test_pinhane_on_daily_and_labor_is_recorded_as_actual_expense_and_operating_
     assert pl.statement.revenue.by_kind["daily"] == daily.amount
     assert pl.statement.revenue.by_kind["labor_earn"] == 1000
     assert cf.statement.net == (cf.cash_end or 0)
+
+
+def test_realized_pnl_unifies_investments_noncash_and_net_worth_identity(eco):
+    """#307: 債券・現物・オプション・非現金損失が realized_pnl_entries へ統合され、P/L と課税 SSOT・実現純資産増減が一致する。"""
+    import random
+
+    from domain import bonds as bonds_mod
+    from domain import market, weekly
+
+    now = eco.db.clock.now_ts()
+    eco.wallet.credit(1, 500_000, "テスト")
+    start_cash = eco.wallet.balance(1)  # 初期支給 + 運営付与（すべて資本移動）
+
+    # 1. 現物株の売却益
+    assert eco.crypto.crypto_buy(1, 100_000, 1000.0, "cs").ok
+    spot_sell = eco.crypto.crypto_sell(1, None, 1200.0, "cs")
+    assert spot_sell.ok and spot_sell.profit > 0
+
+    # 2. 帝愛社債の満期償還（利息が P/L 収益に乗る）
+    ok_b, _ = eco.bonds.bond_buy(1, "normal_1d", 50_000, now)
+    assert ok_b
+    due = now + bonds_mod.KINDS["normal_1d"].hours * 3600 + 10
+    settled_bonds = eco.bonds.bond_settle(due, rng=random.Random(0))
+    paid_bond = next(b for b in settled_bonds if b["status"] == "paid")
+    bond_interest = paid_bond["paid"] - 50_000
+    assert bond_interest > 0
+
+    # 3. 帝愛ジャンク債の倒産（非現金の実現損失 -20,000）
+    ok_j, _ = eco.bonds.bond_buy(1, "junk", 20_000, now)
+    assert ok_j
+
+    class _AlwaysZero(random.Random):
+        def random(self) -> float:
+            return 0.0
+
+    defaulted = eco.bonds.bond_settle(now + 3600, rng=_AlwaysZero())
+    assert any(b["status"] == "defaulted" for b in defaulted)
+
+    # 4. オプションの 0 円失効（非現金の実現損失 -premium）
+    eco.market.market_set(now, 1000.0, symbol="cs")
+    ok_o, opt_res = eco.options.option_buy(1, "call", "cs", 10_000, now)
+    assert ok_o and isinstance(opt_res, dict)
+    eco.market.market_set(float(opt_res["expiry"]), 800.0, symbol="cs")
+    settled_opts = eco.options.option_settle(float(opt_res["expiry"]) + 1.0)
+    expired_opt = next(o for o in settled_opts if o["status"] == "expired" and o["paid"] == 0)
+    opt_premium = int(expired_opt["premium"])
+
+    svc = _service(eco)
+    pl = svc.profit_loss(0, 1, 0.0, now + 86400 * 30)
+    cf = svc.cash_flow(0, 1, 0.0, now + 86400 * 30)
+
+    # P/L に全投資損益と非現金損失が正確に計上されている
+    assert pl.statement.revenue.by_kind["crypto_sell_pnl"] == spot_sell.profit
+    assert pl.statement.revenue.by_kind["bond_interest"] == bond_interest
+    assert pl.statement.expense.by_kind["bond_default_loss"] == 20_000
+    assert pl.statement.expense.by_kind["option_pnl"] == opt_premium
+
+    # 全ポジション決済済みなので、期末現金 - 期首資本 == P/L 純損益（実現ベース純資産恒等式）
+    end_cash = eco.wallet.balance(1)
+    assert end_cash - start_cash == pl.statement.net
+    assert cf.statement.net == end_cash
+
+    # 週次キャピタルゲイン課税も同じ realized_pnl_entries（taxable=1）から集計される
+    week = weekly.week_id(eco.db.clock.today())
+    taxable_sum = eco.db.conn.execute(
+        "SELECT COALESCE(SUM(amount), 0) FROM realized_pnl_entries WHERE guild_id=0 AND user_id=1 AND week=? AND taxable=1",
+        (week,),
+    ).fetchone()[0]
+    expected_taxable = (
+        (spot_sell.profit if market.is_taxable_category("spot") else 0)
+        + (bond_interest - 20_000 if market.is_taxable_category("bonds") else 0)
+        + (-opt_premium if market.is_taxable_category("options") else 0)
+    )
+    assert taxable_sum == expected_taxable

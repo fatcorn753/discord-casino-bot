@@ -55,10 +55,10 @@ class FinancialsService:
         )
 
     def profit_loss(self, guild_id: int, user_id: int, since: float, until: float) -> ProfitLossReport:
-        """任意期間 [since, until) の P/L を集計する（実現ベース。振替は除外）。"""
+        """任意期間 [since, until) の P/L を実現損益明細（realized_pnl_entries）から集計する（#307）。"""
         wallet = self._wallet.for_guild(guild_id)
-        rows = wallet.ledger_rows_between(user_id, since, until)
-        return ProfitLossReport(since=since, until=until, statement=fin.aggregate_profit_loss(rows))
+        rows = wallet.realized_pnl_rows_between(user_id, since, until)
+        return ProfitLossReport(since=since, until=until, statement=fin.aggregate_realized_pnl(rows))
 
     def cash_flow_period(
         self, guild_id: int, user_id: int, period: str, now: datetime.datetime | None = None

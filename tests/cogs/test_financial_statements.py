@@ -74,13 +74,12 @@ def rewind_admin_rows(bot, uid, ts):
 
 
 def add_ledger(bot, uid, delta, kind, ts, reason="テスト"):
-    """台帳に、時刻と kind を指定して 1 行足す（残高も同じだけ動かす）。"""
+    """台帳に、時刻と kind を指定して 1 行足す（残高と実現損益明細も同じだけ動かす）。"""
     before = bot.repos.wallet.balance(uid)
     conn = bot.repos.db.conn
-    conn.execute(
-        "INSERT INTO ledger (guild_id, user_id, delta, balance_after, reason, ts, kind) VALUES (?,?,?,?,?,?,?)",
-        (0, uid, delta, before + delta, reason, ts, kind),
-    )
+    lid = bot.repos.account.ledger(0, uid, delta, before + delta, reason, kind=kind)
+    conn.execute("UPDATE ledger SET ts=? WHERE id=?", (ts, lid))
+    conn.execute("UPDATE realized_pnl_entries SET ts=? WHERE ledger_id=?", (ts, lid))
     conn.execute("UPDATE accounts SET balance=? WHERE guild_id=0 AND user_id=?", (before + delta, uid))
     conn.commit()
 

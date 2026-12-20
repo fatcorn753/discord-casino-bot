@@ -428,6 +428,18 @@ _INVARIANT_SPECS: tuple[tuple[str, tuple[CandidateSpec, ...]], ...] = (
             ),
         ),
     ),
+    (
+        # v36（#307）: 週次キャピタルゲイン課税の実現損益合計（tax_realized_pnl → realized_pnl_entries WHERE taxable=1）。
+        "tax_realized_pnl_sum",
+        (
+            (
+                "realized_pnl_entries",
+                ("amount", "taxable"),
+                "COALESCE(SUM(CASE WHEN taxable=1 THEN amount ELSE 0 END), 0)",
+            ),
+            ("tax_realized_pnl", ("pnl",), "COALESCE(SUM(pnl), 0)"),
+        ),
+    ),
 )
 
 

@@ -171,7 +171,21 @@ KIND_SPECS: dict[str, KindSpec] = {
 _CF_SECTION: dict[str, str] = {k: s.cf for k, s in KIND_SPECS.items()}
 _PL_ROLE: dict[str, str] = {k: s.pl for k, s in KIND_SPECS.items()}
 FLOW_CLASS: dict[str, str] = {k: s.flow for k, s in KIND_SPECS.items() if s.flow is not None}
-KIND_LABELS: dict[str, str] = {k: s.label for k, s in KIND_SPECS.items()}
+
+# realized_pnl_entries 専用の実現損益 kind 表示名（現金台帳 ledger には出現しない P/L 細目。#307）
+PNL_KIND_LABELS: dict[str, str] = {
+    "bond_interest": "債券の満期利息",
+    "bond_sell_pnl": "債券の売却損益",
+    "bond_default_loss": "債券の倒産・失効損失",
+    "crypto_sell_pnl": "証券の売却損益",
+    "margin_close_pnl": "信用取引の決済損益",
+    "margin_interest": "信用金利",
+    "margin_rebate": "空売りリベート",
+    "option_pnl": "オプションの実現損益",
+    "debt_interest": "帝愛の借金利息",
+    "legacy_tax_pnl": "投資の実現損益（移行分）",
+}
+KIND_LABELS: dict[str, str] = {**{k: s.label for k, s in KIND_SPECS.items()}, **PNL_KIND_LABELS}
 
 ALL_KINDS = frozenset(KIND_SPECS)
 """既知の kind 語彙（C/F の 3 区分のどれかに必ず属する）。"""
@@ -381,6 +395,28 @@ def aggregate_profit_loss(rows: Iterable[Mapping[str, Any]]) -> ProfitLossStatem
         elif role == PL_EXPENSE:
             expense.total -= delta
             expense.by_kind[kind] = expense.by_kind.get(kind, 0) - delta
+    return ProfitLossStatement(revenue=revenue, expense=expense)
+
+
+def aggregate_realized_pnl(rows: Iterable[Mapping[str, Any]]) -> ProfitLossStatement:
+    """実現損益明細（realized_pnl_entries）を P/L の収益・費用に集計する（#307）。
+
+    各行は符号付き amount（+ 収益 / - 費用・損失）と kind を持つ。
+    """
+    revenue = SectionTotal()
+    expense = SectionTotal()
+    for row in rows:
+        amount = int(row["amount"])
+        if amount == 0:
+            continue
+        kind = str(row.get("kind") or KIND_OTHER)
+        if amount > 0:
+            revenue.total += amount
+            revenue.by_kind[kind] = revenue.by_kind.get(kind, 0) + amount
+        else:
+            loss = -amount
+            expense.total += loss
+            expense.by_kind[kind] = expense.by_kind.get(kind, 0) + loss
     return ProfitLossStatement(revenue=revenue, expense=expense)
 
 
