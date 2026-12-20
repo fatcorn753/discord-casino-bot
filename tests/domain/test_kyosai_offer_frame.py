@@ -175,7 +175,11 @@ def test_auto_unit_price_rounds_up_and_guards_invalid_units():
     assert kyosai.auto_unit_price(10, 1_000, 5) == 2_000
     assert kyosai.auto_unit_price(10, 100, 3) == 334  # ceil(1000 / 3)
     assert kyosai.auto_unit_price(4, 1_000, 2) == 2_000
-    assert kyosai.auto_unit_price(10, 0, 3) == 0
+    # #462: 総額が 0 に退化するときは単価 0 を返さず無効（単価 0 の子枠を自動生成しない）
+    with pytest.raises(ValueError):
+        kyosai.auto_unit_price(10, 0, 3)
+    with pytest.raises(ValueError):
+        kyosai.auto_unit_price(0, 100, 3)
     with pytest.raises(ValueError):
         kyosai.auto_unit_price(10, 100, 0)
 
@@ -1771,6 +1775,38 @@ def test_band_netting_pairs_exceed_band_single_side_caps_and_skip_broke_standby(
     assert by_id[5].won_units == 3
     assert res.won_sell_units == 6 and res.won_buy_units == 6
     assert res.consumed_sell == {1: 6, 2: 6} and res.consumed_buy == {1: 6, 3: 6}
+
+
+def test_band_netting_band_abs_room_derives_from_running_holdings_not_pair_shifts():
+    """#462: ペア相殺は保有口数 H を変えないのに band_abs ノードの caps をシフトすると残枠が水増しされ、
+    その後の片側精算で H が絶対バンド [H_min, H_max] を逸脱しうる。band_abs の残枠は実行中の H から導出する。
+
+    再現: H=10・絶対バンド [5,15]。ノード 3 が band_abs、買い入札 b1 は 3 配下の売り子 4 経由、
+    売り入札 s1 は盤直下の買い子 5 経由、s2 は 3 配下の買い子 6 経由。ペア b1×s1（H 不変）の
+    キャップシフトで 3 の買い残が 5→8 に水増しされ、s2 が 8口 約定して H=18 > 15 になる（修正前）。
+    修正後は s2 は実行中の H から導出した真の買い残 5口 までしか約定しない。"""
+    H, H_MIN, H_MAX = 10, 5, 15
+    sell_caps = {1: 100, 2: 10, 3: H - H_MIN, 4: 5, 5: 0, 6: 0}
+    buy_caps = {1: 100, 2: 10, 3: H_MAX - H, 4: 0, 5: 5, 6: 10}
+    b1 = _bid(1, B, 200, 3, (1, 2, 3, 4))
+    s1 = _bid(2, C, 100, 3, (1, 2, 5))
+    s2 = _bid(3, 4, 100, 8, (1, 2, 3, 6))
+    res = kyosai_auction.allocate_band_auction_netting(
+        node_sell_caps=sell_caps,
+        node_buy_caps=buy_caps,
+        owner_holdings=H,
+        owner_cash=100_000,
+        total_units=TOTAL,
+        active_buy_bids=[b1],
+        active_sell_bids=[s1, s2],
+        seller_transferable={C: 10, 4: 10},
+        abs_bands={3: (H_MIN, H_MAX)},
+    )
+    by_id = {a.bid_id: a for a in res.allocations}
+    assert by_id[1].won_units == 3 and by_id[2].won_units == 3  # ペア相殺（H は不変）
+    assert by_id[3].won_units == 5  # 真の買い残 H_max−H=5 まで（修正前は水増しされた 8口 が約定した）
+    h_final = H - res.won_sell_units + res.won_buy_units
+    assert h_final == H_MAX and H_MIN <= h_final <= H_MAX
 
 
 # ----------------------------- 事後交差の幾何平均約定価格（#251） ----------------------------- #

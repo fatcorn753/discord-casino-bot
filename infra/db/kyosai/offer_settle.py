@@ -158,13 +158,14 @@ class KyosaiRepo(Base):
             for uid in bidders
         }
         # standby の繰り上げは預かり金ゼロなので、その時点の残高と、ほかの盤に残る active 預かり金もペア上限に数える
+        # #462: 予約額は支払方向ごとに数える（ここでは入札者 uid が seller へ払う買い入札のエスクローだけ）
         standby_bidders = {b["bidder"] for b in standby}
         standby_room = {
             uid: max(
                 0,
                 self._pair_limit_for(gid, uid, now)
                 - self._pair_total_for(gid, seller, uid, now)
-                - self._seller_pair_active_reserved_outside_board(gid, seller, uid, board_id),
+                - self._seller_pair_active_reserved_outside_board(gid, seller, uid, board_id, side="buy"),
             )
             for uid in standby_bidders
         }
@@ -398,12 +399,13 @@ class KyosaiRepo(Base):
             own_locked[b["bidder"]] = own_locked.get(b["bidder"], 0) + int(b["locked_units"])
         transferable = {uid: self.transferable_units_of_for(gid, uid) + own_locked.get(uid, 0) for uid in bidders}
         owner_limit = self._pair_limit_for(gid, owner, now)
+        # #462: 予約額は支払方向ごとに数える（ここでは枠作成者 owner が売り手 uid へ払う売り入札の代金見込みだけ）
         pair_room = {
             uid: max(
                 0,
                 owner_limit
                 - self._pair_total_for(gid, uid, owner, now)
-                - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id),
+                - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id, side="sell"),
             )
             for uid in bidders
         }
@@ -565,6 +567,16 @@ class KyosaiRepo(Base):
         all_open = (*bids_buy, *standby_buy, *bids_sell, *standby_sell)
         parent_map, sell_caps = self._seller_frame_lookup(gid, owner, side=kyosai.SIDE_SELL)
         _, buy_caps = self._seller_frame_lookup(gid, owner, side=kyosai.SIDE_BUY)
+        # #462: band_abs ノードの残枠は net_delta ではなく実行中の保有口数 H から導出させるため、区間を別途渡す
+        # （ペア相殺は H を変えないのに caps をシフトすると残枠が水増しされ、H が [H_min, H_max] を逸脱しうる）
+        abs_bands = {
+            int(r["id"]): (r["min_delta"], r["max_delta"])
+            for r in self._all(
+                "SELECT id, min_delta, max_delta FROM kyosai_offer_frames "
+                "WHERE guild_id=? AND seller=? AND side='band_abs'",
+                (gid, owner),
+            )
+        }
         if not all_open:
             self._close_board_frames(gid, owner, board_id, "expired")
             return {
@@ -591,12 +603,14 @@ class KyosaiRepo(Base):
                 own_locked[b["bidder"]] = own_locked.get(b["bidder"], 0) + int(b["locked_units"])
         transferable = {uid: self.transferable_units_of_for(gid, uid) + own_locked.get(uid, 0) for uid in bidders}
         owner_limit = self._pair_limit_for(gid, owner, now)
+        # #462: 予約額は支払方向ごとに数える。買い入札側は入札者 uid が owner へ払う分（side='buy'）、
+        # 売り入札側は owner が売り手 uid へ払う分（side='sell'）だけをそれぞれのペア上限から差し引く
         buyer_pair_room = {
             uid: max(
                 0,
                 self._pair_limit_for(gid, uid, now)
                 - self._pair_total_for(gid, owner, uid, now)
-                - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id),
+                - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id, side="buy"),
             )
             for uid in bidders
         }
@@ -605,7 +619,7 @@ class KyosaiRepo(Base):
                 0,
                 owner_limit
                 - self._pair_total_for(gid, uid, owner, now)
-                - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id),
+                - self._seller_pair_active_reserved_outside_board(gid, owner, uid, board_id, side="sell"),
             )
             for uid in bidders
         }
@@ -625,6 +639,7 @@ class KyosaiRepo(Base):
             seller_transferable=transferable,
             buyer_pair_room=buyer_pair_room,
             seller_pair_room=seller_pair_room,
+            abs_bands=abs_bands,
         )
         if result.won_sell_units <= 0 and result.won_buy_units <= 0:
             # 0 口も約定できないときだけ自動取消（ペア相殺の可能性はすでに評価済み）

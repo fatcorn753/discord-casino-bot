@@ -189,7 +189,7 @@ class KyosaiRepo(Base):
     def _board_stats_for(self, gid: int, board_ids: set[int]) -> dict[int, tuple[int, int | None]]:
         """各盤の (active 入札件数, 代表単価)。売り競り盤は最高買い単価、逆競り盤（buy 枠）は最安の希望売却単価（#239）。
 
-        両建て band 競り盤（#239 Phase B）は両サイドの active 入札を合算し、代表単価は買い入札の最高単価とする。
+        両建て band / band_abs 競り盤（#239 Phase B・#302）は両サイドの active 入札を合算し、代表単価は買い入札の最高単価とする。
         """
         if not board_ids:
             return {}
@@ -197,7 +197,7 @@ class KyosaiRepo(Base):
         rows = self._all(
             f"SELECT b.board_frame_id, COUNT(*) AS cnt, "
             f"CASE WHEN f.side='buy' THEN MIN(b.unit_price) "
-            f"WHEN f.side='band' THEN COALESCE(MAX(CASE WHEN b.side='buy' THEN b.unit_price END), MIN(b.unit_price)) "
+            f"WHEN f.side IN ('band', 'band_abs') THEN COALESCE(MAX(CASE WHEN b.side='buy' THEN b.unit_price END), MIN(b.unit_price)) "
             f"ELSE MAX(b.unit_price) END AS top_price "
             f"FROM kyosai_offer_bids b JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
             f"WHERE b.guild_id=? AND b.status='active' AND b.board_frame_id IN ({placeholders}) "
@@ -276,28 +276,36 @@ class KyosaiRepo(Base):
                         refund=r["escrow"],
                     )
 
-    def _seller_pair_active_reserved(self, gid: int, seller: int, bidder: int) -> int:
-        """その枠作成者（seller）の盤に乗っている、bidder の active 入札の「予約額」合計（#239: ペア上限の計算用）。
+    def _seller_pair_active_reserved(self, gid: int, seller: int, bidder: int, *, side: str) -> int:
+        """その枠作成者（seller）の盤に乗っている、bidder の active 入札の「予約額」合計（ペア上限の計算用）。
 
-        買い入札（side='buy'）は現金エスクロー（escrow = 単価×口数）、売り入札（side='sell'。逆競り）は
-        成立時の代金見込み（units × unit_price）を数える。どちらも active の間だけ拘束対象。
+        支払方向ごとに集計する（#462: 逆方向の予約額までペア日次上限から差し引かない）:
+        - side='buy'（買い入札）: bidder が seller へ支払う予約＝現金エスクロー（escrow = 単価×口数）。
+          bidder（支払う側）の対 seller 支払上限の計算に使う
+        - side='sell'（売り入札。逆競り）: seller が bidder へ支払う予約＝成立時の代金見込み（units × unit_price）。
+          seller／枠作成者（支払う側）の対 bidder 支払上限の計算に使う
+        どちらも active の間だけ拘束対象。
         """
         return self._scalar(
             "SELECT COALESCE(SUM(CASE WHEN b.side='buy' THEN b.escrow ELSE b.units * b.unit_price END), 0) "
             "FROM kyosai_offer_bids b "
             "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
-            "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND f.seller=?",
-            (gid, bidder, seller),
+            "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND b.side=? AND f.seller=?",
+            (gid, bidder, side, seller),
         )
 
-    def _seller_pair_active_reserved_outside_board(self, gid: int, seller: int, bidder: int, board_id: int) -> int:
-        """その売り手のほかの競り盤に残っている、その人の active 予約額の合計（#255・#239: standby 繰り上げ時のペア上限計算用）。"""
+    def _seller_pair_active_reserved_outside_board(
+        self, gid: int, seller: int, bidder: int, board_id: int, *, side: str
+    ) -> int:
+        """その売り手のほかの競り盤に残っている、その人の active 予約額の合計（#255・#239: standby 繰り上げ時のペア上限計算用）。
+
+        side の向きは _seller_pair_active_reserved と同じ（#462: 支払方向ごとに集計する）。"""
         return self._scalar(
             "SELECT COALESCE(SUM(CASE WHEN b.side='buy' THEN b.escrow ELSE b.units * b.unit_price END), 0) "
             "FROM kyosai_offer_bids b "
             "JOIN kyosai_offer_frames f ON f.id = b.board_frame_id "
-            "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND f.seller=? AND b.board_frame_id<>?",
-            (gid, bidder, seller, board_id),
+            "WHERE b.guild_id=? AND b.bidder=? AND b.status='active' AND b.side=? AND f.seller=? AND b.board_frame_id<>?",
+            (gid, bidder, side, seller, board_id),
         )
 
     def kyosai_offer_bid(
@@ -386,7 +394,8 @@ class KyosaiRepo(Base):
             return False, fail("insufficient_balance_need", need=escrow, balance=bal)
 
         used = self._pair_total_for(gid, seller, buyer, now)
-        own_kept = self._seller_pair_active_reserved(gid, seller, buyer) - own_refund
+        # #462: 予約額は支払方向ごとに数える（買い入札＝buyer が seller へ払うエスクローだけ）
+        own_kept = self._seller_pair_active_reserved(gid, seller, buyer, side="buy") - own_refund
         limit = self._pair_limit_for(gid, buyer, now)
         if used + own_kept + escrow > limit:
             return False, fail("p2p_pair_limit", limit=limit, used=used + own_kept, amount=escrow)
@@ -505,7 +514,8 @@ class KyosaiRepo(Base):
         own_pruned_locked = sum(r["locked_units"] for r in pruned_rows if r["bidder"] == seller)
         # 売り入札は現金エスクローなし。ペア日次上限は支払う側（買い手=owner）の運転資本ベースで評価（相手情報は漏らさない）
         used = self._pair_total_for(gid, seller, owner, now)
-        own_kept = self._seller_pair_active_reserved(gid, owner, seller) - sum(
+        # #462: 予約額は支払方向ごとに数える（売り入札＝owner が seller へ払う代金見込みだけ）
+        own_kept = self._seller_pair_active_reserved(gid, owner, seller, side="sell") - sum(
             r["units"] * r["unit_price"] for r in pruned_rows if r["bidder"] == seller
         )
         ask_value = ask_price * units
