@@ -26,6 +26,7 @@ from domain.games.ecard import (
     AI_MAX_BET,
     CARD_LABEL,
     CITIZEN,
+    EMPEROR,
     EMPEROR_MULT,
     LOBBY_SECONDS,
     PVP_RAKE,
@@ -33,6 +34,7 @@ from domain.games.ecard import (
     SIDE_LABEL,
     SIDE_SLAVE,
     SLAVE_MULT,
+    SLAVE_WATCH_MULT,
     TONEGAWA_LINES,
     TONEGAWA_NAME,
     TONEGAWA_UID,
@@ -100,7 +102,9 @@ def _lobby_embed(ctx: GameContext, side: str) -> discord.Embed:
         "⚔️ **対人戦（2戦交代マッチ）**\n"
         f"第1戦（主催=👑皇帝 / 挑戦者=⛓️奴隷）＋ 第2戦（陣営交代）\n"
         f"2勝0敗で **{ui.pelica(pvp_payout(ctx.bet))}** 獲得（場代 {int(PVP_RAKE * 100)}%）、1勝1敗は全額返金\n\n"
-        f"🕴️ **利根川AI戦（1戦勝負）**\n{ai_note}"
+        f"🕴️ **利根川AI戦（1戦勝負）**\n{ai_note}\n\n"
+        f"⌚ **利根川の時計（奴隷側・1戦1回限定）**\n"
+        f"皇帝側が先に伏せたターン（1T・3T）に伏せ札を覗き見可能（AI戦で使用時は勝利倍率 **×{SLAVE_WATCH_MULT:g}**）"
     )
     emb = ui.embed(game_title("🃏 Eカード — 対戦相手を募集中", ctx), desc, ui.GOLD)
     emb.set_footer(text=f"受付は {LOBBY_SECONDS}秒間 ｜ 皇帝 ＞ 市民 ＞ 奴隷 ＞ 皇帝")
@@ -148,6 +152,13 @@ def _board_embed(
         f"👑 皇帝側: **{emp_name}**（残: {_hand_text(rnd, rnd.emperor_uid)}）— {emp_status}\n"
         f"⛓️ 奴隷側: **{slv_name}**（残: {_hand_text(rnd, rnd.slave_uid)}）— {slv_status}"
     )
+    if rnd.slave_uid != TONEGAWA_UID:
+        watch_line = (
+            "⌚ 利根川の時計: **使用済み**" + (f"（勝利倍率 ×{SLAVE_WATCH_MULT:g}）" if match.vs_ai else "")
+            if rnd.watch_used
+            else "⌚ 利根川の時計: **残り1回**（皇帝が先に伏せた1T・3Tに覗き見可）"
+        )
+        parts.append(watch_line)
     parts.append(f"\n**これまでの盤面**\n{_history_lines(rnd)}")
     if not match.vs_ai and match.round_results:
         parts.append("\n**対戦スコア**\n" + "\n".join(match.round_results))
@@ -284,6 +295,8 @@ class ECardGameView(discord.ui.View):
             self.play_trump.label = "🃏 切り札（皇帝／奴隷）を伏せる"
         self.play_trump.disabled = disabled
         self.play_citizen.disabled = disabled or (rnd.emp_citizens <= 0 and rnd.slv_citizens <= 0)
+        can_watch = rnd.slave_uid != TONEGAWA_UID and rnd.can_use_watch(rnd.slave_uid)
+        self.use_watch_btn.disabled = disabled or not can_watch
 
     def _abort_all(self) -> None:
         self.host_ctx.abort()
@@ -298,7 +311,7 @@ class ECardGameView(discord.ui.View):
 
     def _settle_ai(self) -> tuple[discord.Embed, discord.ui.View | None]:
         won = self.match.winner_uid == self.host_ctx.user_id
-        payout = ai_payout(self.host_ctx.bet, self.host_side, won)
+        payout = ai_payout(self.host_ctx.bet, self.host_side, won, used_watch=self.match.current.watch_used)
         net = self.host_ctx.settle(payout)
         quote = _pick_quote(self.rng, "ai_lose" if won else "ai_win")
         embed = _ai_result_embed(self.host_ctx, self.match, payout, net, quote)
@@ -411,6 +424,7 @@ class ECardGameView(discord.ui.View):
 
             if not self.match.vs_ai and uid == rnd.first_uid:
                 rnd.submit(uid, card)
+                self._sync_buttons()
                 await interaction.response.send_message(
                     f"✅ 先攻として **{CARD_LABEL[card]}** を伏せました。後攻の選択を待っています…",
                     ephemeral=True,
@@ -476,6 +490,56 @@ class ECardGameView(discord.ui.View):
     @discord.ui.button(label="👤 市民を伏せる", style=discord.ButtonStyle.secondary)
     async def play_citizen(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
         await self._handle_pick(interaction, is_trump=False)
+
+    @discord.ui.button(label="⌚ 利根川の時計", style=discord.ButtonStyle.primary)
+    async def use_watch_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        uid = interaction.user.id
+        if uid not in (self.host_ctx.user_id, self.match.guest_uid):
+            await ui.reply_error(interaction, "この対戦の参加者ではありません。", title="操作できません")
+            return
+        async with self.lock:
+            if self.closed or self.match.finished:
+                await ui.reply_error(interaction, "この勝負はすでに終了しています。", title="終了済み")
+                return
+            rnd = self.match.current
+            if uid != rnd.slave_uid:
+                await ui.reply_error(
+                    interaction,
+                    "⌚ 利根川の時計を使えるのは、⛓️ 奴隷側のプレイヤーだけです。",
+                    title="使えません",
+                )
+                return
+            if rnd.watch_used:
+                await ui.reply_error(interaction, "このラウンドではすでに時計を使っています。", title="使用済み")
+                return
+            peeked = rnd.use_watch(uid)
+            if peeked is None:
+                await ui.reply_error(
+                    interaction,
+                    "皇帝側が先にカードを伏せたターン（1T・3T）の後攻時だけ使えます。",
+                    title="いまは使えません",
+                )
+                return
+            self._sync_buttons()
+            hint = (
+                "今なら **⛓️ 奴隷** を伏せれば下剋上できる！！"
+                if peeked == EMPEROR
+                else "ここは **👤 市民** で回避せよ……！"
+            )
+            ai_note = (
+                f"\n※ 時計を使用したため、この戦いの勝利倍率は **×{SLAVE_WATCH_MULT:g}** になります。"
+                if self.match.vs_ai
+                else ""
+            )
+            await interaction.response.send_message(
+                f"⌚ **利根川の時計が光を反射した……！**\n"
+                f"皇帝側が伏せたカードは…… **{CARD_LABEL[peeked]}** だ！！\n{hint}{ai_note}",
+                ephemeral=True,
+            )
+            await self.message.edit(
+                embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote),
+                view=self,
+            )
 
     async def on_timeout(self) -> None:
         async with self.lock:

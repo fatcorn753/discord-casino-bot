@@ -22,7 +22,8 @@ SIDE_SLAVE = "slave"
 TONEGAWA_UID = -2
 TONEGAWA_NAME = "🕴️ 利根川（帝愛幹部AI）"
 
-SLAVE_MULT = 4.8  # 奴隷側勝利の倍率（0.20 × 4.8 = 0.96）
+SLAVE_MULT = 4.8  # 奴隷側勝利の倍率（時計未使用: 0.20 × 4.8 = 0.96）
+SLAVE_WATCH_MULT = 2.4  # 奴隷側勝利の倍率（利根川の時計使用: 0.40 × 2.4 = 0.96）
 EMPEROR_MULT = 1.2  # 皇帝側勝利の倍率（0.80 × 1.2 = 0.96）
 AI_MAX_BET = 20_000  # 利根川AI戦の賭け金上限
 PVP_RAKE = 0.02  # PvP ポット合計の場代 2%
@@ -82,11 +83,14 @@ def tonegawa_pick(side: str, citizens_left: int, has_trump: bool, rng: random.Ra
     return trump if rng.randrange(remaining) == 0 else CITIZEN
 
 
-def ai_payout(bet: int, player_side: str, won: bool) -> int:
+def ai_payout(bet: int, player_side: str, won: bool, *, used_watch: bool = False) -> int:
     """利根川 AI 戦の払い戻し額。"""
     if not won:
         return 0
-    mult = SLAVE_MULT if player_side == SIDE_SLAVE else EMPEROR_MULT
+    if player_side == SIDE_SLAVE:
+        mult = SLAVE_WATCH_MULT if used_watch else SLAVE_MULT
+    else:
+        mult = EMPEROR_MULT
     return int(round(bet * mult))
 
 
@@ -109,6 +113,7 @@ class ECardRound:
     picks: dict[int, str] = field(default_factory=dict)
     history: list[tuple[int, str, str, str]] = field(default_factory=list)  # (turn, emp_card, slv_card, outcome)
     winner_side: str | None = None
+    watch_used: bool = False
 
     def side_of(self, uid: int) -> str | None:
         if uid == self.emperor_uid:
@@ -142,6 +147,24 @@ class ECardRound:
         if self.winner_side is not None:
             return None
         return self.first_uid if self.first_uid not in self.picks else self.second_uid
+
+    def can_use_watch(self, uid: int) -> bool:
+        """奴隷側が「利根川の時計」で皇帝側の伏せ札を覗き見できるか（1ラウンド1回・皇帝先攻の奇数T後攻時のみ）。"""
+        return (
+            self.winner_side is None
+            and not self.watch_used
+            and uid == self.slave_uid
+            and self.expected_uid == self.slave_uid
+            and self.emperor_uid in self.picks
+            and self.emp_citizens > 0
+        )
+
+    def use_watch(self, uid: int) -> str | None:
+        """利根川の時計を発動し、皇帝側が今ターンに伏せたカードを返す（使えない場合は None）。"""
+        if not self.can_use_watch(uid):
+            return None
+        self.watch_used = True
+        return self.picks[self.emperor_uid]
 
     def can_play(self, uid: int, card: str) -> bool:
         if self.winner_side is not None or uid != self.expected_uid or uid in self.picks:

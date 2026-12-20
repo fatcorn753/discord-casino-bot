@@ -13,6 +13,7 @@ from domain.games.ecard import (
     SIDE_SLAVE,
     SLAVE,
     SLAVE_MULT,
+    SLAVE_WATCH_MULT,
     TONEGAWA_UID,
     ECardMatch,
     ECardRound,
@@ -89,9 +90,51 @@ class TestECardRound:
 class TestTonegawaAIAndPayouts:
     def test_ai_payout_values(self):
         assert ai_payout(1000, SIDE_SLAVE, True) == int(round(1000 * SLAVE_MULT))
+        assert ai_payout(1000, SIDE_SLAVE, True, used_watch=True) == int(round(1000 * SLAVE_WATCH_MULT))
         assert ai_payout(1000, SIDE_EMPEROR, True) == int(round(1000 * EMPEROR_MULT))
         assert ai_payout(1000, SIDE_SLAVE, False) == 0
         assert ai_payout(1000, SIDE_EMPEROR, False) == 0
+
+    def test_tonegawa_watch_rules_and_ev_near_096(self):
+        """利根川の時計は1T/3Tの奴隷後攻時のみ1回使え、最適に使うと勝率40%・期待値0.96前後に収束する。"""
+        rnd = ECardRound(emperor_uid=1, slave_uid=2)
+        # 皇帝がまだ伏せていない間は使えない
+        assert not rnd.can_use_watch(2)
+        assert rnd.use_watch(2) is None
+        rnd.submit(1, EMPEROR)
+        # 皇帝側は使えない
+        assert not rnd.can_use_watch(1)
+        # 奴隷側は使える
+        assert rnd.can_use_watch(2)
+        assert rnd.use_watch(2) == EMPEROR
+        # 2回目は使えない
+        assert not rnd.can_use_watch(2)
+        assert rnd.use_watch(2) is None
+
+        # モンテカルロ検証: 1T目に時計を使い、皇帝なら奴隷で即勝利・市民なら市民で回避して以降ランダム
+        rng = random.Random(123)
+        trials = 10_000
+        bet = 100
+        wins = 0
+        total_return = 0
+        for _ in range(trials):
+            r = ECardRound(emperor_uid=TONEGAWA_UID, slave_uid=1)
+            while r.winner_side is None:
+                if r.expected_uid == TONEGAWA_UID:
+                    a_card = tonegawa_pick(SIDE_EMPEROR, r.citizens_left(TONEGAWA_UID), r.has_trump(TONEGAWA_UID), rng)
+                    r.submit(TONEGAWA_UID, a_card)
+                else:
+                    if r.turn == 1 and r.can_use_watch(1):
+                        peeked = r.use_watch(1)
+                        p_card = SLAVE if peeked == EMPEROR else CITIZEN
+                    else:
+                        p_card = tonegawa_pick(SIDE_SLAVE, r.citizens_left(1), r.has_trump(1), rng)
+                    r.submit(1, p_card)
+            if r.winner_uid == 1:
+                wins += 1
+            total_return += ai_payout(bet, SIDE_SLAVE, r.winner_uid == 1, used_watch=r.watch_used)
+        assert 0.37 <= wins / trials <= 0.43
+        assert 0.90 <= total_return / (trials * bet) <= 1.02
 
     def test_pvp_payout_has_two_percent_rake(self):
         assert pvp_payout(10_000) == int(20_000 * (1.0 - PVP_RAKE))
