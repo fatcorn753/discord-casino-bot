@@ -7,18 +7,22 @@ import random
 from dataclasses import dataclass, field
 from itertools import combinations
 
-MIN_SEATS = 2
-MAX_SEATS = 6
+from domain.ports import get_catalogs
+
+_CFG = get_catalogs().games().poker
+
+MIN_SEATS = _CFG.min_seats
+MAX_SEATS = _CFG.max_seats
 DEALER_UID = -1
 DEALER_NAME = "🕶️ 帝愛ディーラー"
-DEALER_MAX_BUYIN = 10_000  # 対運営戦のインフレ防止上限
-TABLE_RAKE = 0.02  # ポット合計の 2%（チンチロ卓・黒服狙撃と揃える）
+DEALER_MAX_BUYIN = _CFG.dealer_max_buyin  # 対運営戦のインフレ防止上限
+TABLE_RAKE = _CFG.table_rake  # ポット合計の 2%（チンチロ卓・黒服狙撃と揃える）
 
-JOIN_SECONDS = 60
-JOIN_CHOICES = (30, 60, 120, 180)
-HAND_CHOICES = (1, 3, 5, 10)
-DEFAULT_HANDS = 3
-TURN_SECONDS = 30
+JOIN_SECONDS = _CFG.join_seconds
+JOIN_CHOICES = _CFG.join_choices
+HAND_CHOICES = _CFG.hand_choices
+DEFAULT_HANDS = _CFG.default_hands
+TURN_SECONDS = _CFG.turn_seconds
 
 # カードは (rank: 2..14, suit: 0..3) のタプル
 Card = tuple[int, int]

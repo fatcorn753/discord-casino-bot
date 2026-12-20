@@ -2,6 +2,7 @@
 
 from domain.ports.repos.base import IGuildScopedRepo
 from domain.ports.repos.bundle import IRepositoryBundle
+from domain.ports.repos.company import ICompanyRepo
 from domain.ports.repos.economy import (
     IAssetRepo,
     IGuildApprovalRepo,
@@ -24,6 +25,7 @@ from domain.ports.repos.games import (
     IRelicRepo,
     IRtpRepo,
 )
+from domain.ports.repos.labor import ILaborRepo
 from domain.ports.repos.market import (
     IBondRepo,
     ICryptoRepo,
@@ -36,10 +38,8 @@ from domain.ports.repos.market import (
 )
 from domain.ports.repos.social import (
     IAuctionRepo,
-    ICompanyRepo,
     IConsultRepo,
     IEscrowRepo,
-    ILaborRepo,
     IP2PRepo,
     IPollRepo,
     IQuizAdminRepo,

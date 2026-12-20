@@ -183,51 +183,6 @@ class FundQuickSellView(ui.OwnerView):
             self.add_item(btn)
 
 
-class FundRebalanceModal(discord.ui.Modal):
-    """社長用: 目標配分（合計100%）とコメントを入力してリバランスするフォーム。"""
-
-    def __init__(self, owner_panel: "FundOwnerPanel", weights: dict[str, float], comment: str) -> None:
-        super().__init__(title="ファンド配分リバランス（合計100%）")
-        self._panel = owner_panel
-        self.cs = discord.ui.TextInput(
-            label="CSトークン（%）", default=str(round(weights.get("cs", 0) * 100)), max_length=3
-        )
-        self.teio = discord.ui.TextInput(
-            label="TEIO重工（%）", default=str(round(weights.get("teio", 0) * 100)), max_length=3
-        )
-        self.numa = discord.ui.TextInput(
-            label="NUMAバイオ（%）", default=str(round(weights.get("numa", 0) * 100)), max_length=3
-        )
-        self.gold = discord.ui.TextInput(
-            label="GOLD地金（%）※残りは自動で現金",
-            default=str(round(weights.get("gold", 0) * 100)),
-            max_length=3,
-        )
-        self.comment = discord.ui.TextInput(
-            label="社長コメント（任意・120字まで）",
-            default=comment[: fund_mod.COMMENT_MAX],
-            required=False,
-            max_length=fund_mod.COMMENT_MAX,
-        )
-        for item in (self.cs, self.teio, self.numa, self.gold, self.comment):
-            self.add_item(item)
-
-    async def on_submit(self, interaction: discord.Interaction) -> None:
-        vals: dict[str, int] = {}
-        for key, field in (("cs", self.cs), ("teio", self.teio), ("numa", self.numa), ("gold", self.gold)):
-            raw = field.value.strip()
-            if not raw.isdigit():
-                return await ui.reply_error(interaction, "比率は 0〜100 の半角整数で入力してください。")
-            vals[key] = int(raw)
-        stock_sum = sum(vals.values())
-        if stock_sum > 100:
-            return await ui.reply_error(
-                interaction, f"4銘柄の合計が {stock_sum}% です。100% 以下にしてください（残りが現金になります）。"
-            )
-        vals["cash"] = 100 - stock_sum
-        await self._panel.execute_rebalance(interaction, vals, self.comment.value)
-
-
 class FundFeeModal(discord.ui.Modal):
     """社長用: 信託報酬・成功報酬の変更フォーム。"""
 
@@ -702,13 +657,6 @@ class FundOwnerPanel(ui.OwnerView):
         await interaction.response.send_message(
             embed=ui.ok_embed("💬 コメントを更新しました", comment or "（消去）"), ephemeral=True
         )
-
-    async def _on_rebalance(self, interaction: discord.Interaction) -> None:
-        detail = self._fund.detail(self._guild_id, self.owner_id, self.owner_id, self._period)
-        if detail is None:
-            return await ui.reply_error(interaction, format_failure(Failure("fund_not_found")))
-        s = detail["summary"]
-        await interaction.response.send_modal(FundRebalanceModal(self, s["target_weights"], s["comment"]))
 
     async def _on_deposit(self, interaction: discord.Interaction) -> None:
         bal = self._economy.balance_of(self._guild_id, self.owner_id) if self._economy is not None else None

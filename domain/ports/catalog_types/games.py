@@ -357,6 +357,19 @@ class ManhuntSectionContract:
 
 
 @dataclass(frozen=True)
+class PokerSectionContract:
+    min_seats: int
+    max_seats: int
+    dealer_max_buyin: int
+    table_rake: float
+    join_seconds: int
+    join_choices: tuple[int, ...]
+    hand_choices: tuple[int, ...]
+    default_hands: int
+    turn_seconds: int
+
+
+@dataclass(frozen=True)
 class GamesCatalogContract:
     common: GamesCommonContract
     jackpot: JackpotContract
@@ -367,3 +380,4 @@ class GamesCatalogContract:
     pachinko: PachinkoSectionContract
     rtplevel: RtplevelSectionContract
     manhunt: ManhuntSectionContract
+    poker: PokerSectionContract

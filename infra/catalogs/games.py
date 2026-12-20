@@ -27,6 +27,7 @@ from domain.ports.catalog_types.games import (
     OreContract,
     PachinkoRoundContract,
     PachinkoSectionContract,
+    PokerSectionContract,
     ProbBonusContract,
     RelicDropContract,
     RouletteBetContract,
@@ -447,6 +448,19 @@ class ManhuntSection(ManhuntSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class PokerSection(PokerSectionContract):
+    min_seats: int = Field(ge=2)
+    max_seats: int = Field(ge=2)
+    dealer_max_buyin: int = Field(gt=0)
+    table_rake: float = Field(ge=0, lt=1)
+    join_seconds: int = Field(gt=0)
+    join_choices: tuple[int, ...] = Field(min_length=1)
+    hand_choices: tuple[int, ...] = Field(min_length=1)
+    default_hands: int = Field(ge=1)
+    turn_seconds: int = Field(gt=0)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class GamesCatalog(GamesCatalogContract):
     common: GamesCommonSection
     jackpot: JackpotSection
@@ -457,6 +471,7 @@ class GamesCatalog(GamesCatalogContract):
     pachinko: PachinkoSection
     rtplevel: RtplevelSection
     manhunt: ManhuntSection
+    poker: PokerSection
 
 
 @lru_cache(maxsize=1)

@@ -179,31 +179,6 @@ def rebalance_plan(
     return new_cash, new_holdings, cost
 
 
-def buy_allocation(
-    amount: int,
-    prices: Mapping[str, float],
-    weights: Mapping[str, float],
-    spread: float = TRADE_SPREAD,
-) -> tuple[float, dict[str, float], float]:
-    """新規購入額を現在の目標配分どおりに現金・銘柄へ配分した増分 (add_cash, add_holdings, spread_cost)。"""
-    stock_weight = sum(max(0.0, float(weights.get(s, 0.0))) for s in SYMBOLS)
-    cost = float(amount) * stock_weight * spread
-    net = max(0.0, float(amount) - cost)
-    add_holdings: dict[str, float] = {}
-    allocated = 0.0
-    for sym in SYMBOLS:
-        p = float(prices.get(sym, 0.0))
-        w = max(0.0, float(weights.get(sym, 0.0)))
-        if p > 0 and w > 0:
-            val = net * w
-            add_holdings[sym] = val / p
-            allocated += val
-        else:
-            add_holdings[sym] = 0.0
-    add_cash = max(0.0, net - allocated)
-    return add_cash, add_holdings, cost
-
-
 def fee_mint_units(
     aum: float,
     total_units: float,

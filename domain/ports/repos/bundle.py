@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from domain.ports.repos.base import IGuildScopedRepo
+from domain.ports.repos.company import ICompanyRepo
 from domain.ports.repos.economy import IAssetRepo, IGuildRepo, INoticeRepo, IRecordRepo, IWalletRepo
 from domain.ports.repos.games import (
     IEventRepo,
@@ -12,6 +13,7 @@ from domain.ports.repos.games import (
     IRelicRepo,
     IRtpRepo,
 )
+from domain.ports.repos.labor import ILaborRepo
 from domain.ports.repos.market import (
     IBondRepo,
     ICryptoRepo,
@@ -24,10 +26,8 @@ from domain.ports.repos.market import (
 )
 from domain.ports.repos.social import (
     IAuctionRepo,
-    ICompanyRepo,
     IConsultRepo,
     IEscrowRepo,
-    ILaborRepo,
     IP2PRepo,
     IPollRepo,
     IQuizRepo,
