@@ -100,7 +100,8 @@ async def handle_lend(loan_svc: LoanService, interaction: discord.Interaction, l
         except discord.HTTPException:
             pass
         await ui.unpin_message(interaction.message, log_key=("loan-unpin", guild_id), label="貸付の募集")
-    await interaction.followup.send(
+    await ui.post_public(
+        interaction,
         f"🤝 {who(loan['lender_id'])} が {who(loan['borrower_id'])} の募集に応じて、{ui.pelica(loan['principal'])}を貸しました。",
         allowed_mentions=discord.AllowedMentions(
             users=[discord.Object(id=loan["lender_id"]), discord.Object(id=loan["borrower_id"])]

@@ -17,7 +17,7 @@ def no_account_embed(name: str) -> discord.Embed:
     return ui.embed(f"💴 {name} の残高", "まだ遊んでいません（口座がありません）。", ui.INFO)
 
 
-def balance_embed(card: BalanceCard, name: str, avatar_url: str) -> discord.Embed:
+def balance_embed(card: BalanceCard, name: str, avatar_url: str, *, trust_exit_fee: int = 0) -> discord.Embed:
     """残高カード。ショップで買ったカードの色・アイコン・称号を反映する。"""
     s, prof = card.stats, card.profile
     color_item, icon_item = (
@@ -44,10 +44,16 @@ def balance_embed(card: BalanceCard, name: str, avatar_url: str) -> discord.Embe
         e.add_field(name="このサーバーでの順位（純資産）", value=f"{card.rank[0]}位 / {card.rank[2]}人", inline=True)
     if card.groups:  # 貸借対照表の区分。内訳を開かなくても、流動・固定・負債が分かるように
         g = card.groups
+        bs_val = (
+            f"流動資産 {ui.pelica(g['liquid'])}　固定資産 {ui.pelica(g['fixed'])}\n"
+            f"総資産 {ui.pelica(g['gross'])} − 負債 {ui.pelica(g['liabilities'])} ＝ **純資産 {ui.pelica(g['net'])}**"
+        )
+        if trust_exit_fee > 0:
+            eff_liquid = max(0, g["liquid"] - trust_exit_fee)
+            bs_val += f"\n⚠️ 信託解約留保 {ui.pelica(trust_exit_fee)} 差引後の実効流動資産: **{ui.pelica(eff_liquid)}**"
         e.add_field(
             name="🧾 資産（貸借対照表）",
-            value=f"流動資産 {ui.pelica(g['liquid'])}　固定資産 {ui.pelica(g['fixed'])}\n"
-            f"総資産 {ui.pelica(g['gross'])} − 負債 {ui.pelica(g['liabilities'])} ＝ **純資産 {ui.pelica(g['net'])}**",
+            value=bs_val,
             inline=False,
         )
     owned, collection_total = shop.collection_value(card.inventory)

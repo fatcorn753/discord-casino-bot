@@ -68,7 +68,7 @@ async def record_answer(
         sign = "+" if result["author_delta"] > 0 else "−"
         line += f"\n💰 出題者 <@{result['author_id']}> {sign}{ui.pelica(abs(result['author_delta']))}（累計 {ui.pelica(result['author_total'])}）"
     try:
-        await interaction.followup.send(line, allowed_mentions=discord.AllowedMentions.none())
+        await ui.post_public(interaction, line, allowed_mentions=discord.AllowedMentions.none())
     except discord.HTTPException as exc:
         logthrottle.warn(
             ("quiz-public", interaction.guild_id), f"回答の結果を投稿できません: guild={interaction.guild_id}: {exc!r}"

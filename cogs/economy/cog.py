@@ -131,7 +131,10 @@ class EconomyCog(commands.Cog):
         if card is None:
             return await interaction.response.send_message(embed=embeds.no_account_embed(target.display_name))
         # 他人の残高には、個人の収支（P/L・C/F）が見える財務 3 表へのボタンを出さない（プライバシー配慮）
-        embed = embeds.balance_embed(card, target.display_name, target.display_avatar.url)
+        quote = self._teiai.trust_withdraw_quote(gid, target.id, None)
+        embed = embeds.balance_embed(
+            card, target.display_name, target.display_avatar.url, trust_exit_fee=quote["exit_fee"]
+        )
         if target.id == interaction.user.id:
             menu = BalanceMenuView(self._financials, self._ranking, target.id, gid, target.display_name)
             return await ui.send_pre_edited(interaction, embed=embed, view=menu)
@@ -217,8 +220,9 @@ class EconomyCog(commands.Cog):
         if not ok:
             return await ui.reply_error(interaction, format_failure(result), title="破産できません")
         assert not isinstance(result, Failure)
-        await interaction.followup.send(  # 公開（見せ場）。誰が破産したかも出す
-            embed=embeds.bankrupt_result_embed(result, interaction.user.display_name)
+        await ui.post_public(  # 公開（見せ場）。誰が破産したかも出す
+            interaction,
+            embed=embeds.bankrupt_result_embed(result, interaction.user.display_name),
         )
         self._teiai.take_notices(gid, uid)
         guild = interaction.guild

@@ -133,6 +133,7 @@ class FundQuickBuyView(ui.OwnerView):
         super().__init__(user_id, timeout=120)
         self._panel = panel
         self._balance = balance
+        self._done = False
         for label, pct in (("10%", 0.10), ("25%", 0.25), ("50%", 0.50), ("全額", 1.0)):
             amt = int(balance * pct)
             btn = discord.ui.Button(
@@ -143,6 +144,11 @@ class FundQuickBuyView(ui.OwnerView):
             )
 
             async def _cb(interaction: discord.Interaction, a: int = amt) -> None:
+                if self._done:
+                    await ui.reply_error(interaction, "すでに購入処理を実行済みです。", title="処理済み")
+                    return
+                self._done = True
+                self.stop()
                 await self._panel.execute_buy(interaction, a)
 
             btn.callback = _cb
@@ -161,10 +167,16 @@ class FundQuickSellView(ui.OwnerView):
     def __init__(self, panel: "FundPanel", user_id: int) -> None:
         super().__init__(user_id, timeout=120)
         self._panel = panel
+        self._done = False
         for label, ratio in (("25% 解約", 0.25), ("50% 解約", 0.50), ("全解約", 1.0)):
             btn = discord.ui.Button(label=label, style=discord.ButtonStyle.danger, row=0)
 
             async def _cb(interaction: discord.Interaction, r: float = ratio) -> None:
+                if self._done:
+                    await ui.reply_error(interaction, "すでに解約処理を実行済みです。", title="処理済み")
+                    return
+                self._done = True
+                self.stop()
                 await self._panel.execute_sell(interaction, r)
 
             btn.callback = _cb

@@ -46,17 +46,8 @@ def block(text: str) -> str:
 async def post_public(
     interaction: discord.Interaction, embed: discord.Embed
 ) -> discord.Message | discord.WebhookMessage:
-    """チャンネルに公開で投稿する。パネルは本人にだけ見える（ephemeral）ので、その followup は本人にしか見えない。
-
-    そのため followup ではなくチャンネルへ直接送る。送れない（権限なし・DM）ときだけ followup に落とす。
-    """
-    channel = interaction.channel
-    if isinstance(channel, discord.abc.Messageable):
-        try:
-            return await channel.send(embed=embed)
-        except discord.HTTPException:
-            pass
-    return await interaction.followup.send(embed=embed, wait=True)
+    """チャンネルに公開で投稿する（実体は cogs/shared/ui.py の post_public）。"""
+    return await ui.post_public(interaction, embed=embed)
 
 
 async def run_escape(
@@ -95,27 +86,31 @@ async def run_escape(
     title = f"🚢 {name} が、海外逃亡を試みる！！"
     first = ui.embed(title, f"{PROGRESS[0]}\n{block(ship_frame(0))}", ui.INFO)
     message = await post_public(interaction, first)
-    for step in range(1, len(PROGRESS)):
+    try:
+        for step in range(1, len(PROGRESS)):
+            await asyncio.sleep(FRAME_SECONDS)
+            await message.edit(embed=ui.embed(title, f"{PROGRESS[step]}\n{block(ship_frame(step))}", ui.INFO))
         await asyncio.sleep(FRAME_SECONDS)
-        await message.edit(embed=ui.embed(title, f"{PROGRESS[step]}\n{block(ship_frame(step))}", ui.INFO))
-    await asyncio.sleep(FRAME_SECONDS)
-    if result["escaped"]:
-        b = result["bankrupt"]
-        assert b is not None  # 成功時は自己破産の結果が入っている
-        text = (
-            f"{block(SUCCESS_ART)}\n**成功！！** 帝愛の借金は、**ゼロ**になりました。\n"
-            f"置いてきた財産: {ui.pelica(b['seized'])}（帝愛への配当 {ui.pelica(b['senior_paid'])}・"
-            f"貸付への配当 {ui.pelica(b['junior_paid'])}・免責になった貸付 {ui.pelica(b['forgiven'])}）"
-        )
-        embed = ui.embed(f"🎉 {name} の海外逃亡、成功！！", text, ui.OK)
-    else:
-        text = (
-            f"{block(FAIL_ART)}\n**失敗…！** 沿岸警備隊に捕まりました。\n"
-            f"罰金 {ui.pelica(result['fine'])} が借金に加わり、借金は {ui.pelica(result['debt'])} になりました。\n"
-            "次に試すには、完済（借金・延滞・ブラックリストなし）の状態でカタギ時間を積み、回復タイマーを半分まで消化する必要があります。"
-        )
-        embed = ui.embed(f"🚨 {name} の海外逃亡、失敗…", text, ui.ERROR)
-    await message.edit(embed=embed)
-    teiai_svc.take_notices(gid, uid)
-    if result["escaped"]:
-        await after_success(interaction)
+        if result["escaped"]:
+            b = result["bankrupt"]
+            assert b is not None  # 成功時は自己破産の結果が入っている
+            text = (
+                f"{block(SUCCESS_ART)}\n**成功！！** 帝愛の借金は、**ゼロ**になりました。\n"
+                f"置いてきた財産: {ui.pelica(b['seized'])}（帝愛への配当 {ui.pelica(b['senior_paid'])}・"
+                f"貸付への配当 {ui.pelica(b['junior_paid'])}・免責になった貸付 {ui.pelica(b['forgiven'])}）"
+            )
+            embed = ui.embed(f"🎉 {name} の海外逃亡、成功！！", text, ui.OK)
+        else:
+            text = (
+                f"{block(FAIL_ART)}\n**失敗…！** 沿岸警備隊に捕まりました。\n"
+                f"罰金 {ui.pelica(result['fine'])} が借金に加わり、借金は {ui.pelica(result['debt'])} になりました。\n"
+                "次に試すには、完済（借金・延滞・ブラックリストなし）の状態でカタギ時間を積み、回復タイマーを半分まで消化する必要があります。"
+            )
+            embed = ui.embed(f"🚨 {name} の海外逃亡、失敗…", text, ui.ERROR)
+        await message.edit(embed=embed)
+    except discord.HTTPException:
+        pass
+    finally:
+        teiai_svc.take_notices(gid, uid)
+        if result["escaped"]:
+            await after_success(interaction)

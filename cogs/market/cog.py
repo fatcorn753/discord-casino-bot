@@ -511,7 +511,12 @@ class MarketCog(commands.Cog):
         """本人にだけ、全銘柄の市況（チャートの切り替えつき）を出す。"""
         gid = ui.guild_id_of(interaction)
         view = MarketView(self, interaction.user.id, gid)
-        await ui.send_pre_edited(interaction, embed=self.summary_embed(gid), view=view, ephemeral=True)
+        embed, png = self.summary_payload(gid)
+        if png is not None:
+            chart = discord.File(io.BytesIO(png), filename="market_summary.png")
+            await ui.send_pre_edited(interaction, embed=embed, file=chart, view=view, ephemeral=True)
+            return
+        await ui.send_pre_edited(interaction, embed=embed, view=view, ephemeral=True)
 
     @group.command(
         name="保有", description="現物・信用取引・オプション・債券をまとめて見る（パネルから、すぐ決済できる）"

@@ -82,4 +82,19 @@ async def confirmed_reply(
     if not needed:
         return interaction.response.send_message
     ok = await confirm_fn(interaction, title, description, label)
-    return interaction.followup.send if ok is True else None
+    if ok is not True:
+        return None
+
+    async def _post_after_confirm(*args, **kwargs):
+        if kwargs.get("ephemeral"):
+            return await interaction.followup.send(*args, **kwargs)
+        content = args[0] if args else kwargs.get("content")
+        return await ui.post_public(
+            interaction,
+            content,
+            embed=kwargs.get("embed"),
+            allowed_mentions=kwargs.get("allowed_mentions"),
+            file=kwargs.get("file"),
+        )
+
+    return _post_after_confirm
