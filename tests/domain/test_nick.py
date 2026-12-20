@@ -392,20 +392,3 @@ def test_leaving_a_server_removes_its_nick_settings(setup):
     eco.guild.set_nick_pref(20, 1, True)
     run(cog.on_guild_remove(SimpleNamespace(id=10)))
     assert eco.guild.nick_pref_guilds(1) == [20]
-
-
-def test_old_database_without_nick_state_columns_is_migrated(tmp_path):
-    import sqlite3
-
-    path = str(tmp_path / "old.db")
-    con = sqlite3.connect(path)
-    con.execute(
-        "CREATE TABLE nick_prefs (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, PRIMARY KEY (guild_id, user_id))"
-    )
-    con.execute("INSERT INTO nick_prefs VALUES (10, 1)")
-    con.commit()
-    con.close()
-    eco = open_repositories(path)  # 古い表でも、起動時に列が足される
-    assert eco.guild.nick_pref(10, 1)
-    eco.guild.set_nick_state(10, 1, None, "tatu【常連】")
-    assert eco.guild.get_nick_state(10, 1) == (None, "tatu【常連】")

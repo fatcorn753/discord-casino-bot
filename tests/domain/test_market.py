@@ -509,20 +509,6 @@ def test_old_chart_board_is_removed_once(cog):
     assert ch.deleted == [777]  # 2回目は何もしない
 
 
-def test_chart_posts_table_from_the_previous_version_is_upgraded(tmp_path):
-    path = str(tmp_path / "old.db")
-    e = open_repositories(path, strict=True)
-    with e.db.tx():
-        e.db.conn.execute("DROP TABLE chart_posts")
-        e.db.conn.execute("CREATE TABLE chart_posts (channel_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL)")
-        e.db.conn.execute("INSERT INTO chart_posts VALUES (5, 99)")
-        e.db.conn.execute("PRAGMA user_version = 0")
-    e.db.conn.close()
-    again = open_repositories(path, strict=True)
-    row = again.market.live_chart_posts()[0]
-    assert row["channel_id"] == 5 and row["guild_id"] == 0 and row["period"] == "24h"
-
-
 # ----------------------------- 空売り ----------------------------- #
 _PRICE_TICKS = itertools.count(1)  # 価格を置くたびに、1秒ずつ後ろにずらす
 

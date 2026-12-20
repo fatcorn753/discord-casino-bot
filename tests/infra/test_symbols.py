@@ -14,7 +14,7 @@ from cogs.market.cog import MarketCog
 from domain import market
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
-from tests.fakes import as_interaction, buttons, invoke, must, selects
+from tests.fakes import as_interaction, buttons, invoke, selects
 from tests.support import make_market_cog, make_test_bot
 
 pytestmark = pytest.mark.real_scope
@@ -153,46 +153,6 @@ def test_total_assets_count_every_symbol(eco):
 
 
 # ----------------------------- 旧データの移行 ----------------------------- #
-def test_old_single_symbol_tables_become_cs_without_losing_rows(tmp_path):
-    path = str(tmp_path / "old.db")
-    first = open_repositories(path, strict=True)
-    c = first.db.conn
-    for t in ("market_prices", "crypto", "crypto_short", "crypto_long", "margin_positions"):
-        c.execute(f"DROP TABLE IF EXISTS {t}")
-    c.execute("CREATE TABLE market_prices (ts REAL PRIMARY KEY, price REAL NOT NULL, event INTEGER NOT NULL DEFAULT 0)")
-    c.execute(
-        "CREATE TABLE crypto (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, units INTEGER NOT NULL DEFAULT 0,"
-        " cost INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, user_id))"
-    )
-    c.execute(
-        "CREATE TABLE crypto_short (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, units INTEGER NOT NULL DEFAULT 0,"
-        " entry_value REAL NOT NULL DEFAULT 0, margin INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, user_id))"
-    )
-    c.execute("INSERT INTO market_prices VALUES (5.0, 1234.0, 1)")
-    c.execute("INSERT INTO crypto VALUES (?, ?, 7000, 7000)", (G, U))
-    c.execute("INSERT INTO crypto_short VALUES (?, ?, 2000, 2000.0, 1000)", (G, U))
-    c.execute("DROP TABLE chart_posts")
-    c.execute(
-        "CREATE TABLE chart_posts (channel_id INTEGER PRIMARY KEY, message_id INTEGER NOT NULL, guild_id INTEGER NOT NULL DEFAULT 0, period TEXT NOT NULL DEFAULT '24h', ts REAL NOT NULL DEFAULT 0)"
-    )
-    c.execute("INSERT INTO chart_posts (channel_id, message_id) VALUES (5, 99)")
-    c.execute("PRAGMA user_version = 0")
-    c.commit()
-    c.close()
-    again = open_repositories(path, strict=True)
-    a = again.for_guild(G)
-    assert again.market.market_latest("cs") == (5.0, 1234.0, 1) or tuple(must(again.market.market_latest("cs"))) == (
-        5.0,
-        1234.0,
-        1,
-    )
-    assert a.crypto.crypto_holding(U) == (7000, 7000) and a.margin.short_position(U) == (2000, 2000.0, 1000)
-    assert a.crypto.holdings(U) == [("cs", 7000, 7000)]
-    assert again.market.live_chart_posts()[0]["symbol"] == "cs"
-    again.db.conn.close()
-    third = open_repositories(path, strict=True)  # 2回目の起動でも壊れない（移行は1回だけ）
-    assert third.for_guild(G).crypto.crypto_holding(U) == (7000, 7000)
-    assert third.db.conn.execute("SELECT COUNT(*) FROM market_prices").fetchone()[0] == 1
 
 
 # ----------------------------- コマンド ----------------------------- #

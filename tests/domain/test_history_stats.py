@@ -123,22 +123,6 @@ def test_balance_card_shows_win_rate_profit_and_best_streak(tmp_path):
     assert fields["連続ログイン"] == "まだ受け取っていません"
 
 
-def test_play_state_without_summary_columns_is_upgraded(tmp_path):
-    path = str(tmp_path / "old.db")
-    e = open_repositories(path, strict=True)
-    e.db.conn.execute("DROP TABLE play_state")
-    e.db.conn.execute(
-        "CREATE TABLE play_state (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, win_streak INTEGER NOT NULL DEFAULT 0, "
-        "best_streak INTEGER NOT NULL DEFAULT 0, day_streak INTEGER NOT NULL DEFAULT 0, streak_day TEXT, PRIMARY KEY (guild_id, user_id))"
-    )
-    e.db.conn.execute("INSERT INTO play_state VALUES (10, 1, 2, 5, 0, NULL)")
-    e.db.conn.execute("PRAGMA user_version = 0")
-    e.db.conn.commit()
-    e.db.conn.close()
-    again = open_repositories(path, strict=True).for_guild(G)
-    assert again.records.play_summary(U)["best_streak"] == 5 and again.records.play_summary(U)["plays"] == 0
-
-
 # ----------------------------- 売る: 半分/全部 ----------------------------- #
 class It:
     def __init__(self):

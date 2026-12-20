@@ -62,28 +62,6 @@ def test_new_accounts_get_no_units_and_the_house_holds_the_fixed_total(eco):
     assert units(eco, A) == 0 and units(eco, kyosai.HOUSE) == TOTAL == total_units(eco)
 
 
-def test_migration_rescales_old_holdings_to_the_fixed_total_keeping_the_ratio(tmp_path):
-    path = str(tmp_path / "t.db")
-    repos = open_repositories(path, strict=True)
-    with repos.db.tx():  # 1人1口ずつ配っていた頃: A 1口・B 1口・帝愛 1口
-        for uid in (A, B):
-            repos.db.conn.execute("INSERT INTO kyosai_units (guild_id, user_id, units) VALUES (?, ?, 1)", (G, uid))
-        repos.db.conn.execute(
-            "INSERT INTO kyosai_state (guild_id, house_units) VALUES (?, 1) "
-            "ON CONFLICT(guild_id) DO UPDATE SET house_units=1",
-            (G,),
-        )
-        repos.db.conn.execute("PRAGMA user_version = 0")
-    repos.close()
-    for _ in range(2):  # 何度開いても同じ
-        again = open_repositories(path, strict=True)
-        try:
-            got = [again.kyosai.units_of_for(G, u) for u in (A, B, kyosai.HOUSE)]
-        finally:
-            again.close()
-        assert sum(got) == TOTAL and max(got) - min(got) <= 1
-
-
 # ----------------------------- 超過損失の負担 ----------------------------- #
 def test_excess_loss_is_charged_by_units_and_shortfall_becomes_debt_with_a_ledger_entry(eco):
     give(eco, A, TOTAL // 2)

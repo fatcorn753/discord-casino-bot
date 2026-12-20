@@ -225,24 +225,6 @@ def test_display_order_is_fixed_at_registration_and_keeps_the_answer(eco):
     assert len(seen) > 1  # 登録のたびに並びが変わる
 
 
-def test_old_questions_without_a_saved_order_get_one_on_upgrade(tmp_path):
-    import sqlite3
-
-    path = str(tmp_path / "t.db")
-    open_repositories(path).db.close()
-    c = sqlite3.connect(path)
-    c.executescript("""DROP TABLE quiz_questions; CREATE TABLE quiz_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL,
-        choices TEXT NOT NULL, explanation TEXT NOT NULL DEFAULT '', reward INTEGER NOT NULL, expires REAL, created REAL NOT NULL);
-        INSERT INTO quiz_questions (question, choices, reward, created) VALUES ('q', '["a","b","c","d"]', 100, 1);""")
-    c.execute("PRAGMA user_version = 0")
-    c.commit()
-    c.close()
-    first = must(open_repositories(path).quiz.quiz_get(1))["order"]
-    assert (
-        sorted(first) == ["a", "b", "c", "d"] and must(open_repositories(path).quiz.quiz_get(1))["order"] == first
-    )  # 一度決めたら変わらない
-
-
 def test_public_post_has_four_buttons_that_answer_for_the_clicker(eco):
     cog, log = make_cog(eco), []
     qid = add(eco, expires=9e12)
@@ -481,22 +463,6 @@ def test_owner_questions_unchanged_and_not_paid_by_anyone(eco):
     qid = add(eco)
     assert eco.quiz.quiz_answer(AUTHOR, qid, "東京", NOW)[0]  # 持ち主の問題は、誰でも答えられる
     assert eco.quiz.quiz_settle(NOW + 9 * DAY) == []
-
-
-def test_old_schema_gets_author_columns(tmp_path):
-    import sqlite3
-
-    path = str(tmp_path / "t.db")
-    open_repositories(path).db.close()
-    c = sqlite3.connect(path)
-    c.executescript("""DROP TABLE quiz_questions; CREATE TABLE quiz_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL,
-        choices TEXT NOT NULL, explanation TEXT NOT NULL DEFAULT '', shown_order TEXT NOT NULL DEFAULT '', reward INTEGER NOT NULL, expires REAL, created REAL NOT NULL);
-        INSERT INTO quiz_questions (question, choices, reward, created) VALUES ('q', '["a","b","c","d"]', 100, 1);""")
-    c.execute("PRAGMA user_version = 0")
-    c.commit()
-    c.close()
-    q = open_repositories(path).quiz.quiz_get(1)
-    assert (must(q)["author_id"], must(q)["guild_id"], must(q)["settled"]) == (0, 0, 0)
 
 
 DAY = 86400

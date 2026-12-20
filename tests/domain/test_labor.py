@@ -524,38 +524,6 @@ def test_dismiss_removes_the_earliest_expiring_worker(eco):
     assert eco.labor.labor_state(U, T0 + 3 * 86400, DAY)["expires"]["miner"] == T0 + 3 * 86400 + W  # 古い契約から消える
 
 
-@pytest.mark.real_scope
-def test_old_count_columns_migrate_to_contracts(tmp_path):
-    import sqlite3
-
-    from infra.db import schema
-
-    path = str(tmp_path / "v0_counts.db")
-    c = sqlite3.connect(path)
-    c.row_factory = sqlite3.Row
-    schema.create_v1_missing_tables(c)
-    for col in ("apprentice", "miner", "craftsman", "foreman"):
-        c.execute(f"ALTER TABLE labor ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
-    c.execute("ALTER TABLE labor_workers ADD COLUMN legacy INTEGER NOT NULL DEFAULT 0")
-    c.execute("INSERT INTO users (guild_id, user_id, balance, created_at) VALUES (10, ?, 1000, ?)", (U, T0))
-    c.execute("INSERT INTO labor (guild_id, user_id, apprentice, miner) VALUES (10, ?, 2, 1)", (U,))
-    schema._migrate_labor_counts(c, T0)
-    schema._migrate_labor_counts(c, T0)  # 二度動かしても、増えない
-    assert c.execute("SELECT apprentice+miner FROM labor WHERE user_id=?", (U,)).fetchone()[0] == 0
-    c.commit()
-    c.close()
-
-    reopened = open_repositories(path).for_guild(10)
-    s = reopened.labor.labor_state(U, T0, DAY)
-    # v32 で旧作業員は返金クリアされる
-    assert s["workers"] == 0
-    assert reopened.wallet.balance(U) == 1000 + 2 * 150 + 520
-    assert (
-        reopened.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='labor'").fetchone()
-        is None
-    )
-
-
 # ------------------------------ 鉱石 ------------------------------ #
 class Fixed(random.Random):
     """random() が、決めた値を順に返す（尽きたら 1.0 = 何も出ない）。"""
@@ -645,32 +613,6 @@ def test_collect_announces_big_ores_publicly(eco, monkeypatch):
 
 
 # ------------------------------ 旧契約の返金 ------------------------------ #
-def test_old_contracts_are_refunded_and_cancelled_once_when_the_legacy_column_is_added(tmp_path):
-    path = str(tmp_path / "old.db")
-    e = open_repositories(path)
-    e.wallet.set_balance(U, 10_000, "テスト")
-    e.db.conn.executemany(
-        "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (0, ?, ?, ?)",
-        [(U, "craftsman", T0 + 86400), (U, "apprentice", T0 + 86400), (U, "foreman", T0 + 86400)],
-    )
-    e.db.conn.execute("PRAGMA user_version = 31")
-    e.db.conn.commit()
-    e.db.conn.close()
-
-    again = open_repositories(path)  # v31 -> v32: 旧契約の契約料が返金され、解約される
-    expected = 1160 + 150 + 640
-    assert again.wallet.balance(U) == 10_000 + expected
-    assert again.labor.labor_state(U, T0, DAY)["workers"] == 0
-    assert any(
-        "契約料の返金" in r["reason"] and r["delta"] == expected
-        for r in again.db.conn.execute("SELECT reason, delta FROM ledger WHERE user_id=?", (U,))
-    )
-    assert again.labor.labor_hire(U, "miner", T0, DAY)[0]  # 新役職を雇い直せる
-    third = open_repositories(path)  # 次の起動では、新しい契約は返金されない
-    assert (
-        third.labor.labor_state(U, T0, DAY)["miner"] == 1
-        and third.wallet.balance(U) == 10_000 + expected - FEE["miner"]
-    )
 
 
 # ------------------------------ 帝愛のピンハネ ------------------------------ #
@@ -988,25 +930,6 @@ def test_collect_button_works_when_only_relics_are_waiting(eco, monkeypatch):
     view = make_view(eco, monkeypatch, T0 + 3 * H)
     assert view.state["pot_total"] == 0 and view.state["relics"]  # お金はなく、発掘品だけがある
     assert must(button(view.children[1]).label).startswith("受け取る") and button(view.children[1]).disabled is False
-
-
-def test_old_archaeologist_contracts_are_refunded_and_removed_once(eco):
-    from infra.db import schema
-
-    eco.wallet.credit(U, 1_000, "テスト")
-    before = eco.wallet.balance(U)
-    with eco.db.tx():
-        eco.db.conn.execute(
-            "INSERT INTO labor_workers (guild_id, user_id, kind, expires_at) VALUES (?, ?, 'archaeologist', ?)",
-            (eco.labor.guild_id, U, T0 + 86400),
-        )
-        schema._refund_archaeologists(eco.db.conn, T0)
-        schema._refund_archaeologists(eco.db.conn, T0)  # 二度動かしても、増えない
-    assert eco.wallet.balance(U) == before + schema.ARCHAEOLOGIST_FEE
-    assert eco.labor.labor_state(U, T0, DAY)["workers"] == 0  # 状態を読んでも、落ちない
-    assert any(
-        "発掘員の廃止" in r["reason"] for r in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))
-    )
 
 
 # ----------------------------- 寄付総額 ----------------------------- #

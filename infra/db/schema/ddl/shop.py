@@ -19,19 +19,6 @@ SHOP_STOCK_DDL = """
         PRIMARY KEY (guild_id, user_id, item_id)
     )"""
 
-PROFILE_DDL = """
-    CREATE TABLE IF NOT EXISTS profile (         -- v1 互換定義（v4 で user_equipment・user_buffs へ縦持ち分離）
-        guild_id    INTEGER NOT NULL,
-        user_id     INTEGER NOT NULL,
-        title       TEXT,
-        card_color  TEXT,
-        card_icon   TEXT,
-        skin_dice   TEXT,     -- 装備中の演出の変更品（チンチロ用）
-        skin_table  TEXT,     -- 装備中の演出の変更品（パチンコ・ブラックジャック用）
-        daily_boost INTEGER NOT NULL DEFAULT 0,
-        insurance   INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (guild_id, user_id)
-    )"""
 
 USER_EQUIPMENT_DDL = """
     CREATE TABLE IF NOT EXISTS user_equipment (  -- 装備中の装飾・演出（スロットごとに縦持ち 5NF）

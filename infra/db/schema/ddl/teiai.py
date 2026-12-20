@@ -1,28 +1,5 @@
 """帝愛銀行・帝愛物産・預金・CDS・債券・帝愛共済・差押競売・闇市の DDL。"""
 
-TEIAI_BANK_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS teiai_bank (        -- 帝愛銀行の手元（v1 互換: v3 で 4 表へ分離）
-        guild_id        INTEGER PRIMARY KEY,
-        cash            REAL NOT NULL DEFAULT 0,   -- すぐ払い出せる現金
-        loaned          REAL NOT NULL DEFAULT 0,   -- 地下融資に回している額（時間がたつと現金に戻る）
-        ts              REAL NOT NULL DEFAULT 0,   -- 融資の回収を、ここまで反映した時刻
-        thermo_load     REAL NOT NULL DEFAULT 0,   -- サーモスタットの短期熱量 L
-        thermo_capacity REAL NOT NULL DEFAULT 0,   -- サーモスタットの長期キャパシティ E（0 は未初期化。下限から始める）
-        thermo_ts       REAL NOT NULL DEFAULT 0,   -- L・E を、ここまで冷ました時刻
-        thermo_burned   REAL NOT NULL DEFAULT 0,   -- 熱浴へ消えた（観測中は、消えるはずだった）額の累計
-        thermo_bailed   REAL NOT NULL DEFAULT 0,   -- 熱浴が肩代わりした（観測中は、するはずだった）額の累計
-        trust_ts        REAL NOT NULL DEFAULT 0,   -- 帝愛信託の利息を、ここまで払った時刻（0 は未開始）
-        trust_accrued   REAL NOT NULL DEFAULT 0,   -- まだ払っていない利息の端数
-        trust_paid      REAL NOT NULL DEFAULT 0,   -- これまでに払った信託の利息の累計
-        excess_unpaid   REAL NOT NULL DEFAULT 0,   -- 信託でも熱浴・共済でも払えなかった超過損失の累計
-        rf              REAL NOT NULL DEFAULT 0,   -- 無リスク金利 r_f（1日あたり。0 は未開始で、基準の金利。#18）
-        rf_ts           REAL NOT NULL DEFAULT 0,   -- r_f を、ここまで進めた時刻
-        kyosai_div_ts   REAL NOT NULL DEFAULT 0,   -- 帝愛共済の配当を、最後に配った時刻（0 は未開始。#34）
-        kyosai_paid     REAL NOT NULL DEFAULT 0,   -- これまでに配った共済の配当の累計
-        kyosai_charged  REAL NOT NULL DEFAULT 0,   -- これまでに共済へ請求した超過損失の累計
-        trust_premium   REAL                       -- 動議で決まった信託の上乗せ金利（NULL は設定の既定値）
-    )"""
-
 TEIAI_BANK_DDL = """
     CREATE TABLE IF NOT EXISTS teiai_bank (        -- 帝愛銀行の手元（サーバーごとに1行）
         guild_id INTEGER PRIMARY KEY,
@@ -55,13 +32,6 @@ TEIAI_TRUST_DDL = """
         FOREIGN KEY (guild_id) REFERENCES teiai_bank (guild_id) ON DELETE CASCADE
     )"""
 
-KYOSAI_STATE_V3_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_state (      -- 帝愛共済の状態（v3 互換: v6 で house_units を追加）
-        guild_id INTEGER PRIMARY KEY,
-        div_ts   REAL NOT NULL DEFAULT 0,
-        paid     REAL NOT NULL DEFAULT 0,
-        charged  REAL NOT NULL DEFAULT 0
-    )"""
 
 KYOSAI_STATE_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_state (      -- 帝愛共済の配当・超過損失請求・帝愛持ち口の状態（サーバーごとに1行）
@@ -72,14 +42,6 @@ KYOSAI_STATE_DDL = """
         house_units INTEGER NOT NULL DEFAULT 0 CHECK (house_units >= 0)
     )"""
 
-TEIAI_HOUSE_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS teiai_house (       -- 帝愛物産の買取プール（v1 互換: v3 で 2 表へ分離）
-        guild_id   INTEGER PRIMARY KEY,
-        balance    INTEGER NOT NULL DEFAULT 0,     -- いまの残高
-        skimmed    INTEGER NOT NULL DEFAULT 0,     -- 後方互換用の累計列（現在は未使用）
-        grant_day  TEXT NOT NULL DEFAULT '',       -- 会社の買取枠（新しく出す分）を使った日
-        grant_used INTEGER NOT NULL DEFAULT 0      -- その日に、買取枠から出した額
-    )"""
 
 TEIAI_HOUSE_DDL = """
     CREATE TABLE IF NOT EXISTS teiai_house (       -- 帝愛物産の買取プール（サーバーごとに1行）。/会社 の資金が出入りする
@@ -97,13 +59,6 @@ TEIAI_HOUSE_GRANTS_DDL = """
         FOREIGN KEY (guild_id) REFERENCES teiai_house (guild_id) ON DELETE CASCADE
     )"""
 
-TEIAI_DEPOSITS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS teiai_deposits (    -- 帝愛への預金（v1 互換: v7 で accounts FK と CHECK を追加）
-        guild_id INTEGER NOT NULL,
-        user_id  INTEGER NOT NULL,
-        amount   INTEGER NOT NULL,
-        PRIMARY KEY (guild_id, user_id)
-    )"""
 
 TEIAI_DEPOSITS_DDL = """
     CREATE TABLE IF NOT EXISTS teiai_deposits (    -- 帝愛への預金（人ごと）
@@ -133,19 +88,6 @@ TEIAI_LOAN_TRANCHES_ACTIVE_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_teiai_loan_tranches_active
     ON teiai_loan_tranches (guild_id, due_at) WHERE status = 'active'"""
 
-CDS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS cds (               -- CDS（v1 互換: v7 で accounts FK と CHECK を追加）
-        id        INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id  INTEGER NOT NULL,
-        buyer_id  INTEGER NOT NULL,
-        target_id INTEGER NOT NULL,
-        stake     INTEGER NOT NULL,
-        odds      REAL    NOT NULL,
-        ts        REAL    NOT NULL,
-        expires   REAL    NOT NULL,
-        status    TEXT    NOT NULL DEFAULT 'active',
-        paid      INTEGER NOT NULL DEFAULT 0
-    )"""
 
 CDS_DDL = """
     CREATE TABLE IF NOT EXISTS cds (               -- CDS（破綻保証）。買い手が掛け金を払い、対象が強制破産すると配当（自分への CDS は借金を肩代わり）
@@ -166,34 +108,6 @@ CDS_DDL = """
 CDS_ACTIVE_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_cds_active ON cds (guild_id, target_id, expires) WHERE status = 'active'"""
 
-BONDS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS bonds (              -- 債券（v1 互換: v6 で bond_default_checks へ checked を分離）
-        id        INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id  INTEGER NOT NULL,
-        user_id   INTEGER NOT NULL,
-        kind      TEXT    NOT NULL,           -- catalogs/bonds.yaml の key（normal_1d / normal / normal_7d / junk）
-        principal INTEGER NOT NULL,
-        due       REAL    NOT NULL,           -- 満期（epoch秒）
-        status    TEXT    NOT NULL DEFAULT 'active',   -- active / paid / defaulted / cancelled
-        paid      INTEGER NOT NULL DEFAULT 0, -- 満期・売却で戻した額
-        ts        REAL    NOT NULL,           -- 買った時刻
-        checked   REAL,                       -- ジャンク債の倒産抽選を、ここまで済ませた時刻（NULL なら買った時刻）
-        rate      REAL                        -- 買ったときに決まった利率（満期までの ％。#18。NULL は種類の基準の利率）
-    )"""
-
-BONDS_V6_DDL = """
-    CREATE TABLE IF NOT EXISTS bonds (              -- 債券（v6 互換: v7 で accounts FK を追加）
-        id        INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id  INTEGER NOT NULL,
-        user_id   INTEGER NOT NULL,
-        kind      TEXT    NOT NULL,
-        principal INTEGER NOT NULL CHECK (principal > 0),
-        due       REAL    NOT NULL,
-        status    TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paid', 'defaulted', 'cancelled')),
-        paid      INTEGER NOT NULL DEFAULT 0 CHECK (paid >= 0),
-        ts        REAL    NOT NULL,
-        rate      REAL
-    )"""
 
 BONDS_DDL = """
     CREATE TABLE IF NOT EXISTS bonds (              -- 債券（買った分ごとに1行）。元本は買った時点で残高から預かる
@@ -221,13 +135,6 @@ BOND_DEFAULT_CHECKS_DDL = """
         FOREIGN KEY (bond_id) REFERENCES bonds (id) ON DELETE CASCADE
     )"""
 
-KYOSAI_UNITS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_units (      -- 帝愛共済の口（v1 互換: v6 で user_id=0 を kyosai_state.house_units へ分離）
-        guild_id INTEGER NOT NULL,
-        user_id  INTEGER NOT NULL,
-        units    INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (guild_id, user_id)
-    )"""
 
 KYOSAI_UNITS_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_units (      -- 帝愛共済のプレイヤー保有口（帝愛持ち口は kyosai_state.house_units）
@@ -248,114 +155,6 @@ KYOSAI_AUCTIONS_DDL = """
         status     TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'sold', 'unsold'))  -- open / sold / unsold
     )"""
 
-KYOSAI_OFFERS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offers (     -- 旧: 口の譲渡の申し出（v10 で kyosai_offer_frames / kyosai_offer_trades へ移行して廃止）
-        id       INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id INTEGER NOT NULL,
-        seller   INTEGER NOT NULL,
-        buyer    INTEGER NOT NULL,
-        units    INTEGER NOT NULL CHECK (units > 0),
-        price    INTEGER NOT NULL CHECK (price >= 0),
-        expires  REAL    NOT NULL,
-        status   TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'done', 'cancelled')),
-        done_at  REAL    NOT NULL DEFAULT 0
-    )"""
-
-KYOSAI_OFFER_FRAMES_V10_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（v10 互換: v11 で auction 列を追加）
-        id             INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id       INTEGER NOT NULL,
-        seller         INTEGER NOT NULL CHECK (seller > 0),
-        parent_id      INTEGER,
-        units          INTEGER NOT NULL CHECK (units >= 0),
-        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
-        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'private', 'user')),
-        target_user_id INTEGER,
-        expiration     REAL    NOT NULL,
-        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
-        created_at     REAL    NOT NULL DEFAULT 0,
-        CHECK (
-            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
-            OR (target_kind IN ('public', 'private') AND target_user_id IS NULL)
-        ),
-        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
-    )"""
-
-KYOSAI_OFFER_FRAMES_V14_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（v14 互換: v15 で符号付き相対バンドへ再構築。#255）
-        id             INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id       INTEGER NOT NULL,
-        seller         INTEGER NOT NULL CHECK (seller > 0),
-        parent_id      INTEGER,
-        units          INTEGER NOT NULL CHECK (units >= 0),
-        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
-        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'private', 'user')),
-        target_user_id INTEGER,
-        expiration     REAL    NOT NULL,
-        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
-        created_at     REAL    NOT NULL DEFAULT 0,
-        auction        INTEGER NOT NULL DEFAULT 0 CHECK (auction IN (0, 1)),
-        side           TEXT    NOT NULL DEFAULT 'sell'
-                               CHECK (side IN ('sell', 'buy') AND (side = 'sell' OR auction = 0)), -- v14（#234）。買いは定価だけ
-        CHECK (
-            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
-            OR (target_kind IN ('public', 'private') AND target_user_id IS NULL)
-        ),
-        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
-    )"""
-
-KYOSAI_OFFER_FRAMES_V16_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（v16 互換: v17 で auction の side 制限 CHECK を撤廃。#239）
-        id             INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id       INTEGER NOT NULL,
-        seller         INTEGER NOT NULL CHECK (seller > 0),
-        parent_id      INTEGER,
-        min_delta      INTEGER,                        -- 区間の下限 L（符号付き。None は親委譲）
-        max_delta      INTEGER,                        -- 区間の上限 U（符号付き。None は親委譲）
-        net_delta      INTEGER NOT NULL DEFAULT 0,     -- 累積純変化量 Δ（買い = +、売り = -）
-        unit_price     INTEGER CHECK (unit_price IS NULL OR unit_price >= 0),  -- band は NULL 固定
-        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'user')),  -- v15 で private 廃止
-        target_user_id INTEGER,
-        expiration     REAL    NOT NULL,
-        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
-        created_at     REAL    NOT NULL DEFAULT 0,
-        auction        INTEGER NOT NULL DEFAULT 0 CHECK (auction IN (0, 1)),
-        side           TEXT    NOT NULL DEFAULT 'sell' CHECK (side IN ('sell', 'buy', 'band')),  -- v15（#255）
-        CHECK ((side = 'band' AND unit_price IS NULL) OR (side IN ('sell', 'buy') AND unit_price IS NOT NULL)),
-        CHECK (min_delta IS NULL OR max_delta IS NULL OR min_delta <= max_delta),
-        CHECK (auction = 0 OR side = 'sell' OR (side = 'band' AND max_delta IS NOT NULL AND max_delta <= 0)),
-        CHECK (
-            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
-            OR (target_kind = 'public' AND target_user_id IS NULL)
-        ),
-        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
-    )"""
-
-KYOSAI_OFFER_FRAMES_V17_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（v17 互換: v18 で絶対バンド band_abs を追加。#238）
-        id             INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id       INTEGER NOT NULL,
-        seller         INTEGER NOT NULL CHECK (seller > 0),
-        parent_id      INTEGER,
-        min_delta      INTEGER,                        -- 区間の下限 L（符号付き。None は親委譲）
-        max_delta      INTEGER,                        -- 区間の上限 U（符号付き。None は親委譲）
-        net_delta      INTEGER NOT NULL DEFAULT 0,     -- 累積純変化量 Δ（買い = +、売り = -）
-        unit_price     INTEGER CHECK (unit_price IS NULL OR unit_price >= 0),  -- band は NULL 固定
-        target_kind    TEXT    NOT NULL CHECK (target_kind IN ('public', 'user')),  -- v15 で private 廃止
-        target_user_id INTEGER,
-        expiration     REAL    NOT NULL,
-        status         TEXT    NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'deleted', 'expired')),
-        created_at     REAL    NOT NULL DEFAULT 0,
-        auction        INTEGER NOT NULL DEFAULT 0 CHECK (auction IN (0, 1)),  -- v17（#239）
-        side           TEXT    NOT NULL DEFAULT 'sell' CHECK (side IN ('sell', 'buy', 'band')),  -- v15（#255）
-        CHECK ((side = 'band' AND unit_price IS NULL) OR (side IN ('sell', 'buy') AND unit_price IS NOT NULL)),
-        CHECK (min_delta IS NULL OR max_delta IS NULL OR min_delta <= max_delta),
-        CHECK (
-            (target_kind = 'user' AND target_user_id IS NOT NULL AND target_user_id > 0)
-            OR (target_kind = 'public' AND target_user_id IS NULL)
-        ),
-        FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
-    )"""
 
 KYOSAI_OFFER_FRAMES_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_offer_frames ( -- 共済口のネスト可能なオファー枠（Composite パターン。#193・#194・#234・#255 v15・#239 v17・#238 v18・#302 v23: band_abs 競り解禁）
@@ -387,10 +186,6 @@ KYOSAI_OFFER_FRAMES_DDL = """
         FOREIGN KEY (parent_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
     )"""
 
-KYOSAI_OFFER_FRAMES_SIDE_COLUMN_DDL = (
-    "ALTER TABLE kyosai_offer_frames ADD COLUMN side TEXT NOT NULL DEFAULT 'sell' "
-    "CHECK (side IN ('sell', 'buy') AND (side = 'sell' OR auction = 0))"
-)
 
 KYOSAI_OFFER_FRAMES_ACTIVE_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_frames_active
@@ -419,44 +214,6 @@ KYOSAI_OFFER_TRADES_PAIR_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_trades_pair
     ON kyosai_offer_trades (guild_id, traded_at, seller, buyer)"""
 
-KYOSAI_OFFER_BIDS_V15_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（v11〜v15 互換: v16 で standby、v17 で side/locked_units を追加。#255・#239）
-        id             INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id       INTEGER NOT NULL,
-        board_frame_id INTEGER NOT NULL,
-        entry_frame_id INTEGER NOT NULL,
-        bidder         INTEGER NOT NULL CHECK (bidder > 0),
-        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
-        units          INTEGER NOT NULL CHECK (units > 0),
-        escrow         INTEGER NOT NULL CHECK (escrow >= 0),
-        won_units      INTEGER NOT NULL DEFAULT 0 CHECK (won_units >= 0),
-        status         TEXT    NOT NULL DEFAULT 'active'
-                               CHECK (status IN ('active', 'won', 'partial', 'lost', 'outbid', 'cancelled')),
-        created_at     REAL    NOT NULL DEFAULT 0,
-        settled_at     REAL,
-        FOREIGN KEY (board_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE,
-        FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
-    )"""
-
-KYOSAI_OFFER_BIDS_V16_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（v16 互換: v17 で side/locked_units を追加。#239）
-        id             INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id       INTEGER NOT NULL,
-        board_frame_id INTEGER NOT NULL,
-        entry_frame_id INTEGER NOT NULL,
-        bidder         INTEGER NOT NULL CHECK (bidder > 0),
-        unit_price     INTEGER NOT NULL CHECK (unit_price >= 0),
-        units          INTEGER NOT NULL CHECK (units > 0),
-        escrow         INTEGER NOT NULL CHECK (escrow >= 0),
-        won_units      INTEGER NOT NULL DEFAULT 0 CHECK (won_units >= 0),
-        status         TEXT    NOT NULL DEFAULT 'active'
-                               CHECK (status IN ('active', 'standby', 'won', 'partial', 'lost', 'outbid', 'cancelled')),
-        created_at     REAL    NOT NULL DEFAULT 0,
-        settled_at     REAL,
-        CHECK (status <> 'standby' OR escrow = 0), -- standby は押し出し時に全額返金済み（預かり金ゼロ）#255
-        FOREIGN KEY (board_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE,
-        FOREIGN KEY (entry_frame_id) REFERENCES kyosai_offer_frames (id) ON DELETE CASCADE
-    )"""
 
 KYOSAI_OFFER_BIDS_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_offer_bids ( -- 共済オファー枠の競り入札（単価×希望口数のマルチユニット方式。#194・#255 v16・#239 v17: side/locked_units 追加）
@@ -494,20 +251,6 @@ KYOSAI_OFFER_BIDS_SELL_LOCK_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_kyosai_offer_bids_sell_lock
     ON kyosai_offer_bids (guild_id, bidder) WHERE side = 'sell' AND status = 'active'"""
 
-KYOSAI_MOTIONS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS kyosai_motions (    -- 動議（v1 互換: v6 で UI 列を discord_posts へ分離）
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id   INTEGER NOT NULL,
-        proposer   INTEGER NOT NULL,
-        premium    REAL    NOT NULL,
-        created    REAL    NOT NULL DEFAULT 0,      -- 出した時刻（同じ人のクールダウンに使う）
-        closes     REAL    NOT NULL,
-        status     TEXT    NOT NULL DEFAULT 'open', -- open / passed / rejected
-        yes        INTEGER NOT NULL DEFAULT 0,      -- 締めたときの賛成の口数
-        no         INTEGER NOT NULL DEFAULT 0,
-        channel_id INTEGER NOT NULL DEFAULT 0,      -- 告知の投稿（締めたときに結果へ書き換え、ボタンを外す）
-        message_id INTEGER NOT NULL DEFAULT 0
-    )"""
 
 KYOSAI_MOTIONS_DDL = """
     CREATE TABLE IF NOT EXISTS kyosai_motions (    -- 動議（信託の上乗せ金利を premium にする）。いくつも並行できる（#94）

@@ -117,23 +117,6 @@ def test_mission_streak_does_not_carry_over_from_yesterday(eco, monkeypatch):
     assert any(m.id == "streak3" for m, _ in ev["completed"])
 
 
-def test_play_state_table_from_the_previous_version_is_upgraded(tmp_path):
-    path = str(tmp_path / "old.db")
-    e = open_repositories(path, strict=True)
-    e.db.conn.execute("DROP TABLE play_state")
-    e.db.conn.execute(
-        "CREATE TABLE play_state (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, win_streak INTEGER NOT NULL DEFAULT 0, "
-        "best_streak INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, user_id))"
-    )
-    e.db.conn.execute("INSERT INTO play_state VALUES (10, 1, 4, 6)")
-    e.db.conn.execute("PRAGMA user_version = 0")
-    e.db.conn.commit()
-    e.db.conn.close()
-    again = open_repositories(path, strict=True).for_guild(G)
-    assert again.records.win_streak(U) == (4, 6)
-    assert again.records.record_play(U, "コイン", 100, 100, DAY)["streak"] == 5
-
-
 # ----------------------------- ブラックジャック向けのミッション ----------------------------- #
 @pytest.mark.real_missions
 def test_blackjack_only_player_can_always_do_two_of_three_missions():

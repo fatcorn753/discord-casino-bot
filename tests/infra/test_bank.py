@@ -671,28 +671,6 @@ def test_thermostat_state_cools_down_over_time(eco):
     )  # 7日で 1/10。器は遅れて育つ
 
 
-def test_thermostat_columns_are_added_to_an_existing_database(tmp_path):
-    import sqlite3
-
-    from domain import thermostat
-
-    path = str(tmp_path / "old.db")
-    cash_before = 1_000.0
-    conn = sqlite3.connect(path)
-    conn.execute(
-        "CREATE TABLE teiai_bank (guild_id INTEGER PRIMARY KEY, cash REAL NOT NULL DEFAULT 0, "
-        "loaned REAL NOT NULL DEFAULT 0, ts REAL NOT NULL DEFAULT 0)"
-    )
-    conn.execute("INSERT INTO teiai_bank (guild_id, cash, loaned, ts) VALUES (?, ?, 0.0, ?)", (G, cash_before, NOW))
-    conn.execute("PRAGMA user_version = 0")
-    conn.commit()
-    conn.close()
-    reopened = open_repositories(path, strict=True).for_guild(G)
-    s = reopened.bank.bank_status(NOW)
-    assert s["cash"] == pytest.approx(cash_before)  # 既存の現金はそのまま
-    assert s["thermostat"]["load"] == 0.0 and s["thermostat"]["capacity"] == pytest.approx(thermostat.E_MIN)
-
-
 def test_panel_shows_the_thermostat_and_teiai_bussan_pool(eco, monkeypatch):
     from cogs.teiai.panel import panel_embed
     from domain import thermostat

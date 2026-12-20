@@ -206,9 +206,7 @@ def test_creator_name_is_saved_and_shown_everywhere(tmp_path):
     )  # /クイズ 挑戦 の画面にも出る
 
 
-def test_bulk_and_old_schema_keep_the_creator(tmp_path):
-    import sqlite3
-
+def test_bulk_keeps_the_creator(tmp_path):
     eco = open_repositories(str(tmp_path / "t.db"))
     quizzes, _ = quizimport.parse_bulk(BASE + "期間: 2時間\n")
     ids = eco.quiz.quiz_add_many(quizzes, NOW, "持ち主さん")
@@ -216,27 +214,7 @@ def test_bulk_and_old_schema_keep_the_creator(tmp_path):
         must(eco.quiz.quiz_get(ids[0]))["creator_name"] == "持ち主さん"
         and abs(cast(float, must(eco.quiz.quiz_get(ids[0]))["expires"]) - NOW - 7200) < 1
     )
-    eco.db.conn.commit()
     eco.db.close()
-    c = sqlite3.connect(str(tmp_path / "t.db"))
-    c.executescript(
-        "DROP TABLE quiz_choices; DROP TABLE quiz_user_submissions; DROP TABLE quiz_questions; "
-        "CREATE TABLE quiz_questions (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT NOT NULL, "
-        "choices TEXT NOT NULL, explanation TEXT NOT NULL DEFAULT '', shown_order TEXT NOT NULL DEFAULT '', "
-        "reward INTEGER NOT NULL, expires REAL, created REAL NOT NULL, author_id INTEGER NOT NULL DEFAULT 0, "
-        "guild_id INTEGER NOT NULL DEFAULT 0, channel_id INTEGER NOT NULL DEFAULT 0, "
-        "message_id INTEGER NOT NULL DEFAULT 0, settled INTEGER NOT NULL DEFAULT 0, earned INTEGER NOT NULL DEFAULT 0);"
-    )
-    c.execute(
-        'INSERT INTO quiz_questions (id, question, choices, reward, created) VALUES (?, \'問\', \'["a","b","c","d"]\', 100, ?)',
-        (ids[0], NOW),
-    )
-    c.execute("PRAGMA user_version = 0")
-    c.commit()
-    c.close()
-    assert (
-        must(open_repositories(str(tmp_path / "t.db")).quiz.quiz_get(ids[0]))["creator_name"] == ""
-    )  # 古い表には、空の名前の列が足される
 
 
 # ----------------------------- 取り下げの候補 ----------------------------- #

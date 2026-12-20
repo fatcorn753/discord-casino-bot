@@ -91,16 +91,6 @@ EVENT_BONUS_USED_DDL = """
         PRIMARY KEY (guild_id, user_id, event_key)
     )"""
 
-MANUAL_EVENT_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS manual_event (      -- v1 互換（v6 で channel_id を discord_posts へ分離）
-        guild_id   INTEGER PRIMARY KEY,
-        game       TEXT    NOT NULL,
-        boost      INTEGER NOT NULL,             -- 勝ち分に上乗せする割合（％）
-        starts     REAL    NOT NULL,
-        ends       REAL    NOT NULL,
-        ended      INTEGER NOT NULL DEFAULT 0,   -- 終了を告知したか（時間切れ・手動終了のどちらでも 1）
-        channel_id INTEGER NOT NULL DEFAULT 0  -- 開始を告知したチャンネル（終了の告知も同じ所へ。0 なら告知チャンネル）
-    )"""
 
 MANUAL_EVENT_DDL = """
     CREATE TABLE IF NOT EXISTS manual_event (      -- 持ち主が開いた特別イベント（1サーバーに1つ。新しく開くと置き換わる）

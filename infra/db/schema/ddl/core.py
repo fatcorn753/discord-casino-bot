@@ -1,33 +1,5 @@
 """口座・デイリー・プレイ成績・元帳・エスクロー・ジャックポット・ミッション・RTP の DDL。"""
 
-LEGACY_USERS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS users (
-        guild_id         INTEGER NOT NULL,
-        user_id          INTEGER NOT NULL,
-        balance          INTEGER NOT NULL,
-        daily_streak     INTEGER NOT NULL DEFAULT 0,
-        last_daily       TEXT,
-        games_played     INTEGER NOT NULL DEFAULT 0,
-        total_wagered    INTEGER NOT NULL DEFAULT 0,
-        total_won        INTEGER NOT NULL DEFAULT 0,
-        biggest_win      INTEGER NOT NULL DEFAULT 0,
-        created_at       REAL NOT NULL,
-        last_slot        INTEGER,                 -- 最後にボーナスを受け取った「時間帯」の番号（6時間ごとの受け取り用）
-        debt             INTEGER NOT NULL DEFAULT 0,   -- 帝愛からの借金（シニア債権）。収入から天引きで返済する（domain/teiai.py）
-        debt_principal   INTEGER NOT NULL DEFAULT 0,   -- 借金の元本（利息の上限計算用。元本の2倍が上限）
-        debt_interest_at REAL NOT NULL DEFAULT 0,      -- トイチ利息をここまで数えた時刻
-        grace_until      REAL,                         -- 破産猶予の終了時刻
-        grace_penalty    REAL NOT NULL DEFAULT 0,      -- 破産猶予ペナルティ（入るたび +1、時間経過で減衰）
-        grace_penalty_at REAL NOT NULL DEFAULT 0,      -- 最後に破産猶予に入った時刻（ペナルティ減衰の起点）
-        bankrupt_at      REAL,                         -- 自己破産した時刻（NULL なら破産者ではない）
-        blacklist_until  REAL,                         -- 破産者の身分が終わる時刻（完済のときに、完済から7日後を入れる）
-        escape_at        REAL,                         -- 最後に逃亡を試みた時刻
-        escape_tries     INTEGER NOT NULL DEFAULT 0,   -- これまでの逃亡試行回数
-        PRIMARY KEY (guild_id, user_id)
-    )"""
-
-USERS_DDL = LEGACY_USERS_V1_DDL
-
 ACCOUNTS_DDL = """
     CREATE TABLE IF NOT EXISTS accounts (
         guild_id   INTEGER NOT NULL,
@@ -60,16 +32,6 @@ USER_PLAY_STATS_DDL = """
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
 
-LEDGER_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS ledger (
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id      INTEGER NOT NULL DEFAULT 0,
-        user_id       INTEGER NOT NULL,
-        delta         INTEGER NOT NULL,
-        balance_after INTEGER NOT NULL,
-        reason        TEXT NOT NULL,
-        ts            REAL NOT NULL
-    )"""
 
 LEDGER_DDL = """
     CREATE TABLE IF NOT EXISTS ledger (

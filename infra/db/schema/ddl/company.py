@@ -1,23 +1,5 @@
 """会社・出資の DDL。"""
 
-COMPANIES_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS companies (         -- 会社（v1 互換: v7 で accounts FK と CHECK を追加）
-        guild_id      INTEGER NOT NULL,
-        user_id       INTEGER NOT NULL,
-        name          TEXT NOT NULL,
-        kind          TEXT NOT NULL,
-        level         INTEGER NOT NULL DEFAULT 1,
-        funds         INTEGER NOT NULL DEFAULT 0,
-        stock         REAL NOT NULL DEFAULT 0,
-        stock_ts      REAL NOT NULL,
-        upkeep_day    TEXT NOT NULL,
-        unpaid_days   INTEGER NOT NULL DEFAULT 0,
-        sold_total    INTEGER NOT NULL DEFAULT 0,
-        created       REAL NOT NULL,
-        dividend_rate REAL NOT NULL DEFAULT 0,
-        PRIMARY KEY (guild_id, user_id)
-    )"""
-
 COMPANIES_DDL = """
     CREATE TABLE IF NOT EXISTS companies (         -- 会社（1人1社。事業所は1社に1つ）
         guild_id      INTEGER NOT NULL,
@@ -47,15 +29,6 @@ COMPANIES_DDL = """
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
 
-COMPANY_STAKES_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS company_stakes (    -- 会社への出資（v1 互換: v7 で FK と CHECK を追加）
-        guild_id    INTEGER NOT NULL,
-        owner_id    INTEGER NOT NULL,
-        investor_id INTEGER NOT NULL,
-        amount      INTEGER NOT NULL,
-        dividends   INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY (guild_id, owner_id, investor_id)
-    )"""
 
 COMPANY_STAKES_DDL = """
     CREATE TABLE IF NOT EXISTS company_stakes (    -- ほかの人の会社への出資（#71）

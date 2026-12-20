@@ -2,11 +2,8 @@
 
 import asyncio
 import datetime
-import os
 import random
-import sqlite3
 from types import SimpleNamespace
-from typing import cast
 
 import pytest
 
@@ -138,72 +135,6 @@ def test_strict_economy_refuses_unscoped_use(eco):
 
 
 # --------------------------- 引き継ぎ --------------------------- #
-OLD_SCHEMA = """
-CREATE TABLE users (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL, daily_streak INTEGER NOT NULL DEFAULT 0, last_daily TEXT,
-    games_played INTEGER NOT NULL DEFAULT 0, total_wagered INTEGER NOT NULL DEFAULT 0, total_won INTEGER NOT NULL DEFAULT 0,
-    biggest_win INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
-CREATE TABLE ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, delta INTEGER NOT NULL, balance_after INTEGER NOT NULL,
-    reason TEXT NOT NULL, ts REAL NOT NULL);
-CREATE INDEX ledger_user ON ledger (user_id, id);
-CREATE TABLE inventory (user_id INTEGER NOT NULL, item_id TEXT NOT NULL, qty INTEGER NOT NULL, PRIMARY KEY (user_id, item_id));
-CREATE TABLE profile (user_id INTEGER PRIMARY KEY, title TEXT, card_color TEXT, card_icon TEXT, daily_boost INTEGER NOT NULL DEFAULT 0,
-    insurance INTEGER NOT NULL DEFAULT 0);
-CREATE TABLE escrow (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, game TEXT NOT NULL, created_at REAL NOT NULL);
-"""
-
-
-def make_old_db(path):
-    c = sqlite3.connect(path)
-    c.executescript(OLD_SCHEMA)
-    c.execute("INSERT INTO users VALUES (1, 3972, 2, '2026-10-25', 5, 600, 700, 400, 1.0)")
-    c.execute("INSERT INTO users VALUES (2, 100, 0, NULL, 0, 0, 0, 0, 2.0)")
-    c.execute("INSERT INTO ledger (user_id, delta, balance_after, reason, ts) VALUES (1, 3000, 3000, '初期支給', 1.0)")
-    c.execute("INSERT INTO inventory VALUES (1, 'title_regular', 1)")
-    c.execute("INSERT INTO profile (user_id, title, insurance) VALUES (1, 'title_regular', 2)")
-    c.execute("INSERT INTO escrow (user_id, amount, game, created_at) VALUES (2, 50, '古いゲーム', 3.0)")
-    c.commit()
-    c.close()
-
-
-def test_old_records_move_to_the_legacy_server(tmp_path):
-    path = str(tmp_path / "old.db")
-    make_old_db(path)
-    eco = open_repositories(path, legacy_guild_id=A, strict=True)
-    a, b = eco.for_guild(A), eco.for_guild(B)
-    assert (
-        a.wallet.balance(U1) == 3972
-        and a.wallet.stats(U1)["daily_streak"] == 2
-        and a.wallet.stats(U1)["biggest_win"] == 400
-    )
-    assert (
-        a.shop.inventory(U1) == {"title_regular": 1}
-        and a.shop.get_profile(U1)["title"] == "title_regular"
-        and a.shop.get_profile(U1)["insurance"] == 2
-    )
-    assert a.wallet.history(U1, 5)[0]["reason"] == "初期支給"
-    assert b.wallet.balance(U1) == INITIAL_BALANCE and b.shop.inventory(U1) == {}  # 他のサーバーには引き継がれない
-    assert (
-        eco.escrow.refund_all_escrows() == 1 and a.wallet.balance(U2) == 150
-    )  # 古い預かり金も、引き継ぎ先のサーバーへ返る
-    assert os.path.exists(path + ".before-guild-scope")  # 移行前の退避がある
-
-
-def test_migration_runs_once_and_keeps_data_on_reopen(tmp_path):
-    path = str(tmp_path / "old.db")
-    make_old_db(path)
-    open_repositories(path, legacy_guild_id=A).for_guild(A).wallet.credit(U1, 1, "移行後の操作")
-    again = open_repositories(path, legacy_guild_id=B)  # 2回目は、別のIDを渡しても移行しない
-    assert again.for_guild(A).wallet.balance(U1) == 3973 and again.for_guild(B).wallet.balance(U1) == INITIAL_BALANCE
-
-
-def test_migration_requires_the_legacy_server_and_changes_nothing_without_it(tmp_path):
-    path = str(tmp_path / "old.db")
-    make_old_db(path)
-    with pytest.raises(RuntimeError, match="legacy_guild_id"):
-        open_repositories(path)
-    cols = {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(users)")}
-    assert "guild_id" not in cols  # 何も変わっていない
-    assert not os.path.exists(path + ".before-guild-scope")
 
 
 def test_fresh_database_needs_no_legacy_server(tmp_path):
@@ -279,33 +210,6 @@ def test_for_guild_rejects_invalid_ids(eco, bad):
     with pytest.raises(ValueError):
         eco.for_guild(bad)
     assert eco.db.conn.execute("SELECT COUNT(*) FROM accounts WHERE guild_id=0").fetchone()[0] == 0
-
-
-@pytest.mark.parametrize("bad", [0, -1])
-def test_invalid_legacy_id_is_rejected_before_any_change(tmp_path, bad):
-    path = str(tmp_path / "old.db")
-    make_old_db(path)
-    with pytest.raises(ValueError):
-        open_repositories(path, legacy_guild_id=bad)
-    assert "guild_id" not in {r[1] for r in sqlite3.connect(path).execute("PRAGMA table_info(users)")}
-    assert not os.path.exists(path + ".before-guild-scope")
-
-
-def test_migration_accepts_str_id_and_old_db_without_optional_tables(tmp_path):
-    path = str(tmp_path / "old.db")
-    c = sqlite3.connect(path)
-    c.executescript("""CREATE TABLE users (user_id INTEGER PRIMARY KEY, balance INTEGER NOT NULL, daily_streak INTEGER NOT NULL DEFAULT 0,
-        last_daily TEXT, games_played INTEGER NOT NULL DEFAULT 0, total_wagered INTEGER NOT NULL DEFAULT 0,
-        total_won INTEGER NOT NULL DEFAULT 0, biggest_win INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL);
-        INSERT INTO users VALUES (1, 777, 0, NULL, 0, 0, 0, 0, 1.0);""")
-    c.commit()
-    c.close()
-    eco = open_repositories(
-        path,
-        legacy_guild_id=cast(int, str(A)),
-        strict=True,  # config.json の文字列の ID も受け付ける
-    )  # inventory / profile / ledger / escrow が無い古い記録でも移行できる
-    assert eco.for_guild(A).wallet.balance(1) == 777 and eco.for_guild(B).wallet.balance(1) == INITIAL_BALANCE
 
 
 def test_refund_skips_escrow_with_unknown_server(eco):

@@ -431,22 +431,6 @@ def test_run_status_nick_skips_people_it_cannot_change_and_keeps_going(eco, monk
     assert members[U].nick is None and members[A].nick == "たつ【地下労働者】"  # 持ち主は飛ばして、次の人へ進む
 
 
-def test_old_nick_prefs_rows_are_treated_as_the_title_choice(tmp_path):
-    path = str(tmp_path / "old.db")
-    e = open_repositories(path, strict=True)
-    with e.db.tx():
-        e.db.conn.execute("DROP TABLE nick_prefs")
-        e.db.conn.execute(
-            "CREATE TABLE nick_prefs (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, original_nick TEXT, applied_nick TEXT, "
-            "PRIMARY KEY (guild_id, user_id))"
-        )
-        e.db.conn.execute("INSERT INTO nick_prefs VALUES (10, 1, NULL, NULL)")
-        e.db.conn.execute("PRAGMA user_version = 0")
-    e.db.conn.close()
-    again = open_repositories(path, strict=True).for_guild(10)
-    assert again.guild.nick_pref(10, 1) is True  # 既存の行は、称号の表示を自分で選んだ人
-
-
 # ----------------------------- 画面への反映 ----------------------------- #
 def test_chinchiro_result_shows_what_was_seized_and_the_seed_money(tmp_path):
     from cogs.admin import cog as approval_cog  # noqa: F401  (コマンドの読み込みを確かめるため)
@@ -522,39 +506,6 @@ def test_ranking_marks_the_wealthy(eco):
 
     _set_balance(eco, U, teiai.WEALTHY_ASSETS)
     assert f"<@{U}>🟡" in must(ranking.build_embed(make_ranking_repos(eco), None, "t").description)
-
-
-@pytest.mark.real_scope
-def test_old_users_table_without_the_new_columns_is_upgraded(tmp_path):
-    import sqlite3
-
-    path = str(tmp_path / "old.db")
-    c = sqlite3.connect(path)
-    c.execute(
-        "CREATE TABLE users (guild_id INTEGER NOT NULL, user_id INTEGER NOT NULL, balance INTEGER NOT NULL, "
-        "daily_streak INTEGER NOT NULL DEFAULT 0, last_daily TEXT, games_played INTEGER NOT NULL DEFAULT 0, "
-        "total_wagered INTEGER NOT NULL DEFAULT 0, total_won INTEGER NOT NULL DEFAULT 0, biggest_win INTEGER NOT NULL DEFAULT 0, "
-        "created_at REAL NOT NULL, last_slot INTEGER, debt INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (guild_id, user_id))"
-    )
-    c.execute("INSERT INTO users (guild_id, user_id, balance, created_at, debt) VALUES (10, 1, 500, 0, 700)")
-    c.execute("PRAGMA user_version = 0")
-    c.commit()
-    c.close()
-    again = open_repositories(path, strict=True).for_guild(10)
-    assert (
-        again.db.conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").fetchone() is None
-    )
-    migrated = again.db.conn.execute(
-        "SELECT debt, principal FROM teiai_debts WHERE guild_id=10 AND user_id=1"
-    ).fetchone()
-    assert migrated["debt"] == 700 and migrated["principal"] == 700
-    assert again.wallet.stats(1)["grace_penalty"] == 0 and again.wallet.stats(1)["grace_penalty_at"] == 0
-    assert again.debt.debt(1) == 700 and again.wallet.balance(1) == 500  # 既存の借金は、そのまま帝愛の借金
-    assert again.debt.status(1) == teiai.UNDERGROUND
-    assert again.debt.repay_debt(1, 500) == (True, 500)
-    assert (
-        again.db.conn.execute("SELECT principal FROM teiai_debts WHERE guild_id=10 AND user_id=1").fetchone()[0] == 200
-    )
 
 
 # ----------------------------- 債券の満期と借金 ----------------------------- #

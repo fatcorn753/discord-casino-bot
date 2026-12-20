@@ -10,26 +10,6 @@ def new_quiz_order(count: int = 4) -> list[int]:
     return order
 
 
-LOANS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS loans (              -- 貸し借り（v1 互換: v6 で約定条件・UI 列を分離）
-        id            INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id      INTEGER NOT NULL,
-        lender_id     INTEGER NOT NULL,
-        borrower_id   INTEGER NOT NULL,
-        principal     INTEGER NOT NULL,
-        rate_tenths   INTEGER NOT NULL,           -- 日利（0.1%を1とした整数。20 なら 2.0%/日）
-        term_days     INTEGER NOT NULL,
-        status        TEXT    NOT NULL,           -- offer / active / overdue / repaid / declined / cancelled / expired
-        created       REAL    NOT NULL,
-        offer_expires REAL    NOT NULL,           -- 承諾の期限
-        accepted_at   REAL,
-        due           REAL,
-        paid          INTEGER NOT NULL DEFAULT 0, -- これまでの返済の合計
-        reminded      INTEGER NOT NULL DEFAULT 0, -- 期限前の知らせを出したか
-        channel_id    INTEGER NOT NULL DEFAULT 0,
-        message_id    INTEGER NOT NULL DEFAULT 0
-    )"""
-
 LOANS_DDL = """
     CREATE TABLE IF NOT EXISTS loans (              -- 個人間融資（募集時は lender_id が NULL）
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -59,28 +39,6 @@ LOAN_TERMS_DDL = """
 LOANS_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS idx_loans ON loans (guild_id, borrower_id, status)"""
 
-MARKET_LISTINGS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS market_listings (   -- P2P 市場（v1 互換: v6 で入札・成約・UI 列を分離）
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id   INTEGER NOT NULL,
-        seller_id  INTEGER NOT NULL,
-        kind       TEXT NOT NULL,                  -- item / horse
-        ref        TEXT NOT NULL,                  -- 品のID、または馬の番号
-        qty        INTEGER NOT NULL DEFAULT 1,
-        mode       TEXT NOT NULL,                  -- fixed（定価）/ auction（競り）
-        price      INTEGER NOT NULL,               -- 定価、または競りの開始価格（まとめて1つの値段）
-        bid        INTEGER NOT NULL DEFAULT 0,     -- いまの最高入札額（預かり中）
-        bidder_id  INTEGER NOT NULL DEFAULT 0,
-        created    REAL NOT NULL,
-        end_at     REAL NOT NULL,                  -- 競りの締切 / 定価の有効期限
-        status     TEXT NOT NULL DEFAULT 'active', -- active / sold / cancelled / expired
-        buyer_id   INTEGER NOT NULL DEFAULT 0,
-        sold_price INTEGER NOT NULL DEFAULT 0,
-        closed_at  REAL,
-        channel_id INTEGER NOT NULL DEFAULT 0,     -- 告知を投稿したチャンネル（0 は、投稿していない）
-        message_id INTEGER NOT NULL DEFAULT 0,     -- 告知の投稿（入札・売れたときに書き換える）
-        post_done  INTEGER NOT NULL DEFAULT 0      -- 終わった出品の、告知の書き換えが済んでいるか（1 = 済み）
-    )"""
 
 MARKET_LISTINGS_DDL = """
     CREATE TABLE IF NOT EXISTS market_listings (   -- P2P 市場の出品コア（帝愛出品時は seller_id が NULL）
@@ -120,26 +78,6 @@ MARKET_CLOSURES_DDL = """
 MARKET_LISTINGS_INDEX_DDL = """
     CREATE INDEX IF NOT EXISTS market_listings_active ON market_listings (guild_id, status, end_at)"""
 
-QUIZ_QUESTIONS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS quiz_questions (     -- クイズの問題（v1 互換: v6 で選択肢・ユーザー出題・UI 列を分離）
-        id           INTEGER PRIMARY KEY AUTOINCREMENT,
-        question     TEXT    NOT NULL,
-        choices      TEXT    NOT NULL,         -- JSON の配列。先頭が正解（表示のたびにシャッフルする）
-        explanation  TEXT    NOT NULL DEFAULT '',
-        shown_order  TEXT    NOT NULL DEFAULT '',   -- 表示する並び（choices の添字を並べ替えた JSON。登録時に1回だけシャッフルして固定）
-        author_id    INTEGER NOT NULL DEFAULT 0,    -- 出題者。0 なら持ち主の問題（全サーバー共通・システムが報酬を払う）
-        guild_id     INTEGER NOT NULL DEFAULT 0,    -- ユーザーの問題は、出題したサーバーの中だけ（出題者のペリカがサーバー別なので）
-        channel_id   INTEGER NOT NULL DEFAULT 0,
-        message_id   INTEGER NOT NULL DEFAULT 0,
-        settled      INTEGER NOT NULL DEFAULT 0,    -- 出題者への報酬を決着させたか
-        earned       INTEGER NOT NULL DEFAULT 0,    -- 出題者が、回答のたびにここまで受け取った累計
-        creator_name TEXT    NOT NULL DEFAULT '',   -- 制作者の表示名（登録したときの名前。問題に出す）
-        msg_right    TEXT    NOT NULL DEFAULT '',   -- 正解のときの見出しの文言（出題者が決める。空なら既定の「正解！」）
-        msg_wrong    TEXT    NOT NULL DEFAULT '',   -- 不正解のときの見出しの文言（空なら既定の「不正解…」）
-        reward       INTEGER NOT NULL,
-        expires      REAL,                     -- 期限（epoch秒）。NULL なら無期限
-        created      REAL    NOT NULL
-    )"""
 
 QUIZ_QUESTIONS_DDL = """
     CREATE TABLE IF NOT EXISTS quiz_questions (     -- クイズ問題本体（選択肢は quiz_choices、ユーザー出題情報は quiz_user_submissions）
@@ -190,17 +128,6 @@ QUIZ_ANSWERS_DDL = """
         FOREIGN KEY (question_id) REFERENCES quiz_questions (id) ON DELETE CASCADE
     )"""
 
-RAFFLE_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS raffle (             -- 抽選（v1 互換: v6 で UI 列を discord_posts へ分離）
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id   INTEGER NOT NULL,
-        host_id    INTEGER NOT NULL,
-        fee        INTEGER NOT NULL,          -- 参加費（全員同じ額）
-        closes     REAL    NOT NULL,          -- 締切（epoch秒）
-        channel_id INTEGER NOT NULL,
-        message_id INTEGER NOT NULL DEFAULT 0,
-        status     TEXT    NOT NULL DEFAULT 'open'   -- open / done / cancelled
-    )"""
 
 RAFFLE_DDL = """
     CREATE TABLE IF NOT EXISTS raffle (             -- 抽選（持ち主が開催。1サーバーに募集中は1つだけ）
@@ -222,20 +149,6 @@ RAFFLE_ENTRIES_DDL = """
         FOREIGN KEY (raffle_id) REFERENCES raffle (id) ON DELETE CASCADE
     )"""
 
-POLLS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS polls (             -- 投票（v1 互換: v6 で UI 列を discord_posts へ分離）
-        id         INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id   INTEGER NOT NULL,
-        creator    INTEGER NOT NULL,
-        title      TEXT    NOT NULL,
-        closes     REAL    NOT NULL,          -- 締切（epoch秒）
-        channel_id INTEGER NOT NULL DEFAULT 0,
-        message_id INTEGER NOT NULL DEFAULT 0,
-        adj_yes    INTEGER NOT NULL DEFAULT 0, -- 票の書き換えで足した数（表示 = 本物の票 + これ）
-        adj_no     INTEGER NOT NULL DEFAULT 0,
-        rigs       INTEGER NOT NULL DEFAULT 0, -- 書き換えられた回数
-        status     TEXT    NOT NULL DEFAULT 'open'   -- open / closed
-    )"""
 
 POLLS_DDL = """
     CREATE TABLE IF NOT EXISTS polls (             -- 投票（/投票。誰でも作れる賛成・反対の二択）
@@ -259,23 +172,6 @@ POLL_VOTES_DDL = """
         FOREIGN KEY (poll_id) REFERENCES polls (id) ON DELETE CASCADE
     )"""
 
-STREAMS_V1_DDL = """
-    CREATE TABLE IF NOT EXISTS streams (           -- 配信（v1 互換: v6 で UI/VC 列を分離）
-        id               INTEGER PRIMARY KEY AUTOINCREMENT,
-        guild_id         INTEGER NOT NULL,
-        streamer         INTEGER NOT NULL,
-        title            TEXT    NOT NULL,
-        url              TEXT    NOT NULL DEFAULT '',
-        channel_id       INTEGER NOT NULL DEFAULT 0,
-        message_id       INTEGER NOT NULL DEFAULT 0,
-        started          REAL    NOT NULL,
-        ends             REAL    NOT NULL,          -- これを過ぎたら見回りで自動で閉じる（epoch秒）
-        tips             INTEGER NOT NULL DEFAULT 0, -- スパチャの合計（配信者が受け取った額）
-        tip_count        INTEGER NOT NULL DEFAULT 0,
-        status           TEXT    NOT NULL DEFAULT 'live',  -- live / ended
-        voice_channel_id INTEGER NOT NULL DEFAULT 0, -- 配信している場所（Discord のボイスチャンネル。なければ 0）
-        created_vc       INTEGER NOT NULL DEFAULT 0  -- 1 なら Bot が作った VC（配信を閉じたら消す）
-    )"""
 
 STREAMS_DDL = """
     CREATE TABLE IF NOT EXISTS streams (           -- 配信（/配信。UI・VC 情報は子表へ分離）
@@ -291,17 +187,6 @@ STREAMS_DDL = """
         status    TEXT    NOT NULL DEFAULT 'live' CHECK (status IN ('live', 'ended'))
     )"""
 
-STREAM_ROUNDS_V7_DDL = """
-    CREATE TABLE IF NOT EXISTS stream_rounds (     -- 配信の勝負（v7 互換: v8 で (stream_id, round_no) 複合キー化・guild_id 除去）
-        id        INTEGER PRIMARY KEY AUTOINCREMENT,
-        stream_id INTEGER NOT NULL,
-        guild_id  INTEGER NOT NULL,
-        label     TEXT    NOT NULL,
-        status    TEXT    NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'locked', 'win', 'lose', 'void')),
-        created   REAL    NOT NULL,
-        settled   REAL    NOT NULL DEFAULT 0,
-        FOREIGN KEY (stream_id) REFERENCES streams (id) ON DELETE CASCADE
-    )"""
 
 STREAM_ROUNDS_DDL = """
     CREATE TABLE IF NOT EXISTS stream_rounds (     -- 配信の勝負（勝敗の賭けの1回分）
@@ -315,15 +200,6 @@ STREAM_ROUNDS_DDL = """
         FOREIGN KEY (stream_id) REFERENCES streams (id) ON DELETE CASCADE
     )"""
 
-STREAM_BETS_V7_DDL = """
-    CREATE TABLE IF NOT EXISTS stream_bets (       -- 配信の勝負への賭け（v7 互換: v8 で (stream_id, round_no, user_id) へ移行）
-        round_id INTEGER NOT NULL,
-        user_id  INTEGER NOT NULL,
-        side     TEXT    NOT NULL CHECK (side IN ('win', 'lose')),
-        amount   INTEGER NOT NULL CHECK (amount > 0),
-        PRIMARY KEY (round_id, user_id),
-        FOREIGN KEY (round_id) REFERENCES stream_rounds (id) ON DELETE CASCADE
-    )"""
 
 STREAM_BETS_DDL = """
     CREATE TABLE IF NOT EXISTS stream_bets (       -- 配信の勝負への賭け（1人1つの側。同じ側なら足せる）。賭け金は精算まで預かる
