@@ -17,6 +17,7 @@ class CompanyKindContract:
     key: str
     name: str
     yield_rate: float
+    daily_outputs: tuple[float, ...]
     conditions: tuple[CompanyConditionContract, ...]
 
 
@@ -32,6 +33,9 @@ class CompanyCatalogContract:
     storage_days: int
     bankrupt_days: int
     daily_grant: int
+    company_daily_guarantee_mult: float
+    order_bonus_range: tuple[float, float]
+    order_target_mult_range: tuple[float, float]
     stake_min: int
     stake_cap_ratio: float
     dividend_max: float

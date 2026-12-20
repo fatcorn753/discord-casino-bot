@@ -25,6 +25,8 @@ COMPANIES_DDL = """
         ir_day        TEXT NOT NULL DEFAULT '',                                -- お知らせ（IR）を最後に出した日（1日1回。v24）
         flash_on      INTEGER NOT NULL DEFAULT 0 CHECK (flash_on IN (0, 1)),   -- 1 なら決算速報を告知チャンネルへ出す（v24）
         flash_posted_day TEXT NOT NULL DEFAULT '',                             -- 決算速報を投稿済みの締め日（二重投稿防止。v24）
+        grant_day     TEXT NOT NULL DEFAULT '',                                -- 自社基礎保証買取枠を最後に使った日（v38・#348）
+        grant_used    INTEGER NOT NULL DEFAULT 0 CHECK (grant_used >= 0),      -- grant_day に使った自社基礎保証買取枠（v38・#348）
         PRIMARY KEY (guild_id, user_id),
         FOREIGN KEY (guild_id, user_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
@@ -86,10 +88,21 @@ COMPANY_BONDS_DDL = """
         FOREIGN KEY (guild_id, lender_id) REFERENCES accounts (guild_id, user_id) ON DELETE CASCADE
     )"""
 
+TEIAI_ORDERS_DDL = """
+    CREATE TABLE IF NOT EXISTS teiai_orders (      -- 帝愛の注文（日替わり特需の納品進捗・v38・#347/#348）
+        guild_id        INTEGER NOT NULL,
+        day             TEXT    NOT NULL,
+        kind            TEXT    NOT NULL,
+        delivered_stock REAL    NOT NULL DEFAULT 0 CHECK (delivered_stock >= 0),
+        contributors    INTEGER NOT NULL DEFAULT 0 CHECK (contributors >= 0),
+        PRIMARY KEY (guild_id, day, kind)
+    )"""
+
 STATEMENTS: tuple[str, ...] = (
     COMPANIES_DDL,
     COMPANY_STAKES_DDL,
     LIVING_COST_RUNS_DDL,
     COMPANY_BOND_OFFERS_DDL,
     COMPANY_BONDS_DDL,
+    TEIAI_ORDERS_DDL,
 )

@@ -1,15 +1,18 @@
 # 会社（自分だけの会社・事業所。すべて帝愛の子会社）
-# 買取の代金は、まず帝愛物産の買取プールから出る。足りない分は、1日の上限（daily_grant）まで、帝愛が新しく出す
-found_fee: 20000          # 設立時の掛け捨て登記費（帝愛物産の買取プールに入る）
-initial_capital: 80000    # 設立時の資本金（会社資金に入り、会社の資産として数える）
+# 買取の代金は、まず帝愛物産の買取プールから出る。足りない分は、各社の日次基礎保証枠とサーバー全体枠（daily_grant）から帝愛が新しく出す（#348）
+found_fee: 2000           # 設立時の掛け捨て登記費（帝愛物産の買取プールに入る。設立総額 20,000P の 10%）
+initial_capital: 10000    # 設立時の資本金（会社資金に入り、会社の資産として数える。設立総額の 50%）
 name_max: 12              # 社名の長さ
-build_costs: [100000, 200000, 400000, 800000, 1600000]  # 事業所を Lv1〜5 にする建設費（帝愛物産の買取プールに入る）
+build_costs: [8000, 16000, 32000, 64000, 128000]  # 事業所を Lv1〜5 にする建設費（帝愛物産の買取プールに入る）
 upkeep_rate: 0.003        # 1日の維持費（建設費の累計に対して。帝愛物産の買取プールに入る）
 variable_cost_rate: 0.5   # 生産量に比例する変動費（基準買取額 1.0 倍に対する割合。帝愛物産の買取プールへ戻る）
 pinhane_rate: 0.03        # 買取額から、帝愛が引くピンハネ
-storage_days: 3           # 倉庫に置ける量（ふつうの日の生産の、何日分か）。あふれた分は捨てる
+storage_days: 3           # 倉庫に置ける量（ふつうの日の生産の、何日分か）。満庫時は生産と変動費を自動停止する
 bankrupt_days: 7          # 維持費・変動費を払えない赤字の日が、この日数続くと倒産
-daily_grant: 3000         # 買取プールが足りないとき、帝愛が新しく出す買取代金の、1日の上限（サーバー全体で）
+daily_grant: 10000        # 買取プール・各社保証枠を超えた超過/特需買取に、帝愛が新しく出す1日の上限（サーバー全体で）
+company_daily_guarantee_mult: 1.5  # 各社の1日あたり基礎保証買取枠（基準日産に対する倍率。他社の早押しで枯れない・#348）
+order_bonus_range: [1.25, 1.40]    # 帝愛の注文（日替わり特需・#347/#348）の買取価格ボーナス倍率
+order_target_mult_range: [2.0, 3.0] # 帝愛の注文の目標納品量（対象業種 Lv1 基準日産に対する倍率）
 
 # ほかの人の会社への出資（#71。新規受付は終了し、既存の出資のみ配当を維持）
 stake_min: 1000           # 1回の出資の最低額
@@ -21,7 +24,7 @@ bond_min_amount: 1000           # 1回の引受の最低額
 bond_min_term_days: 3           # 満期期間の下限（日）
 bond_max_term_days: 7           # 満期期間の上限（日）
 bond_liquid_term_max_days: 3    # B/S で流動資産（短期会社債）に区分する契約期間の上限（日）
-bond_cap_ratio: 1.0             # 1社の未償還社債元本の上限（建設費累計に対する倍率）
+bond_cap_ratio: 2.0             # 1社の未償還社債元本の上限（建設費累計に対する倍率。Lv1=16,000P で Lv2 増築費と同額）
 bond_base_rate_max: 0.03        # 基礎利率（満期合計）の上限（3%）
 bond_bonus_rate_max: 0.20       # 業績連動ボーナス率（期間中の出荷売上に対する割合）の上限（20%）
 bond_bonus_cap_ratio: 0.10      # 業績連動ボーナスの上限（元本に対する倍率: +10%）
@@ -39,12 +42,13 @@ diversity_cap: 0.15             # 多様性シナジーの上限（+15%）
 ir_fee: 1000                    # 1回のお知らせの広報費（会社資金から。帝愛物産の買取プールに入る）
 ir_body_max: 200                # お知らせの本文の長さ
 
-# 事業所の種類。yield_rate は、1日の生産（買取価格 1.0 倍のときの額。建設費の累計に対して）。
-# conditions は日替わりの状態。weight の比で選ばれ、その日の生産量（yield_mult）と買取価格（price_lo〜price_hi）を決める
+# 事業所の種類。daily_outputs は Lv1〜5 ごとの1日基準生産（収穫逓減テーブル・#348）。
+# yield_rate は表示・互換用の基準指標。conditions は日替わりの状態。
 kinds:
   - key: farm
     name: "農場"
     yield_rate: 0.036
+    daily_outputs: [1100, 1980, 3100, 4450, 6050]
     conditions:
       - {key: sunny,   weight: 40, yield_mult: 1.0, price_lo: 0.9, price_hi: 1.1}
       - {key: rain,    weight: 20, yield_mult: 1.3, price_lo: 0.8, price_hi: 1.0}
@@ -55,11 +59,13 @@ kinds:
   - key: mine
     name: "採掘場"
     yield_rate: 0.048
+    daily_outputs: [1400, 2500, 3900, 5600, 7600]
     conditions:
       - {key: steady,  weight: 1,  yield_mult: 1.0, price_lo: 0.9, price_hi: 1.1}
   - key: fishery
     name: "漁業"
     yield_rate: 0.042
+    daily_outputs: [1250, 2250, 3500, 5050, 6850]
     conditions:
       - {key: fair,  weight: 45, yield_mult: 1.0, price_lo: 0.9, price_hi: 1.1}
       - {key: haul,  weight: 15, yield_mult: 1.5, price_lo: 0.7, price_hi: 0.9}

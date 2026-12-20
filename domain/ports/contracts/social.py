@@ -547,6 +547,11 @@ class CompanyView(CompanyRow):
     open_bond_offer: "CompanyBondOfferView | None"  # 募集中の会社債枠（無ければ None）
     withdrawable: int  # 社長が引き出せる額
     ir_done_today: bool  # 今日もうお知らせ（IR）を出したか
+    own_grant_left: NotRequired[int]  # きょうの自社基礎保証買取枠の残り（#348）
+    storage_full: NotRequired[bool]  # 倉庫が満杯で生産・変動費が自動停止中か（#348）
+    order_kind: NotRequired[str]  # 本日の帝愛の注文の対象業種（#347/#348）
+    order_bonus_mult: NotRequired[float]  # 本日の帝愛の注文の高値倍率
+    order_remaining: NotRequired[int]  # 本日の帝愛の注文の残り目標額（1.0倍換算）
 
 
 class CompanyShipResult(TypedDict):

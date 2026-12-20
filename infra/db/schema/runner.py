@@ -9,8 +9,9 @@ from infra.db.schema.ddl import create_all_tables
 from infra.db.schema.invariants import capture_invariants, verify_invariants
 from infra.db.schema.migrations_v36 import migrate_v35_to_v36
 from infra.db.schema.migrations_v37 import migrate_v36_to_v37
+from infra.db.schema.migrations_v38 import migrate_v37_to_v38
 
-CURRENT_SCHEMA_VERSION = 37
+CURRENT_SCHEMA_VERSION = 38
 MIN_SUPPORTED_SCHEMA_VERSION = 35
 
 
@@ -49,6 +50,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=37,
         name="v36_to_v37_market_event_book",
         fn=migrate_v36_to_v37,
+    ),
+    MigrationStep(
+        version=38,
+        name="v37_to_v38_company_guarantee_and_orders",
+        fn=migrate_v37_to_v38,
     ),
 )
 

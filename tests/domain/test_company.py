@@ -158,7 +158,8 @@ def test_ship_sells_stock_at_todays_price_from_the_house_account(eco):
 
 
 def test_ship_is_limited_by_the_house_budget(eco, monkeypatch):
-    monkeypatch.setattr(co, "DAILY_GRANT", 0)  # 買取枠なし（買取プールだけ）
+    monkeypatch.setattr(co, "DAILY_GRANT", 0)  # 全体買取枠なし
+    monkeypatch.setattr(co, "COMPANY_DAILY_GUARANTEE_MULT", 0.0)  # 自社保証枠もなし（買取プールだけ）
     found(eco)
     later = NOON + DAY / 2
     eco.company.company_get(U, later)  # 先に日次精算（維持費・変動費のプール入金）を済ませる
@@ -173,6 +174,7 @@ def test_ship_is_limited_by_the_house_budget(eco, monkeypatch):
 
 def test_daily_grant_covers_the_shortfall_up_to_the_cap_and_resets_next_day(eco, monkeypatch):
     monkeypatch.setattr(co, "DAILY_GRANT", 300)
+    monkeypatch.setattr(co, "COMPANY_DAILY_GUARANTEE_MULT", 0.0)
     found(eco)
     t = NOON + DAY / 2
     eco.company.company_get(U, t)  # 先に日次精算を済ませる
@@ -190,8 +192,10 @@ def test_daily_grant_covers_the_shortfall_up_to_the_cap_and_resets_next_day(eco,
     assert ok and r["paid"] == 300  # 日が変わると、買取枠が戻る
 
 
-def test_company_operations_never_create_pelica_while_the_house_can_pay(eco):
+def test_company_operations_never_create_pelica_while_the_house_can_pay(eco, monkeypatch):
     """個人の残高・会社資金・買取プール・銀行の現金の合計は、買取プールで払える間は、会社の操作では増えない。"""
+    monkeypatch.setattr(co, "DAILY_GRANT", 0)
+    monkeypatch.setattr(co, "COMPANY_DAILY_GUARANTEE_MULT", 0.0)
 
     def total():
         c = eco.company.company_get(U, t) or {"funds": 0}
@@ -224,7 +228,8 @@ def test_upgrade_spends_company_funds_and_raises_output(eco):
     assert eco.company.company_upgrade(U, NOON) == (True, 2)
     c = eco.company.company_get(U, NOON)
     assert c["funds"] == co.INITIAL_CAPITAL and c["invested"] == co.invested(2) and house(eco) == budget + cost
-    assert c["daily_output"] == pytest.approx(co.invested(2) * co.KINDS["mine"].yield_rate)
+    assert c["daily_output"] == pytest.approx(co.daily_output("mine", 2))
+    assert c["daily_output"] > co.daily_output("mine", 1)
 
 
 def test_upgrade_stops_at_max_level(eco):
@@ -264,7 +269,7 @@ def test_upkeep_is_charged_each_day_from_company_funds(eco):
 def test_three_unpaid_days_bankrupt_the_company_but_not_the_person(eco):
     found(eco)
     eco.company.company_withdraw(U, None, NOON)  # 資本金を引き出して空にする
-    eco.company.company_invest(U, 100, NOON)  # 維持費＋変動費1日分にも足りない
+    eco.company.company_invest(U, 10, NOON)  # 維持費1日分にも足りない
     personal = eco.wallet.balance(U)
     days = co.BANKRUPT_DAYS
     assert eco.company.company_get(U, NOON + (days - 1) * DAY)["unpaid_days"] == days - 1
@@ -348,8 +353,12 @@ def test_every_kind_has_texts_and_a_net_yield_between_farm_and_mine():
     fish_r = company_mod.expected_daily_net_rate("fishery")
     mine_r = company_mod.expected_daily_net_rate("mine")
     assert farm_r < fish_r < mine_r
-    assert abs(farm_r - 0.0149) < 0.0015  # 変更前 約 1.49% / 日 と同水準
-    assert abs(mine_r - 0.0203) < 0.0015  # 変更前 約 2.03% / 日 と同水準
+    # #348: Lv1 期待日純利はデイリー(200P)を上回り、Lv5 にかけて収穫逓減（投資効率は逓減）する
+    mine_p1 = company_mod.expected_daily_net_profit("mine", 1)
+    mine_p5 = company_mod.expected_daily_net_profit("mine", 5)
+    assert 500 <= mine_p1 <= 750
+    assert 2500 <= mine_p5 <= 3100
+    assert company_mod.expected_daily_net_rate("mine", 1) > company_mod.expected_daily_net_rate("mine", 5)
 
 
 def _seed_legacy_stake(eco, investor: int, owner: int, amount: int) -> None:
@@ -391,8 +400,12 @@ def test_company_valuation_splits_funds_build_cost_and_stakes(eco):
 
 
 def test_dividend_split_and_stake_values_are_pure_math():
-    assert co.dividend_split(10_000, 0.2, {V: 3000, W: 1000}) == {V: 1500, W: 500}
-    assert co.dividend_split(10_000, 0.9, {V: 1}) == {V: int(10_000 * co.DIVIDEND_MAX)}  # 上限で止まる
+    # #348: デフォルトは変動費控除後の概算利益（50%）ベースで配当する
+    assert co.dividend_split(10_000, 0.2, {V: 3000, W: 1000}) == {V: 750, W: 250}
+    assert co.dividend_split(10_000, 0.2, {V: 3000, W: 1000}, net_based=False) == {V: 1500, W: 500}
+    assert co.dividend_split(10_000, 0.9, {V: 1}) == {
+        V: int(co.dividend_base(10_000) * co.DIVIDEND_MAX)
+    }  # 上限で止まる
     assert co.dividend_split(10_000, 0.0, {V: 1}) == {} and co.dividend_split(10_000, 0.3, {}) == {}
     assert co.stake_values(500_000, {}) == (500_000, {})
     assert co.stake_values(500_000, {V: 100_000}) == (400_000, {V: 100_000})  # 二重に数えない
@@ -459,8 +472,8 @@ def test_bankruptcy_of_the_company_wipes_the_stakes(eco):
     found(eco)
     rich(eco, V)
     _seed_legacy_stake(eco, V, U, 20_000)
-    # 出資者のお金は引き出せないので、維持費で会社資金を使い切って倒産するまで待つ
-    far = NOON + DAY * 400
+    # 満庫時は維持費のみで減少するため、維持費で会社資金を使い切って倒産するまで待つ
+    far = NOON + DAY * 1500
     eco.company.company_settle_all(far)
     assert eco.company.company_get(U, far) is None
     assert eco.company.stake_holdings(V, far) == []
@@ -478,40 +491,40 @@ def test_company_bond_offer_buy_bonus_and_maturity_repay(eco):
 
     # 条件バリデーション
     assert eco.company.company_bond_offer(U, 500, 3, 0.02, 0.10, NOON)[1].code == "company_bond_min"
-    assert eco.company.company_bond_offer(U, 50_000, 2, 0.02, 0.10, NOON)[1].code == "company_bond_term_range"
-    assert eco.company.company_bond_offer(U, 50_000, 8, 0.02, 0.10, NOON)[1].code == "company_bond_term_range"
-    assert eco.company.company_bond_offer(U, 50_000, 3, 0.05, 0.10, NOON)[1].code == "company_bond_base_rate_range"
-    assert eco.company.company_bond_offer(U, 50_000, 3, 0.02, 0.30, NOON)[1].code == "company_bond_bonus_rate_range"
+    assert eco.company.company_bond_offer(U, 10_000, 2, 0.02, 0.10, NOON)[1].code == "company_bond_term_range"
+    assert eco.company.company_bond_offer(U, 10_000, 8, 0.02, 0.10, NOON)[1].code == "company_bond_term_range"
+    assert eco.company.company_bond_offer(U, 10_000, 3, 0.05, 0.10, NOON)[1].code == "company_bond_base_rate_range"
+    assert eco.company.company_bond_offer(U, 10_000, 3, 0.02, 0.30, NOON)[1].code == "company_bond_bonus_rate_range"
     assert eco.company.company_bond_offer(U, 150_000, 3, 0.02, 0.10, NOON)[1].code == "company_bond_cap"
 
-    ok, offer = eco.company.company_bond_offer(U, 50_000, 3, 0.02, 0.20, NOON)
-    assert ok and offer["remaining"] == 50_000
-    assert eco.company.company_bond_offer(U, 10_000, 3, 0.01, 0.0, NOON)[1].code == "company_bond_offer_exists"
+    ok, offer = eco.company.company_bond_offer(U, 10_000, 3, 0.02, 0.20, NOON)
+    assert ok and offer["remaining"] == 10_000
+    assert eco.company.company_bond_offer(U, 5_000, 3, 0.01, 0.0, NOON)[1].code == "company_bond_offer_exists"
 
     # 引受バリデーション（自己引受・min_games 未満）
-    assert eco.company.company_bond_buy(U, U, 10_000, NOON)[1].code == "company_bond_self"
+    assert eco.company.company_bond_buy(U, U, 5_000, NOON)[1].code == "company_bond_self"
     rich(eco, W)
-    assert eco.company.company_bond_buy(W, U, 10_000, NOON)[1].code == "company_bond_min_games"
+    assert eco.company.company_bond_buy(W, U, 5_000, NOON)[1].code == "company_bond_min_games"
 
-    # V が 50,000 引受（満額で募集 filled）
+    # V が 10,000 引受（満額で募集 filled）
     v_before = eco.wallet.balance(V)
-    ok, bought = eco.company.company_bond_buy(V, U, 50_000, NOON)
-    assert ok and bought["principal"] == 50_000 and bought["base_interest"] == 1_000
-    assert eco.wallet.balance(V) == v_before - 50_000
+    ok, bought = eco.company.company_bond_buy(V, U, 10_000, NOON)
+    assert ok and bought["principal"] == 10_000 and bought["base_interest"] == 200
+    assert eco.wallet.balance(V) == v_before - 10_000
     assert eco.company.company_bond_offers_open(NOON) == []
 
-    # 引き出し制限: 社債引当分（元本 50,000 + 基礎利息 1,000 = 51,000）は引き出せない
+    # 引き出し制限: 社債引当分（元本 10,000 + 基礎利息 200 = 10,200）は引き出せない
     c = eco.company.company_get(U, NOON)
-    assert c["funds"] == co.INITIAL_CAPITAL + 50_000
-    assert c["bonds_principal"] == 50_000 and c["bonds_owed"] == 51_000
-    assert c["withdrawable"] == c["funds"] - 51_000
+    assert c["funds"] == co.INITIAL_CAPITAL + 10_000
+    assert c["bonds_principal"] == 10_000 and c["bonds_owed"] == 10_200
+    assert c["withdrawable"] == c["funds"] - 10_200
 
     # 出荷で業績連動ボーナスが積み上がる
     t1 = NOON + DAY
     ok_ship, ship = eco.company.company_ship(U, t1)
     assert ok_ship and ship["paid"] > 0
     [holding] = eco.company.company_bond_holdings(V, t1)
-    assert holding["accrued_bonus"] == min(co.bond_bonus_cap(50_000), int(ship["paid"] * 0.20))
+    assert holding["accrued_bonus"] == min(co.bond_bonus_cap(10_000), int(ship["paid"] * 0.20))
     assert holding["accrued_bonus"] > 0
 
     # B/S: 3日社債は流動資産（company_bonds_short）、社長側の会社評価から未償還残高が控除される
@@ -525,8 +538,8 @@ def test_company_bond_offer_buy_bonus_and_maturity_repay(eco):
     due = NOON + 3 * DAY + 1
     assert eco.company.company_get(U, due) is not None
     assert eco.company.company_bond_holdings(V, due) == []
-    want_total = 50_000 + 1_000 + holding["accrued_bonus"]
-    assert eco.wallet.balance(V) == v_before - 50_000 + want_total
+    want_total = 10_000 + 200 + holding["accrued_bonus"]
+    assert eco.wallet.balance(V) == v_before - 10_000 + want_total
     kinds = {
         r[0] for r in eco.db.conn.execute("SELECT kind FROM ledger WHERE guild_id=? AND user_id=?", (G, V)).fetchall()
     }
@@ -539,18 +552,18 @@ def test_company_bond_overdue_default_and_bs_long_term(eco):
     eco.company.company_withdraw(U, None, NOON)  # 初期資本金を空にする
     rich(eco, V)
     _seed_played(eco, V, games=5)
-    assert eco.company.company_bond_offer(U, 40_000, 5, 0.02, 0.0, NOON)[0]
-    assert eco.company.company_bond_buy(V, U, 40_000, NOON)[0]
+    assert eco.company.company_bond_offer(U, 10_000, 5, 0.02, 0.0, NOON)[0]
+    assert eco.company.company_bond_buy(V, U, 10_000, NOON)[0]
 
     # 5日社債は固定資産（company_bonds_long）
     parts = {uid: p for uid, _t, p in eco.assets.net_assets(None, NOON)}
-    assert parts[V]["company_bonds_long"] == 40_800 and parts[V]["company_bonds_short"] == 0
+    assert parts[V]["company_bonds_long"] == 10_200 and parts[V]["company_bonds_short"] == 0
 
-    # 会社資金を減らして満期返済不能にする（例: 建設費に相当する 30,000 だけ残す）
+    # 会社資金を減らして満期返済不能にする（3,000 だけ残す）
     with eco.db.tx():
-        eco.db.conn.execute("UPDATE companies SET funds = 10000 WHERE guild_id=? AND user_id=?", (G, U))
+        eco.db.conn.execute("UPDATE companies SET funds = 3000 WHERE guild_id=? AND user_id=?", (G, U))
 
-    # 満期到来（+5日）で 10,000 のみ返済され、残りは延滞
+    # 満期到来（+5日）で 3,000 未満のみ返済され、残りは延滞
     due = NOON + 5 * DAY + 1
     assert eco.company.company_get(U, due) is not None
     [b] = eco.company.company_bond_holdings(V, due)
@@ -569,28 +582,28 @@ def test_company_bond_protects_from_president_seizure_and_seizes_on_lender_bankr
     found(eco)
     rich(eco, V)
     _seed_played(eco, V, games=5)
-    assert eco.company.company_bond_offer(U, 50_000, 3, 0.02, 0.0, NOON)[0]
-    assert eco.company.company_bond_buy(V, U, 50_000, NOON)[0]
-    # 会社資金 = 80,000 + 50,000 = 130,000、社債残高 = 51,000 → 差押え可能額は 79,000 まで
+    assert eco.company.company_bond_offer(U, 10_000, 3, 0.02, 0.0, NOON)[0]
+    assert eco.company.company_bond_buy(V, U, 10_000, NOON)[0]
+    # 会社資金 = 10,000 + 10,000 = 20,000、社債残高 = 10,200 → 差押え可能額は 9,800 まで
     with eco.db.tx():
-        taken = eco.company._company_take_for(G, U, 120_000)
-    assert taken == 79_000
-    assert eco.company.company_get(U, NOON)["funds"] == 51_000
+        taken = eco.company._company_take_for(G, U, 15_000)
+    assert taken == 9_800
+    assert eco.company.company_get(U, NOON)["funds"] == 10_200
 
-    # 社長個人の自己破産時、残った 51,000 は全額社債権者 V へ優先弁済され、社長破産財団へは 0
+    # 社長個人の自己破産時、残った 10,200 は全額社債権者 V へ優先弁済され、社長破産財団へは 0
     v_before = eco.wallet.balance(V)
     with eco.db.tx():
         left = eco.company._company_dissolve_for(G, U)
-    assert left == 0 and eco.wallet.balance(V) == v_before + 51_000
+    assert left == 0 and eco.wallet.balance(V) == v_before + 10_200
 
     # 貸し手個人の自己破産: 保有社債が SEIZE_RATE で換金回収され status='seized'
     rich(eco, U)
     assert eco.company.company_found(U, "再起商事", "mine", NOON)[0]
-    assert eco.company.company_bond_offer(U, 20_000, 3, 0.0, 0.0, NOON)[0]
-    assert eco.company.company_bond_buy(V, U, 20_000, NOON)[0]
+    assert eco.company.company_bond_offer(U, 10_000, 3, 0.0, 0.0, NOON)[0]
+    assert eco.company.company_bond_buy(V, U, 10_000, NOON)[0]
     with eco.db.tx():
         seized_val = eco.company._seize_held_bonds_for(G, V)
-    assert seized_val == int(20_000 * teiai.SEIZE_RATE)
+    assert seized_val == int(10_000 * teiai.SEIZE_RATE)
     assert eco.company.company_bond_holdings(V, NOON) == []
 
 
@@ -727,10 +740,10 @@ def test_company_list_orders_by_level_then_stakes_and_shows_open_bond_offer(eco)
 
     assert eco.company.company_invest(U, 500_000, NOON)[0]  # 増築の費用を会社資金へ
     assert eco.company.company_upgrade(U, NOON)[0]
-    assert eco.company.company_bond_offer(U, 50_000, 3, 0.02, 0.10, NOON)[0]
+    assert eco.company.company_bond_offer(U, 30_000, 3, 0.02, 0.10, NOON)[0]
     rows = eco.company.company_list(NOON)
     assert [r["owner_id"] for r in rows] == [U, V]  # Lv が高い方が先
-    assert rows[0]["level"] == 2 and rows[0]["bond_remaining"] == 50_000 and rows[1]["bond_remaining"] == 0
+    assert rows[0]["level"] == 2 and rows[0]["bond_remaining"] == 30_000 and rows[1]["bond_remaining"] == 0
     assert rows[0]["name"] == "テスト商事" and rows[0]["dividend_rate"] == 0.0
 
 
