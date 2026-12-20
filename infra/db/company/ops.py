@@ -66,6 +66,11 @@ class CompanyRepo(Base):
         bonds_principal, bonds_owed, bond_holders, bond_overdue = self._bond_obligations(gid, c["user_id"])
         open_offer = self._open_offer_view(gid, c, now)
         paused = bool(c.get("paused", 0))
+        cap = company_mod.storage_cap(c["kind"], c["level"])
+        storage_full = float(c["stock"]) >= cap - 1e-6
+        order, delivered, _ = self._order_progress_for(gid, day)
+        order_rem = max(0.0, order.target_stock - delivered)
+        own_grant_left = self._own_grant_left(c, day)
         view = cast(
             "CompanyView",
             {
@@ -73,9 +78,11 @@ class CompanyRepo(Base):
                 "paused": int(paused),
                 "invested": company_mod.invested(c["level"]),
                 "daily_output": company_mod.daily_output(c["kind"], c["level"]),
-                "storage_cap": company_mod.storage_cap(c["kind"], c["level"]),
+                "storage_cap": cap,
                 "upkeep": company_mod.daily_upkeep(c["level"]),
-                "variable_cost": 0 if paused else company_mod.daily_variable_cost(c["kind"], c["level"], gid, day),
+                "variable_cost": (
+                    0 if (paused or storage_full) else company_mod.daily_variable_cost(c["kind"], c["level"], gid, day)
+                ),
                 "upgrade_cost": company_mod.upgrade_cost(c["level"]),
                 "condition": state.condition.key,
                 "yield_mult": state.yield_mult,
@@ -85,7 +92,12 @@ class CompanyRepo(Base):
                 "active_kinds": active_kinds,
                 "diversity_mult": d_mult,
                 "stock_value": int(c["stock"] * eff_price),
-                "budget": self._budget_for(gid, day),
+                "budget": self._company_budget_for(c, day),
+                "own_grant_left": own_grant_left,
+                "storage_full": storage_full,
+                "order_kind": order.kind,
+                "order_bonus_mult": order.bonus_mult,
+                "order_remaining": int(order_rem),
                 "stakes_total": stakes_total,
                 "stake_cap": company_mod.stake_cap(c["level"]),
                 "investors": len(stakes),
@@ -239,11 +251,27 @@ class CompanyRepo(Base):
             base_price = company_mod.day_state(c["kind"], gid, day).price
             kind_counts, _ = self._guild_industry_stats(gid)
             price = round(base_price * company_mod.crowd_mult(kind_counts.get(c["kind"], 0)), 4)
-            paid, pinhane, left = company_mod.sale(c["stock"], price, self._budget_for(gid, day))
+            order, delivered, _ = self._order_progress_for(gid, day)
+            order_rem = max(0.0, order.target_stock - delivered) if order.kind == c["kind"] else 0.0
+            order_mult = order.bonus_mult if order.kind == c["kind"] else 1.0
+            paid, pinhane, left, order_filled = company_mod.sale_with_order(
+                c["stock"], price, self._company_budget_for(c, day), order_rem, order_mult
+            )
             if paid <= 0:
                 return False, fail("company_no_budget" if int(c["stock"] * price) > 0 else "company_nothing_to_ship")
             from_house = self._house.house_pay_for(gid, paid)
-            self._house.house_grant_use_for(gid, day, paid - from_house)  # 口座で足りない分は、今日の買取枠から
+            shortfall = paid - from_house
+            own_left = self._own_grant_left(c, day)
+            from_own = min(shortfall, own_left)
+            if from_own > 0:
+                prev_used = int(c.get("grant_used", 0)) if c.get("grant_day", "") == day else 0
+                c["grant_day"] = day
+                c["grant_used"] = prev_used + from_own
+            from_shared = shortfall - from_own
+            if from_shared > 0:
+                self._house.house_grant_use_for(gid, day, from_shared)  # プールと自社保証枠を超えた分を全体枠から
+            if order_filled > 0.0:
+                self._record_order_delivery(gid, day, c["kind"], order_filled)
             c["funds"] += paid
             c["stock"] = left
             c["sold_total"] += paid

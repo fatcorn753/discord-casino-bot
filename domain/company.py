@@ -27,7 +27,10 @@ VARIABLE_COST_RATE = _CFG.variable_cost_rate
 PINHANE_RATE = _CFG.pinhane_rate
 STORAGE_DAYS = _CFG.storage_days
 BANKRUPT_DAYS = _CFG.bankrupt_days
-DAILY_GRANT = _CFG.daily_grant  # 帝愛物産の買取プールが足りないとき、帝愛が新しく出す買取代金の、1日の上限
+DAILY_GRANT = _CFG.daily_grant  # 帝愛物産の買取プール・各社保証枠が足りないとき、帝愛が新しく出す買取代金の1日の上限
+COMPANY_DAILY_GUARANTEE_MULT = _CFG.company_daily_guarantee_mult  # 各社1日あたりの基礎保証買取枠倍率（#348）
+ORDER_BONUS_RANGE = _CFG.order_bonus_range  # 帝愛の注文（日替わり特需）の高値倍率レンジ
+ORDER_TARGET_MULT_RANGE = _CFG.order_target_mult_range  # 帝愛の注文の目標納品量倍率レンジ
 STAKE_MIN = _CFG.stake_min  # 1回の出資の最低額
 STAKE_CAP_RATIO = _CFG.stake_cap_ratio  # 1社への出資の合計の上限（建設費の累計に対して）
 DIVIDEND_MAX = _CFG.dividend_max  # 配当率の上限
@@ -67,6 +70,15 @@ class DayState:
         return self.condition.yield_mult
 
 
+@dataclass(frozen=True)
+class TeiaiOrder:
+    """その日の「帝愛の注文」（特定業種向けの日替わり特需オーダー・#347/#348）。"""
+
+    kind: str
+    target_stock: float  # 目標納品量（買取価格 1.0 倍換算の在庫量）
+    bonus_mult: float  # 注文枠内に適用される買取価格のボーナス倍率（例: 1.30 = +30%）
+
+
 def check_name(name: str) -> Outcome[str]:
     """社名が使えるか。(使えるか, 整えた社名か Failure)。メンション・リンク・装飾に使う文字は禁止。"""
     name = name.strip()
@@ -100,8 +112,18 @@ def upgrade_cost(level: int) -> int | None:
 
 
 def daily_output(kind: str, level: int) -> float:
-    """ふつうの日（生産 1.0 倍）の、1日の生産（買取価格 1.0 倍のときの額）。"""
-    return invested(level) * KINDS[kind].yield_rate
+    """ふつうの日（生産 1.0 倍）の、1日の生産（買取価格 1.0 倍のときの額）。
+
+    #348: 建設費累計（invested）への線形比例を切り離し、レベル別の収穫逓減テーブルから算出する。
+    """
+    outputs = KINDS[kind].daily_outputs
+    idx = max(0, min(level - 1, len(outputs) - 1))
+    return float(outputs[idx])
+
+
+def company_daily_guarantee(kind: str, level: int) -> int:
+    """1社あたり1日に最低限保証される自社専用の買取枠（#348: 他社の早押しで枯れない）。"""
+    return int(daily_output(kind, level) * COMPANY_DAILY_GUARANTEE_MULT)
 
 
 def storage_cap(kind: str, level: int) -> float:
@@ -122,13 +144,26 @@ def daily_variable_cost(kind: str, level: int, guild_id: int, day: str) -> int:
     return int(daily_output(kind, level) * day_state(kind, guild_id, day).yield_mult * VARIABLE_COST_RATE)
 
 
-def expected_daily_net_rate(kind: str) -> float:
-    """その業種の期待純益率（建設費累計に対する 1 日あたりの純益率）。"""
+def variable_cost_for_produced(produced: float) -> int:
+    """実際に倉庫へ積み上がった生産量 produced に対する変動費（満庫で溢れた分には課さない・#348）。"""
+    return int(max(0.0, produced) * VARIABLE_COST_RATE)
+
+
+def expected_daily_net_profit(kind: str, level: int = 1) -> float:
+    """その業種・レベルの期待日次純利益（ペリカ/日。通常相場・ピンハネ・変動費・維持費控除後）。"""
     k = KINDS[kind]
     total_w = sum(c.weight for c in k.conditions)
     exp_rev = sum(c.weight * c.yield_mult * ((c.price_lo + c.price_hi) / 2) for c in k.conditions) / total_w
     exp_ym = sum(c.weight * c.yield_mult for c in k.conditions) / total_w
-    return k.yield_rate * (exp_rev * (1 - PINHANE_RATE) - exp_ym * VARIABLE_COST_RATE) - UPKEEP_RATE
+    return daily_output(kind, level) * (exp_rev * (1 - PINHANE_RATE) - exp_ym * VARIABLE_COST_RATE) - daily_upkeep(
+        level
+    )
+
+
+def expected_daily_net_rate(kind: str, level: int = 1) -> float:
+    """その業種・レベルの期待純益率（建設費累計に対する 1 日あたりの純益率）。"""
+    inv = invested(level)
+    return expected_daily_net_profit(kind, level) / inv if inv > 0 else 0.0
 
 
 def day_of(ts: float, tz_hours: float) -> str:
@@ -207,6 +242,49 @@ def sale(stock: float, price: float, budget: int) -> tuple[int, int, float]:
     return paid, sold_gross - paid, stock * (1 - fraction)
 
 
+def daily_order(guild_id: int, day: str) -> TeiaiOrder:
+    """その日の「帝愛の注文」（特定業種への日替わり特需・#347/#348）。サーバーと日付から決定論的に決まる。"""
+    rng = random.Random(f"company:order:{guild_id}:{day}")
+    kind_keys = tuple(KINDS.keys())
+    kind = rng.choice(kind_keys)
+    mult = round(rng.uniform(*ORDER_TARGET_MULT_RANGE), 2)
+    bonus = round(rng.uniform(*ORDER_BONUS_RANGE), 2)
+    target_stock = round(daily_output(kind, 1) * mult, 2)
+    return TeiaiOrder(kind=kind, target_stock=target_stock, bonus_mult=bonus)
+
+
+def sale_with_order(
+    stock: float,
+    price: float,
+    budget: int,
+    order_remaining_stock: float = 0.0,
+    order_bonus_mult: float = 1.0,
+) -> tuple[int, int, float, float]:
+    """帝愛の注文（残枠 order_remaining_stock、高値倍率 order_bonus_mult）を織り込んだ出荷計算。
+
+    戻り値: (会社に入る額, ピンハネ, 残る在庫, 注文枠に充当された在庫量)。
+    注文枠が 0 以下または倍率 <= 1.0 なら通常の sale() と完全に一致する。
+    """
+    if stock <= 0 or price <= 0:
+        return 0, 0, stock, 0.0
+    if order_remaining_stock <= 0.0 or order_bonus_mult <= 1.0:
+        paid, pinhane, left = sale(stock, price, budget)
+        return paid, pinhane, left, 0.0
+    order_part = min(stock, order_remaining_stock)
+    normal_part = max(0.0, stock - order_part)
+    gross = int(order_part * price * order_bonus_mult + normal_part * price)
+    net = gross - int(gross * PINHANE_RATE)
+    if net <= 0:
+        return 0, 0, stock, 0.0
+    if net <= budget:
+        return net, gross - net, 0.0, order_part
+    fraction = budget / net
+    sold_gross = int(gross * fraction)
+    paid = min(budget, sold_gross - int(sold_gross * PINHANE_RATE))
+    sold_stock = stock * fraction
+    return paid, sold_gross - paid, stock - sold_stock, min(order_part, sold_stock)
+
+
 # ---------------------------------------------------------------------- #
 # ほかの人の会社への出資（#71）
 # ---------------------------------------------------------------------- #
@@ -215,10 +293,20 @@ def stake_cap(level: int) -> int:
     return int(invested(level) * STAKE_CAP_RATIO)
 
 
-def dividend_split(paid: int, rate: float, stakes: dict[int, int]) -> dict[int, int]:
-    """出荷の買取代金 paid のうち rate を、出資額の比で出資者に配る。端数は切り捨て（会社に残る）。"""
+def dividend_base(paid: int) -> int:
+    """配当の算定基礎となる概算利益（買取代金から変動費相当分を控除・#348）。"""
+    return int(max(0, paid) * (1.0 - VARIABLE_COST_RATE))
+
+
+def dividend_split(paid: int, rate: float, stakes: dict[int, int], *, net_based: bool = True) -> dict[int, int]:
+    """出荷の買取代金 paid から配当を算出し、出資額の比で出資者に配る。端数は切り捨て（会社に残る）。
+
+    #348: デフォルト（net_based=True）では変動費控除後の概算利益 dividend_base(paid) に配当率を掛け、
+    粗売上配当による社長側の赤字圧迫を防ぐ。
+    """
     total = sum(stakes.values())
-    pool = int(paid * max(0.0, min(DIVIDEND_MAX, rate)))
+    base = dividend_base(paid) if net_based else paid
+    pool = int(base * max(0.0, min(DIVIDEND_MAX, rate)))
     if pool <= 0 or total <= 0:
         return {}
     out = {uid: pool * amt // total for uid, amt in stakes.items()}

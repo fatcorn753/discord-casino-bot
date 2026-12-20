@@ -77,7 +77,7 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         self._conn.execute(
             "UPDATE companies SET kind=?, level=?, funds=?, stock=?, stock_ts=?, upkeep_day=?, unpaid_days=?, "
             "sold_total=?, paused=?, capital_grant_notified=?, day_sales=?, day_costs=?, close_day=?, close_sales=?, "
-            "close_profit=?, ir_day=? WHERE guild_id=? AND user_id=?",
+            "close_profit=?, ir_day=?, grant_day=?, grant_used=? WHERE guild_id=? AND user_id=?",
             (
                 c["kind"],
                 c["level"],
@@ -95,6 +95,8 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
                 c.get("close_sales", 0),
                 c.get("close_profit", 0),
                 c.get("ir_day", ""),
+                c.get("grant_day", ""),
+                int(c.get("grant_used", 0)),
                 c["guild_id"],
                 c["user_id"],
             ),
@@ -247,27 +249,42 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
             return True
         gid = c["guild_id"]
         paused = bool(c.get("paused", 0))
+        prev_stock = float(c["stock"])
+        cap = company_mod.storage_cap(c["kind"], c["level"])
+        diversity = 1.0
         if not paused:
             _, active_kinds = self._guild_industry_stats(gid)
+            diversity = company_mod.diversity_mult(active_kinds)
             c["stock"] = company_mod.produce(
                 c["kind"],
                 c["level"],
                 gid,
-                c["stock"],
+                prev_stock,
                 c["stock_ts"],
                 now,
                 self._tz_hours,
-                diversity=company_mod.diversity_mult(active_kinds),
+                diversity=diversity,
             )
         c["stock_ts"] = max(c["stock_ts"], now)
         self._expire_offers_for(gid, now, c["user_id"])
         has_overdue = self._settle_due_bonds(c, now)
         today = company_mod.day_of(now, self._tz_hours)
         fee = company_mod.daily_upkeep(c["level"])
+        sim_stock = prev_stock
         while c["upkeep_day"] < today:
             _close_day(c)
             c["upkeep_day"] = company_mod.next_day(c["upkeep_day"])
-            var_cost = 0 if paused else company_mod.daily_variable_cost(c["kind"], c["level"], gid, c["upkeep_day"])
+            if paused or sim_stock >= cap - 1e-6:
+                var_cost = 0
+            else:
+                day_prod = (
+                    company_mod.daily_output(c["kind"], c["level"])
+                    * company_mod.day_state(c["kind"], gid, c["upkeep_day"]).yield_mult
+                )
+                room = max(0.0, cap - sim_stock)
+                produced_day = min(room, day_prod)
+                var_cost = company_mod.variable_cost_for_produced(produced_day)
+                sim_stock = min(cap, sim_stock + day_prod * diversity)
             day_cost = fee + var_cost
             if c["funds"] >= day_cost:
                 c["funds"] -= day_cost
@@ -315,6 +332,40 @@ class CompanyRepo(ScopedRepo, ICompanyRepo):
         return int(v) if v is not None else 0
 
     def _budget_for(self, guild_id: int, day: str) -> int:
-        """帝愛物産の買取予算（買取プールの残高と、今日の買取枠の残り）。"""
+        """帝愛物産のサーバー共通買取予算（買取プールの残高と、今日の全体買取枠の残り）。"""
         grant = self._house.house_grant_left_for(guild_id, day, company_mod.DAILY_GRANT)
         return self._house.house_balance_for(guild_id) + grant
+
+    def _own_grant_left(self, c: dict[str, Any], day: str) -> int:
+        """この会社の、きょうの自社基礎保証買取枠の残り（#348: 他社の早押しで枯れない）。"""
+        if c["kind"] == fund_mod.FUND_KIND:
+            return 0
+        used = int(c.get("grant_used", 0)) if c.get("grant_day", "") == day else 0
+        return max(0, company_mod.company_daily_guarantee(c["kind"], c["level"]) - used)
+
+    def _company_budget_for(self, c: dict[str, Any], day: str) -> int:
+        """この会社が今日出荷に使える買取予算（サーバー共通予算 + 自社基礎保証枠の残り）。"""
+        return self._budget_for(c["guild_id"], day) + self._own_grant_left(c, day)
+
+    def _order_progress_for(self, guild_id: int, day: str) -> tuple[company_mod.TeiaiOrder, float, int]:
+        """その日の「帝愛の注文」と、現在の (納品済み在庫量, 協力社数) を返す（#347/#348）。"""
+        order = company_mod.daily_order(guild_id, day)
+        row = self._one(
+            "SELECT delivered_stock, contributors FROM teiai_orders WHERE guild_id=? AND day=? AND kind=?",
+            (guild_id, day, order.kind),
+        )
+        if row is None:
+            return order, 0.0, 0
+        return order, float(row["delivered_stock"]), int(row["contributors"])
+
+    def _record_order_delivery(self, guild_id: int, day: str, kind: str, filled_stock: float) -> None:
+        if filled_stock <= 0.0:
+            return
+        self._conn.execute(
+            "INSERT INTO teiai_orders (guild_id, day, kind, delivered_stock, contributors) "
+            "VALUES (?, ?, ?, ?, 1) "
+            "ON CONFLICT(guild_id, day, kind) DO UPDATE SET "
+            "delivered_stock = delivered_stock + excluded.delivered_stock, "
+            "contributors = contributors + 1",
+            (guild_id, day, kind, filled_stock),
+        )

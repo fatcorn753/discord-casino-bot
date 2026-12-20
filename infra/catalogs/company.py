@@ -33,6 +33,7 @@ class CompanyKind(CompanyKindContract):
     key: str = Field(min_length=1)
     name: str = Field(min_length=1)
     yield_rate: float = Field(gt=0, lt=1)
+    daily_outputs: tuple[float, ...] = Field(min_length=1)
     conditions: tuple[CompanyCondition, ...] = Field(min_length=1)
 
 
@@ -48,6 +49,9 @@ class CompanyCatalog(CompanyCatalogContract):
     storage_days: int = Field(gt=0)
     bankrupt_days: int = Field(gt=0)
     daily_grant: int = Field(ge=0)
+    company_daily_guarantee_mult: float = Field(ge=0)
+    order_bonus_range: tuple[float, float]
+    order_target_mult_range: tuple[float, float]
     stake_min: int = Field(gt=0)
     stake_cap_ratio: float = Field(ge=0)
     dividend_max: float = Field(ge=0, le=1)

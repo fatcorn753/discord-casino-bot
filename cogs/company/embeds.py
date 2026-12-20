@@ -51,7 +51,7 @@ def company_embed(c: CompanyView) -> discord.Embed:
         name="📦 倉庫",
         value=(
             f"`{meter(full)}` {full:.0%}"
-            + ("　**満杯（これ以上は捨てられます）**" if full >= 0.999 else "")
+            + ("　**満杯（生産・変動費を自動停止中）**" if full >= 0.999 else "")
             + f"\n今日: {condition}　生産 ×{c['yield_mult']:.1f}{div_note}"
             f"\n買取価格 **×{c['price']:.2f}**{crowd_note}"
             f"\nいま出荷すると **{ui.pelica(c['stock_value'])}**"
@@ -60,12 +60,20 @@ def company_embed(c: CompanyView) -> discord.Embed:
         inline=False,
     )
     cost = c["upgrade_cost"]
+    storage_full = bool(c.get("storage_full", full >= 0.999))
+    var_note = (
+        "（生産停止中のため0）"
+        if paused
+        else "（満庫のため自動停止中）"
+        if storage_full
+        else f"（生産量の {company_mod.VARIABLE_COST_RATE:.0%}）"
+    )
     e.add_field(
         name="🏗️ 事業所",
         value=(
             f"ふつうの日の生産 {ui.pelica(int(c['daily_output']))}／日　倉庫は {company_mod.STORAGE_DAYS} 日分\n"
             f"維持費 {ui.pelica(c['upkeep'])}／日　変動費 {ui.pelica(c['variable_cost'])}／日"
-            + ("（生産停止中のため0）" if paused else f"（生産量の {company_mod.VARIABLE_COST_RATE:.0%}）")
+            + var_note
             + (
                 f"\n⚠️ **未払い・赤字 {c['unpaid_days']}日**（{company_mod.BANKRUPT_DAYS}日連続で倒産）"
                 if c["unpaid_days"]
@@ -76,7 +84,24 @@ def company_embed(c: CompanyView) -> discord.Embed:
         ),
         inline=False,
     )
-    e.add_field(name="📦 帝愛物産の買取予算", value=ui.pelica(c["budget"]), inline=False)
+    own_left = c.get("own_grant_left")
+    budget_val = (
+        f"{ui.pelica(c['budget'])}（うち自社保証枠の残り {ui.pelica(own_left)}）"
+        if own_left is not None and own_left > 0
+        else ui.pelica(c["budget"])
+    )
+    e.add_field(name="📦 帝愛物産の買取予算", value=budget_val, inline=False)
+    order_kind = c.get("order_kind")
+    if order_kind and order_kind in company_mod.KIND_NAMES:
+        order_mult = float(c.get("order_bonus_mult") or 1.0)
+        order_rem = int(c.get("order_remaining") or 0)
+        match_tag = "　🎯 **自社の業種が対象！**" if order_kind == c["kind"] and order_rem > 0 else ""
+        rem_text = f"残り目標 {ui.pelica(order_rem)}" if order_rem > 0 else "本日の目標は達成済み"
+        e.add_field(
+            name="📋 本日の帝愛の注文",
+            value=f"{kind_label(order_kind)}　買取 **×{order_mult:.2f}**（{rem_text}）{match_tag}",
+            inline=False,
+        )
     if c.get("investors"):
         e.add_field(
             name="🤝 出資（既存）",

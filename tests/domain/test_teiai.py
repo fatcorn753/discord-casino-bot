@@ -975,11 +975,16 @@ def test_grace_hours_uses_adjusted_wealth_with_fixed_assets_and_long_debt(eco, m
     """#417 / #418: 猶予延長は liquid_net ではなく固定資産掛目込みの調整済み純資産（長期負債控除）を参照する。"""
     now = [1_800_000_000.0]
     _interest_clock(monkeypatch, eco, now)
-    # 会社設立（Lv1 建設費 100,000 + 会社資金 200,000 = 会社評価 300,000 → 掛目 50% で +150,000）
+    # 会社評価が 300,000 になるよう会社資金を設定（掛目 50% で +150,000）
+    from domain import company as co
+
     eco.wallet.credit(U, 500_000, "テスト")
     assert eco.company.company_found(U, "帝愛商事", "mine", now[0])[0]
     with eco.db.tx():
-        eco.db.conn.execute("UPDATE companies SET funds = 200000 WHERE guild_id=0 AND user_id=?", (U,))
+        eco.db.conn.execute(
+            "UPDATE companies SET funds = ? WHERE guild_id=0 AND user_id=?",
+            (300_000 - co.invested(1), U),
+        )
         set_test_balance(eco, U, 0)
         set_test_debt(eco, U, 50_000, principal=50_000)
     # 流動純資産は -50,000 だが、調整済み純資産は -50,000 + 300,000 * 0.50 = +100,000 → 24h + 6h = 30h

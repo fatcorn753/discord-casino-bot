@@ -134,11 +134,12 @@ def test_generic_change_kind_50pct_liquidation_refund_and_to_fund(env):
     expected_funds = company_mod.INITIAL_CAPITAL + int(company_mod.BUILD_COSTS[0] * 0.50) - company_mod.BUILD_COSTS[0]
     assert c["funds"] == expected_funds
 
-    # mine → fund へ事業変更（会社資金 30,000 + 解体 50,000 = 80,000 がファンド原資になる）
+    # mine → fund へ事業変更（MIN_SEED を満たすよう会社資金を増資してから転業）
+    assert repos.company.company_invest(OWNER, fund_mod.MIN_SEED, clock.ts)[0]
     ok3, _ = repos.company.company_change_kind(OWNER, fund_mod.FUND_KIND, clock.ts)
     assert ok3
     funds = svc.list_funds(G)
-    assert len(funds) == 1 and funds[0]["aum"] >= 79_000
+    assert len(funds) == 1 and funds[0]["aum"] >= fund_mod.MIN_SEED
 
 
 def test_fund_daily_sip_nisa_auto_buy_and_cancel(env):

@@ -141,8 +141,12 @@ def test_bs_embed_shows_company_funds_build_cost_and_stakes_only_when_staked(eco
             (G, owner, investor, 50_000),
         )
         eco.db.conn.execute("UPDATE companies SET funds = funds + ? WHERE guild_id=? AND user_id=?", (50_000, G, owner))
+    from domain import company as co
+
     text = must(bs_embed(repos, owner, "o").description)
-    assert "└ 会社資金 130,000" in text and "建設費 100,000" in text and "出資の合計 50,000" in text
+    want_funds = co.INITIAL_CAPITAL + 50_000
+    want_inv = co.invested(1)
+    assert f"└ 会社資金 {want_funds:,}" in text and f"建設費 {want_inv:,}" in text and "出資の合計 50,000" in text
     assert "└ 他社への出資 50,000" in must(bs_embed(repos, investor, "i").description)
 
 

@@ -187,7 +187,7 @@ def test_company_bond_commands_flow(setup):
             "INSERT INTO user_play_stats (guild_id, user_id, games_played) VALUES (0, ?, 5)", (lender,)
         )
     offer_it = _It(U)
-    asyncio.run(cog.bond_offer.callback(cog, offer_it, 50_000, 3, 2.0, 10.0))
+    asyncio.run(cog.bond_offer.callback(cog, offer_it, 15_000, 3, 2.0, 10.0))
     assert "募集を開始しました" in offer_it.sent[0]["embed"].title
 
     list_it = _It(lender)
@@ -195,12 +195,12 @@ def test_company_bond_commands_flow(setup):
     assert any("帝愛商事" in (f.value or "") for f in list_it.sent[0]["embed"].fields)
 
     buy_it = _It(lender)
-    asyncio.run(cog.bond_buy.callback(cog, buy_it, str(U), 30_000))
-    assert "引き受けました" in buy_it.sent[0]["embed"].title and "30,000" in buy_it.sent[0]["embed"].description
+    asyncio.run(cog.bond_buy.callback(cog, buy_it, str(U), 10_000))
+    assert "引き受けました" in buy_it.sent[0]["embed"].title and "10,000" in buy_it.sent[0]["embed"].description
 
     panel = views.CompanyPanel(cog._company, U, 0)
     fields = {f.name: f.value for f in panel.embed().fields}
-    assert "📜 会社債" in fields and "30,000" in must(fields["📜 会社債"])
+    assert "📜 会社債" in fields and "10,000" in must(fields["📜 会社債"])
 
     close_it = _It(U)
     asyncio.run(cog.bond_close.callback(cog, close_it))
@@ -214,6 +214,7 @@ def test_company_ui_and_help_use_teiai_bussan_pool_wording(setup, monkeypatch):
 
     repos, _chan, _guild, cog, now = setup
     monkeypatch.setattr(co, "DAILY_GRANT", 0)
+    monkeypatch.setattr(co, "COMPANY_DAILY_GUARANTEE_MULT", 0.0)
     repos.company.company_found(U, "帝愛商事", "mine", now[0])
     now[0] += DAY / 2
     repos.company.company_get(U, now[0])
@@ -375,7 +376,7 @@ def test_list_command_lists_companies_and_lends_from_the_button(setup):
     repos, chan, guild, cog, now = setup
     repos.wallet.credit(W, 5_000_000, "テスト")
     repos.company.company_found(W, "帝愛商事", "mine", now[0])
-    assert repos.company.company_bond_offer(W, 50_000, 3, 0.02, 0.1, now[0])[0]
+    assert repos.company.company_bond_offer(W, 15_000, 3, 0.02, 0.1, now[0])[0]
     _seed_played(repos, U)
     it = _guild_it(U)
     asyncio.run(invoke(cog.company_list, cog, it))
@@ -435,7 +436,7 @@ def test_bond_command_takes_the_company_from_autocomplete_value(setup):
     repos, chan, guild, cog, now = setup
     repos.wallet.credit(W, 5_000_000, "テスト")
     repos.company.company_found(W, "帝愛商事", "mine", now[0])
-    assert repos.company.company_bond_offer(W, 50_000, 3, 0.02, 0.1, now[0])[0]
+    assert repos.company.company_bond_offer(W, 15_000, 3, 0.02, 0.1, now[0])[0]
     _seed_played(repos, U)
 
     it = _guild_it(U)
