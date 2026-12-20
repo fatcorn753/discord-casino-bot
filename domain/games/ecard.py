@@ -39,14 +39,16 @@ SIDE_LABEL: dict[str, str] = {
 }
 
 TONEGAWA_LINES: dict[str, tuple[str, ...]] = {
-    "think": (
-        "「ククク…見え透いているぞ…お前の思考など…！」",
-        "「ざわ…ざわ… さあ、どのカードを伏せる…？」",
-        "「圧倒的じゃないか…我が帝愛の戦略は…！」",
-        "「迷っているな…その迷いが命取りになるぞ…」",
+    "ai_first": (
+        "「ククク…俺はすでに伏せたぞ…さあ、お前の番だ…！」",
+        "「俺のカードはもう場にある。どう出る…？ざわ…ざわ…」",
+    ),
+    "player_first": (
+        "「ほら、先に伏せてみろ…お前の魂胆を見抜いてやる…！」",
+        "「ざわ…ざわ… まずはお前からカードを伏せる番だ…」",
     ),
     "draw": (
-        "「ほう…市民同士か。まだ小手調べだな…」",
+        "「ほう…市民同士か。次は先攻と後攻が入れ替わるぞ…」",
         "「クク…互いの腹を探り合う…いい緊張感だ…」",
     ),
     "ai_win": (
@@ -124,8 +126,25 @@ class ECardRound:
     def has_trump(self, uid: int) -> bool:
         return self.emp_has_trump if uid == self.emperor_uid else self.slv_has_trump
 
+    @property
+    def first_uid(self) -> int:
+        """このターンで先にカードを伏せる先攻プレイヤー（奇数T=皇帝側、偶数T=奴隷側）。"""
+        return self.emperor_uid if self.turn % 2 == 1 else self.slave_uid
+
+    @property
+    def second_uid(self) -> int:
+        """このターンで後にカードを伏せる後攻プレイヤー。"""
+        return self.slave_uid if self.turn % 2 == 1 else self.emperor_uid
+
+    @property
+    def expected_uid(self) -> int | None:
+        """いまカードを伏せる番のプレイヤー（決着済みなら None）。"""
+        if self.winner_side is not None:
+            return None
+        return self.first_uid if self.first_uid not in self.picks else self.second_uid
+
     def can_play(self, uid: int, card: str) -> bool:
-        if self.winner_side is not None or uid in self.picks:
+        if self.winner_side is not None or uid != self.expected_uid or uid in self.picks:
             return False
         side = self.side_of(uid)
         if side is None:

@@ -104,6 +104,15 @@ def _lobby_embed(ctx: GameContext, side: str) -> discord.Embed:
     return emb
 
 
+def _player_status(rnd: ECardRound, uid: int) -> str:
+    order = "先攻" if uid == rnd.first_uid else "後攻"
+    if uid in rnd.picks:
+        return f"🃏 伏せ済み（{order}）"
+    if uid == rnd.expected_uid:
+        return f"⏳ **伏せる番（{order}）**"
+    return f"🕒 待機中（{order}）"
+
+
 def _board_embed(
     host_ctx: GameContext,
     guest_ctx: GameContext | None,
@@ -114,6 +123,8 @@ def _board_embed(
     rnd = match.current
     emp_name = _name_of(rnd.emperor_uid, host_ctx, guest_ctx)
     slv_name = _name_of(rnd.slave_uid, host_ctx, guest_ctx)
+    first_name = _name_of(rnd.first_uid, host_ctx, guest_ctx)
+    second_name = _name_of(rnd.second_uid, host_ctx, guest_ctx)
 
     header = (
         f"🕴️ **利根川AI戦**（賭け金: **{ui.pelica(host_ctx.bet)}**）"
@@ -126,16 +137,11 @@ def _board_embed(
     if match.vs_ai and quote:
         parts.append(f"*{quote}*")
 
-    emp_status = "✅ セット完了…！" if rnd.emperor_uid in rnd.picks else "⏳ 選択中"
-    slv_status = "✅ セット完了…！" if rnd.slave_uid in rnd.picks else "⏳ 選択中"
-    if match.vs_ai:
-        if rnd.emperor_uid == TONEGAWA_UID:
-            emp_status = "🃏 伏せ済み"
-        else:
-            slv_status = "🃏 伏せ済み"
+    emp_status = _player_status(rnd, rnd.emperor_uid)
+    slv_status = _player_status(rnd, rnd.slave_uid)
 
     parts.append(
-        f"\n**ターン {rnd.turn} / 5**\n"
+        f"\n**ターン {rnd.turn} / 5**（先攻: {first_name} → 後攻: {second_name}）\n"
         f"👑 皇帝側: **{emp_name}**（残: {_hand_text(rnd, rnd.emperor_uid)}）— {emp_status}\n"
         f"⛓️ 奴隷側: **{slv_name}**（残: {_hand_text(rnd, rnd.slave_uid)}）— {slv_status}"
     )
@@ -143,7 +149,7 @@ def _board_embed(
     if not match.vs_ai and match.round_results:
         parts.append("\n**対戦スコア**\n" + "\n".join(match.round_results))
 
-    footer = "下のボタンから伏せるカードを選んでください（相手には公開されません）"
+    footer = "先攻→後攻の順にカードを伏せます（ターンごとに先攻・後攻が交代）"
     emb = ui.embed(game_title("🃏 Eカード", host_ctx), "\n".join(parts), ui.INFO)
     emb.set_footer(text=footer)
     return emb
@@ -212,8 +218,27 @@ class ECardGameView(discord.ui.View):
         self.rng = random.Random()
         self.lock = asyncio.Lock()
         self.closed = False
-        self.quote = _pick_quote(self.rng, "think") if match.vs_ai else ""
+        self.quote = ""
+        self._prepare_ai_turn(after_draw=False)
         self._sync_buttons()
+
+    def _prepare_ai_turn(self, *, after_draw: bool) -> None:
+        """AI 戦で利根川が先攻のターンなら、先にカードを伏せてセリフを整える。"""
+        if not self.match.vs_ai:
+            return
+        rnd = self.match.current
+        if rnd.expected_uid == TONEGAWA_UID:
+            ai_side = rnd.side_of(TONEGAWA_UID) or SIDE_EMPEROR
+            ai_card = tonegawa_pick(
+                ai_side,
+                rnd.citizens_left(TONEGAWA_UID),
+                rnd.has_trump(TONEGAWA_UID),
+                self.rng,
+            )
+            rnd.submit(TONEGAWA_UID, ai_card)
+            self.quote = _pick_quote(self.rng, "ai_first")
+        else:
+            self.quote = _pick_quote(self.rng, "draw" if after_draw else "player_first")
 
     def _sync_buttons(self) -> None:
         rnd = self.match.current
@@ -289,11 +314,14 @@ class ECardGameView(discord.ui.View):
                 await ui.reply_error(interaction, "この勝負はすでに終了しています。", title="終了済み")
                 return
             rnd = self.match.current
-            if uid in rnd.picks:
+            if uid != rnd.expected_uid:
+                exp = rnd.expected_uid
+                exp_name = _name_of(exp, self.host_ctx, self.guest_ctx) if exp is not None else "相手"
+                order = "先攻" if exp == rnd.first_uid else "後攻"
                 await ui.reply_error(
                     interaction,
-                    "このターンはすでにカードを伏せています。相手の選択を待っています…",
-                    title="待機中",
+                    f"いまは **{exp_name}（{order}）** がカードを伏せる番です。",
+                    title="相手の手番です",
                 )
                 return
             card = rnd.trump_of(uid) if is_trump else CITIZEN
@@ -302,7 +330,7 @@ class ECardGameView(discord.ui.View):
                 await ui.reply_error(interaction, "そのカードはもう残っていません。", title="出せません")
                 return
 
-            if self.match.vs_ai:
+            if self.match.vs_ai and turn_rec is None:
                 ai_side = rnd.side_of(TONEGAWA_UID) or SIDE_EMPEROR
                 ai_card = tonegawa_pick(
                     ai_side,
@@ -314,7 +342,7 @@ class ECardGameView(discord.ui.View):
 
             if turn_rec is None:
                 await interaction.response.send_message(
-                    f"✅ **{CARD_LABEL[card]}** を伏せました。相手の選択を待っています…",
+                    f"✅ 先攻として **{CARD_LABEL[card]}** を伏せました。後攻の選択を待っています…",
                     ephemeral=True,
                 )
                 await self.message.edit(
@@ -324,8 +352,7 @@ class ECardGameView(discord.ui.View):
                 return
 
             if rnd.winner_side is None:
-                if self.match.vs_ai:
-                    self.quote = _pick_quote(self.rng, "draw")
+                self._prepare_ai_turn(after_draw=True)
                 self._sync_buttons()
                 await ui.safe_edit_message(
                     interaction,

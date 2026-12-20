@@ -38,33 +38,47 @@ class TestResolveCards:
 
 
 class TestECardRound:
-    def test_five_turn_forced_slave_win(self):
-        """4ターン連続市民引き分けのあと、5ターン目は必然的に皇帝 vs 奴隷で奴隷が勝つ。"""
+    def test_five_turn_forced_slave_win_with_alternating_order(self):
+        """4ターン連続市民引き分けのあと、5ターン目は必然的に皇帝 vs 奴隷で奴隷が勝つ。先攻・後攻は毎ターン交代。"""
         rnd = ECardRound(emperor_uid=1, slave_uid=2)
         for t in range(1, 5):
-            ok1, res1 = rnd.submit(1, CITIZEN)
+            first = 1 if t % 2 == 1 else 2
+            second = 2 if t % 2 == 1 else 1
+            assert rnd.first_uid == first
+            assert rnd.second_uid == second
+            assert rnd.expected_uid == first
+            # 後攻が先に出そうとしても拒否される
+            ok_early, _ = rnd.submit(second, CITIZEN)
+            assert not ok_early
+
+            ok1, res1 = rnd.submit(first, CITIZEN)
             assert ok1 and res1 is None
-            ok2, res2 = rnd.submit(2, CITIZEN)
+            assert rnd.expected_uid == second
+            ok2, res2 = rnd.submit(second, CITIZEN)
             assert ok2 and res2 == (t, CITIZEN, CITIZEN, "draw")
             assert rnd.winner_side is None
             assert rnd.turn == t + 1
         assert rnd.emp_citizens == 0 and rnd.slv_citizens == 0
+        assert rnd.first_uid == 1 and rnd.expected_uid == 1
         assert not rnd.can_play(1, CITIZEN)
         assert not rnd.can_play(2, CITIZEN)
         assert rnd.can_play(1, EMPEROR)
-        assert rnd.can_play(2, SLAVE)
+        assert not rnd.can_play(2, SLAVE)  # まだ皇帝（先攻）の番
 
         ok1, _ = rnd.submit(1, EMPEROR)
+        assert rnd.can_play(2, SLAVE)
         ok2, res = rnd.submit(2, SLAVE)
         assert ok1 and ok2
         assert res == (5, EMPEROR, SLAVE, SIDE_SLAVE)
         assert rnd.winner_side == SIDE_SLAVE
         assert rnd.winner_uid == 2
+        assert rnd.expected_uid is None
 
     def test_duplicate_pick_and_wrong_card_rejected(self):
         rnd = ECardRound(emperor_uid=1, slave_uid=2)
         assert not rnd.can_play(1, SLAVE)  # 皇帝側は奴隷を出せない
         assert not rnd.can_play(2, EMPEROR)  # 奴隷側は皇帝を出せない
+        assert not rnd.can_play(2, CITIZEN)  # 1Tは皇帝（1）が先攻なので2はまだ出せない
         assert not rnd.can_play(999, CITIZEN)
         ok, _ = rnd.submit(1, CITIZEN)
         assert ok
@@ -99,8 +113,12 @@ class TestTonegawaAIAndPayouts:
             while rnd.winner_side is None:
                 p_card = rnd.trump_of(1) if rnd.turn == target_turn else CITIZEN
                 a_card = tonegawa_pick(ai_side, rnd.citizens_left(TONEGAWA_UID), rnd.has_trump(TONEGAWA_UID), rng)
-                rnd.submit(1, p_card)
-                rnd.submit(TONEGAWA_UID, a_card)
+                if rnd.expected_uid == 1:
+                    rnd.submit(1, p_card)
+                    rnd.submit(TONEGAWA_UID, a_card)
+                else:
+                    rnd.submit(TONEGAWA_UID, a_card)
+                    rnd.submit(1, p_card)
             total_return += ai_payout(bet, player_side, rnd.winner_uid == 1)
         ev = total_return / (trials * bet)
         assert 0.92 <= ev <= 1.00
