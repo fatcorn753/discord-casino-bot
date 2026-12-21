@@ -193,3 +193,61 @@ poker:
   hand_choices: [1, 3, 5, 10]
   default_hands: 3
   turn_seconds: 30
+
+# XENO（1on1 心理カードゲーム・全18枚）
+xeno:
+  rake: 0.02
+  join_seconds: 60
+  join_choices: [30, 60, 120, 180]
+  turn_seconds: 90
+  cards:
+    - rank: 1
+      name: "少年"
+      emoji: "🧒"
+      count: 2
+      short_effect: "1枚目は効果なし。2枚目で革命（公開処刑・英雄は転生可）"
+    - rank: 2
+      name: "兵士"
+      emoji: "⚔️"
+      count: 2
+      short_effect: "捜査：1〜10を宣言し、的中したら相手を脱落（英雄は転生）"
+    - rank: 3
+      name: "占師"
+      emoji: "🔮"
+      count: 2
+      short_effect: "透視：相手の手札をこっそり見る"
+    - rank: 4
+      name: "乙女"
+      emoji: "🛡️"
+      count: 2
+      short_effect: "守護：次の自分の手番まで相手の効果を無効化"
+    - rank: 5
+      name: "死神"
+      emoji: "💀"
+      count: 2
+      short_effect: "疫病：相手に1枚引かせ、非公開で1枚選んで捨てさせる"
+    - rank: 6
+      name: "貴族"
+      emoji: "👑"
+      count: 2
+      short_effect: "対決：手札を比べ、小さい方が脱落（同数は両者脱落）"
+    - rank: 7
+      name: "賢者"
+      emoji: "🦉"
+      count: 2
+      short_effect: "選択：次の手番で最大3枚引き1枚を残す（残りは山札へ戻す）"
+    - rank: 8
+      name: "精霊"
+      emoji: "✨"
+      count: 2
+      short_effect: "交換：相手と自分の手札を交換する"
+    - rank: 9
+      name: "皇帝"
+      emoji: "🦅"
+      count: 1
+      short_effect: "公開処刑：相手に1枚引かせ2枚公開、1枚捨てさせる（英雄は即脱落）"
+    - rank: 10
+      name: "英雄"
+      emoji: "🌟"
+      count: 1
+      short_effect: "潜伏・転生：自ら出せない。皇帝以外に捨てさせられたら転生札で復活"

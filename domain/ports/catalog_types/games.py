@@ -370,6 +370,24 @@ class PokerSectionContract:
 
 
 @dataclass(frozen=True)
+class XenoCardContract:
+    rank: int
+    name: str
+    emoji: str
+    count: int
+    short_effect: str
+
+
+@dataclass(frozen=True)
+class XenoSectionContract:
+    rake: float
+    join_seconds: int
+    join_choices: tuple[int, ...]
+    turn_seconds: int
+    cards: tuple[XenoCardContract, ...]
+
+
+@dataclass(frozen=True)
 class GamesCatalogContract:
     common: GamesCommonContract
     jackpot: JackpotContract
@@ -381,3 +399,4 @@ class GamesCatalogContract:
     rtplevel: RtplevelSectionContract
     manhunt: ManhuntSectionContract
     poker: PokerSectionContract
+    xeno: XenoSectionContract
