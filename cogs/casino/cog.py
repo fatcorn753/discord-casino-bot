@@ -16,11 +16,13 @@ from cogs.casino.manhunt_ui import open_match
 from cogs.casino.pachinko import play_pachinko
 from cogs.casino.poker_ui import open_poker_table
 from cogs.casino.simple import play_roulette, play_slot
+from cogs.casino.xeno_ui import open_xeno
 from cogs.shared.amount import balance_choices
 from domain.games import ecard as ecard_game
 from domain.games import manhunt as manhunt_game
 from domain.games import pachinko as pachinko_game
 from domain.games import poker as poker_game
+from domain.games import xeno as xeno_game
 from domain.ports.repos import IGuildRepo
 from services.casino import CasinoService
 from services.economy import EconomyService
@@ -245,6 +247,27 @@ class Casino(commands.Cog):
         side: app_commands.Choice[str] | None = None,
     ):
         await open_ecard(interaction, self._deps, bet, side.value if side else ecard_game.SIDE_SLAVE)
+
+    @casino.command(
+        name="xeno",
+        description="🎴 XENO（1on1 心理カードゲーム・全18枚）。対人戦で相手を脱落か山札切れ手札比べで勝利",
+    )
+    @app_commands.rename(bet="賭け金", join="募集時間")
+    @app_commands.describe(
+        bet="1人あたりの賭け金（勝者が総ポットから場代 2% を引いて受取）",
+        join="対戦相手を待つ時間（省略で1分）",
+    )
+    @app_commands.choices(
+        join=[app_commands.Choice(name=f"{s}秒" if s < 60 else f"{s // 60}分", value=s) for s in xeno_game.JOIN_CHOICES]
+    )
+    @app_commands.autocomplete(bet=_bet_autocomplete)
+    async def xeno(
+        self,
+        interaction: discord.Interaction,
+        bet: app_commands.Range[int, MIN_BET],
+        join: app_commands.Choice[int] | None = None,
+    ):
+        await open_xeno(interaction, self._deps, bet, join.value if join else None)
 
 
 async def setup(bot: "CasinoBot") -> None:
