@@ -74,12 +74,33 @@ def lobby_embed(match: KurofudaMatch) -> discord.Embed:
         f"勝者受取: **{ui.pelica(payout)}**（場代 {int(rules.RAKE * 100)}%・引き分け全額返金）\n"
         f"締切: <t:{int(match.closes_at)}:R>（相手が来なければ全額返金）\n\n"
         "地下カジノ序列心理戦。全10種・18枚（各手札1枚＋再起札1枚＋山札15枚）の 1on1 勝負です。\n"
-        "手札や覗き見・サシ勝負の秘密は、参加すると自動で開く **自分専用の手札パネル** に表示・更新されます"
-        "（閉じた場合は下の **「🖐️ 手札 / 操作」** で再表示できます）。"
+        "対戦相手が参加すると**専用スレッド**を作成し、盤面と各自の手札パネルをその中にまとめます。"
     )
     emb = ui.embed(_title(match, " — 対戦相手を募集中"), desc, ui.GOLD)
-    emb.set_footer(text=f"手番制限 {int(match.turn_seconds)}秒（時間切れは敗北）")
+    emb.set_footer(text=f"この投稿は募集専用 ｜ 手番制限 {int(match.turn_seconds)}秒（時間切れは敗北）")
     return emb
+
+
+def lobby_matched_embed(match: KurofudaMatch, thread_mention: str, *, finished: bool = False) -> discord.Embed:
+    """元チャンネルの募集投稿を、マッチング成立／決着サマリへ差し替える Embed。"""
+    p0, p1 = match.game.players if match.game is not None else (match.host_id, match.host_id)
+    versus = f"**{match.name_of(p0)}** vs **{match.name_of(p1)}**"
+    if not finished:
+        desc = (
+            f"{versus} ｜ 賭け金: 各 **{ui.pelica(match.bet)}**\n"
+            f"対戦は専用スレッド {thread_mention} で進行中です。\n"
+            "スレッド内の **「🖐️ 手札 / 操作」** から手札パネルを開くと、盤面のすぐ下で自動更新されます。"
+        )
+        return ui.embed(_title(match, " — 対局中"), desc, ui.INFO)
+    game = match.game
+    if game is not None and game.winner_uid is not None:
+        head = f"🏆 **{match.name_of(game.winner_uid)} の勝利！**"
+        color = ui.OK
+    else:
+        head = "🤝 **引き分け！**（全額返金）"
+        color = ui.GOLD
+    desc = f"{head}\n{versus} ｜ 賭け金: 各 **{ui.pelica(match.bet)}**\n対戦ログ: {thread_mention}"
+    return ui.embed(_title(match, " — 決着"), desc, color)
 
 
 def board_embed(match: KurofudaMatch) -> discord.Embed:
@@ -115,7 +136,7 @@ def board_embed(match: KurofudaMatch) -> discord.Embed:
     emb.add_field(name="未公開の残り（山札＋手札＋再起札）", value=_remaining_counts_text(game), inline=False)
     recent = game.logs[-6:] if game.logs else ["（まだ行動はありません）"]
     emb.add_field(name="直近のログ", value="\n".join(recent), inline=False)
-    emb.set_footer(text="手札パネルは自動更新されます（閉じた場合は「🖐️ 手札 / 操作」で再表示）")
+    emb.set_footer(text="「🖐️ 手札 / 操作」で開いた手札パネルは、この盤面のすぐ下で自動更新されます")
     return emb
 
 
