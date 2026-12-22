@@ -246,19 +246,63 @@ async def _send_hand_panel(interaction: discord.Interaction, post: KurofudaPost,
         pass
 
 
-class KurofudaBoardView(discord.ui.View):
-    """公開盤面メッセージに付与する View。"""
+async def _send_board_and_hand_pair(interaction: discord.Interaction, post: KurofudaPost, uid: int) -> None:
+    """参加者に「盤面(Ephemeral) → 手札(Ephemeral)」のセットを隙間なく連続送信して登録する。"""
+    bview = post.build_board_view(uid)
+    bembed = embeds.ephemeral_board_embed(post.match)
+    if interaction.response.is_done():
+        try:
+            bmsg = await interaction.followup.send(
+                embed=bembed,
+                view=bview if bview is not None else discord.utils.MISSING,
+                ephemeral=True,
+                wait=True,
+            )
+            post.register_board_message(uid, bmsg, bview)
+        except discord.HTTPException:
+            if bview is not None:
+                bview.stop()
+    else:
+        if bview is not None:
+            await interaction.response.send_message(embed=bembed, view=bview, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=bembed, ephemeral=True)
+        try:
+            post.register_board_message(uid, await interaction.original_response(), bview)
+        except discord.HTTPException:
+            pass
+    hview = post.build_hand_view(uid)
+    hembed = embeds.hand_embed(post.match, uid)
+    try:
+        hmsg = await interaction.followup.send(
+            embed=hembed,
+            view=hview if hview is not None else discord.utils.MISSING,
+            ephemeral=True,
+            wait=True,
+        )
+        post.register_hand_message(uid, hmsg, hview)
+    except discord.HTTPException:
+        if hview is not None:
+            hview.stop()
 
-    def __init__(self, post: KurofudaPost) -> None:
+
+class KurofudaBoardView(discord.ui.View):
+    """各自の Ephemeral 盤面メッセージに付与する View。"""
+
+    def __init__(self, post: KurofudaPost, *, spectator: bool = False) -> None:
         super().__init__(timeout=None)
         self.post = post
         self.match = post.match
+        self._spectator = spectator
+        if spectator:
+            self.remove_item(self.open_hand)
+            return
         game = self.match.game
         if game is not None and self.match.stage == engine.STAGE_PLAYING and game.phase == rules.PHASE_PURGE_PICK:
             for idx, rank in enumerate(game.pending_target_cards):
                 self.add_item(_PurgePickButton(post, idx, rank))
 
-    @discord.ui.button(label="手札 / 操作", emoji="🖐️", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="手札を再表示", emoji="🖐️", style=discord.ButtonStyle.primary, row=1)
     async def open_hand(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
         uid = interaction.user.id
         if uid not in self.match.seats:
@@ -268,6 +312,36 @@ class KurofudaBoardView(discord.ui.View):
 
     @discord.ui.button(label="ルール", emoji="❓", style=discord.ButtonStyle.secondary, row=1)
     async def show_guide(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        await interaction.response.send_message(embed=embeds.guide_embed(), ephemeral=True)
+
+
+class KurofudaLobbyActiveView(discord.ui.View):
+    """対局中に元チャンネルのロビー投稿へ置く View（閉じた時の再表示・観戦用）。"""
+
+    def __init__(self, post: KurofudaPost) -> None:
+        super().__init__(timeout=None)
+        self.post = post
+        self.match = post.match
+
+    @discord.ui.button(label="盤面・手札を表示", emoji="🖐️", style=discord.ButtonStyle.primary)
+    async def reopen_pair(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        uid = interaction.user.id
+        if uid in self.match.seats:
+            await _send_board_and_hand_pair(interaction, self.post, uid)
+            return
+        bview = self.post.build_board_view(uid)
+        bembed = embeds.ephemeral_board_embed(self.match)
+        if bview is not None:
+            await interaction.response.send_message(embed=bembed, view=bview, ephemeral=True)
+        else:
+            await interaction.response.send_message(embed=bembed, ephemeral=True)
+        try:
+            self.post.register_board_message(uid, await interaction.original_response(), bview)
+        except discord.HTTPException:
+            pass
+
+    @discord.ui.button(label="ルール", emoji="❓", style=discord.ButtonStyle.secondary)
+    async def guide_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
         await interaction.response.send_message(embed=embeds.guide_embed(), ephemeral=True)
 
 
@@ -295,12 +369,8 @@ class KurofudaLobbyView(discord.ui.View):
         if err is not None:
             await ui.reply_error(interaction, err, title="参加できません")
             return
-        # 新しい公開盤面を先に送信してから、直下に挑戦者の Ephemeral 手札パネルを返す
-        channel = getattr(interaction, "channel", None)
-        posted_new = await self.post.open_match_board(channel, uid)
-        await _send_hand_panel(interaction, self.post, uid)
-        if posted_new:
-            await self.post.finalize_new_board()
+        # 募集先にも「盤面(Eph) → 手札(Eph)」のセットを連続追記（募集元と完全統一）
+        await _send_board_and_hand_pair(interaction, self.post, uid)
 
     @discord.ui.button(label="ルール", emoji="❓", style=discord.ButtonStyle.secondary)
     async def guide_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
@@ -316,27 +386,43 @@ class KurofudaLobbyView(discord.ui.View):
 
 
 class KurofudaPost:
-    """募集専用の元投稿・新しく送った公開盤面・両者の Ephemeral 手札パネルを同期更新する。"""
+    """募集専用ロビー（公開）と、各自の Ephemeral「盤面＋手札」ペアを同期更新する。"""
 
     def __init__(self, match: KurofudaMatch) -> None:
         self.match = match
         self.lobby_message: Any = None
-        self.message: Any = None
         self.lobby_view: KurofudaLobbyView = KurofudaLobbyView(self)
-        self.board_view: KurofudaBoardView | None = None
+        self.lobby_active_view: KurofudaLobbyActiveView | None = None
+        self.board_messages: dict[int, Any] = {}
+        self.board_views: dict[int, KurofudaBoardView] = {}
         self.hand_messages: dict[int, Any] = {}
         self.hand_views: dict[int, KurofudaActionView] = {}
-        self._board_intro: str = ""
+
+    def _stop_board_view(self, uid: int) -> None:
+        old = self.board_views.pop(uid, None)
+        if old is not None:
+            old.stop()
 
     def _stop_hand_view(self, uid: int) -> None:
         old = self.hand_views.pop(uid, None)
         if old is not None:
             old.stop()
 
-    def build_hand_view(self, uid: int) -> KurofudaActionView | None:
+    def build_board_view(self, uid: int) -> KurofudaBoardView | None:
         if self.match.stage != engine.STAGE_PLAYING:
             return None
+        return KurofudaBoardView(self, spectator=uid not in self.match.seats)
+
+    def build_hand_view(self, uid: int) -> KurofudaActionView | None:
+        if self.match.stage != engine.STAGE_PLAYING or uid not in self.match.seats:
+            return None
         return KurofudaActionView(self, uid)
+
+    def register_board_message(self, uid: int, msg: Any, view: KurofudaBoardView | None) -> None:
+        self._stop_board_view(uid)
+        self.board_messages[uid] = msg
+        if view is not None:
+            self.board_views[uid] = view
 
     def register_hand_message(self, uid: int, msg: Any, view: KurofudaActionView | None) -> None:
         self._stop_hand_view(uid)
@@ -344,67 +430,36 @@ class KurofudaPost:
         if view is not None:
             self.hand_views[uid] = view
 
-    def _board_view(self) -> discord.ui.View | None:
+    def _lobby_embed_and_view(self) -> tuple[discord.Embed, discord.ui.View | None]:
         if self.match.stage == engine.STAGE_LOBBY:
-            return self.lobby_view
+            return embeds.lobby_embed(self.match), self.lobby_view
         self.lobby_view.stop()
-        if self.board_view is not None:
-            self.board_view.stop()
-            self.board_view = None
         if self.match.stage == engine.STAGE_PLAYING:
-            self.board_view = KurofudaBoardView(self)
-            return self.board_view
-        return None
+            if self.lobby_active_view is None:
+                self.lobby_active_view = KurofudaLobbyActiveView(self)
+            return embeds.lobby_matched_embed(self.match, finished=False), self.lobby_active_view
+        if self.lobby_active_view is not None:
+            self.lobby_active_view.stop()
+            self.lobby_active_view = None
+        return embeds.board_embed(self.match), None
 
-    def _board_link(self) -> str:
-        url = getattr(self.message, "jump_url", None) if self.message is not None else None
-        return f"[対戦盤面へ移動]({url})" if url else "下の新しい盤面"
-
-    async def _update_lobby_summary(self, *, finished: bool) -> None:
-        if self.lobby_message is None or self.message is None or self.message is self.lobby_message:
-            return
+    async def refresh_board(self, uid: int) -> bool:
+        msg = self.board_messages.get(uid)
+        if msg is None:
+            return False
+        self._stop_board_view(uid)
+        view = self.build_board_view(uid)
         try:
-            await self.lobby_message.edit(
-                embed=embeds.lobby_matched_embed(self.match, self._board_link(), finished=finished),
-                view=None,
-            )
+            await msg.edit(embed=embeds.ephemeral_board_embed(self.match), view=view)
         except discord.HTTPException as exc:
-            _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
-
-    async def open_match_board(self, channel: Any, challenger_uid: int) -> bool:
-        """対局開始時にロビーを上書きせず、新しい公開盤面をチャンネル末尾へ投稿する。"""
-        bembed = embeds.board_embed(self.match)
-        bview = self._board_view()
-        intro = (
-            f"<@{self.match.host_id}> <@{challenger_uid}> 対戦開始！"
-            "（募集主は下の **「🖐️ 手札 / 操作」** を押すと手札パネルが開きます）"
-        )
-        if channel is not None and hasattr(channel, "send"):
-            try:
-                self.message = await channel.send(
-                    content=intro,
-                    embed=bembed,
-                    view=bview,
-                    allowed_mentions=discord.AllowedMentions(users=True),
-                )
-                self._board_intro = intro
-                return True
-            except discord.HTTPException as exc:
-                _log.warning("黒札 新しい盤面の投稿に失敗（元投稿で続行）: %r", exc)
-        self.message = self.lobby_message
-        await self(self.match)
-        return False
-
-    async def finalize_new_board(self) -> None:
-        """挑戦者の Ephemeral 応答後に、新盤面の pre-edit と元ロビー投稿のサマリ更新を行う。"""
-        if self.message is not None and self.message is not self.lobby_message:
-            await ui.pre_edit_message(
-                self.message,
-                content=self._board_intro or None,
-                embed=embeds.board_embed(self.match),
-                view=self.board_view,
-            )
-        await self._update_lobby_summary(finished=self.match.stage == engine.STAGE_DONE)
+            _log.warning("黒札 盤面パネル更新に失敗: %r", exc)
+            self.board_messages.pop(uid, None)
+            if view is not None:
+                view.stop()
+            return False
+        if view is not None:
+            self.board_views[uid] = view
+        return True
 
     async def refresh_hand(self, uid: int, *, notice: str = "") -> bool:
         msg = self.hand_messages.get(uid)
@@ -425,22 +480,16 @@ class KurofudaPost:
         return True
 
     async def __call__(self, match: KurofudaMatch) -> None:
-        # 対局開始直後（新盤面の送信前）は募集投稿を盤面で上書きしない
-        if self.message is None:
-            if match.stage in (engine.STAGE_FOLDED, engine.STAGE_FAILED) and self.lobby_message is not None:
-                try:
-                    await self.lobby_message.edit(embed=embeds.board_embed(match), view=None)
-                except discord.HTTPException as exc:
-                    _log.warning("黒札 募集投稿の終了更新に失敗: %r", exc)
-            return
-        try:
-            await self.message.edit(embed=embeds.board_embed(match), view=self._board_view())
-        except discord.HTTPException as exc:
-            _log.warning("黒札 盤面更新に失敗: %r", exc)
+        if self.lobby_message is not None:
+            lembed, lview = self._lobby_embed_and_view()
+            try:
+                await self.lobby_message.edit(embed=lembed, view=lview)
+            except discord.HTTPException as exc:
+                _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
+        for uid in list(self.board_messages):
+            await self.refresh_board(uid)
         for uid in list(self.hand_messages):
             await self.refresh_hand(uid)
-        if match.stage == engine.STAGE_DONE:
-            await self._update_lobby_summary(finished=True)
 
 
 async def open_kurofuda(
@@ -449,7 +498,7 @@ async def open_kurofuda(
     bet: int,
     join_seconds: int | None = None,
 ) -> KurofudaMatch | None:
-    """`/カジノ 黒札` の入口（元チャンネルには募集専用の投稿のみ出す）。"""
+    """`/カジノ 黒札` の入口（ロビー → 盤面(Eph) → 手札(Eph) の 3 パネルを連続送信）。"""
     ctx = await start_game(interaction, deps, bet, engine.GAME)
     if ctx is None:
         return None
@@ -467,6 +516,21 @@ async def open_kurofuda(
     except Exception:
         ctx.abort()
         raise
+    try:
+        bmsg = await interaction.followup.send(
+            embed=embeds.ephemeral_board_embed(match),
+            ephemeral=True,
+            wait=True,
+        )
+        post.register_board_message(ctx.user_id, bmsg, None)
+        hmsg = await interaction.followup.send(
+            embed=embeds.hand_embed(match, ctx.user_id),
+            ephemeral=True,
+            wait=True,
+        )
+        post.register_hand_message(ctx.user_id, hmsg, None)
+    except discord.HTTPException as exc:
+        _log.warning("黒札 募集主の非公開パネル初期表示に失敗: %r", exc)
     match.add_listener(post)
     match.schedule_lobby_timeout()
     return match
