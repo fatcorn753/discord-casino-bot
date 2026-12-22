@@ -376,34 +376,33 @@ async def open_kurofuda(
     bet: int,
     join_seconds: int | None = None,
 ) -> KurofudaMatch | None:
-    """`/カジノ 黒札` の入口（募集主の Ephemeral 手札パネルを先出しで自動オープン）。"""
+    """`/カジノ 黒札` の入口（公開ロビーを出したあと、下に募集主の Ephemeral 手札パネルを自動オープン）。"""
     ctx = await start_game(interaction, deps, bet, engine.GAME)
     if ctx is None:
         return None
     match = KurofudaMatch(deps, ctx.guild_id, bet, ctx.user_id, join_seconds)
     match.seat_host(ctx)
     post = KurofudaPost(match)
-    channel = getattr(interaction, "channel", None)
     try:
-        if channel is not None and hasattr(channel, "send"):
-            try:
-                lembed = embeds.lobby_embed(match)
-                sent = await channel.send(embed=lembed, view=post.lobby_view)
-                post.message = sent
-                await ui.pre_edit_message(sent, embed=lembed, view=post.lobby_view)
-                await interaction.response.send_message(
-                    embed=embeds.hand_embed(match, ctx.user_id),
-                    ephemeral=True,
-                )
-                post.register_hand_message(ctx.user_id, await interaction.original_response(), None)
-            except discord.HTTPException:
-                post.message = None
-        if post.message is None:
-            await ui.send_pre_edited(interaction, embed=embeds.lobby_embed(match), view=post.lobby_view)
-            post.message = await interaction.original_response()
+        await ui.send_pre_edited(
+            interaction,
+            embed=embeds.lobby_embed(match),
+            view=post.lobby_view,
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+        post.message = await interaction.original_response()
     except Exception:
         ctx.abort()
         raise
+    try:
+        host_hand_msg = await interaction.followup.send(
+            embed=embeds.hand_embed(match, ctx.user_id),
+            ephemeral=True,
+            wait=True,
+        )
+        post.register_hand_message(ctx.user_id, host_hand_msg, None)
+    except discord.HTTPException as exc:
+        _log.warning("黒札 募集主の手札パネル自動オープンに失敗: %r", exc)
     match.add_listener(post)
     match.schedule_lobby_timeout()
     return match

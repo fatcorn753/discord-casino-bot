@@ -2,7 +2,7 @@
 
 import asyncio
 import random
-from typing import Any
+from typing import Any, cast
 
 import discord
 
@@ -186,5 +186,62 @@ def test_auto_hand_panel_updates_on_cancel_and_drops_failed_message():
         assert host_hand_msg.edits[-1]["view"] is None
         assert host_hand_msg.edits[-1]["embed"].title and "募集終了" in host_hand_msg.edits[-1]["embed"].title
         assert board_msg.edits[-1]["view"] is None
+
+    asyncio.run(_run())
+
+
+def test_open_kurofuda_posts_public_lobby_above_ephemeral_hand_panel():
+    class _FakeResponse:
+        def __init__(self, log: list[str]) -> None:
+            self._log = log
+            self.sent: list[dict[str, Any]] = []
+
+        def is_done(self) -> bool:
+            return bool(self.sent)
+
+        async def send_message(self, **kwargs: Any) -> None:
+            self._log.append("public_lobby")
+            self.sent.append(kwargs)
+
+    class _FakeFollowup:
+        def __init__(self, log: list[str], msg: _FakeEditableMessage) -> None:
+            self._log = log
+            self._msg = msg
+            self.sent: list[dict[str, Any]] = []
+
+        async def send(self, **kwargs: Any) -> _FakeEditableMessage:
+            self._log.append("ephemeral_hand")
+            self.sent.append(kwargs)
+            return self._msg
+
+    class _FakeInteraction:
+        def __init__(self) -> None:
+            self.log: list[str] = []
+            self.board_msg = _FakeEditableMessage()
+            self.hand_msg = _FakeEditableMessage()
+            self.guild_id = G
+            self.user = type("U", (), {"id": P1, "display_name": "アリス"})()
+            self.response = _FakeResponse(self.log)
+            self.followup = _FakeFollowup(self.log, self.hand_msg)
+
+        async def original_response(self) -> _FakeEditableMessage:
+            return self.board_msg
+
+        async def edit_original_response(self, **kwargs: Any) -> None:
+            await self.board_msg.edit(**kwargs)
+
+    async def _run():
+        bot = make_test_bot()
+        deps = make_casino_deps(bot)
+        it = _FakeInteraction()
+        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, it), deps, 100)
+        assert match is not None
+        assert it.log == ["public_lobby", "ephemeral_hand"]
+        assert not it.response.sent[0].get("ephemeral", False)
+        assert it.followup.sent[0]["ephemeral"] is True
+        assert it.followup.sent[0]["wait"] is True
+        # 後続のキャンセル時に両方のメッセージが更新される
+        await match.cancel(P1)
+        assert it.hand_msg.edits[-1]["view"] is None
 
     asyncio.run(_run())
