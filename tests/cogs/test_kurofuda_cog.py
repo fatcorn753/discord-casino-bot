@@ -2,7 +2,7 @@
 
 import asyncio
 import random
-from typing import Any
+from typing import Any, cast
 
 import discord
 
@@ -186,5 +186,152 @@ def test_auto_hand_panel_updates_on_cancel_and_drops_failed_message():
         assert host_hand_msg.edits[-1]["view"] is None
         assert host_hand_msg.edits[-1]["embed"].title and "募集終了" in host_hand_msg.edits[-1]["embed"].title
         assert board_msg.edits[-1]["view"] is None
+
+    asyncio.run(_run())
+
+
+class _FakeThread:
+    def __init__(self, name: str, events: list[str]) -> None:
+        self.name = name
+        self.mention = "<#999>"
+        self.jump_url = "https://discord.com/channels/10/999"
+        self.sent: list[dict[str, Any]] = []
+        self.edits: list[dict[str, Any]] = []
+        self.board_msg = _FakeEditableMessage()
+        self._events = events
+
+    async def send(self, **kwargs: Any) -> _FakeEditableMessage:
+        self._events.append("thread_send")
+        self.sent.append(kwargs)
+        return self.board_msg
+
+    async def edit(self, **kwargs: Any) -> None:
+        self._events.append("thread_edit")
+        self.edits.append(kwargs)
+
+
+class _FakeLobbyMessage(_FakeEditableMessage):
+    def __init__(self, events: list[str], *, fail_thread: bool = False) -> None:
+        super().__init__()
+        self._events = events
+        self._fail_thread = fail_thread
+        self.thread: _FakeThread | None = None
+
+    async def create_thread(self, *, name: str, auto_archive_duration: int = 60) -> _FakeThread:
+        if self._fail_thread:
+            raise discord.HTTPException(fake_response(403), "missing permissions")
+        self._events.append("create_thread")
+        self.thread = _FakeThread(name, self._events)
+        return self.thread
+
+
+class _FakeResponse:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    def is_done(self) -> bool:
+        return bool(self.sent)
+
+    async def send_message(self, **kwargs: Any) -> None:
+        self.sent.append(kwargs)
+
+
+class _FakeFollowup:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    async def send(self, **kwargs: Any) -> _FakeEditableMessage:
+        self.sent.append(kwargs)
+        return _FakeEditableMessage()
+
+
+class _FakeInteraction:
+    def __init__(self, lobby_msg: _FakeLobbyMessage) -> None:
+        self.lobby_msg = lobby_msg
+        self.guild_id = G
+        self.user = type("U", (), {"id": P1, "display_name": "アリス"})()
+        self.response = _FakeResponse()
+        self.followup = _FakeFollowup()
+
+    async def original_response(self) -> _FakeLobbyMessage:
+        return self.lobby_msg
+
+    async def edit_original_response(self, **kwargs: Any) -> None:
+        await self.lobby_msg.edit(**kwargs)
+
+
+def test_open_kurofuda_is_lobby_only_and_moves_match_to_thread():
+    async def _run():
+        events: list[str] = []
+        lobby_msg = _FakeLobbyMessage(events)
+        it = _FakeInteraction(lobby_msg)
+        bot = make_test_bot()
+        deps = make_casino_deps(bot)
+        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, it), deps, 100)
+        assert match is not None
+        # 元チャンネルには募集専用投稿のみ（Ephemeral followup は送らない）
+        assert len(it.response.sent) == 1
+        assert not it.response.sent[0].get("ephemeral", False)
+        assert it.followup.sent == []
+
+        post = cast(kurofuda_ui.KurofudaPost, match.listeners[0])
+        assert await match.join(P2, "ボブ") is None
+        thread = await post.open_match_thread(P2)
+        assert thread is not None and thread is lobby_msg.thread
+        assert isinstance(thread.sent[0]["view"], kurofuda_ui.KurofudaBoardView)
+        assert lobby_msg.edits[-1]["view"] is None
+        assert lobby_msg.edits[-1]["embed"].title and "対局中" in lobby_msg.edits[-1]["embed"].title
+
+        # スレッド内で開いた手札パネルを登録し、決着時に更新 → 元投稿更新 → アーカイブ
+        p1_hand = _FakeEditableMessage()
+        p2_hand = _FakeEditableMessage()
+        post.register_hand_message(P1, p1_hand, post.build_hand_view(P1))
+        post.register_hand_message(P2, p2_hand, post.build_hand_view(P2))
+        events.clear()
+        res = await match.forfeit(P1)
+        assert res.ok
+        assert p1_hand.edits[-1]["view"] is None
+        assert p2_hand.edits[-1]["view"] is None
+        assert thread.board_msg.edits[-1]["view"] is None
+        assert lobby_msg.edits[-1]["embed"].title and "決着" in lobby_msg.edits[-1]["embed"].title
+        assert thread.edits[-1] == {"archived": True}
+        assert events == ["thread_edit"]
+
+    asyncio.run(_run())
+
+
+def test_open_match_thread_falls_back_when_thread_creation_fails():
+    async def _run():
+        events: list[str] = []
+        lobby_msg = _FakeLobbyMessage(events, fail_thread=True)
+        it = _FakeInteraction(lobby_msg)
+        bot = make_test_bot()
+        deps = make_casino_deps(bot)
+        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, it), deps, 100)
+        assert match is not None
+        post = cast(kurofuda_ui.KurofudaPost, match.listeners[0])
+        assert await match.join(P2, "ボブ") is None
+        assert await post.open_match_thread(P2) is None
+        assert post.thread is None
+        assert post.message is lobby_msg
+        assert isinstance(lobby_msg.edits[-1]["view"], kurofuda_ui.KurofudaBoardView)
+
+    asyncio.run(_run())
+
+
+def test_lobby_cancel_updates_lobby_message_without_thread():
+    async def _run():
+        events: list[str] = []
+        lobby_msg = _FakeLobbyMessage(events)
+        it = _FakeInteraction(lobby_msg)
+        bot = make_test_bot()
+        deps = make_casino_deps(bot)
+        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, it), deps, 100)
+        assert match is not None
+        ok, _ = await match.cancel(P1)
+        assert ok
+        assert lobby_msg.thread is None
+        assert lobby_msg.edits[-1]["view"] is None
+        assert lobby_msg.edits[-1]["embed"].title and "中止" in lobby_msg.edits[-1]["embed"].title
 
     asyncio.run(_run())
