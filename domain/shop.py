@@ -160,9 +160,12 @@ NAMED_TITLE_RENAME_PRICE = _NAMED.rename_price  # 2 回目からの名前の変�
 NAMED_TITLE_BANNED = "@<>`*_~|#:/\\【】"
 
 
+ANNIVERSARY_TITLE = "title_500"  # PR 500 件目の記念称号
+
+
 def kept_on_seizure(item_id: str) -> bool:
-    """破産でも没収しない品か（名前を変えられる称号。価値 0 で、競売にも出さない）。"""
-    return item_id == NAMED_TITLE
+    """破産でも没収しない品か（記念称号。価値 0 で、競売にも出さない）。"""
+    return item_id in (NAMED_TITLE, ANNIVERSARY_TITLE)
 
 
 def title_text(item: Item, custom_name: str | None = None) -> str:

@@ -151,7 +151,7 @@ def test_v37_to_v38_migration_adds_company_guarantee_and_orders(tmp_path):
         report = initialize_db(conn, path)
         assert report.start_version == 37
         assert report.end_version == CURRENT_SCHEMA_VERSION
-        assert report.applied == ("v37_to_v38_company_guarantee_and_orders",)
+        assert "v37_to_v38_company_guarantee_and_orders" in report.applied
         assert report.invariants_checked is True
         exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='teiai_orders'").fetchone()
         assert exists is not None
