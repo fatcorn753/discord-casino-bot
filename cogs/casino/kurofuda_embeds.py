@@ -74,7 +74,7 @@ def lobby_embed(match: KurofudaMatch) -> discord.Embed:
         f"勝者受取: **{ui.pelica(payout)}**（場代 {int(rules.RAKE * 100)}%・引き分け全額返金）\n"
         f"締切: <t:{int(match.closes_at)}:R>（相手が来なければ全額返金）\n\n"
         "地下カジノ序列心理戦。全10種・18枚（各手札1枚＋再起札1枚＋山札15枚）の 1on1 勝負です。\n"
-        "参加者には**自分専用の盤面パネルと手札パネルがセット（非公開）**で届き、そのまま自動更新されます。"
+        "参加者には**盤面と手札が1枚にまとまった自分専用パネル（非公開）**が届き、そのまま自動更新されます。"
     )
     emb = ui.embed(_title(match, " — 対戦相手を募集中"), desc, ui.GOLD)
     emb.set_footer(text=f"この投稿は募集専用 ｜ 手番制限 {int(match.turn_seconds)}秒（時間切れは敗北）")
@@ -88,25 +88,11 @@ def lobby_matched_embed(match: KurofudaMatch, *, finished: bool = False) -> disc
     if not finished:
         desc = (
             f"{versus} ｜ 賭け金: 各 **{ui.pelica(match.bet)}**\n"
-            "各自の非公開パネル（盤面＋手札のセット）で進行中です。\n"
+            "各自の非公開パネル（盤面＋手札）で進行中です。\n"
             "閉じた場合や観戦したい場合は下のボタンから開けます。"
         )
         return ui.embed(_title(match, " — 対局中"), desc, ui.INFO)
     return result_embed(match)
-
-
-def ephemeral_board_embed(match: KurofudaMatch) -> discord.Embed:
-    """各自の Ephemeral 盤面パネル（募集待ち・対局中・決着/中止まで自動更新）。"""
-    if match.stage == engine.STAGE_LOBBY:
-        emb = ui.embed(
-            _title(match, " — 盤面パネル（自分だけに見えます）"),
-            "⏳ 対戦相手の参加を待っています…\n"
-            "相手が参加すると、この画面が **盤面**、下の画面が **手札・操作パネル** に自動で切り替わります！",
-            ui.INFO,
-        )
-        emb.set_footer(text="盤面と手札はどちらも閉じずにそのままにしておくと便利です")
-        return emb
-    return board_embed(match)
 
 
 def board_embed(match: KurofudaMatch) -> discord.Embed:
@@ -142,49 +128,21 @@ def board_embed(match: KurofudaMatch) -> discord.Embed:
     emb.add_field(name="未公開の残り（山札＋手札＋再起札）", value=_remaining_counts_text(game), inline=False)
     recent = game.logs[-6:] if game.logs else ["（まだ行動はありません）"]
     emb.add_field(name="直近のログ", value="\n".join(recent), inline=False)
-    emb.set_footer(text="下の「手札・操作パネル」とあわせて自動で更新されます")
+    emb.set_footer(text="観戦用の公開盤面です（手番にあわせて自動で更新されます）")
     return emb
 
 
-def hand_embed(match: KurofudaMatch, uid: int, notice: str = "") -> discord.Embed:
-    """本人にだけ見せる Ephemeral パネル（募集待ち・対局中・決着/中止まで自動更新）。"""
-    if match.stage == engine.STAGE_LOBBY:
-        emb = ui.embed(
-            "🖐️ 黒札 — あなたの手札パネル（自分だけに見えます）",
-            "⏳ 対戦相手の参加を待っています…\n"
-            "相手が参加すると、この画面が自動で **あなたの手札と操作パネル** に切り替わります！",
-            ui.INFO,
-        )
-        emb.set_footer(text="このメッセージは閉じずにそのままにしておくと便利です")
-        return emb
-    if match.stage in (engine.STAGE_FOLDED, engine.STAGE_FAILED):
-        return ui.embed("🚪 黒札 — 募集終了", match.status_line or "対戦を中止しました。", ui.DARK)
-    game = match.game
-    if game is None:
-        return ui.embed("🖐️ あなたの手札", "まだ対戦は始まっていません。", ui.INFO)
-    if match.stage == engine.STAGE_DONE:
-        emb = ui.embed(
-            "🏁 黒札 — 対局終了",
-            "決着しました！最終手札・再起札・精算結果は**上の盤面パネル**と募集元の投稿に表示しています。",
-            ui.OK if game.winner_uid == uid else (ui.GOLD if game.winner_uid is None else ui.DARK),
-        )
-        notes = game.private_notes.get(uid, [])
-        if notes:
-            emb.add_field(name="🔒 あなただけの秘密メモ", value="\n".join(notes[-5:]), inline=False)
-        return emb
+def _hand_section(match: KurofudaMatch, game: rules.KurofudaGame, uid: int) -> tuple[str, str]:
+    """統合パネル内の「手札・操作」欄の見出しと本文を組み立てる。"""
     hand = game.hands.get(uid, [])
     lines: list[str] = []
-    banner = notice or match.status_line
-    if banner:
-        lines.append(f"> {banner}\n")
     if game.phase == rules.PHASE_STRATEGIST_PICK and uid == game.active_uid:
-        lines.append(
-            "🦉 **策士の先読み**：下のボタンから手札に加える **1枚** を選んでください（残りは山札へ戻しシャッフル）。\n"
-        )
+        heading = "🦉 策士の先読み（1枚選択）"
+        lines.append("下のボタンから手札に加える **1枚** を選んでください（残りは山札へ戻しシャッフル）。")
         for c in game.strategist_choices:
             lines.append(f"・**{rules.card_label(c)}** — {rules.card_effect(c)}")
     else:
-        lines.append("**あなたの手札**")
+        heading = "🖐️ あなたの手札・操作"
         for c in hand:
             lock = " *(自分から出せません)*" if c == rules.RANK_REBEL else ""
             lines.append(f"・**{rules.card_label(c)}**{lock}\n　{rules.card_effect(c)}")
@@ -200,16 +158,65 @@ def hand_embed(match: KurofudaMatch, uid: int, notice: str = "") -> discord.Embe
         lines.append("\n⏳ **あなたの手番です**。下のボタンから出すカードを1枚選んでください。")
     elif not game.is_finished():
         lines.append(f"\n🕒 相手（**{match.name_of(game.active_uid)}**）の操作待ちです。")
+    return heading, "\n".join(lines)
+
+
+def hand_embed(match: KurofudaMatch, uid: int, notice: str = "") -> discord.Embed:
+    """本人にだけ見せる統合 Ephemeral パネル（盤面＋手札＋操作を 1 枚で自動更新）。"""
+    if match.stage == engine.STAGE_LOBBY:
+        emb = ui.embed(
+            _title(match, " — 盤面・手札パネル（自分だけに見えます）"),
+            "⏳ 対戦相手の参加を待っています…\n"
+            "相手が参加すると、この画面が自動で **盤面とあなたの手札・操作パネル** に切り替わります！",
+            ui.INFO,
+        )
+        emb.set_footer(text="このメッセージは閉じずにそのままにしておくと便利です")
+        return emb
+    if match.stage in (engine.STAGE_FOLDED, engine.STAGE_FAILED):
+        return ui.embed("🚪 黒札 — 募集終了", match.status_line or "対戦を中止しました。", ui.DARK)
+    game = match.game
+    if game is None:
+        return ui.embed(_title(match, " — 盤面・手札"), "まだ対戦は始まっていません。", ui.INFO)
+    if match.stage == engine.STAGE_DONE:
+        emb = result_embed(match)
+        notes = game.private_notes.get(uid, [])
+        if notes:
+            emb.add_field(name="🔒 あなただけの秘密メモ", value="\n".join(notes[-5:]), inline=False)
+        return emb
+
+    debtors = game.total_debtor_discards()
+    debtor_state = "下剋上待機（次で公開粛清）" if debtors == 1 else ("下剋上発動済み" if debtors >= 2 else "未出")
+    comeback_state = "裏向き残あり" if game.comeback is not None else "使用済み"
+    p0, p1 = game.players
+    desc_parts = [
+        f"賭け金: 各 **{ui.pelica(match.bet)}** ｜ ターン **{game.turn}** ｜ 山札: **{len(game.deck)}枚**",
+        f"再起札: **{comeback_state}** ｜ 債務者: **{debtors}/2**（{debtor_state}）",
+        "",
+        _phase_prompt(match, game),
+    ]
+    banner = notice or match.status_line
+    if banner:
+        desc_parts.append(f"> {banner}")
 
     emb = ui.embed(
-        "🖐️ 黒札 — あなたの手札・操作",
-        "\n".join(lines),
+        _title(match, " — 盤面・手札"),
+        "\n".join(desc_parts),
         ui.GOLD if uid == game.active_uid and not game.is_finished() else ui.INFO,
     )
+    emb.add_field(
+        name="プレイヤー",
+        value=f"{_player_status_line(match, game, p0)}\n\n{_player_status_line(match, game, p1)}",
+        inline=False,
+    )
+    emb.add_field(name="未公開の残り（山札＋手札＋再起札）", value=_remaining_counts_text(game), inline=False)
+    recent = game.logs[-5:] if game.logs else ["（まだ行動はありません）"]
+    emb.add_field(name="直近のログ", value="\n".join(recent), inline=False)
+    hand_heading, hand_body = _hand_section(match, game, uid)
+    emb.add_field(name=hand_heading, value=hand_body, inline=False)
     notes = game.private_notes.get(uid, [])
     if notes:
         emb.add_field(name="🔒 あなただけの秘密メモ", value="\n".join(notes[-5:]), inline=False)
-    emb.set_footer(text="手番や盤面が変わると、この画面は自動で更新されます")
+    emb.set_footer(text="このパネルは手番・盤面の変化にあわせて自動で更新されます")
     return emb
 
 
