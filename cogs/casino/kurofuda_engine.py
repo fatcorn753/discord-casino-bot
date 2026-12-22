@@ -1,4 +1,4 @@
-"""XENO（`/カジノ xeno`）の試合進行エンジン。Discord UI の描画には依存しない。"""
+"""黒札（`/カジノ 黒札`）の試合進行エンジン。Discord UI の描画には依存しない。"""
 
 import asyncio
 import logging
@@ -7,12 +7,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from cogs.casino.common import BeginFailure, CasinoDeps, GameContext, begin_context
-from domain.games import xeno as rules
+from domain.games import kurofuda as rules
 
 _log = logging.getLogger(__name__)
 RNG = random.SystemRandom()
 
-GAME = "XENO"
+GAME = "黒札"
 
 STAGE_LOBBY = "lobby"
 STAGE_PLAYING = "playing"
@@ -20,7 +20,7 @@ STAGE_FOLDED = "folded"
 STAGE_DONE = "done"
 STAGE_FAILED = "failed"
 
-Listener = Callable[["XenoMatch"], Awaitable[None]]
+Listener = Callable[["KurofudaMatch"], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -35,8 +35,8 @@ class PlayerResult:
     notices: list[str] = field(default_factory=list)
 
 
-class XenoMatch:
-    """1on1 XENO の募集・手番タイマー・ロック制御・エスクロー精算を調停する。"""
+class KurofudaMatch:
+    """1on1 黒札の募集・手番タイマー・ロック制御・エスクロー精算を調停する。"""
 
     def __init__(
         self,
@@ -60,7 +60,7 @@ class XenoMatch:
         self.skin = None
 
         self.seats: dict[int, GameContext] = {}
-        self.game: rules.XenoGame | None = None
+        self.game: rules.KurofudaGame | None = None
         self.stage: str = STAGE_LOBBY
         self.turn_deadline: float | None = None
         self.status_line: str = ""
@@ -93,7 +93,7 @@ class XenoMatch:
             try:
                 await fn(self)
             except Exception:
-                _log.exception("XENO の画面更新に失敗")
+                _log.exception("黒札の画面更新に失敗")
 
     def _cancel_task(self, task: asyncio.Task[None] | None) -> None:
         if task is not None and task is not asyncio.current_task():
@@ -191,7 +191,7 @@ class XenoMatch:
             if isinstance(got, BeginFailure):
                 return got.text or got.title
             self.seats[user_id] = got
-            self.game = rules.XenoGame(self.host_id, user_id, rng=self._rng)
+            self.game = rules.KurofudaGame(self.host_id, user_id, rng=self._rng)
             self.stage = STAGE_PLAYING
             self.status_line = f"対戦開始！先手は **{self.name_of(self.game.active_uid)}** です。"
             self._cancel_task(self._lobby_task)
@@ -219,13 +219,13 @@ class XenoMatch:
     async def _run_action(
         self,
         uid: int,
-        action: Callable[[rules.XenoGame], rules.XenoActionResult],
-    ) -> rules.XenoActionResult:
+        action: Callable[[rules.KurofudaGame], rules.KurofudaActionResult],
+    ) -> rules.KurofudaActionResult:
         async with self._lock:
             if self.stage != STAGE_PLAYING or self.game is None or self.game.is_finished():
-                return rules.XenoActionResult(False, error="この勝負はすでに終了しています。")
+                return rules.KurofudaActionResult(False, error="この勝負はすでに終了しています。")
             if uid not in self.seats:
-                return rules.XenoActionResult(False, error="この対戦の参加者ではありません。")
+                return rules.KurofudaActionResult(False, error="この対戦の参加者ではありません。")
             res = action(self.game)
             if not res.ok:
                 return res
@@ -237,32 +237,32 @@ class XenoMatch:
         await self._notify()
         return res
 
-    async def play_card(self, uid: int, hand_index: int) -> rules.XenoActionResult:
+    async def play_card(self, uid: int, hand_index: int) -> rules.KurofudaActionResult:
         return await self._run_action(uid, lambda g: g.play_card(uid, hand_index))
 
-    async def guess_soldier(self, uid: int, rank: int) -> rules.XenoActionResult:
-        return await self._run_action(uid, lambda g: g.guess_soldier(uid, rank))
+    async def guess_blacksuit(self, uid: int, rank: int) -> rules.KurofudaActionResult:
+        return await self._run_action(uid, lambda g: g.guess_blacksuit(uid, rank))
 
-    async def pick_reaper_target(self, uid: int, choice_index: int) -> rules.XenoActionResult:
-        return await self._run_action(uid, lambda g: g.pick_reaper_target(uid, choice_index))
+    async def pick_collector_target(self, uid: int, choice_index: int) -> rules.KurofudaActionResult:
+        return await self._run_action(uid, lambda g: g.pick_collector_target(uid, choice_index))
 
-    async def pick_execution_target(self, uid: int, choice_index: int) -> rules.XenoActionResult:
-        return await self._run_action(uid, lambda g: g.pick_execution_target(uid, choice_index))
+    async def pick_purge_target(self, uid: int, choice_index: int) -> rules.KurofudaActionResult:
+        return await self._run_action(uid, lambda g: g.pick_purge_target(uid, choice_index))
 
-    async def pick_sage_card(self, uid: int, choice_index: int) -> rules.XenoActionResult:
-        return await self._run_action(uid, lambda g: g.pick_sage_card(uid, choice_index))
+    async def pick_strategist_card(self, uid: int, choice_index: int) -> rules.KurofudaActionResult:
+        return await self._run_action(uid, lambda g: g.pick_strategist_card(uid, choice_index))
 
-    async def forfeit(self, uid: int) -> rules.XenoActionResult:
+    async def forfeit(self, uid: int) -> rules.KurofudaActionResult:
         async with self._lock:
             if self.stage != STAGE_PLAYING or self.game is None or self.game.is_finished():
-                return rules.XenoActionResult(False, error="この勝負はすでに終了しています。")
+                return rules.KurofudaActionResult(False, error="この勝負はすでに終了しています。")
             if uid not in self.seats:
-                return rules.XenoActionResult(False, error="この対戦の参加者ではありません。")
+                return rules.KurofudaActionResult(False, error="この対戦の参加者ではありません。")
             self.game.forfeit(uid, reason=rules.END_FORFEIT, label=f"{self.name_of(uid)} の降参")
             self.status_line = f"🏳️ **{self.name_of(uid)}** が降参しました。"
             self._settle_locked()
         await self._notify()
-        return rules.XenoActionResult(True, message=self.status_line)
+        return rules.KurofudaActionResult(True, message=self.status_line)
 
     async def fail_and_refund(self, reason: str) -> None:
         async with self._lock:

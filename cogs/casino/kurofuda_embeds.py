@@ -1,17 +1,17 @@
-"""XENO（`/カジノ xeno`）の Discord Embed 整形。"""
+"""黒札（`/カジノ 黒札`）の Discord Embed 整形。"""
 
 import discord
 
-from cogs.casino import xeno_engine as engine
+from cogs.casino import kurofuda_engine as engine
 from cogs.casino.common import signed
-from cogs.casino.xeno_engine import XenoMatch
+from cogs.casino.kurofuda_engine import KurofudaMatch
 from cogs.shared import ui
-from domain.games import xeno as rules
+from domain.games import kurofuda as rules
 
-TITLE = "🎴 XENO（1on1）"
+TITLE = "🎴 黒札（1on1）"
 
 
-def _title(match: XenoMatch, suffix: str = "") -> str:
+def _title(match: KurofudaMatch, suffix: str = "") -> str:
     prefix = match.skin.title_prefix if match.skin else ""
     return f"{prefix}{TITLE}{suffix}"
 
@@ -22,8 +22,8 @@ def _format_discards(cards: list[int]) -> str:
     return " → ".join(rules.card_short(c) for c in cards)
 
 
-def _remaining_counts_text(game: rules.XenoGame) -> str:
-    """公開されている捨て札から逆算した、未公開領域（山札＋手札＋転生札）の枚数一覧。"""
+def _remaining_counts_text(game: rules.KurofudaGame) -> str:
+    """公開されている捨て札から逆算した、未公開領域（山札＋手札＋再起札）の枚数一覧。"""
     used: dict[int, int] = dict.fromkeys(rules.ALL_RANKS, 0)
     for ds in game.discards.values():
         for c in ds:
@@ -36,28 +36,28 @@ def _remaining_counts_text(game: rules.XenoGame) -> str:
     return " ".join(parts) if parts else "（なし）"
 
 
-def _phase_prompt(match: XenoMatch, game: rules.XenoGame) -> str:
+def _phase_prompt(match: KurofudaMatch, game: rules.KurofudaGame) -> str:
     active = f"**{match.name_of(game.active_uid)}**"
     deadline = f"（締切 <t:{int(match.turn_deadline)}:R>）" if match.turn_deadline is not None else ""
-    if game.phase == rules.PHASE_SOLDIER_GUESS:
-        return f"⚔️ {active} が兵士で宣言する番号を選択中 {deadline}"
-    if game.phase == rules.PHASE_REAPER_PICK:
-        return f"💀 {active} が死神で捨てさせる札を非公開で選択中 {deadline}"
-    if game.phase == rules.PHASE_EXECUTION_PICK:
-        cause = "皇帝" if game.execution_cause == rules.CAUSE_EMPEROR else "革命（少年2枚目）"
+    if game.phase == rules.PHASE_INTERROGATION:
+        return f"🕶️ {active} が黒服で尋問する番号を選択中 {deadline}"
+    if game.phase == rules.PHASE_COLLECT_PICK:
+        return f"💀 {active} が取り立て屋で捨てさせる札を非公開で選択中 {deadline}"
+    if game.phase == rules.PHASE_PURGE_PICK:
+        cause = "会長" if game.purge_cause == rules.CAUSE_CHAIRMAN else "下剋上（債務者2枚目）"
         shown = " / ".join(rules.card_label(c) for c in game.pending_target_cards)
-        return f"🦅 {active} が **{cause}の公開処刑** で捨てる札を選択中 {deadline}\n公開手札: **{shown}**"
-    if game.phase == rules.PHASE_SAGE_PICK:
-        return f"🦉 {active} が賢者の選択で手札に加える札を選択中 {deadline}"
+        return f"👑 {active} が **{cause}の公開粛清** で破棄する札を選択中 {deadline}\n公開手札: **{shown}**"
+    if game.phase == rules.PHASE_STRATEGIST_PICK:
+        return f"🦉 {active} が策士の先読みで手札に加える札を選択中 {deadline}"
     return f"⏳ {active} の手番 {deadline}"
 
 
-def _player_status_line(match: XenoMatch, game: rules.XenoGame, uid: int) -> str:
+def _player_status_line(match: KurofudaMatch, game: rules.KurofudaGame, uid: int) -> str:
     badges: list[str] = []
     if game.protected[uid]:
-        badges.append("🛡️守護中")
-    if game.sage_pending[uid]:
-        badges.append("🦉次T賢者")
+        badges.append("🛡️鉄壁中")
+    if game.strategist_pending[uid]:
+        badges.append("🦉次T策士")
     if game.active_uid == uid and not game.is_finished():
         badges.append("◀手番")
     badge_text = " ".join(badges)
@@ -67,21 +67,21 @@ def _player_status_line(match: XenoMatch, game: rules.XenoGame, uid: int) -> str
     return f"{header}\n捨て札: {_format_discards(game.discards[uid])}"
 
 
-def lobby_embed(match: XenoMatch) -> discord.Embed:
+def lobby_embed(match: KurofudaMatch) -> discord.Embed:
     payout = rules.pvp_payout(match.bet)
     desc = (
         f"募集主: **{match.name_of(match.host_id)}** ｜ 賭け金: 各 **{ui.pelica(match.bet)}**\n"
         f"勝者受取: **{ui.pelica(payout)}**（場代 {int(rules.RAKE * 100)}%・引き分け全額返金）\n"
         f"締切: <t:{int(match.closes_at)}:R>（相手が来なければ全額返金）\n\n"
-        "全10種・18枚（各手札1枚＋転生札1枚＋山札15枚）の 1on1 心理戦です。\n"
-        "手札や透視・対決の秘密は下の **「🖐️ 手札 / 操作」** から自分だけ確認できます。"
+        "地下カジノ序列心理戦。全10種・18枚（各手札1枚＋再起札1枚＋山札15枚）の 1on1 勝負です。\n"
+        "手札や覗き見・サシ勝負の秘密は下の **「🖐️ 手札 / 操作」** から自分だけ確認できます。"
     )
     emb = ui.embed(_title(match, " — 対戦相手を募集中"), desc, ui.GOLD)
     emb.set_footer(text=f"手番制限 {int(match.turn_seconds)}秒（時間切れは敗北）")
     return emb
 
 
-def board_embed(match: XenoMatch) -> discord.Embed:
+def board_embed(match: KurofudaMatch) -> discord.Embed:
     game = match.game
     if match.stage == engine.STAGE_LOBBY:
         return lobby_embed(match)
@@ -92,13 +92,13 @@ def board_embed(match: XenoMatch) -> discord.Embed:
     if match.stage == engine.STAGE_DONE:
         return result_embed(match)
 
-    boys = game.total_boy_discards()
-    boy_state = "革命待機（次で公開処刑）" if boys == 1 else ("革命発動済み" if boys >= 2 else "未出")
-    reinc_state = "裏向き残あり" if game.reincarnation is not None else "使用済み"
+    debtors = game.total_debtor_discards()
+    debtor_state = "下剋上待機（次で公開粛清）" if debtors == 1 else ("下剋上発動済み" if debtors >= 2 else "未出")
+    comeback_state = "裏向き残あり" if game.comeback is not None else "使用済み"
     p0, p1 = game.players
     desc_parts = [
         f"賭け金: 各 **{ui.pelica(match.bet)}** ｜ ターン **{game.turn}** ｜ 山札: **{len(game.deck)}枚**",
-        f"転生札: **{reinc_state}** ｜ 少年: **{boys}/2**（{boy_state}）",
+        f"再起札: **{comeback_state}** ｜ 債務者: **{debtors}/2**（{debtor_state}）",
         "",
         _phase_prompt(match, game),
     ]
@@ -111,14 +111,14 @@ def board_embed(match: XenoMatch) -> discord.Embed:
         value=f"{_player_status_line(match, game, p0)}\n\n{_player_status_line(match, game, p1)}",
         inline=False,
     )
-    emb.add_field(name="未公開の残り（山札＋手札＋転生札）", value=_remaining_counts_text(game), inline=False)
+    emb.add_field(name="未公開の残り（山札＋手札＋再起札）", value=_remaining_counts_text(game), inline=False)
     recent = game.logs[-6:] if game.logs else ["（まだ行動はありません）"]
     emb.add_field(name="直近のログ", value="\n".join(recent), inline=False)
     emb.set_footer(text="「🖐️ 手札 / 操作」から自分の手札確認・カードプレイができます")
     return emb
 
 
-def hand_embed(match: XenoMatch, uid: int, notice: str = "") -> discord.Embed:
+def hand_embed(match: KurofudaMatch, uid: int, notice: str = "") -> discord.Embed:
     """本人にだけ見せる Ephemeral パネル。"""
     game = match.game
     if game is None:
@@ -127,32 +127,32 @@ def hand_embed(match: XenoMatch, uid: int, notice: str = "") -> discord.Embed:
     lines: list[str] = []
     if notice:
         lines.append(f"> {notice}\n")
-    if game.phase == rules.PHASE_SAGE_PICK and uid == game.active_uid:
+    if game.phase == rules.PHASE_STRATEGIST_PICK and uid == game.active_uid:
         lines.append(
-            "🦉 **賢者の効果**：下のボタンから手札に加える **1枚** を選んでください（残りは山札へ戻しシャッフル）。\n"
+            "🦉 **策士の先読み**：下のボタンから手札に加える **1枚** を選んでください（残りは山札へ戻しシャッフル）。\n"
         )
-        for c in game.sage_choices:
+        for c in game.strategist_choices:
             lines.append(f"・**{rules.card_label(c)}** — {rules.card_effect(c)}")
     else:
         lines.append("**あなたの手札**")
         for c in hand:
-            lock = " *(自分から出せません)*" if c == rules.RANK_HERO else ""
+            lock = " *(自分から出せません)*" if c == rules.RANK_REBEL else ""
             lines.append(f"・**{rules.card_label(c)}**{lock}\n　{rules.card_effect(c)}")
 
-    if game.phase == rules.PHASE_SOLDIER_GUESS and uid == game.active_uid:
-        lines.append("\n⚔️ 下のメニューから、相手の手札と思う番号（1〜10）を宣言してください。")
-    elif game.phase == rules.PHASE_REAPER_PICK and uid == game.active_uid:
+    if game.phase == rules.PHASE_INTERROGATION and uid == game.active_uid:
+        lines.append("\n🕶️ 下のメニューから、相手の手札と思う番号（1〜10）を指名してください。")
+    elif game.phase == rules.PHASE_COLLECT_PICK and uid == game.active_uid:
         lines.append("\n💀 相手は1枚引きました。**非公開のまま** 捨てさせる1枚（A または B）を選んでください。")
-    elif game.phase == rules.PHASE_EXECUTION_PICK and uid == game.active_uid:
+    elif game.phase == rules.PHASE_PURGE_PICK and uid == game.active_uid:
         shown = " / ".join(rules.card_label(c) for c in game.pending_target_cards)
-        lines.append(f"\n🦅 **公開処刑**：相手の手札は **{shown}** です。捨てさせる1枚を選んでください。")
+        lines.append(f"\n👑 **公開粛清**：相手の手札は **{shown}** です。破棄する1枚を選んでください。")
     elif game.phase == rules.PHASE_TURN and uid == game.active_uid:
         lines.append("\n⏳ **あなたの手番です**。下のボタンから出すカードを1枚選んでください。")
     elif not game.is_finished():
         lines.append(f"\n🕒 相手（**{match.name_of(game.active_uid)}**）の操作待ちです。")
 
     emb = ui.embed(
-        "🖐️ XENO — あなたの手札・操作",
+        "🖐️ 黒札 — あなたの手札・操作",
         "\n".join(lines),
         ui.GOLD if uid == game.active_uid and not game.is_finished() else ui.INFO,
     )
@@ -168,21 +168,21 @@ def guide_embed() -> discord.Embed:
         f"**{rules.card_label(r)}** (×{rules.CARD_DEFS[r].count}) — {rules.card_effect(r)}" for r in rules.ALL_RANKS
     ]
     emb = ui.embed(
-        "❓ XENO — ルールとカード一覧（全18枚）",
+        "❓ 黒札 — ルールとカード一覧（全18枚）",
         "相手を脱落させるか、山札切れ時の手札の数字が大きい方の勝ちです（同数は引き分け・全額返金）。\n"
-        "開始時に1枚を裏向きの**転生札**として脇に置きます。\n\n" + "\n".join(rows),
+        "開始時に1枚を裏向きの**再起札**として脇に置きます。\n\n" + "\n".join(rows),
         ui.INFO,
     )
-    emb.set_footer(text="山札0枚で死神・皇帝・少年(2枚目)を使うと不発になり即手札比べになります")
+    emb.set_footer(text="山札0枚で取り立て屋・会長・債務者(2枚目)を使うと不発になり即手札比べになります")
     return emb
 
 
-def result_embed(match: XenoMatch) -> discord.Embed:
+def result_embed(match: KurofudaMatch) -> discord.Embed:
     game = match.game
     assert game is not None
     p0, p1 = game.players
     if game.winner_uid is None:
-        reason = "貴族の対決が同数のため両者脱落" if game.end_reason == rules.END_NOBLE_TIE else "山札切れ・同数"
+        reason = "班長のサシ勝負が同数のため両者脱落" if game.end_reason == rules.END_FOREMAN_TIE else "山札切れ・同数"
         headline = f"🤝 **引き分け！**（{reason} — 両者に賭け金を全額返金しました）"
         color = ui.GOLD
     else:
@@ -197,10 +197,10 @@ def result_embed(match: XenoMatch) -> discord.Embed:
 
     h0 = " / ".join(rules.card_label(c) for c in game.hands[p0]) or "（なし）"
     h1 = " / ".join(rules.card_label(c) for c in game.hands[p1]) or "（なし）"
-    reinc = rules.card_label(game.reincarnation) if game.reincarnation is not None else "（使用済み）"
-    reveal = f"**{match.name_of(p0)}**: {h0}\n**{match.name_of(p1)}**: {h1}\n**転生札**: {reinc}"
+    comeback = rules.card_label(game.comeback) if game.comeback is not None else "（使用済み）"
+    reveal = f"**{match.name_of(p0)}**: {h0}\n**{match.name_of(p1)}**: {h1}\n**再起札**: {comeback}"
     emb = ui.embed(_title(match, "（決着）"), f"{headline}\n\n{match.status_line}", color)
-    emb.add_field(name="最終手札・転生札の公開", value=reveal, inline=False)
+    emb.add_field(name="最終手札・再起札の公開", value=reveal, inline=False)
     if game.logs:
         emb.add_field(name="終盤のログ", value="\n".join(game.logs[-8:]), inline=False)
     notices = [f"・{match.name_of(r.user_id)}: {n}" for r in match.results for n in r.notices]

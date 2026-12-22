@@ -1,12 +1,12 @@
-"""XENO（cogs/casino/xeno_engine.py / xeno_embeds.py）の統合テスト。"""
+"""黒札（cogs/casino/kurofuda_engine.py / kurofuda_embeds.py）の統合テスト。"""
 
 import asyncio
 import random
 
-from cogs.casino import xeno_embeds as embeds
-from cogs.casino import xeno_engine as engine
+from cogs.casino import kurofuda_embeds as embeds
+from cogs.casino import kurofuda_engine as engine
 from cogs.casino.common import GameContext, begin_context
-from domain.games import xeno as rules
+from domain.games import kurofuda as rules
 from domain.types import INITIAL_BALANCE
 from tests.fakes import must
 from tests.support import make_casino_deps, make_test_bot
@@ -21,7 +21,7 @@ def _make_match(bet: int = 100, *, turn_seconds: float = 90.0):
     deps = make_casino_deps(bot)
     host_ctx = must(begin_context(deps, G, P1, "アリス", bet, engine.GAME))
     assert isinstance(host_ctx, GameContext)
-    match = engine.XenoMatch(
+    match = engine.KurofudaMatch(
         deps,
         G,
         bet,
@@ -103,16 +103,16 @@ def test_draw_refunds_both_players():
         bot, match = _make_match(250)
         assert await match.join(P2, "ボブ") is None
         assert match.game is not None
-        # 強制的に貴族同数で引き分け決着させる
-        match.game.hands[P1] = [rules.RANK_NOBLE, rules.RANK_MAIDEN]
-        match.game.hands[P2] = [rules.RANK_MAIDEN]
+        # 強制的に班長同数で引き分け決着させる
+        match.game.hands[P1] = [rules.RANK_FOREMAN, rules.RANK_BODYGUARD]
+        match.game.hands[P2] = [rules.RANK_BODYGUARD]
         match.game.active_uid = P1
         match.game.phase = rules.PHASE_TURN
         match.game.protected[P2] = False
         res = await match.play_card(P1, 0)
         assert res.ok and match.stage == engine.STAGE_DONE
         assert match.game.winner_uid is None
-        assert match.game.end_reason == rules.END_NOBLE_TIE
+        assert match.game.end_reason == rules.END_FOREMAN_TIE
         assert bot.repos.wallet.balance(P1) == INITIAL_BALANCE
         assert bot.repos.wallet.balance(P2) == INITIAL_BALANCE
 
