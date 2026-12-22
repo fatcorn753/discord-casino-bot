@@ -36,7 +36,7 @@ class PlayerResult:
 
 
 class KurofudaMatch:
-    """1on1 黒札の募集・手番タイマー・ロック制御・エスクロー精算を調停する。"""
+    """黒札（2〜4人）の募集・手番タイマー・ロック制御・エスクロー精算を調停する。"""
 
     def __init__(
         self,
@@ -46,6 +46,7 @@ class KurofudaMatch:
         host_id: int,
         join_seconds: int | None = None,
         *,
+        target_players: int | None = None,
         turn_seconds: float | None = None,
         rng: random.Random | None = None,
     ) -> None:
@@ -53,6 +54,8 @@ class KurofudaMatch:
         self.guild_id = guild_id
         self.bet = bet
         self.host_id = host_id
+        chosen = target_players if target_players in rules.PLAYER_CHOICES else rules.DEFAULT_PLAYERS
+        self.target_players: int = chosen
         self.join_seconds = join_seconds or rules.JOIN_SECONDS
         self.turn_seconds = float(turn_seconds if turn_seconds is not None else rules.TURN_SECONDS)
         self._rng = rng or RNG
@@ -133,36 +136,51 @@ class KurofudaMatch:
         for ctx in self.seats.values():
             ctx.abort()
 
+    def _start_locked(self) -> None:
+        """現在の着席者（2〜4人）で対局を開始する。"""
+        player_ids = list(self.seats.keys())
+        self.game = rules.KurofudaGame(player_ids, rng=self._rng)
+        self.stage = STAGE_PLAYING
+        self.status_line = f"対戦開始（{len(player_ids)}人戦）！先手は **{self.name_of(self.game.active_uid)}** です。"
+        self._cancel_task(self._lobby_task)
+        self._lobby_task = None
+        if self.game.is_finished():
+            self._settle_locked()
+        else:
+            self._schedule_turn_timer()
+
     def _settle_locked(self) -> None:
         """決着したゲームを精算し、結果を results に格納する。"""
         assert self.game is not None
         self._cancel_timers()
         self.turn_deadline = None
         self.stage = STAGE_DONE
-        winner_uid = self.game.winner_uid
-        if winner_uid is None:
+        winners = self.game.winner_uids
+        if not winners:
             self._abort_all_locked()
             self.results = [
                 PlayerResult(uid, self.name_of(uid), self.bet, 0, False, list(ctx.notices))
                 for uid, ctx in self.seats.items()
             ]
             return
-        payout = rules.pvp_payout(self.bet)
+        payouts = rules.split_pot(self.bet, len(self.seats), winners)
         results: list[PlayerResult] = []
         for uid, ctx in self.seats.items():
-            won = uid == winner_uid
-            got = payout if won else 0
+            got = payouts.get(uid, 0)
             net = ctx.settle(got)
-            results.append(PlayerResult(uid, self.name_of(uid), got, net, won, list(ctx.notices)))
+            results.append(PlayerResult(uid, self.name_of(uid), got, net, uid in winners, list(ctx.notices)))
         self.results = results
 
     async def fold_lobby_timeout(self) -> None:
         async with self._lock:
             if self.stage != STAGE_LOBBY:
                 return
-            self.stage = STAGE_FOLDED
-            self.status_line = "対戦相手が集まらなかったため募集を終了し、賭け金を全額返金しました。"
-            self._abort_all_locked()
+            if len(self.seats) >= rules.MIN_PLAYERS:
+                self._start_locked()
+            else:
+                self.stage = STAGE_FOLDED
+                self.status_line = "対戦相手が集まらなかったため募集を終了し、賭け金を全額返金しました。"
+                self._abort_all_locked()
         await self._notify()
 
     async def cancel(self, uid: int) -> tuple[bool, str]:
@@ -178,30 +196,59 @@ class KurofudaMatch:
         await self._notify()
         return True, ""
 
-    async def join(self, user_id: int, name: str) -> str | None:
-        """対戦相手として参加し、そのまま開始する。参加不可なら理由を返す。"""
+    async def leave(self, uid: int) -> tuple[bool, str]:
+        """開始前に募集主以外の参加者が席を立つ。"""
         async with self._lock:
             if self.stage != STAGE_LOBBY:
-                return "この募集はすでに締め切られました。"
+                return False, "すでに対戦が始まっているため退出できません。"
+            if uid == self.host_id:
+                return False, "募集主は「キャンセル」を使ってください。"
+            ctx = self.seats.pop(uid, None)
+            if ctx is None:
+                return False, "この募集には参加していません。"
+            ctx.abort()
+            self.status_line = f"{ctx.name or '参加者'} が退出しました（{len(self.seats)}/{self.target_players}人）。"
+        await self._notify()
+        return True, ""
+
+    async def start_early(self, uid: int) -> tuple[bool, str]:
+        """規定人数 3 人以上の募集で、2 人以上揃ったときに募集主が開始する。"""
+        async with self._lock:
+            if self.stage != STAGE_LOBBY:
+                return False, "すでに募集は締め切られています。"
+            if uid != self.host_id:
+                return False, "開始できるのは募集主だけです。"
+            if self.target_players < 3:
+                return False, "2人募集は相手が参加すると自動で開始します。"
+            if len(self.seats) < rules.MIN_PLAYERS:
+                return False, f"開始には {rules.MIN_PLAYERS} 人以上の参加が必要です。"
+            self._start_locked()
+        await self._notify()
+        return True, ""
+
+    async def join(self, user_id: int, name: str) -> tuple[str | None, bool]:
+        """参加者として着席する。戻り値は `(エラー理由, 今回開始したか)`。"""
+        started = False
+        async with self._lock:
+            if self.stage != STAGE_LOBBY:
+                return "この募集はすでに締め切られました。", False
             if user_id in self.seats:
-                return "自分の募集には参加できません。"
-            if len(self.seats) >= 2:
-                return "すでに満席です。"
+                return "すでに参加しています。", False
+            if len(self.seats) >= self.target_players:
+                return "すでに満席です。", False
             got = begin_context(self.deps, self.guild_id, user_id, name, self.bet, GAME)
             if isinstance(got, BeginFailure):
-                return got.text or got.title
+                return got.text or got.title, False
             self.seats[user_id] = got
-            self.game = rules.KurofudaGame(self.host_id, user_id, rng=self._rng)
-            self.stage = STAGE_PLAYING
-            self.status_line = f"対戦開始！先手は **{self.name_of(self.game.active_uid)}** です。"
-            self._cancel_task(self._lobby_task)
-            self._lobby_task = None
-            if self.game.is_finished():
-                self._settle_locked()
+            if len(self.seats) >= self.target_players:
+                self._start_locked()
+                started = True
             else:
-                self._schedule_turn_timer()
+                self.status_line = (
+                    f"**{self.name_of(user_id)}** が参加しました（{len(self.seats)}/{self.target_players}人）。"
+                )
         await self._notify()
-        return None
+        return None, started
 
     async def expire_turn(self, expected_turn: int, expected_phase: str, loser_uid: int) -> None:
         async with self._lock:
@@ -212,8 +259,12 @@ class KurofudaMatch:
             if self.game.active_uid != loser_uid:
                 return
             self.game.forfeit(loser_uid, reason=rules.END_TIMEOUT, label=f"{self.name_of(loser_uid)} の時間切れ")
-            self.status_line = f"⏱️ **{self.name_of(loser_uid)}** が時間切れのため敗北しました。"
-            self._settle_locked()
+            if self.game.is_finished():
+                self.status_line = f"⏱️ **{self.name_of(loser_uid)}** が時間切れのため敗北しました。"
+                self._settle_locked()
+            else:
+                self.status_line = f"⏱️ **{self.name_of(loser_uid)}** が時間切れで脱落しました。"
+                self._schedule_turn_timer()
         await self._notify()
 
     async def _run_action(
@@ -240,6 +291,9 @@ class KurofudaMatch:
     async def play_card(self, uid: int, hand_index: int) -> rules.KurofudaActionResult:
         return await self._run_action(uid, lambda g: g.play_card(uid, hand_index))
 
+    async def pick_target(self, uid: int, target_uid: int) -> rules.KurofudaActionResult:
+        return await self._run_action(uid, lambda g: g.pick_target(uid, target_uid))
+
     async def guess_blacksuit(self, uid: int, rank: int) -> rules.KurofudaActionResult:
         return await self._run_action(uid, lambda g: g.guess_blacksuit(uid, rank))
 
@@ -258,9 +312,15 @@ class KurofudaMatch:
                 return rules.KurofudaActionResult(False, error="この勝負はすでに終了しています。")
             if uid not in self.seats:
                 return rules.KurofudaActionResult(False, error="この対戦の参加者ではありません。")
+            if not self.game.alive.get(uid, False):
+                return rules.KurofudaActionResult(False, error="すでに脱落しています。")
             self.game.forfeit(uid, reason=rules.END_FORFEIT, label=f"{self.name_of(uid)} の降参")
-            self.status_line = f"🏳️ **{self.name_of(uid)}** が降参しました。"
-            self._settle_locked()
+            if self.game.is_finished():
+                self.status_line = f"🏳️ **{self.name_of(uid)}** が降参しました。"
+                self._settle_locked()
+            else:
+                self.status_line = f"🏳️ **{self.name_of(uid)}** が降参して脱落しました。"
+                self._schedule_turn_timer()
         await self._notify()
         return rules.KurofudaActionResult(True, message=self.status_line)
 

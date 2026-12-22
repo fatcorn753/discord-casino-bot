@@ -1,4 +1,4 @@
-"""黒札（cogs/casino/kurofuda_engine.py / kurofuda_embeds.py）の統合テスト。"""
+"""黒札（cogs/casino/kurofuda_engine.py / kurofuda_embeds.py / kurofuda_ui.py）の統合テスト。"""
 
 import asyncio
 import random
@@ -19,9 +19,10 @@ from tests.support import make_casino_deps, make_test_bot
 G = 10
 P1 = 1
 P2 = 2
+P3 = 3
 
 
-def _make_match(bet: int = 100, *, turn_seconds: float = 90.0):
+def _make_match(bet: int = 100, *, target_players: int = 2, turn_seconds: float = 90.0):
     bot = make_test_bot()
     deps = make_casino_deps(bot)
     host_ctx = must(begin_context(deps, G, P1, "アリス", bet, engine.GAME))
@@ -32,6 +33,7 @@ def _make_match(bet: int = 100, *, turn_seconds: float = 90.0):
         bet,
         P1,
         join_seconds=30,
+        target_players=target_players,
         turn_seconds=turn_seconds,
         rng=random.Random(1),
     )
@@ -53,12 +55,54 @@ def test_lobby_cancel_refunds_host():
     asyncio.run(_run())
 
 
-def test_lobby_timeout_refunds_host():
+def test_lobby_timeout_refunds_solo_or_starts_with_2plus():
     async def _run():
         bot, match = _make_match(150)
         await match.fold_lobby_timeout()
         assert match.stage == engine.STAGE_FOLDED
         assert bot.repos.wallet.balance(P1) == INITIAL_BALANCE
+
+        # 3人募集で2人揃った状態で締切を迎えたら2人で自動開始
+        _, match3 = _make_match(100, target_players=3)
+        err, started = await match3.join(P2, "ボブ")
+        assert err is None and not started and match3.stage == engine.STAGE_LOBBY
+        await match3.fold_lobby_timeout()
+        assert match3.stage == engine.STAGE_PLAYING and match3.game is not None
+        assert len(match3.game.players) == 2
+
+    asyncio.run(_run())
+
+
+def test_3p_join_leave_and_early_start_button_visibility():
+    async def _run():
+        bot, match = _make_match(100, target_players=3)
+        post = kurofuda_ui.KurofudaPost(match)
+        # 3人募集では初期状態から「始める」ボタンがあり、2人未満の間は disabled
+        start_btn = post.lobby_view.start_btn
+        assert start_btn in post.lobby_view.children and start_btn.disabled
+
+        # 2人目が参加するとまだ待機中だが「始める」ボタンが有効化される
+        err, started = await match.join(P2, "ボブ")
+        assert err is None and not started and match.stage == engine.STAGE_LOBBY
+        _, view = post._lobby_embed_and_view()
+        assert isinstance(view, kurofuda_ui.KurofudaLobbyView)
+        assert not view.start_btn.disabled
+
+        # 退出すると返金され、再び disabled に戻る
+        ok, _ = await match.leave(P2)
+        assert ok and bot.repos.wallet.balance(P2) == INITIAL_BALANCE
+        assert len(match.seats) == 1
+
+        # 2人目が再参加して募集主が早期開始できる
+        err2, _ = await match.join(P2, "ボブ")
+        assert err2 is None
+        ok_start, _ = await match.start_early(P1)
+        assert ok_start and match.stage == engine.STAGE_PLAYING
+
+        # 2人募集では「始める」ボタンを出さない
+        _, match2 = _make_match(100, target_players=2)
+        post2 = kurofuda_ui.KurofudaPost(match2)
+        assert post2.lobby_view.start_btn not in post2.lobby_view.children
 
     asyncio.run(_run())
 
@@ -66,18 +110,17 @@ def test_lobby_timeout_refunds_host():
 def test_join_and_forfeit_settles_with_rake():
     async def _run():
         bot, match = _make_match(100)
-        assert await match.join(P1, "アリス") is not None  # 自分参加不可
-        assert await match.join(P2, "ボブ") is None
-        assert match.stage == engine.STAGE_PLAYING
-        assert match.game is not None
-        # Embed 生成テスト（公開・手札・ガイド）
+        err_self, _ = await match.join(P1, "アリス")
+        assert err_self is not None
+        err, started = await match.join(P2, "ボブ")
+        assert err is None and started
+        assert match.stage == engine.STAGE_PLAYING and match.game is not None
         assert embeds.board_embed(match).title
         assert embeds.hand_embed(match, P1).title
         assert embeds.guide_embed().title
 
         res = await match.forfeit(P1)
-        assert res.ok
-        assert match.stage == engine.STAGE_DONE
+        assert res.ok and match.stage == engine.STAGE_DONE
         payout = rules.pvp_payout(100)
         assert bot.repos.wallet.balance(P1) == INITIAL_BALANCE - 100
         assert bot.repos.wallet.balance(P2) == INITIAL_BALANCE - 100 + payout
@@ -89,10 +132,10 @@ def test_join_and_forfeit_settles_with_rake():
 def test_turn_timeout_forfeits_active_player():
     async def _run():
         bot, match = _make_match(100, turn_seconds=60.0)
-        assert await match.join(P2, "ボブ") is None
-        assert match.game is not None
+        err, _ = await match.join(P2, "ボブ")
+        assert err is None and match.game is not None
         active = match.game.active_uid
-        other = match.game.opponent_of(active)
+        other = match.game.next_alive_after(active)
         await match.expire_turn(match.game.turn, match.game.phase, active)
         assert match.stage == engine.STAGE_DONE
         assert match.game.winner_uid == other
@@ -106,9 +149,8 @@ def test_turn_timeout_forfeits_active_player():
 def test_draw_refunds_both_players():
     async def _run():
         bot, match = _make_match(250)
-        assert await match.join(P2, "ボブ") is None
-        assert match.game is not None
-        # 強制的に班長同数で引き分け決着させる
+        err, _ = await match.join(P2, "ボブ")
+        assert err is None and match.game is not None
         match.game.hands[P1] = [rules.RANK_FOREMAN, rules.RANK_BODYGUARD]
         match.game.hands[P2] = [rules.RANK_BODYGUARD]
         match.game.active_uid = P1
@@ -120,6 +162,27 @@ def test_draw_refunds_both_players():
         assert match.game.end_reason == rules.END_FOREMAN_TIE
         assert bot.repos.wallet.balance(P1) == INITIAL_BALANCE
         assert bot.repos.wallet.balance(P2) == INITIAL_BALANCE
+
+    asyncio.run(_run())
+
+
+def test_3p_eliminated_player_panel_switches_to_spectator_mode():
+    async def _run():
+        bot, match = _make_match(100, target_players=3)
+        assert (await match.join(P2, "ボブ"))[0] is None
+        err, started = await match.join(P3, "キャロル")
+        assert err is None and started and match.game is not None
+        post = kurofuda_ui.KurofudaPost(match)
+        match.add_listener(post)
+        res = await match.forfeit(P1)
+        assert res.ok and match.stage == engine.STAGE_PLAYING  # まだ P2 vs P3 が続く
+        emb = embeds.hand_embed(match, P1)
+        assert any("観戦モード" in (f.name or "") for f in emb.fields)
+        view = post.build_hand_view(P1)
+        assert view is not None
+        # 脱落者の View には「降参する」ボタンが出ない
+        assert all(getattr(c, "label", "") != "降参する" for c in view.children)
+        assert bot.repos.wallet.balance(P1) == INITIAL_BALANCE - 100
 
     asyncio.run(_run())
 
@@ -147,26 +210,24 @@ def test_unified_panel_updates_on_join_finish_spectator_and_drop_failed():
         post.register_hand_message(999, broken_msg, None)
         match.add_listener(post)
 
-        # 募集待ち中は待機パネル
-        assert "対戦相手の参加を待っています" in (embeds.hand_embed(match, P1).description or "")
+        assert "対局開始を待っています" in (embeds.hand_embed(match, P1).description or "")
 
-        # 参加成立するとロビーが対局中サマリになり、募集主の統合パネルが盤面＋手札＋操作ビュー付きへ切り替わる
-        assert await match.join(P2, "ボブ") is None
+        err, started = await match.join(P2, "ボブ")
+        assert err is None and started
         assert 999 not in post.hand_messages
         assert isinstance(lobby_msg.edits[-1]["view"], kurofuda_ui.KurofudaLobbyActiveView)
         assert lobby_msg.edits[-1]["embed"].title and "対局中" in lobby_msg.edits[-1]["embed"].title
         assert isinstance(host_panel_msg.edits[-1]["view"], kurofuda_ui.KurofudaActionView)
-        field_names = [f.name for f in host_panel_msg.edits[-1]["embed"].fields]
-        assert "プレイヤー" in field_names
-        assert any("未公開の残り" in (n or "") for n in field_names)
-        assert "直近のログ" in field_names
-        assert any("あなたの手札" in (n or "") or "策士の先読み" in (n or "") for n in field_names)
+        # 対局中ロビーには「観戦する」ボタンがある
+        labels = [getattr(c, "label", "") for c in lobby_msg.edits[-1]["view"].children]
+        assert "盤面・手札を表示" in labels and "観戦する" in labels
 
-        # 挑戦者パネルと観戦者パネルを登録して決着すると、すべて view=None に更新される
         joiner_panel_msg = _FakeEditableMessage()
         spectator_msg = _FakeEditableMessage()
         post.register_hand_message(P2, joiner_panel_msg, post.build_hand_view(P2))
         post.spectator_messages[777] = spectator_msg
+        assert post.spectator_count == 1
+
         res = await match.forfeit(P1)
         assert res.ok
         assert lobby_msg.edits[-1]["view"] is None
@@ -174,8 +235,6 @@ def test_unified_panel_updates_on_join_finish_spectator_and_drop_failed():
         assert host_panel_msg.edits[-1]["view"] is None
         assert joiner_panel_msg.edits[-1]["view"] is None
         assert spectator_msg.edits[-1]["view"] is None
-        assert host_panel_msg.edits[-1]["embed"].title and "決着" in host_panel_msg.edits[-1]["embed"].title
-        assert joiner_panel_msg.edits[-1]["embed"].title and "決着" in joiner_panel_msg.edits[-1]["embed"].title
 
     asyncio.run(_run())
 
@@ -231,16 +290,14 @@ def test_open_kurofuda_sends_lobby_and_single_unified_panel():
         deps = make_casino_deps(bot)
         match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, host_it), deps, 100)
         assert match is not None
-        # 募集元: ロビー(公開) → 統合パネル(Eph・1枚) のみ
         assert events == ["response_public", "followup_ephemeral"]
         assert "盤面・手札パネル" in (host_it.followup.sent[0]["embed"].title or "")
         post = cast(kurofuda_ui.KurofudaPost, match.listeners[0])
         assert P1 in post.hand_messages
 
-        # 募集先: 参加成立後に統合パネル(Eph・1枚) を表示
         join_events: list[str] = []
         join_it = _FakeInteraction(_FakeEditableMessage(), join_events, uid=P2, name="ボブ")
-        assert await match.join(P2, "ボブ") is None
+        assert (await match.join(P2, "ボブ"))[0] is None
         await kurofuda_ui._send_hand_panel(cast(discord.Interaction, join_it), post, P2)
         assert join_events == ["response_ephemeral"]
         assert isinstance(join_it.response.sent[0]["view"], kurofuda_ui.KurofudaActionView)

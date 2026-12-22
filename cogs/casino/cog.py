@@ -250,27 +250,36 @@ class Casino(commands.Cog):
 
     @casino.command(
         name="黒札",
-        description="🎴 地下カジノ序列心理戦『黒札』（1on1・全18枚）。脱落か山札切れ手札比べで勝利",
+        description="🎴 地下カジノ序列心理戦『黒札』（2〜4人・全18枚）。最後の1人か山札切れ最大数で勝利",
     )
-    @app_commands.rename(bet="賭け金", join="募集時間")
+    @app_commands.rename(bet="賭け金", players="人数", join="募集時間")
     @app_commands.describe(
         bet="1人あたりの賭け金（勝者が総ポットから場代 2% を引いて受取）",
-        join="対戦相手を待つ時間（省略で1分）",
+        players="規定人数（2〜4人・省略で2人。達すると自動開始／3人以上は途中開始可）",
+        join="参加者を待つ時間（省略で1分。締切時に2人以上なら開始）",
     )
     @app_commands.choices(
+        players=[app_commands.Choice(name=f"{n}人", value=n) for n in kurofuda_game.PLAYER_CHOICES],
         join=[
             app_commands.Choice(name=f"{s}秒" if s < 60 else f"{s // 60}分", value=s)
             for s in kurofuda_game.JOIN_CHOICES
-        ]
+        ],
     )
     @app_commands.autocomplete(bet=_bet_autocomplete)
     async def kurofuda(
         self,
         interaction: discord.Interaction,
         bet: app_commands.Range[int, MIN_BET],
+        players: app_commands.Choice[int] | None = None,
         join: app_commands.Choice[int] | None = None,
     ):
-        await open_kurofuda(interaction, self._deps, bet, join.value if join else None)
+        await open_kurofuda(
+            interaction,
+            self._deps,
+            bet,
+            join.value if join else None,
+            target_players=players.value if players else None,
+        )
 
 
 async def setup(bot: "CasinoBot") -> None:
