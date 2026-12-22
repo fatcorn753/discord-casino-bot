@@ -121,6 +121,7 @@ class KurofudaGame:
         self.protected: dict[int, bool] = {player_a: False, player_b: False}
         self.strategist_pending: dict[int, bool] = {player_a: False, player_b: False}
         self.private_notes: dict[int, list[str]] = {player_a: [], player_b: []}
+        self.interrogation_hits: set[int] = set()  # 尋問を当てた人（ミッション用）
         self.deck: list[int] = initial_deck
 
         self.turn: int = 0
@@ -400,6 +401,7 @@ class KurofudaGame:
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
+        self.interrogation_hits.add(uid)
         if guessed_rank == RANK_REBEL:
             outcome = self._discard_target_card(opp, opp_card, CAUSE_BLACKSUIT)
             if outcome == "revived":

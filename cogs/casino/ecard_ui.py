@@ -312,7 +312,8 @@ class ECardGameView(discord.ui.View):
     def _settle_ai(self) -> tuple[discord.Embed, discord.ui.View | None]:
         won = self.match.winner_uid == self.host_ctx.user_id
         payout = ai_payout(self.host_ctx.bet, self.host_side, won, used_watch=self.match.current.watch_used)
-        net = self.host_ctx.settle(payout)
+        slave_win = won and self.host_side == SIDE_SLAVE
+        net = self.host_ctx.settle(payout, tags={"ecard_slave"} if slave_win else set())
         quote = _pick_quote(self.rng, "ai_lose" if won else "ai_win")
         embed = _ai_result_embed(self.host_ctx, self.match, payout, net, quote)
         deps = self.host_ctx.deps
@@ -333,11 +334,12 @@ class ECardGameView(discord.ui.View):
             return _pvp_result_embed(self.host_ctx, self.guest_ctx, self.match, 0)
         payout = pvp_payout(self.host_ctx.bet)
         if self.match.winner_uid == self.host_ctx.user_id:
-            self.host_ctx.settle(payout)
+            self.host_ctx.settle(payout, tags={"ecard_slave"})
             self.guest_ctx.settle(0)
         else:
             self.host_ctx.settle(0)
-            self.guest_ctx.settle(payout)
+            # 対人は1勝1敗が引き分けなので、勝者は必ず奴隷側で1勝している
+            self.guest_ctx.settle(payout, tags={"ecard_slave"})
         return _pvp_result_embed(self.host_ctx, self.guest_ctx, self.match, payout)
 
     async def _finish(self, interaction: discord.Interaction) -> None:

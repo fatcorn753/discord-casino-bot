@@ -295,7 +295,9 @@ class ChinchiroTable:
         # 強い順に並べる（同じ強さは座った順）
         for uid in sorted(self.seats, key=lambda u: -hands[u].strength):
             ctx = self.seats[uid]
-            net = ctx.settle(payouts[uid], rtp_done=True)  # 還元率の補正はかけない（ペリカは参加者の間で動く）
+            zorome = payouts[uid] > self.bet and hands[uid].kind in (rules.PINZORO, rules.ARASHI)
+            # 還元率の補正はかけない（ペリカは参加者の間で動く）
+            net = ctx.settle(payouts[uid], rtp_done=True, tags={"zorome"} if zorome else set())
             results.append(
                 SeatResult(uid, self.name_of(uid), self.rolls[uid], net, hands[uid].strength == best, list(ctx.notices))
             )

@@ -17,6 +17,7 @@ from cogs.shared import ui
 from domain.games import poker as rules
 
 _log = logging.getLogger(__name__)
+FLUSH_CATEGORY = 5  # evaluate_5 の役の番号（5=フラッシュ）
 
 OPEN = "open"
 PLAYING = "playing"
@@ -62,6 +63,7 @@ class PokerTable:
         self.stacks: dict[int, int] = {}
         self.hand_num: int = 0
         self.total_rake: int = 0
+        self.tags: dict[int, set[str]] = {}  # 局ごとの達成の印（精算はマッチの最後にまとめて渡す）
 
         self.phase: str = OPEN
         self.vs_dealer: bool = False
@@ -281,6 +283,11 @@ class PokerTable:
         for uid, stack_after in summary.payouts.items():
             self.stacks[uid] = stack_after
         self.total_rake += summary.rake
+        if summary.showdown:
+            for uid in summary.winners:
+                cards = [*self.hand.players[uid].hole, *self.hand.board]
+                if summary.net[uid] > 0 and rules.best_hand(cards)[0] >= FLUSH_CATEGORY:
+                    self.tags.setdefault(uid, set()).add("poker_flush")
         alive = [u for u in self.seat_order if self.stacks.get(u, 0) > 0]
         if self.hand_num >= self.total_hands or len(alive) <= 1:
             self._settle_match_locked()
@@ -295,7 +302,7 @@ class PokerTable:
         for uid, ctx in self.seats.items():
             payout = self.stacks.get(uid, 0)
             try:
-                ctx.settle(payout, rtp_done=True)
+                ctx.settle(payout, rtp_done=True, tags=self.tags.get(uid, set()))
             except Exception:
                 # 1席の精算失敗で、残りの参加者のエスクロー・セッションが解放されないままにしない
                 _log.exception("ポーカーの精算に失敗しました: user_id=%s", uid)

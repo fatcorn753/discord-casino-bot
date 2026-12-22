@@ -111,7 +111,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
     try:
         grid = slot.spin(RNG)
         payout = int(bet * slot.multiplier(grid))  # 端数は切り捨て
-        net = ctx.settle(payout, keep_session=True)
+        net = ctx.settle(payout, keep_session=True, tags={"slot_bell"} if slot.has_high_line(grid) else set())
         title = game_title("🎰 スロット", ctx)
         table = _slot_symbols(ctx)
         lines = slot_hit_lines(grid, table)
@@ -170,7 +170,8 @@ async def play_roulette(
         name = roulette.BETS[kind][0] + (f" {number}" if kind == "number" else "")
         result = roulette.spin(RNG)
         payout = roulette.payout(kind, bet, result, number)
-        net = ctx.settle(payout, keep_session=True, rtp_kind=kind)
+        hit_number = {"roulette_number"} if kind == "number" and payout > 0 else set()
+        net = ctx.settle(payout, keep_session=True, rtp_kind=kind, tags=hit_number)
         title, head = game_title("🎡 ルーレット", ctx), f"あなたの賭け: **{name}**\n"
         verdict = "当たり🎉" if payout else "ハズレ"
         color = roulette.color_of(result)

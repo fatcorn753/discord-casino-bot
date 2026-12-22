@@ -17,7 +17,7 @@ from domain.games import blackjack as bj
 from domain.games import chinchiro as ch
 from domain.types import INITIAL_BALANCE
 from tests.fakes import as_interaction, as_item, buttons, fake_response, invoke, must, selects
-from tests.support import make_casino_deps, make_economy_cog, make_test_bot
+from tests.support import fixed_mission, make_casino_deps, make_economy_cog, make_test_bot
 
 
 @pytest.fixture(autouse=True)
@@ -727,7 +727,7 @@ def test_win_result_shows_streak_and_mission_celebration(bot, monkeypatch):
     monkeypatch.setattr(
         missions,
         "today_missions",
-        lambda day: [missions.BY_ID["streak2"], missions.BY_ID["play5"], missions.BY_ID["win3"]],
+        lambda day: [fixed_mission("streak2"), fixed_mission("play5"), fixed_mission("win3")],
     )
 
     monkeypatch.setattr(simple.roulette, "spin", lambda rng: 1)  # 出目は必ず赤の1
@@ -749,7 +749,7 @@ def test_result_title_shows_profit_and_order_puts_dice_before_mission_notice(bot
     monkeypatch.setattr(
         missions,
         "today_missions",
-        lambda day: [missions.BY_ID["play5"], missions.BY_ID["win3"], missions.BY_ID["wager5k"]],
+        lambda day: [fixed_mission("play5"), fixed_mission("win3"), fixed_mission("wager5k")],
     )
 
     monkeypatch.setattr(simple.roulette, "spin", lambda rng: 1)  # 出目は必ず赤の1
@@ -901,7 +901,7 @@ def test_blackjack_double_win_shows_flair_counts_for_mission_and_has_no_other_ga
     monkeypatch.setattr(
         missions,
         "today_missions",
-        lambda day: [missions.BY_ID["bj_double"], missions.BY_ID["game_スロット"], missions.BY_ID["play5"]],
+        lambda day: [fixed_mission("bj_double"), fixed_mission("game_スロット"), fixed_mission("play5")],
     )
     bot.repos.wallet.credit(1, 2000, "テスト")  # ダブルの追加分を手元で払えるようにする
     ctx, view = make_bj(bot, 1000, ("5", "6"), ("10", "7"), deck=("10",))  # 11 に10を引いて21。ダブルで勝つ

@@ -17,18 +17,14 @@ class MissionContract:
 
 @dataclass(frozen=True)
 class MissionsCatalogContract:
-    blackjack_game: str
     games: tuple[str, ...]
+    human_only: tuple[str, ...]
     min_bet: int
     complete_bonus: int
     per_day: int
-    universal: tuple[MissionContract, ...]
-    other_game_play_target: int
-    other_game_play_reward: int
-    other_game_win_target: int
-    other_game_win_reward: int
-    blackjack_missions: tuple[MissionContract, ...]
-    big_win: MissionContract
+    easy: tuple[MissionContract, ...]
+    normal: tuple[MissionContract, ...]
+    hard: tuple[MissionContract, ...]
     jackpot_multiplier: int
 
 

@@ -73,6 +73,11 @@ def multiplier(grid: Sequence[str]) -> float:
     return round(sum(h.mult for h in hits(grid)), 6)
 
 
+def has_high_line(grid: Sequence[str]) -> bool:
+    """🔔 以上の配当の絵柄がそろったか。"""
+    return any(LINE[h.symbol] >= LINE["🔔"] for h in hits(grid))
+
+
 def is_jackpot(grid: Sequence[str]) -> bool:
     """7️⃣ のラインが揃った（大当たり）か。"""
     return any(h.symbol == JACKPOT for h in hits(grid))

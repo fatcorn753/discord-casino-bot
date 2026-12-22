@@ -60,18 +60,14 @@ class MissionConfig(MissionContract):
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class MissionsCatalog(MissionsCatalogContract):
-    blackjack_game: str = Field(min_length=1)
     games: tuple[str, ...] = Field(min_length=1)
+    human_only: tuple[str, ...]
     min_bet: int = Field(ge=0)
     complete_bonus: int = Field(ge=0)
     per_day: int = Field(gt=0)
-    universal: tuple[MissionConfig, ...] = Field(min_length=1)
-    other_game_play_target: int = Field(gt=0)
-    other_game_play_reward: int = Field(gt=0)
-    other_game_win_target: int = Field(gt=0)
-    other_game_win_reward: int = Field(gt=0)
-    blackjack_missions: tuple[MissionConfig, ...] = Field(min_length=1)
-    big_win: MissionConfig
+    easy: tuple[MissionConfig, ...] = Field(min_length=1)
+    normal: tuple[MissionConfig, ...] = Field(min_length=1)
+    hard: tuple[MissionConfig, ...] = Field(min_length=1)
     jackpot_multiplier: int = Field(gt=0)
 
 

@@ -168,7 +168,8 @@ class ChinchiroView(GameOwnerView):
         skin = self.ctx.skin
         payout, extra = rules.payout(self.ctx.bet, outcome)
         # 負けの倍払い（預かり金で足りない分）は、精算と同じ1回の処理で、残高の範囲まで引く
-        net = self.ctx.settle(payout, penalty=extra)
+        zorome = outcome.result == "win" and player.kind in (rules.PINZORO, rules.ARASHI)
+        net = self.ctx.settle(payout, penalty=extra, tags={"zorome"} if zorome else set())
         skin_text = False  # 役の文が変更品のものなら、変更品の勝ち負けの一言は重ねない（セリフが2回になる）
         match outcome.result:
             case "win":
