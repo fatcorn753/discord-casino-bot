@@ -2,13 +2,17 @@
 
 import asyncio
 import random
+from typing import Any
+
+import discord
 
 from cogs.casino import kurofuda_embeds as embeds
 from cogs.casino import kurofuda_engine as engine
+from cogs.casino import kurofuda_ui
 from cogs.casino.common import GameContext, begin_context
 from domain.games import kurofuda as rules
 from domain.types import INITIAL_BALANCE
-from tests.fakes import must
+from tests.fakes import fake_response, must
 from tests.support import make_casino_deps, make_test_bot
 
 G = 10
@@ -115,5 +119,72 @@ def test_draw_refunds_both_players():
         assert match.game.end_reason == rules.END_FOREMAN_TIE
         assert bot.repos.wallet.balance(P1) == INITIAL_BALANCE
         assert bot.repos.wallet.balance(P2) == INITIAL_BALANCE
+
+    asyncio.run(_run())
+
+
+class _FakeEditableMessage:
+    def __init__(self, *, fail_edit: bool = False) -> None:
+        self.edits: list[dict[str, Any]] = []
+        self._fail_edit = fail_edit
+
+    async def edit(self, **kwargs: Any) -> None:
+        if self._fail_edit:
+            raise discord.HTTPException(fake_response(404), "unknown message")
+        self.edits.append(kwargs)
+
+
+def test_auto_hand_panel_updates_on_join_action_and_finish():
+    async def _run():
+        _, match = _make_match(100)
+        post = kurofuda_ui.KurofudaPost(match)
+        board_msg = _FakeEditableMessage()
+        host_hand_msg = _FakeEditableMessage()
+        joiner_hand_msg = _FakeEditableMessage()
+        post.message = board_msg
+        post.register_hand_message(P1, host_hand_msg, None)
+        match.add_listener(post)
+
+        # 募集待ち中は待機パネル
+        lobby_hand = embeds.hand_embed(match, P1)
+        assert lobby_hand.description and "対戦相手の参加を待っています" in lobby_hand.description
+
+        # 相手が参加すると公開盤面＋募集主の手札パネルが自動で操作ビュー付きに更新される
+        assert await match.join(P2, "ボブ") is None
+        assert len(board_msg.edits) == 1
+        assert isinstance(board_msg.edits[-1]["view"], kurofuda_ui.KurofudaBoardView)
+        assert len(host_hand_msg.edits) == 1
+        assert isinstance(host_hand_msg.edits[-1]["view"], kurofuda_ui.KurofudaActionView)
+
+        # 参加者側の Ephemeral パネルを登録したあと、決着すると両者とも view=None の結果画面へ更新される
+        post.register_hand_message(P2, joiner_hand_msg, post.build_hand_view(P2))
+        res = await match.forfeit(P1)
+        assert res.ok
+        assert host_hand_msg.edits[-1]["view"] is None
+        assert joiner_hand_msg.edits[-1]["view"] is None
+        assert host_hand_msg.edits[-1]["embed"].title and "決着" in host_hand_msg.edits[-1]["embed"].title
+        assert joiner_hand_msg.edits[-1]["embed"].title and "決着" in joiner_hand_msg.edits[-1]["embed"].title
+
+    asyncio.run(_run())
+
+
+def test_auto_hand_panel_updates_on_cancel_and_drops_failed_message():
+    async def _run():
+        _, match = _make_match(100)
+        post = kurofuda_ui.KurofudaPost(match)
+        board_msg = _FakeEditableMessage()
+        host_hand_msg = _FakeEditableMessage()
+        broken_msg = _FakeEditableMessage(fail_edit=True)
+        post.message = board_msg
+        post.register_hand_message(P1, host_hand_msg, None)
+        post.register_hand_message(999, broken_msg, None)
+        match.add_listener(post)
+
+        ok, _ = await match.cancel(P1)
+        assert ok
+        assert 999 not in post.hand_messages
+        assert host_hand_msg.edits[-1]["view"] is None
+        assert host_hand_msg.edits[-1]["embed"].title and "募集終了" in host_hand_msg.edits[-1]["embed"].title
+        assert board_msg.edits[-1]["view"] is None
 
     asyncio.run(_run())
