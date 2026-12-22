@@ -391,6 +391,8 @@ class KurofudaPost:
     def __init__(self, match: KurofudaMatch) -> None:
         self.match = match
         self.lobby_message: Any = None
+        # Interaction の token は15分で切れるので、Bot の token で編集できる同じ投稿の参照も持つ
+        self.lobby_fallback: Any = None
         self.lobby_view: KurofudaLobbyView = KurofudaLobbyView(self)
         self.lobby_active_view: KurofudaLobbyActiveView | None = None
         self.board_messages: dict[int, Any] = {}
@@ -479,13 +481,23 @@ class KurofudaPost:
             self.hand_views[uid] = view
         return True
 
+    async def _edit_lobby(self, embed: discord.Embed, view: discord.ui.View | None) -> None:
+        try:
+            await self.lobby_message.edit(embed=embed, view=view)
+            return
+        except discord.HTTPException as exc:
+            if self.lobby_fallback is None:
+                _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
+                return
+        try:
+            await self.lobby_fallback.edit(embed=embed, view=view)
+        except discord.HTTPException as exc:
+            _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
+
     async def __call__(self, match: KurofudaMatch) -> None:
         if self.lobby_message is not None:
             lembed, lview = self._lobby_embed_and_view()
-            try:
-                await self.lobby_message.edit(embed=lembed, view=lview)
-            except discord.HTTPException as exc:
-                _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
+            await self._edit_lobby(lembed, lview)
         for uid in list(self.board_messages):
             await self.refresh_board(uid)
         for uid in list(self.hand_messages):
@@ -513,6 +525,10 @@ async def open_kurofuda(
             allowed_mentions=discord.AllowedMentions.none(),
         )
         post.lobby_message = await interaction.original_response()
+        channel: Any = getattr(interaction, "channel", None)
+        message_id = getattr(post.lobby_message, "id", None)
+        if message_id is not None and hasattr(channel, "get_partial_message"):
+            post.lobby_fallback = channel.get_partial_message(message_id)
     except Exception:
         ctx.abort()
         raise

@@ -3,6 +3,7 @@
 import asyncio
 import random
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
@@ -271,3 +272,20 @@ def test_lobby_cancel_updates_lobby_and_host_ephemeral_pair():
         assert host_hand_msg.edits[-1]["embed"].title and "募集終了" in host_hand_msg.edits[-1]["embed"].title
 
     asyncio.run(_run())
+
+
+def test_lobby_edit_falls_back_after_interaction_token_expires():
+    async def run() -> None:
+        _bot, match = _make_match()
+        post = kurofuda_ui.KurofudaPost(match)
+        expired = AsyncMock()
+        expired.edit.side_effect = discord.HTTPException(MagicMock(status=401, reason="Unauthorized"), "expired")
+        fallback = AsyncMock()
+        post.lobby_message = expired
+        post.lobby_fallback = fallback
+
+        await post(match)
+
+        fallback.edit.assert_awaited_once()
+
+    asyncio.run(run())
