@@ -139,7 +139,8 @@ class KurofudaMatch:
     def _start_locked(self) -> None:
         """現在の着席者（2〜4人）で対局を開始する。"""
         player_ids = list(self.seats.keys())
-        self.game = rules.KurofudaGame(player_ids, rng=self._rng)
+        names = {uid: self.name_of(uid) for uid in player_ids}
+        self.game = rules.KurofudaGame(player_ids, names=names, rng=self._rng)
         self.stage = STAGE_PLAYING
         self.status_line = f"対戦開始（{len(player_ids)}人戦）！先手は **{self.name_of(self.game.active_uid)}** です。"
         self._cancel_task(self._lobby_task)

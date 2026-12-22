@@ -132,10 +132,13 @@ class TestBlacksuitCollectorForemanInformantStrategist:
         assert g.guess_blacksuit(1, 3).ok and not g.is_finished()
 
         deck2 = _make_deck(comeback=5, hands=[2, 10], draws_from_top=[4, 3])
-        g2 = rules.KurofudaGame([1, 2], deck=deck2, first_uid=1)
+        g2 = rules.KurofudaGame([1, 2], names={1: "アリス", 2: "ボブ"}, deck=deck2, first_uid=1)
         assert g2.play_card(1, 0).ok
         res = g2.guess_blacksuit(1, 10)
         assert res.ok and not g2.is_finished() and g2.comeback is None and 5 in g2.hands[2]
+        # 復活ログが二重にならない＋実行者・対象名が入る
+        assert len(g2.logs) == 1
+        assert "アリス → ボブ" in g2.logs[0] and "再起札で復活" in g2.logs[0]
 
         deck3 = _make_deck(comeback=5, hands=[2, 6], draws_from_top=[4, 3])
         g3 = rules.KurofudaGame([1, 2], deck=deck3, first_uid=1)

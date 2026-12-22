@@ -5,7 +5,7 @@
 """
 
 import random
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from domain.ports import get_catalogs
@@ -116,6 +116,7 @@ class KurofudaGame:
         self,
         players: Sequence[int],
         *,
+        names: Mapping[int, str] | None = None,
         rng: random.Random | None = None,
         deck: list[int] | None = None,
         first_uid: int | None = None,
@@ -125,6 +126,7 @@ class KurofudaGame:
             raise ValueError(f"Kurofuda requires {MIN_PLAYERS}..{MAX_PLAYERS} unique players")
         self._rng = rng or random.Random()
         self.players: tuple[int, ...] = unique_players
+        self._names: dict[int, str] = {uid: (names.get(uid) if names else None) or f"P{uid}" for uid in self.players}
         initial_deck = list(deck) if deck is not None else build_deck(self._rng)
         if len(initial_deck) != 18:
             raise ValueError("Kurofuda deck must contain exactly 18 cards")
@@ -153,6 +155,9 @@ class KurofudaGame:
         self.end_reason: str = ""
 
         self._begin_turn(self.active_uid)
+
+    def _name(self, uid: int) -> str:
+        return self._names.get(uid, f"P{uid}")
 
     def alive_players(self) -> list[int]:
         return [uid for uid in self.players if self.alive.get(uid, False)]
@@ -285,8 +290,10 @@ class KurofudaGame:
             return
         self._begin_turn(self.next_alive_after(self.active_uid))
 
-    def _discard_target_card(self, target_uid: int, chosen_rank: int, cause: str) -> str:
+    def _discard_target_card(self, target_uid: int, chosen_rank: int, cause: str, *, actor_uid: int) -> str:
         """相手の効果で手札を1枚捨てさせ、反逆者なら再起・それ以外は脱落判定を行う。"""
+        actor = self._name(actor_uid)
+        target = self._name(target_uid)
         hand = self.hands[target_uid]
         hand.remove(chosen_rank)
         self.discards[target_uid].append(chosen_rank)
@@ -295,17 +302,23 @@ class KurofudaGame:
         if cause == CAUSE_CHAIRMAN:
             dropped = self._eliminate(target_uid)
             extra = f"（公開破棄: {' / '.join(card_label(c) for c in dropped)}）" if dropped else ""
-            msg = f"会長の公開粛清で {card_label(RANK_REBEL)} を破棄！再起不可で即脱落！{extra}"
+            msg = f"{actor} → {target}：会長の公開粛清で {card_label(RANK_REBEL)} を破棄！再起不可で即脱落！{extra}"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
             return "eliminated"
         if self.comeback is None:
             dropped = self._eliminate(target_uid)
             extra = f"（公開破棄: {' / '.join(card_label(c) for c in dropped)}）" if dropped else ""
-            msg = f"{card_label(RANK_REBEL)} が捨てさせられたが、再起札がなく脱落！{extra}"
+            msg = f"{actor} → {target}：{card_label(RANK_REBEL)} が捨てさせられたが、再起札がなく脱落！{extra}"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
             return "eliminated"
+        cause_labels = {
+            CAUSE_BLACKSUIT: card_label(RANK_BLACKSUIT),
+            CAUSE_COLLECTOR: card_label(RANK_COLLECTOR),
+            CAUSE_DEBTOR: "下剋上",
+        }
+        cause_txt = cause_labels.get(cause, "効果")
         # 反逆者が会長以外に捨てさせられたら、一度脱落扱いとして残り手札を公開破棄し、再起札で復活する
         dropped: list[int] = []
         while hand:
@@ -313,7 +326,9 @@ class KurofudaGame:
             self.discards[target_uid].append(card)
             dropped.append(card)
         extra = f"（公開破棄: {' / '.join(card_label(c) for c in dropped)}）" if dropped else ""
-        self._add_log(f"{card_label(RANK_REBEL)} が捨てさせられ一度脱落！{extra} → 再起札で復活！")
+        self._add_log(
+            f"{actor} → {target}：{cause_txt}で {card_label(RANK_REBEL)} が破棄され一度脱落！{extra} → 再起札で復活！"
+        )
         hand.append(self.comeback)
         self.comeback = None
         return "revived"
@@ -338,22 +353,23 @@ class KurofudaGame:
         return self._dispatch_card(uid, rank)
 
     def _dispatch_card(self, uid: int, rank: int) -> KurofudaActionResult:
+        actor = self._name(uid)
         if rank == RANK_BODYGUARD:
             self.protected[uid] = True
-            msg = f"{card_label(RANK_BODYGUARD)} を発動！次の手番まで相手の効果を無効化。"
+            msg = f"{actor} が {card_label(RANK_BODYGUARD)} を発動！次の手番まで相手の効果を無効化。"
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
 
         if rank == RANK_STRATEGIST:
             self.strategist_pending[uid] = True
-            msg = f"{card_label(RANK_STRATEGIST)} を発動！次の手番で最大3枚から1枚を選択。"
+            msg = f"{actor} が {card_label(RANK_STRATEGIST)} を発動！次の手番で最大3枚から1枚を選択。"
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
 
         if rank == RANK_DEBTOR and self.total_debtor_discards() == 1:
-            msg = f"{card_label(RANK_DEBTOR)}（1枚目）を場に出した（効果なし）。"
+            msg = f"{actor} が {card_label(RANK_DEBTOR)}（1枚目）を場に出した（効果なし）。"
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
@@ -361,7 +377,7 @@ class KurofudaGame:
         targets = self.valid_targets_for(uid)
         if not targets:
             label = f"{card_label(RANK_DEBTOR)}（2枚目）" if rank == RANK_DEBTOR else card_label(rank)
-            msg = f"{label} を出したが、対象全員が 🛡️ 用心棒の鉄壁中のため効果無効！"
+            msg = f"{actor} が {label} を出したが、対象全員が 🛡️ 用心棒の鉄壁中のため効果無効！"
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
@@ -372,7 +388,7 @@ class KurofudaGame:
         self.pending_rank = rank
         self.phase = PHASE_TARGET_PICK
         label = f"{card_label(RANK_DEBTOR)}（下剋上・2枚目）" if rank == RANK_DEBTOR else card_label(rank)
-        return KurofudaActionResult(True, message=f"{label} を発動！対象プレイヤーを選んでください。")
+        return KurofudaActionResult(True, message=f"{actor} が {label} を発動！対象プレイヤーを選んでください。")
 
     def pick_target(self, uid: int, target_uid: int) -> KurofudaActionResult:
         """3〜4人戦で、攻撃系カードの対象プレイヤーを選ぶ。"""
@@ -388,16 +404,18 @@ class KurofudaGame:
 
     def _dispatch_target_card(self, uid: int, opp: int, rank: int) -> KurofudaActionResult:
         self.target_uid = opp
+        actor = self._name(uid)
+        target = self._name(opp)
         if rank == RANK_BLACKSUIT:
             self.phase = PHASE_INTERROGATION
             return KurofudaActionResult(
-                True, message=f"{card_label(RANK_BLACKSUIT)} を発動！指名する番号を選んでください。"
+                True, message=f"{actor} → {target}：{card_label(RANK_BLACKSUIT)} を発動！指名する番号を選んでください。"
             )
 
         if rank == RANK_SPY:
             opp_card = self.hands[opp][0]
-            priv = f"👁️ 覗き見結果：対象の手札は **{card_label(opp_card)}**"
-            msg = f"{card_label(RANK_SPY)} で対象の手札を覗き見た。"
+            priv = f"👁️ 覗き見結果：{target} の手札は **{card_label(opp_card)}**"
+            msg = f"{actor} が {card_label(RANK_SPY)} で {target} の手札を覗き見た。"
             self._add_private(uid, priv)
             self._add_log(msg)
             self._advance_after_action()
@@ -410,22 +428,24 @@ class KurofudaGame:
             return self._resolve_informant(uid, opp)
 
         if rank == RANK_COLLECTOR:
-            return self._start_collector(opp)
+            return self._start_collector(uid, opp)
 
         # rank == RANK_CHAIRMAN or second RANK_DEBTOR
         cause = CAUSE_CHAIRMAN if rank == RANK_CHAIRMAN else CAUSE_DEBTOR
-        return self._start_purge(opp, cause)
+        return self._start_purge(uid, opp, cause)
 
     def _resolve_foreman(self, uid: int, opp: int) -> KurofudaActionResult:
+        actor = self._name(uid)
+        target = self._name(opp)
         my_card = self.hands[uid][0]
         opp_card = self.hands[opp][0]
-        self._add_private(uid, f"🎲 サシ勝負：自分 {card_label(my_card)} vs 相手 {card_label(opp_card)}")
-        self._add_private(opp, f"🎲 サシ勝負：自分 {card_label(opp_card)} vs 相手 {card_label(my_card)}")
-        priv = f"🎲 サシ勝負結果：あなた **{card_label(my_card)}** vs 相手 **{card_label(opp_card)}**"
+        self._add_private(uid, f"🎲 サシ勝負：自分 {card_label(my_card)} vs {target} {card_label(opp_card)}")
+        self._add_private(opp, f"🎲 サシ勝負：自分 {card_label(opp_card)} vs {actor} {card_label(my_card)}")
+        priv = f"🎲 サシ勝負結果：あなた **{card_label(my_card)}** vs {target} **{card_label(opp_card)}**"
         if my_card > opp_card:
             dropped = self._eliminate(opp)
             shown = " / ".join(card_label(c) for c in dropped)
-            msg = f"{card_label(RANK_FOREMAN)} のサシ勝負で勝利！対象が脱落（公開: {shown}）！"
+            msg = f"{actor} → {target}：{card_label(RANK_FOREMAN)} のサシ勝負で {target} 脱落（公開: {shown}）！"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
                 self._advance_after_action()
@@ -433,7 +453,7 @@ class KurofudaGame:
         if opp_card > my_card:
             dropped = self._eliminate(uid)
             shown = " / ".join(card_label(c) for c in dropped)
-            msg = f"{card_label(RANK_FOREMAN)} のサシ勝負で敗北！自分が脱落（公開: {shown}）！"
+            msg = f"{actor} → {target}：{card_label(RANK_FOREMAN)} のサシ勝負で {actor} 脱落（公開: {shown}）！"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
                 self._advance_after_action()
@@ -441,27 +461,33 @@ class KurofudaGame:
         dropped_a = self._eliminate(uid)
         dropped_b = self._eliminate(opp)
         shown = " / ".join(card_label(c) for c in [*dropped_a, *dropped_b])
-        msg = f"{card_label(RANK_FOREMAN)} のサシ勝負が同数！両者脱落（公開: {shown}）！"
+        msg = f"{actor} → {target}：{card_label(RANK_FOREMAN)} のサシ勝負が同数！両者脱落（公開: {shown}）！"
         if not self._check_last_standing(END_FOREMAN_TIE, msg):
             self._add_log(msg)
             self._advance_after_action()
         return KurofudaActionResult(True, message=msg, private_message=priv)
 
     def _resolve_informant(self, uid: int, opp: int) -> KurofudaActionResult:
+        actor = self._name(uid)
+        target = self._name(opp)
         my_old = self.hands[uid][0]
         opp_old = self.hands[opp][0]
         self.hands[uid], self.hands[opp] = self.hands[opp], self.hands[uid]
-        priv = f"💴 寝返り完了：渡した **{card_label(my_old)}** ↔ 受け取った **{card_label(opp_old)}**"
+        priv = f"💴 寝返り完了：{target} へ渡した **{card_label(my_old)}** ↔ 受け取った **{card_label(opp_old)}**"
         self._add_private(uid, priv)
-        self._add_private(opp, f"💴 寝返り発生：渡した **{card_label(opp_old)}** ↔ 受け取った **{card_label(my_old)}**")
-        msg = f"{card_label(RANK_INFORMANT)} でお互いの手札を入れ替えた！"
+        self._add_private(
+            opp, f"💴 寝返り発生：{actor} へ渡した **{card_label(opp_old)}** ↔ 受け取った **{card_label(my_old)}**"
+        )
+        msg = f"{actor} が {card_label(RANK_INFORMANT)} で {target} と手札を入れ替えた！"
         self._add_log(msg)
         self._advance_after_action()
         return KurofudaActionResult(True, message=msg, private_message=priv)
 
-    def _start_collector(self, opp: int) -> KurofudaActionResult:
+    def _start_collector(self, uid: int, opp: int) -> KurofudaActionResult:
+        actor = self._name(uid)
+        target = self._name(opp)
         if not self.deck:
-            msg = f"{card_label(RANK_COLLECTOR)} を出したが山札がないため不発！"
+            msg = f"{actor} → {target}：{card_label(RANK_COLLECTOR)} を出したが山札がないため不発！"
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
@@ -473,13 +499,15 @@ class KurofudaGame:
         self.phase = PHASE_COLLECT_PICK
         return KurofudaActionResult(
             True,
-            message=f"{card_label(RANK_COLLECTOR)} を発動！対象が1枚引きました（非公開で1枚選択中）。",
+            message=f"{actor} → {target}：{card_label(RANK_COLLECTOR)} を発動！{target} が1枚引きました（非公開で1枚選択中）。",
         )
 
-    def _start_purge(self, opp: int, cause: str) -> KurofudaActionResult:
+    def _start_purge(self, uid: int, opp: int, cause: str) -> KurofudaActionResult:
+        actor = self._name(uid)
+        target = self._name(opp)
         label = card_label(RANK_CHAIRMAN) if cause == CAUSE_CHAIRMAN else f"{card_label(RANK_DEBTOR)}（下剋上・2枚目）"
         if not self.deck:
-            msg = f"{label} を出したが山札がないため不発！"
+            msg = f"{actor} → {target}：{label} を出したが山札がないため不発！"
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
@@ -489,7 +517,7 @@ class KurofudaGame:
         self.pending_target_cards = list(self.hands[opp])
         self.phase = PHASE_PURGE_PICK
         shown = " / ".join(card_label(c) for c in self.pending_target_cards)
-        msg = f"{label} で公開粛清！対象の手札が公開: {shown}"
+        msg = f"{actor} → {target}：{label} で公開粛清！手札公開: {shown}"
         self._add_log(msg)
         return KurofudaActionResult(True, message=msg)
 
@@ -500,24 +528,21 @@ class KurofudaGame:
         if guessed_rank not in CARD_DEFS:
             return KurofudaActionResult(False, error="1〜10 の番号を指定してください。")
         opp = self.target_uid
+        actor = self._name(uid)
+        target = self._name(opp)
         opp_card = self.hands[opp][0]
         if opp_card != guessed_rank:
-            msg = f"{card_label(RANK_BLACKSUIT)} の尋問「{card_label(guessed_rank)}」はハズレ！"
+            msg = f"{actor} → {target}：{card_label(RANK_BLACKSUIT)} の尋問「{card_label(guessed_rank)}」はハズレ！"
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
         if guessed_rank == RANK_REBEL:
-            outcome = self._discard_target_card(opp, opp_card, CAUSE_BLACKSUIT)
-            if outcome == "revived":
-                msg = f"{card_label(RANK_BLACKSUIT)} で {card_label(RANK_REBEL)} を的中！しかし再起札で復活！"
-                self._add_log(msg)
-                self._advance_after_action()
-                return KurofudaActionResult(True, message=msg)
+            self._discard_target_card(opp, opp_card, CAUSE_BLACKSUIT, actor_uid=uid)
             if self.phase != PHASE_DONE:
                 self._advance_after_action()
             return KurofudaActionResult(True, message=self.logs[-1])
         self._eliminate(opp)
-        msg = f"{card_label(RANK_BLACKSUIT)} の尋問「{card_label(guessed_rank)}」が的中！対象が脱落！"
+        msg = f"{actor} → {target}：{card_label(RANK_BLACKSUIT)} の尋問「{card_label(guessed_rank)}」が的中！{target} が脱落！"
         if not self._check_last_standing(END_ELIMINATION, msg):
             self._add_log(msg)
             self._advance_after_action()
@@ -530,19 +555,16 @@ class KurofudaGame:
         if choice_index not in (0, 1) or len(self.pending_target_cards) != 2:
             return KurofudaActionResult(False, error="選択が不正です。")
         opp = self.target_uid
+        actor = self._name(uid)
+        target = self._name(opp)
         chosen = self.pending_target_cards[choice_index]
         self._clear_pending()
-        outcome = self._discard_target_card(opp, chosen, CAUSE_COLLECTOR)
-        if outcome == "eliminated":
+        outcome = self._discard_target_card(opp, chosen, CAUSE_COLLECTOR, actor_uid=uid)
+        if outcome in ("eliminated", "revived"):
             if self.phase != PHASE_DONE:
                 self._advance_after_action()
             return KurofudaActionResult(True, message=self.logs[-1])
-        if outcome == "revived":
-            msg = f"{card_label(RANK_COLLECTOR)} で {card_label(RANK_REBEL)} を捨てさせたが、再起札で復活！"
-            self._add_log(msg)
-            self._advance_after_action()
-            return KurofudaActionResult(True, message=msg)
-        msg = f"{card_label(RANK_COLLECTOR)} で対象から {card_label(chosen)} を捨てさせた！"
+        msg = f"{actor} → {target}：{card_label(RANK_COLLECTOR)} で {card_label(chosen)} を捨てさせた！"
         self._add_log(msg)
         self._advance_after_action()
         return KurofudaActionResult(True, message=msg)
@@ -554,21 +576,18 @@ class KurofudaGame:
         if choice_index not in (0, 1) or len(self.pending_target_cards) != 2:
             return KurofudaActionResult(False, error="選択が不正です。")
         opp = self.target_uid
+        actor = self._name(uid)
+        target = self._name(opp)
         chosen = self.pending_target_cards[choice_index]
         cause = self.purge_cause
         self._clear_pending()
-        outcome = self._discard_target_card(opp, chosen, cause)
-        if outcome == "eliminated":
+        outcome = self._discard_target_card(opp, chosen, cause, actor_uid=uid)
+        if outcome in ("eliminated", "revived"):
             if self.phase != PHASE_DONE:
                 self._advance_after_action()
             return KurofudaActionResult(True, message=self.logs[-1])
-        if outcome == "revived":
-            msg = f"下剋上の公開粛清で {card_label(RANK_REBEL)} を捨てさせたが、再起札で復活！"
-            self._add_log(msg)
-            self._advance_after_action()
-            return KurofudaActionResult(True, message=msg)
         label = "会長" if cause == CAUSE_CHAIRMAN else "下剋上"
-        msg = f"{label}の公開粛清で {card_label(chosen)} を破棄させた！"
+        msg = f"{actor} → {target}：{label}の公開粛清で {card_label(chosen)} を破棄させた！"
         self._add_log(msg)
         self._advance_after_action()
         return KurofudaActionResult(True, message=msg)
