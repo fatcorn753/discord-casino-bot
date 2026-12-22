@@ -216,17 +216,31 @@ def test_unified_panel_updates_on_join_finish_spectator_and_drop_failed():
         assert err is None and started
         assert 999 not in post.hand_messages
         assert isinstance(lobby_msg.edits[-1]["view"], kurofuda_ui.KurofudaLobbyActiveView)
-        assert lobby_msg.edits[-1]["embed"].title and "対局中" in lobby_msg.edits[-1]["embed"].title
+        # ロビーは公開盤面へ書き換わる
+        board_fields = [f.name or "" for f in lobby_msg.edits[-1]["embed"].fields]
+        assert "プレイヤー" in board_fields and "直近のログ" in board_fields
         assert isinstance(host_panel_msg.edits[-1]["view"], kurofuda_ui.KurofudaActionView)
-        # 対局中ロビーには「観戦する」ボタンがある
         labels = [getattr(c, "label", "") for c in lobby_msg.edits[-1]["view"].children]
         assert "盤面・手札を表示" in labels and "観戦する" in labels
 
-        joiner_panel_msg = _FakeEditableMessage()
-        spectator_msg = _FakeEditableMessage()
-        post.register_hand_message(P2, joiner_panel_msg, post.build_hand_view(P2))
-        post.spectator_messages[777] = spectator_msg
+        # 非参加者の神視点パネル: 全員の手札・再起札を含み、公開盤面に観戦者名が表示される
+        spec_events: list[str] = []
+        spec_msg = _FakeEditableMessage()
+        spec_it = _FakeInteraction(spec_msg, spec_events, uid=777, name="観戦太郎")
+        await kurofuda_ui._send_spectator_god_panel(cast(discord.Interaction, spec_it), post, 777, "観戦太郎")
         assert post.spectator_count == 1
+        god_emb = spec_it.response.sent[0]["embed"]
+        assert any("神視点" in (f.name or "") for f in god_emb.fields)
+        spec_field = next((f for f in lobby_msg.edits[-1]["embed"].fields if "神視点観戦" in (f.name or "")), None)
+        assert spec_field is not None and "観戦太郎" in (spec_field.value or "")
+
+        # 参加者は神視点を開けない
+        p1_spec_it = _FakeInteraction(_FakeEditableMessage(), [], uid=P1, name="アリス")
+        await kurofuda_ui._send_spectator_god_panel(cast(discord.Interaction, p1_spec_it), post, P1, "アリス")
+        assert P1 not in post.spectator_names and P1 not in post.spectator_messages
+
+        joiner_panel_msg = _FakeEditableMessage()
+        post.register_hand_message(P2, joiner_panel_msg, post.build_hand_view(P2))
 
         res = await match.forfeit(P1)
         assert res.ok
@@ -234,7 +248,7 @@ def test_unified_panel_updates_on_join_finish_spectator_and_drop_failed():
         assert lobby_msg.edits[-1]["embed"].title and "決着" in lobby_msg.edits[-1]["embed"].title
         assert host_panel_msg.edits[-1]["view"] is None
         assert joiner_panel_msg.edits[-1]["view"] is None
-        assert spectator_msg.edits[-1]["view"] is None
+        assert spec_msg.edits[-1]["view"] is None
 
     asyncio.run(_run())
 

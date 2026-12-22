@@ -270,10 +270,16 @@ async def _send_hand_panel(interaction: discord.Interaction, post: KurofudaPost,
         pass
 
 
-async def _send_spectator_board(interaction: discord.Interaction, post: KurofudaPost, uid: int) -> None:
-    embed = embeds.board_embed(
-        post.match, spectator_count=post.spectator_count + (0 if uid in post.spectator_messages else 1)
-    )
+async def _send_spectator_god_panel(interaction: discord.Interaction, post: KurofudaPost, uid: int, name: str) -> None:
+    if uid in post.match.seats:
+        await ui.reply_error(
+            interaction,
+            "参加者は「盤面・手札を表示」から自分のパネルを開いてください（脱落後も観戦モードは自分のパネルに表示されます）。",
+            title="観戦できません",
+        )
+        return
+    post.spectator_names[uid] = name or f"<@{uid}>"
+    embed = embeds.spectator_god_embed(post.match, spectator_names=post.spectator_name_list())
     if interaction.response.is_done():
         try:
             sent = await interaction.followup.send(embed=embed, ephemeral=True, wait=True)
@@ -290,7 +296,7 @@ async def _send_spectator_board(interaction: discord.Interaction, post: Kurofuda
 
 
 class KurofudaLobbyActiveView(discord.ui.View):
-    """対局中に元チャンネルのロビー投稿へ置く View（閉じた時の再表示・観戦用）。"""
+    """対局中の公開盤面メッセージに置く View（再表示・神視点観戦・ルール）。"""
 
     def __init__(self, post: KurofudaPost) -> None:
         super().__init__(timeout=None)
@@ -303,11 +309,13 @@ class KurofudaLobbyActiveView(discord.ui.View):
         if uid in self.match.seats:
             await _send_hand_panel(interaction, self.post, uid)
             return
-        await _send_spectator_board(interaction, self.post, uid)
+        name = getattr(interaction.user, "display_name", "") or ""
+        await _send_spectator_god_panel(interaction, self.post, uid, name)
 
     @discord.ui.button(label="観戦する", emoji="👁️", style=discord.ButtonStyle.secondary)
     async def spectate_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
-        await _send_spectator_board(interaction, self.post, interaction.user.id)
+        name = getattr(interaction.user, "display_name", "") or ""
+        await _send_spectator_god_panel(interaction, self.post, interaction.user.id, name)
 
     @discord.ui.button(label="ルール", emoji="❓", style=discord.ButtonStyle.secondary)
     async def guide_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
@@ -388,10 +396,14 @@ class KurofudaPost:
         self.hand_messages: dict[int, Any] = {}
         self.hand_views: dict[int, KurofudaActionView] = {}
         self.spectator_messages: dict[int, Any] = {}
+        self.spectator_names: dict[int, str] = {}
 
     @property
     def spectator_count(self) -> int:
-        return len(self.spectator_messages)
+        return len(self.spectator_names)
+
+    def spectator_name_list(self) -> tuple[str, ...]:
+        return tuple(self.spectator_names.values())
 
     def _stop_hand_view(self, uid: int) -> None:
         old = self.hand_views.pop(uid, None)
@@ -419,13 +431,24 @@ class KurofudaPost:
             if self.lobby_active_view is None:
                 self.lobby_active_view = KurofudaLobbyActiveView(self)
             return (
-                embeds.lobby_matched_embed(self.match, finished=False, spectator_count=self.spectator_count),
+                embeds.board_embed(
+                    self.match,
+                    spectator_count=self.spectator_count,
+                    spectator_names=self.spectator_name_list(),
+                ),
                 self.lobby_active_view,
             )
         if self.lobby_active_view is not None:
             self.lobby_active_view.stop()
             self.lobby_active_view = None
-        return embeds.board_embed(self.match, spectator_count=self.spectator_count), None
+        return (
+            embeds.board_embed(
+                self.match,
+                spectator_count=self.spectator_count,
+                spectator_names=self.spectator_name_list(),
+            ),
+            None,
+        )
 
     async def refresh_hand(self, uid: int, *, notice: str = "") -> bool:
         msg = self.hand_messages.get(uid)
@@ -453,9 +476,12 @@ class KurofudaPost:
         if msg is None:
             return
         try:
-            await msg.edit(embed=embeds.board_embed(self.match, spectator_count=self.spectator_count), view=None)
+            await msg.edit(
+                embed=embeds.spectator_god_embed(self.match, spectator_names=self.spectator_name_list()),
+                view=None,
+            )
         except discord.HTTPException as exc:
-            _log.warning("黒札 観戦パネル更新に失敗: %r", exc)
+            _log.warning("黒札 神視点観戦パネル更新に失敗: %r", exc)
             self.spectator_messages.pop(uid, None)
 
     async def _edit_lobby(self, embed: discord.Embed, view: discord.ui.View | None) -> None:
