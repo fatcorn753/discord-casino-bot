@@ -246,10 +246,10 @@ def test_unified_panel_updates_on_join_finish_spectator_and_drop_failed():
         assert res.ok
         assert lobby_msg.edits[-1]["view"] is None
         assert lobby_msg.edits[-1]["embed"].title and "決着" in lobby_msg.edits[-1]["embed"].title
-        # 脱落/降参決着では勝者の手札を公開し、未使用再起札は公開盤面・本人画面では伏せる（神視点では全公開）
+        # 降参/脱落決着でも勝者の手札・未使用再起札は公開盤面では伏せる（神視点では全公開）
         pub_result = lobby_msg.edits[-1]["embed"].fields[0].value or ""
-        assert match.game is not None and rules.card_label(match.game.hands[P2][0]) in pub_result
-        assert "**再起札**: 🂠（伏せ）" in pub_result
+        assert match.game is not None and rules.card_label(match.game.hands[P2][0]) not in pub_result
+        assert pub_result.count("🂠（伏せ）") == 2
         god_result = spec_msg.edits[-1]["embed"].fields[0].value or ""
         assert "🂠（伏せ）" not in god_result
         p2_result = joiner_panel_msg.edits[-1]["embed"].fields[0].value or ""

@@ -214,13 +214,17 @@ class KurofudaGame:
         self.end_reason = reason
         self._add_log(text)
 
-    def _eliminate(self, target_uid: int) -> None:
+    def _eliminate(self, target_uid: int) -> list[int]:
         self.alive[target_uid] = False
         self.protected[target_uid] = False
         self.strategist_pending[target_uid] = False
         hand = self.hands[target_uid]
+        dropped: list[int] = []
         while hand:
-            self.discards[target_uid].append(hand.pop())
+            card = hand.pop()
+            self.discards[target_uid].append(card)
+            dropped.append(card)
+        return dropped
 
     def _check_last_standing(self, reason: str, summary: str) -> bool:
         survivors = self.alive_players()
@@ -289,20 +293,27 @@ class KurofudaGame:
         if chosen_rank != RANK_REBEL:
             return "normal"
         if cause == CAUSE_CHAIRMAN:
-            self._eliminate(target_uid)
-            msg = f"会長の公開粛清で {card_label(RANK_REBEL)} を破棄！再起不可で即脱落！"
+            dropped = self._eliminate(target_uid)
+            extra = f"（公開破棄: {' / '.join(card_label(c) for c in dropped)}）" if dropped else ""
+            msg = f"会長の公開粛清で {card_label(RANK_REBEL)} を破棄！再起不可で即脱落！{extra}"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
             return "eliminated"
         if self.comeback is None:
-            self._eliminate(target_uid)
-            msg = f"{card_label(RANK_REBEL)} が捨てさせられたが、再起札がなく脱落！"
+            dropped = self._eliminate(target_uid)
+            extra = f"（公開破棄: {' / '.join(card_label(c) for c in dropped)}）" if dropped else ""
+            msg = f"{card_label(RANK_REBEL)} が捨てさせられたが、再起札がなく脱落！{extra}"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
             return "eliminated"
-        # 反逆者が会長以外に捨てさせられたら、残り手札も捨てて再起札と入れ替える
+        # 反逆者が会長以外に捨てさせられたら、一度脱落扱いとして残り手札を公開破棄し、再起札で復活する
+        dropped: list[int] = []
         while hand:
-            self.discards[target_uid].append(hand.pop())
+            card = hand.pop()
+            self.discards[target_uid].append(card)
+            dropped.append(card)
+        extra = f"（公開破棄: {' / '.join(card_label(c) for c in dropped)}）" if dropped else ""
+        self._add_log(f"{card_label(RANK_REBEL)} が捨てさせられ一度脱落！{extra} → 再起札で復活！")
         hand.append(self.comeback)
         self.comeback = None
         return "revived"
@@ -412,22 +423,25 @@ class KurofudaGame:
         self._add_private(opp, f"🎲 サシ勝負：自分 {card_label(opp_card)} vs 相手 {card_label(my_card)}")
         priv = f"🎲 サシ勝負結果：あなた **{card_label(my_card)}** vs 相手 **{card_label(opp_card)}**"
         if my_card > opp_card:
-            self._eliminate(opp)
-            msg = f"{card_label(RANK_FOREMAN)} のサシ勝負で勝利！対象が脱落！"
+            dropped = self._eliminate(opp)
+            shown = " / ".join(card_label(c) for c in dropped)
+            msg = f"{card_label(RANK_FOREMAN)} のサシ勝負で勝利！対象が脱落（公開: {shown}）！"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
                 self._advance_after_action()
             return KurofudaActionResult(True, message=msg, private_message=priv)
         if opp_card > my_card:
-            self._eliminate(uid)
-            msg = f"{card_label(RANK_FOREMAN)} のサシ勝負で敗北！自分が脱落！"
+            dropped = self._eliminate(uid)
+            shown = " / ".join(card_label(c) for c in dropped)
+            msg = f"{card_label(RANK_FOREMAN)} のサシ勝負で敗北！自分が脱落（公開: {shown}）！"
             if not self._check_last_standing(END_ELIMINATION, msg):
                 self._add_log(msg)
                 self._advance_after_action()
             return KurofudaActionResult(True, message=msg, private_message=priv)
-        self._eliminate(uid)
-        self._eliminate(opp)
-        msg = f"{card_label(RANK_FOREMAN)} のサシ勝負が同数！両者脱落！"
+        dropped_a = self._eliminate(uid)
+        dropped_b = self._eliminate(opp)
+        shown = " / ".join(card_label(c) for c in [*dropped_a, *dropped_b])
+        msg = f"{card_label(RANK_FOREMAN)} のサシ勝負が同数！両者脱落（公開: {shown}）！"
         if not self._check_last_standing(END_FOREMAN_TIE, msg):
             self._add_log(msg)
             self._advance_after_action()
@@ -581,12 +595,14 @@ class KurofudaGame:
         )
 
     def forfeit(self, loser_uid: int, *, reason: str = END_FORFEIT, label: str = "降参") -> None:
-        """降参・時間切れによる脱落処理（2人残っていればそのまま続行）。"""
+        """降参・時間切れによる脱落処理（手札は公開破棄し、2人残っていればそのまま続行）。"""
         if self.phase == PHASE_DONE or not self.alive.get(loser_uid, False):
             return
-        self._eliminate(loser_uid)
-        msg = f"{label}により脱落！"
-        if self._check_last_standing(reason, f"{label}により決着！"):
+        dropped = self._eliminate(loser_uid)
+        shown = " / ".join(card_label(c) for c in dropped)
+        suffix = f"（公開: {shown}）" if shown else ""
+        msg = f"{label}により脱落！{suffix}"
+        if self._check_last_standing(reason, f"{label}により決着！{suffix}"):
             return
         self._add_log(msg)
         if loser_uid == self.active_uid:

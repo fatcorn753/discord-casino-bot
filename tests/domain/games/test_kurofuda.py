@@ -151,6 +151,7 @@ class TestBlacksuitCollectorForemanInformantStrategist:
         res = g.pick_collector_target(1, rebel_idx)
         assert res.ok and not g.is_finished() and g.comeback is None
         assert g.active_uid == 2 and g.hands[2] == [4, 3]
+        assert any("公開破棄" in line and "1:債務者" in line for line in g.logs)
 
         deck2 = _make_deck(comeback=4, hands=[5, 10], draws_from_top=[2, 1, 3])
         g2 = rules.KurofudaGame([1, 2], deck=deck2, first_uid=1)

@@ -344,14 +344,13 @@ def result_embed(
         )
         color = ui.OK
 
-    is_showdown = game.end_reason == rules.END_SHOWDOWN
     reveal_lines: list[str] = []
     for uid in game.players:
         alive = game.alive.get(uid, False)
         status = "👑勝利" if uid in winners else ("💀脱落" if not alive else "生存")
         if not alive:
             cards_txt = "（脱落・捨て札公開済み）"
-        elif god_view or not is_showdown or uid not in winners or uid == viewer_uid:
+        elif god_view or uid not in winners or uid == viewer_uid:
             cards_txt = " / ".join(rules.card_label(c) for c in game.hands[uid]) or "（なし）"
         else:
             cards_txt = "🂠（伏せ）"
