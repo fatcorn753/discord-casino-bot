@@ -274,11 +274,15 @@ def test_showdown_hides_survivor_hands_on_public_board_and_logs():
         assert res.ok and match.game.end_reason == rules.END_SHOWDOWN
         pub = embeds.result_embed(match)
         pub_field = pub.fields[0].value or ""
-        assert pub_field.count("🂠（伏せ）") >= 2
+        # 敗者（P2:5）の手札は公開し、勝者（P1:8）の手札と未使用再起札は伏せる
+        assert rules.card_label(rules.RANK_COLLECTOR) in pub_field
         assert rules.card_label(rules.RANK_INFORMANT) not in pub_field
-        assert rules.card_label(rules.RANK_COLLECTOR) not in pub_field
+        assert pub_field.count("🂠（伏せ）") == 2
         # 公開ログにも手札名は出さない
         assert all(rules.card_short(rules.RANK_INFORMANT) not in line for line in match.game.logs)
+        # 勝者本人のパネルには自分の手札が見える
+        p1_field = embeds.result_embed(match, viewer_uid=P1).fields[0].value or ""
+        assert rules.card_label(rules.RANK_INFORMANT) in p1_field
         # 神視点では全公開
         god_field = embeds.result_embed(match, god_view=True).fields[0].value or ""
         assert rules.card_label(rules.RANK_INFORMANT) in god_field
