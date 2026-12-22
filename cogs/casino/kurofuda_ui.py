@@ -246,73 +246,20 @@ async def _send_hand_panel(interaction: discord.Interaction, post: KurofudaPost,
         pass
 
 
-async def _send_board_and_hand_pair(interaction: discord.Interaction, post: KurofudaPost, uid: int) -> None:
-    """参加者に「盤面(Ephemeral) → 手札(Ephemeral)」のセットを隙間なく連続送信して登録する。"""
-    bview = post.build_board_view(uid)
-    bembed = embeds.ephemeral_board_embed(post.match)
+async def _send_spectator_board(interaction: discord.Interaction, post: KurofudaPost, uid: int) -> None:
+    embed = embeds.board_embed(post.match)
     if interaction.response.is_done():
         try:
-            bmsg = await interaction.followup.send(
-                embed=bembed,
-                view=bview if bview is not None else discord.utils.MISSING,
-                ephemeral=True,
-                wait=True,
-            )
-            post.register_board_message(uid, bmsg, bview)
-        except discord.HTTPException:
-            if bview is not None:
-                bview.stop()
-    else:
-        if bview is not None:
-            await interaction.response.send_message(embed=bembed, view=bview, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=bembed, ephemeral=True)
-        try:
-            post.register_board_message(uid, await interaction.original_response(), bview)
+            sent = await interaction.followup.send(embed=embed, ephemeral=True, wait=True)
+            post.spectator_messages[uid] = sent
         except discord.HTTPException:
             pass
-    hview = post.build_hand_view(uid)
-    hembed = embeds.hand_embed(post.match, uid)
+        return
+    await interaction.response.send_message(embed=embed, ephemeral=True)
     try:
-        hmsg = await interaction.followup.send(
-            embed=hembed,
-            view=hview if hview is not None else discord.utils.MISSING,
-            ephemeral=True,
-            wait=True,
-        )
-        post.register_hand_message(uid, hmsg, hview)
+        post.spectator_messages[uid] = await interaction.original_response()
     except discord.HTTPException:
-        if hview is not None:
-            hview.stop()
-
-
-class KurofudaBoardView(discord.ui.View):
-    """各自の Ephemeral 盤面メッセージに付与する View。"""
-
-    def __init__(self, post: KurofudaPost, *, spectator: bool = False) -> None:
-        super().__init__(timeout=None)
-        self.post = post
-        self.match = post.match
-        self._spectator = spectator
-        if spectator:
-            self.remove_item(self.open_hand)
-            return
-        game = self.match.game
-        if game is not None and self.match.stage == engine.STAGE_PLAYING and game.phase == rules.PHASE_PURGE_PICK:
-            for idx, rank in enumerate(game.pending_target_cards):
-                self.add_item(_PurgePickButton(post, idx, rank))
-
-    @discord.ui.button(label="手札を再表示", emoji="🖐️", style=discord.ButtonStyle.primary, row=1)
-    async def open_hand(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
-        uid = interaction.user.id
-        if uid not in self.match.seats:
-            await ui.reply_error(interaction, "この対戦の参加者ではありません。", title="確認できません")
-            return
-        await _send_hand_panel(interaction, self.post, uid)
-
-    @discord.ui.button(label="ルール", emoji="❓", style=discord.ButtonStyle.secondary, row=1)
-    async def show_guide(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
-        await interaction.response.send_message(embed=embeds.guide_embed(), ephemeral=True)
+        pass
 
 
 class KurofudaLobbyActiveView(discord.ui.View):
@@ -324,21 +271,12 @@ class KurofudaLobbyActiveView(discord.ui.View):
         self.match = post.match
 
     @discord.ui.button(label="盤面・手札を表示", emoji="🖐️", style=discord.ButtonStyle.primary)
-    async def reopen_pair(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+    async def reopen_panel(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
         uid = interaction.user.id
         if uid in self.match.seats:
-            await _send_board_and_hand_pair(interaction, self.post, uid)
+            await _send_hand_panel(interaction, self.post, uid)
             return
-        bview = self.post.build_board_view(uid)
-        bembed = embeds.ephemeral_board_embed(self.match)
-        if bview is not None:
-            await interaction.response.send_message(embed=bembed, view=bview, ephemeral=True)
-        else:
-            await interaction.response.send_message(embed=bembed, ephemeral=True)
-        try:
-            self.post.register_board_message(uid, await interaction.original_response(), bview)
-        except discord.HTTPException:
-            pass
+        await _send_spectator_board(interaction, self.post, uid)
 
     @discord.ui.button(label="ルール", emoji="❓", style=discord.ButtonStyle.secondary)
     async def guide_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
@@ -369,8 +307,8 @@ class KurofudaLobbyView(discord.ui.View):
         if err is not None:
             await ui.reply_error(interaction, err, title="参加できません")
             return
-        # 募集先にも「盤面(Eph) → 手札(Eph)」のセットを連続追記（募集元と完全統一）
-        await _send_board_and_hand_pair(interaction, self.post, uid)
+        # 募集先にも盤面＋手札の統合 Ephemeral パネルを 1 枚表示（募集元と完全統一）
+        await _send_hand_panel(interaction, self.post, uid)
 
     @discord.ui.button(label="ルール", emoji="❓", style=discord.ButtonStyle.secondary)
     async def guide_btn(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
@@ -386,7 +324,7 @@ class KurofudaLobbyView(discord.ui.View):
 
 
 class KurofudaPost:
-    """募集専用ロビー（公開）と、各自の Ephemeral「盤面＋手札」ペアを同期更新する。"""
+    """募集専用ロビー（公開）と、各自の統合 Ephemeral パネル（盤面＋手札）・観戦盤面を同期更新する。"""
 
     def __init__(self, match: KurofudaMatch) -> None:
         self.match = match
@@ -395,36 +333,19 @@ class KurofudaPost:
         self.lobby_fallback: Any = None
         self.lobby_view: KurofudaLobbyView = KurofudaLobbyView(self)
         self.lobby_active_view: KurofudaLobbyActiveView | None = None
-        self.board_messages: dict[int, Any] = {}
-        self.board_views: dict[int, KurofudaBoardView] = {}
         self.hand_messages: dict[int, Any] = {}
         self.hand_views: dict[int, KurofudaActionView] = {}
-
-    def _stop_board_view(self, uid: int) -> None:
-        old = self.board_views.pop(uid, None)
-        if old is not None:
-            old.stop()
+        self.spectator_messages: dict[int, Any] = {}
 
     def _stop_hand_view(self, uid: int) -> None:
         old = self.hand_views.pop(uid, None)
         if old is not None:
             old.stop()
 
-    def build_board_view(self, uid: int) -> KurofudaBoardView | None:
-        if self.match.stage != engine.STAGE_PLAYING:
-            return None
-        return KurofudaBoardView(self, spectator=uid not in self.match.seats)
-
     def build_hand_view(self, uid: int) -> KurofudaActionView | None:
         if self.match.stage != engine.STAGE_PLAYING or uid not in self.match.seats:
             return None
         return KurofudaActionView(self, uid)
-
-    def register_board_message(self, uid: int, msg: Any, view: KurofudaBoardView | None) -> None:
-        self._stop_board_view(uid)
-        self.board_messages[uid] = msg
-        if view is not None:
-            self.board_views[uid] = view
 
     def register_hand_message(self, uid: int, msg: Any, view: KurofudaActionView | None) -> None:
         self._stop_hand_view(uid)
@@ -445,24 +366,6 @@ class KurofudaPost:
             self.lobby_active_view = None
         return embeds.board_embed(self.match), None
 
-    async def refresh_board(self, uid: int) -> bool:
-        msg = self.board_messages.get(uid)
-        if msg is None:
-            return False
-        self._stop_board_view(uid)
-        view = self.build_board_view(uid)
-        try:
-            await msg.edit(embed=embeds.ephemeral_board_embed(self.match), view=view)
-        except discord.HTTPException as exc:
-            _log.warning("黒札 盤面パネル更新に失敗: %r", exc)
-            self.board_messages.pop(uid, None)
-            if view is not None:
-                view.stop()
-            return False
-        if view is not None:
-            self.board_views[uid] = view
-        return True
-
     async def refresh_hand(self, uid: int, *, notice: str = "") -> bool:
         msg = self.hand_messages.get(uid)
         if msg is None:
@@ -472,7 +375,7 @@ class KurofudaPost:
         try:
             await msg.edit(embed=embeds.hand_embed(self.match, uid, notice=notice), view=view)
         except discord.HTTPException as exc:
-            _log.warning("黒札 手札パネル更新に失敗: %r", exc)
+            _log.warning("黒札 統合パネル更新に失敗: %r", exc)
             self.hand_messages.pop(uid, None)
             if view is not None:
                 view.stop()
@@ -480,6 +383,16 @@ class KurofudaPost:
         if view is not None:
             self.hand_views[uid] = view
         return True
+
+    async def _refresh_spectator(self, uid: int) -> None:
+        msg = self.spectator_messages.get(uid)
+        if msg is None:
+            return
+        try:
+            await msg.edit(embed=embeds.board_embed(self.match), view=None)
+        except discord.HTTPException as exc:
+            _log.warning("黒札 観戦パネル更新に失敗: %r", exc)
+            self.spectator_messages.pop(uid, None)
 
     async def _edit_lobby(self, embed: discord.Embed, view: discord.ui.View | None) -> None:
         try:
@@ -498,10 +411,10 @@ class KurofudaPost:
         if self.lobby_message is not None:
             lembed, lview = self._lobby_embed_and_view()
             await self._edit_lobby(lembed, lview)
-        for uid in list(self.board_messages):
-            await self.refresh_board(uid)
         for uid in list(self.hand_messages):
             await self.refresh_hand(uid)
+        for uid in list(self.spectator_messages):
+            await self._refresh_spectator(uid)
 
 
 async def open_kurofuda(
@@ -510,7 +423,7 @@ async def open_kurofuda(
     bet: int,
     join_seconds: int | None = None,
 ) -> KurofudaMatch | None:
-    """`/カジノ 黒札` の入口（ロビー → 盤面(Eph) → 手札(Eph) の 3 パネルを連続送信）。"""
+    """`/カジノ 黒札` の入口（公開ロビー → 募集主の統合パネル(Eph) を連続送信）。"""
     ctx = await start_game(interaction, deps, bet, engine.GAME)
     if ctx is None:
         return None
@@ -533,12 +446,6 @@ async def open_kurofuda(
         ctx.abort()
         raise
     try:
-        bmsg = await interaction.followup.send(
-            embed=embeds.ephemeral_board_embed(match),
-            ephemeral=True,
-            wait=True,
-        )
-        post.register_board_message(ctx.user_id, bmsg, None)
         hmsg = await interaction.followup.send(
             embed=embeds.hand_embed(match, ctx.user_id),
             ephemeral=True,
@@ -546,7 +453,7 @@ async def open_kurofuda(
         )
         post.register_hand_message(ctx.user_id, hmsg, None)
     except discord.HTTPException as exc:
-        _log.warning("黒札 募集主の非公開パネル初期表示に失敗: %r", exc)
+        _log.warning("黒札 募集主の統合パネル初期表示に失敗: %r", exc)
     match.add_listener(post)
     match.schedule_lobby_timeout()
     return match
