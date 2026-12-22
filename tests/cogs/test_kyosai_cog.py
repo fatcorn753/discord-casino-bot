@@ -818,8 +818,8 @@ def test_offer_panel_adds_absolute_band_root_frame_and_shows_holdings_in_tree(tm
     asyncio.run(invoke(next(b for b in buttons(picker) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
     modal = it_pub.response.modals[-1]
     assert (
-        "最小の保有口数" in modal.lower.label
-        and "最大の保有口数" in modal.upper.label
+        "最小の保有口数" in modal.lower.to_component_dict()["label"]
+        and "最大の保有口数" in modal.upper.to_component_dict()["label"]
         and not hasattr(modal, "unit_price")
     )
     modal.lower._value = "100"
@@ -891,7 +891,11 @@ def test_offer_panel_absolute_band_point_spec_shows_zero_effective_highlight(tmp
     it_keep = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(edit_view) if b.label == "✏️ 対象そのまま編集"), as_interaction(it_keep)))
     modal = it_keep.response.modals[-1]
-    assert "最小の保有口数" in modal.lower.label and modal.lower._value == "300" and modal.upper._value == "300"
+    assert (
+        "最小の保有口数" in modal.lower.to_component_dict()["label"]
+        and modal.lower._value == "300"
+        and modal.upper._value == "300"
+    )
     modal.lower._value = "200"
     modal.upper._value = "400"
     modal.duration._value = ""
@@ -1178,7 +1182,7 @@ def test_offer_panel_buy_root_auction_toggle_creates_reverse_auction_and_announc
     it_pub = interaction(A, guild, ch)
     asyncio.run(invoke(next(b for b in buttons(picker2) if b.label == "🌐 全員公開"), as_interaction(it_pub)))
     modal = it_pub.response.modals[-1]
-    assert "買い提示上限単価" in modal.unit_price.label  # 逆競りでは単価 = 買い手の提示上限
+    assert "買い提示上限単価" in modal.unit_price.to_component_dict()["label"]  # 逆競りでは単価 = 買い手の提示上限
     modal.units._value = "30"
     modal.unit_price._value = "100"
     modal.duration._value = ""
@@ -1222,7 +1226,9 @@ def test_status_panel_sell_tab_opens_ask_modal_for_reverse_frame(tmp_path, monke
     asyncio.run(view._on_pick_sell_offer(as_interaction(it2)))
     modal = it2.response.modals[-1]
     assert isinstance(modal, AskOfferModal) and modal.max_units == 20
-    assert "希望売却単価" in must(modal.unit_price.label) and modal.unit_price._value == "100"  # 既定値は上限単価
+    assert (
+        "希望売却単価" in must(modal.unit_price.to_component_dict()["label"]) and modal.unit_price._value == "100"
+    )  # 既定値は上限単価
     modal.unit_price._value = "80"
     modal.units._value = "6"
     it3 = interaction(B, guild, ch)
