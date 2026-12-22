@@ -301,9 +301,14 @@ async def buy_item(
         await ui.reply_error(interaction, "`/ショップ` の画面で選んでください。", title="景品が見つかりません")
         return
     if it.limited:
+        how = (
+            "記念に贈られたもので、今回限りです。"
+            if it.id == shop.ANNIVERSARY_TITLE
+            else "毎週月曜0時の週間ランキングで、1位の人に贈られます。"
+        )
         await ui.reply_error(
             interaction,
-            f"**{it.name}** は買えない限定称号です。毎週月曜0時の週間ランキングで、1位の人に贈られます。",
+            f"**{it.name}** は買えない限定称号です。{how}",
             title="買えません",
         )
         return
