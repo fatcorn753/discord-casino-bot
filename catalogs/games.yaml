@@ -194,9 +194,13 @@ poker:
   default_hands: 3
   turn_seconds: 30
 
-# 黒札（地下カジノ序列心理戦・1on1・全18枚）
+# 黒札（地下カジノ序列心理戦・2〜4人・全18枚）
 kurofuda:
   rake: 0.02
+  min_players: 2
+  max_players: 4
+  default_players: 2
+  player_choices: [2, 3, 4]
   join_seconds: 60
   join_choices: [30, 60, 120, 180]
   turn_seconds: 90

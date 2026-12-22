@@ -474,6 +474,10 @@ class KurofudaCardConfig(KurofudaCardContract):
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class KurofudaSection(KurofudaSectionContract):
     rake: float = Field(ge=0, lt=1)
+    min_players: int = Field(ge=2, le=4)
+    max_players: int = Field(ge=2, le=4)
+    default_players: int = Field(ge=2, le=4)
+    player_choices: tuple[int, ...] = Field(min_length=1)
     join_seconds: int = Field(gt=0)
     join_choices: tuple[int, ...] = Field(min_length=1)
     turn_seconds: int = Field(gt=0)
@@ -481,6 +485,10 @@ class KurofudaSection(KurofudaSectionContract):
 
     @model_validator(mode="after")
     def _validate_deck(self) -> Self:
+        if not (self.min_players <= self.default_players <= self.max_players):
+            raise ValueError("games.yaml: kurofuda min/default/max_players must be ordered")
+        if any(not (self.min_players <= n <= self.max_players) for n in self.player_choices):
+            raise ValueError("games.yaml: kurofuda.player_choices must stay within min/max_players")
         ranks = tuple(sorted(c.rank for c in self.cards))
         if ranks != tuple(range(1, 11)):
             raise ValueError("games.yaml: kurofuda.cards must define unique ranks 1..10")
