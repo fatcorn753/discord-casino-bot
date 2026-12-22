@@ -246,6 +246,15 @@ def test_unified_panel_updates_on_join_finish_spectator_and_drop_failed():
         assert res.ok
         assert lobby_msg.edits[-1]["view"] is None
         assert lobby_msg.edits[-1]["embed"].title and "決着" in lobby_msg.edits[-1]["embed"].title
+        # 降参決着では公開盤面の勝者手札・未使用再起札は伏せられたまま、神視点パネルでは公開される
+        pub_result = lobby_msg.edits[-1]["embed"].fields[0].value or ""
+        assert "🂠（伏せ）" in pub_result
+        god_result = spec_msg.edits[-1]["embed"].fields[0].value or ""
+        assert "🂠（伏せ）" not in god_result
+        # 勝者本人のパネルには自分の手札が見え、未使用再起札は伏せられている
+        p2_result = joiner_panel_msg.edits[-1]["embed"].fields[0].value or ""
+        assert match.game is not None and rules.card_label(match.game.hands[P2][0]) in p2_result
+        assert "**再起札**: 🂠（伏せ）" in p2_result
         assert host_panel_msg.edits[-1]["view"] is None
         assert joiner_panel_msg.edits[-1]["view"] is None
         assert spec_msg.edits[-1]["view"] is None
