@@ -13,7 +13,10 @@ def test_anniversary_title_goes_to_human_accounts_only(tmp_path):
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     try:
-        conn.executemany("INSERT INTO accounts (guild_id, user_id) VALUES (?, ?)", [(1, 10), (2, 20), (1, 0), (1, -1)])
+        conn.executemany(
+            "INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 0, 0)",
+            [(1, 10), (2, 20), (1, 0), (1, -1)],
+        )
         conn.execute("PRAGMA user_version = 38")
         conn.commit()
         before = conn.execute("SELECT * FROM accounts ORDER BY guild_id, user_id").fetchall()
