@@ -74,30 +74,39 @@ def lobby_embed(match: KurofudaMatch) -> discord.Embed:
         f"勝者受取: **{ui.pelica(payout)}**（場代 {int(rules.RAKE * 100)}%・引き分け全額返金）\n"
         f"締切: <t:{int(match.closes_at)}:R>（相手が来なければ全額返金）\n\n"
         "地下カジノ序列心理戦。全10種・18枚（各手札1枚＋再起札1枚＋山札15枚）の 1on1 勝負です。\n"
-        "対戦相手が参加すると、下に**新しい公開盤面と手札パネルのセット**が出ます。"
+        "参加者には**自分専用の盤面パネルと手札パネルがセット（非公開）**で届き、そのまま自動更新されます。"
     )
     emb = ui.embed(_title(match, " — 対戦相手を募集中"), desc, ui.GOLD)
     emb.set_footer(text=f"この投稿は募集専用 ｜ 手番制限 {int(match.turn_seconds)}秒（時間切れは敗北）")
     return emb
 
 
-def lobby_matched_embed(match: KurofudaMatch, board_link: str = "", *, finished: bool = False) -> discord.Embed:
-    """元チャンネルの募集投稿を、マッチング成立／決着サマリへ差し替える Embed。"""
+def lobby_matched_embed(match: KurofudaMatch, *, finished: bool = False) -> discord.Embed:
+    """元チャンネルの募集投稿を、対局中サマリ（閉じた時の再表示・観戦用）へ差し替える Embed。"""
     p0, p1 = match.game.players if match.game is not None else (match.host_id, match.host_id)
     versus = f"**{match.name_of(p0)}** vs **{match.name_of(p1)}**"
-    where = board_link or "下の新しい盤面"
     if not finished:
-        desc = f"{versus} ｜ 賭け金: 各 **{ui.pelica(match.bet)}**\nマッチング成立！対戦は {where} で進行中です。"
+        desc = (
+            f"{versus} ｜ 賭け金: 各 **{ui.pelica(match.bet)}**\n"
+            "各自の非公開パネル（盤面＋手札のセット）で進行中です。\n"
+            "閉じた場合や観戦したい場合は下のボタンから開けます。"
+        )
         return ui.embed(_title(match, " — 対局中"), desc, ui.INFO)
-    game = match.game
-    if game is not None and game.winner_uid is not None:
-        head = f"🏆 **{match.name_of(game.winner_uid)} の勝利！**"
-        color = ui.OK
-    else:
-        head = "🤝 **引き分け！**（全額返金）"
-        color = ui.GOLD
-    desc = f"{head}\n{versus} ｜ 賭け金: 各 **{ui.pelica(match.bet)}**\n対戦結果: {where}"
-    return ui.embed(_title(match, " — 決着"), desc, color)
+    return result_embed(match)
+
+
+def ephemeral_board_embed(match: KurofudaMatch) -> discord.Embed:
+    """各自の Ephemeral 盤面パネル（募集待ち・対局中・決着/中止まで自動更新）。"""
+    if match.stage == engine.STAGE_LOBBY:
+        emb = ui.embed(
+            _title(match, " — 盤面パネル（自分だけに見えます）"),
+            "⏳ 対戦相手の参加を待っています…\n"
+            "相手が参加すると、この画面が **盤面**、下の画面が **手札・操作パネル** に自動で切り替わります！",
+            ui.INFO,
+        )
+        emb.set_footer(text="盤面と手札はどちらも閉じずにそのままにしておくと便利です")
+        return emb
+    return board_embed(match)
 
 
 def board_embed(match: KurofudaMatch) -> discord.Embed:
@@ -133,7 +142,7 @@ def board_embed(match: KurofudaMatch) -> discord.Embed:
     emb.add_field(name="未公開の残り（山札＋手札＋再起札）", value=_remaining_counts_text(game), inline=False)
     recent = game.logs[-6:] if game.logs else ["（まだ行動はありません）"]
     emb.add_field(name="直近のログ", value="\n".join(recent), inline=False)
-    emb.set_footer(text="「🖐️ 手札 / 操作」で開いた手札パネルは、この盤面のすぐ下で自動更新されます")
+    emb.set_footer(text="下の「手札・操作パネル」とあわせて自動で更新されます")
     return emb
 
 
@@ -154,7 +163,15 @@ def hand_embed(match: KurofudaMatch, uid: int, notice: str = "") -> discord.Embe
     if game is None:
         return ui.embed("🖐️ あなたの手札", "まだ対戦は始まっていません。", ui.INFO)
     if match.stage == engine.STAGE_DONE:
-        return result_embed(match)
+        emb = ui.embed(
+            "🏁 黒札 — 対局終了",
+            "決着しました！最終手札・再起札・精算結果は**上の盤面パネル**と募集元の投稿に表示しています。",
+            ui.OK if game.winner_uid == uid else (ui.GOLD if game.winner_uid is None else ui.DARK),
+        )
+        notes = game.private_notes.get(uid, [])
+        if notes:
+            emb.add_field(name="🔒 あなただけの秘密メモ", value="\n".join(notes[-5:]), inline=False)
+        return emb
     hand = game.hands.get(uid, [])
     lines: list[str] = []
     banner = notice or match.status_line

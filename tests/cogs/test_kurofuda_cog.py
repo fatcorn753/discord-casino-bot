@@ -3,6 +3,7 @@
 import asyncio
 import random
 from typing import Any, cast
+from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
@@ -134,79 +135,49 @@ class _FakeEditableMessage:
         self.edits.append(kwargs)
 
 
-def test_auto_hand_panel_updates_on_join_action_and_finish():
+def test_auto_panels_update_on_join_finish_cancel_and_drop_failed():
     async def _run():
         _, match = _make_match(100)
         post = kurofuda_ui.KurofudaPost(match)
-        board_msg = _FakeEditableMessage()
+        lobby_msg = _FakeEditableMessage()
+        host_board_msg = _FakeEditableMessage()
         host_hand_msg = _FakeEditableMessage()
-        joiner_hand_msg = _FakeEditableMessage()
-        post.message = board_msg
+        broken_board_msg = _FakeEditableMessage(fail_edit=True)
+        post.lobby_message = lobby_msg
+        post.register_board_message(P1, host_board_msg, None)
+        post.register_board_message(999, broken_board_msg, None)
         post.register_hand_message(P1, host_hand_msg, None)
         match.add_listener(post)
 
-        # 募集待ち中は待機パネル
-        lobby_hand = embeds.hand_embed(match, P1)
-        assert lobby_hand.description and "対戦相手の参加を待っています" in lobby_hand.description
+        # 募集待ち中は両方とも待機パネル
+        assert "対戦相手の参加を待っています" in (embeds.ephemeral_board_embed(match).description or "")
+        assert "対戦相手の参加を待っています" in (embeds.hand_embed(match, P1).description or "")
 
-        # 相手が参加すると公開盤面＋募集主の手札パネルが自動で操作ビュー付きに更新される
+        # 参加成立するとロビーが対局中サマリ（再表示・観戦用）になり、募集主の盤面＋手札が操作ビュー付きへ切り替わる
         assert await match.join(P2, "ボブ") is None
-        assert len(board_msg.edits) == 1
-        assert isinstance(board_msg.edits[-1]["view"], kurofuda_ui.KurofudaBoardView)
-        assert len(host_hand_msg.edits) == 1
+        assert 999 not in post.board_messages
+        assert isinstance(lobby_msg.edits[-1]["view"], kurofuda_ui.KurofudaLobbyActiveView)
+        assert lobby_msg.edits[-1]["embed"].title and "対局中" in lobby_msg.edits[-1]["embed"].title
+        assert isinstance(host_board_msg.edits[-1]["view"], kurofuda_ui.KurofudaBoardView)
         assert isinstance(host_hand_msg.edits[-1]["view"], kurofuda_ui.KurofudaActionView)
 
-        # 参加者側の Ephemeral パネルを登録したあと、決着すると両者とも view=None の結果画面へ更新される
+        # 決着すると公開ロビー・両者盤面・両者手札すべてが view=None に更新される
+        joiner_board_msg = _FakeEditableMessage()
+        joiner_hand_msg = _FakeEditableMessage()
+        post.register_board_message(P2, joiner_board_msg, post.build_board_view(P2))
         post.register_hand_message(P2, joiner_hand_msg, post.build_hand_view(P2))
         res = await match.forfeit(P1)
         assert res.ok
+        assert lobby_msg.edits[-1]["view"] is None
+        assert lobby_msg.edits[-1]["embed"].title and "決着" in lobby_msg.edits[-1]["embed"].title
+        assert host_board_msg.edits[-1]["view"] is None
+        assert joiner_board_msg.edits[-1]["view"] is None
+        assert host_board_msg.edits[-1]["embed"].title and "決着" in host_board_msg.edits[-1]["embed"].title
         assert host_hand_msg.edits[-1]["view"] is None
         assert joiner_hand_msg.edits[-1]["view"] is None
-        assert host_hand_msg.edits[-1]["embed"].title and "決着" in host_hand_msg.edits[-1]["embed"].title
-        assert joiner_hand_msg.edits[-1]["embed"].title and "決着" in joiner_hand_msg.edits[-1]["embed"].title
+        assert host_hand_msg.edits[-1]["embed"].title and "対局終了" in host_hand_msg.edits[-1]["embed"].title
 
     asyncio.run(_run())
-
-
-def test_auto_hand_panel_updates_on_cancel_and_drops_failed_message():
-    async def _run():
-        _, match = _make_match(100)
-        post = kurofuda_ui.KurofudaPost(match)
-        board_msg = _FakeEditableMessage()
-        host_hand_msg = _FakeEditableMessage()
-        broken_msg = _FakeEditableMessage(fail_edit=True)
-        post.message = board_msg
-        post.register_hand_message(P1, host_hand_msg, None)
-        post.register_hand_message(999, broken_msg, None)
-        match.add_listener(post)
-
-        ok, _ = await match.cancel(P1)
-        assert ok
-        assert 999 not in post.hand_messages
-        assert host_hand_msg.edits[-1]["view"] is None
-        assert host_hand_msg.edits[-1]["embed"].title and "募集終了" in host_hand_msg.edits[-1]["embed"].title
-        assert board_msg.edits[-1]["view"] is None
-
-    asyncio.run(_run())
-
-
-class _FakeBoardMessage(_FakeEditableMessage):
-    jump_url = "https://discord.com/channels/10/20/200"
-
-
-class _FakeChannel:
-    def __init__(self, events: list[str], *, fail_send: bool = False) -> None:
-        self._events = events
-        self._fail_send = fail_send
-        self.sent: list[dict[str, Any]] = []
-        self.board_msg = _FakeBoardMessage()
-
-    async def send(self, **kwargs: Any) -> _FakeBoardMessage:
-        if self._fail_send:
-            raise discord.HTTPException(fake_response(403), "missing permissions")
-        self._events.append("channel_send_board")
-        self.sent.append(kwargs)
-        return self.board_msg
 
 
 class _FakeResponse:
@@ -218,18 +189,22 @@ class _FakeResponse:
         return bool(self.sent)
 
     async def send_message(self, **kwargs: Any) -> None:
-        if kwargs.get("ephemeral"):
-            self._events.append("ephemeral_hand")
+        self._events.append("response_ephemeral" if kwargs.get("ephemeral") else "response_public")
         self.sent.append(kwargs)
 
 
 class _FakeFollowup:
-    def __init__(self) -> None:
+    def __init__(self, events: list[str]) -> None:
+        self._events = events
         self.sent: list[dict[str, Any]] = []
+        self.messages: list[_FakeEditableMessage] = []
 
     async def send(self, **kwargs: Any) -> _FakeEditableMessage:
+        self._events.append("followup_ephemeral" if kwargs.get("ephemeral") else "followup_public")
         self.sent.append(kwargs)
-        return _FakeEditableMessage()
+        msg = _FakeEditableMessage()
+        self.messages.append(msg)
+        return msg
 
 
 class _FakeInteraction:
@@ -238,7 +213,7 @@ class _FakeInteraction:
         self.guild_id = G
         self.user = type("U", (), {"id": uid, "display_name": name})()
         self.response = _FakeResponse(events)
-        self.followup = _FakeFollowup()
+        self.followup = _FakeFollowup(events)
 
     async def original_response(self) -> _FakeEditableMessage:
         return self.msg
@@ -247,83 +222,70 @@ class _FakeInteraction:
         await self.msg.edit(**kwargs)
 
 
-def test_open_kurofuda_is_lobby_only_and_posts_fresh_board_pair():
+def test_open_kurofuda_sends_lobby_board_hand_and_join_sends_board_hand_pair():
     async def _run():
         events: list[str] = []
         lobby_msg = _FakeEditableMessage()
-        channel = _FakeChannel(events)
-        it = _FakeInteraction(lobby_msg, events)
+        host_it = _FakeInteraction(lobby_msg, events)
         bot = make_test_bot()
         deps = make_casino_deps(bot)
-        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, it), deps, 100)
+        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, host_it), deps, 100)
         assert match is not None
-        assert len(it.response.sent) == 1
-        assert not it.response.sent[0].get("ephemeral", False)
-        assert it.followup.sent == []
+        # 募集元: ロビー(公開) → 盤面(Eph) → 手札(Eph) の 3 パネル連続送信
+        assert events == ["response_public", "followup_ephemeral", "followup_ephemeral"]
+        assert "盤面パネル" in (host_it.followup.sent[0]["embed"].title or "")
+        assert "手札パネル" in (host_it.followup.sent[1]["embed"].title or "")
 
-        # 参加成立時にロビーを上書きせず、channel.send で新しい公開盤面を投稿 → 挑戦者手札 → ロビー差し替え
         post = cast(kurofuda_ui.KurofudaPost, match.listeners[0])
-        edits_before_join = len(lobby_msg.edits)
+        assert P1 in post.board_messages and P1 in post.hand_messages
+
+        # 募集先: 参加成立後に 盤面(Eph) → 手札(Eph) の 2 パネル連続送信
+        join_events: list[str] = []
+        join_board_msg = _FakeEditableMessage()
+        join_it = _FakeInteraction(join_board_msg, join_events, uid=P2, name="ボブ")
         assert await match.join(P2, "ボブ") is None
-        assert len(lobby_msg.edits) == edits_before_join  # match.join 直後はまだロビーを上書きしていない
-        posted = await post.open_match_board(channel, P2)
-        assert posted is True
-        assert post.message is channel.board_msg
-        assert isinstance(channel.sent[0]["view"], kurofuda_ui.KurofudaBoardView)
-        joiner_it = _FakeInteraction(_FakeEditableMessage(), events, uid=P2, name="ボブ")
-        await kurofuda_ui._send_hand_panel(cast(discord.Interaction, joiner_it), post, P2)
-        await post.finalize_new_board()
-
-        assert events == ["channel_send_board", "ephemeral_hand"]
-        assert lobby_msg.edits[-1]["view"] is None
-        assert lobby_msg.edits[-1]["embed"].title and "対局中" in lobby_msg.edits[-1]["embed"].title
-
-        # 決着時は新盤面・両者手札・元ロビー投稿すべてが更新される
-        p1_hand = _FakeEditableMessage()
-        post.register_hand_message(P1, p1_hand, post.build_hand_view(P1))
-        res = await match.forfeit(P1)
-        assert res.ok
-        assert channel.board_msg.edits[-1]["view"] is None
-        assert p1_hand.edits[-1]["view"] is None
-        assert joiner_it.msg.edits[-1]["view"] is None
-        assert lobby_msg.edits[-1]["embed"].title and "決着" in lobby_msg.edits[-1]["embed"].title
+        await kurofuda_ui._send_board_and_hand_pair(cast(discord.Interaction, join_it), post, P2)
+        assert join_events == ["response_ephemeral", "followup_ephemeral"]
+        assert isinstance(join_it.response.sent[0]["view"], kurofuda_ui.KurofudaBoardView)
+        assert isinstance(join_it.followup.sent[0]["view"], kurofuda_ui.KurofudaActionView)
+        assert P2 in post.board_messages and P2 in post.hand_messages
 
     asyncio.run(_run())
 
 
-def test_open_match_board_falls_back_when_channel_send_fails():
+def test_lobby_cancel_updates_lobby_and_host_ephemeral_pair():
     async def _run():
         events: list[str] = []
         lobby_msg = _FakeEditableMessage()
-        channel = _FakeChannel(events, fail_send=True)
-        it = _FakeInteraction(lobby_msg, events)
+        host_it = _FakeInteraction(lobby_msg, events)
         bot = make_test_bot()
         deps = make_casino_deps(bot)
-        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, it), deps, 100)
+        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, host_it), deps, 100)
         assert match is not None
-        post = cast(kurofuda_ui.KurofudaPost, match.listeners[0])
-        assert await match.join(P2, "ボブ") is None
-        posted = await post.open_match_board(channel, P2)
-        assert posted is False
-        assert post.message is lobby_msg
-        assert isinstance(lobby_msg.edits[-1]["view"], kurofuda_ui.KurofudaBoardView)
-
-    asyncio.run(_run())
-
-
-def test_lobby_cancel_updates_lobby_message_without_new_board():
-    async def _run():
-        events: list[str] = []
-        lobby_msg = _FakeEditableMessage()
-        it = _FakeInteraction(lobby_msg, events)
-        bot = make_test_bot()
-        deps = make_casino_deps(bot)
-        match = await kurofuda_ui.open_kurofuda(cast(discord.Interaction, it), deps, 100)
-        assert match is not None
+        host_board_msg, host_hand_msg = host_it.followup.messages
         ok, _ = await match.cancel(P1)
         assert ok
-        assert events == []
         assert lobby_msg.edits[-1]["view"] is None
         assert lobby_msg.edits[-1]["embed"].title and "中止" in lobby_msg.edits[-1]["embed"].title
+        assert host_board_msg.edits[-1]["view"] is None
+        assert host_hand_msg.edits[-1]["view"] is None
+        assert host_hand_msg.edits[-1]["embed"].title and "募集終了" in host_hand_msg.edits[-1]["embed"].title
 
     asyncio.run(_run())
+
+
+def test_lobby_edit_falls_back_after_interaction_token_expires():
+    async def run() -> None:
+        _bot, match = _make_match()
+        post = kurofuda_ui.KurofudaPost(match)
+        expired = AsyncMock()
+        expired.edit.side_effect = discord.HTTPException(MagicMock(status=401, reason="Unauthorized"), "expired")
+        fallback = AsyncMock()
+        post.lobby_message = expired
+        post.lobby_fallback = fallback
+
+        await post(match)
+
+        fallback.edit.assert_awaited_once()
+
+    asyncio.run(run())
