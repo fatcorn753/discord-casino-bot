@@ -370,7 +370,7 @@ class PokerSectionContract:
 
 
 @dataclass(frozen=True)
-class XenoCardContract:
+class KurofudaCardContract:
     rank: int
     name: str
     emoji: str
@@ -379,12 +379,12 @@ class XenoCardContract:
 
 
 @dataclass(frozen=True)
-class XenoSectionContract:
+class KurofudaSectionContract:
     rake: float
     join_seconds: int
     join_choices: tuple[int, ...]
     turn_seconds: int
-    cards: tuple[XenoCardContract, ...]
+    cards: tuple[KurofudaCardContract, ...]
 
 
 @dataclass(frozen=True)
@@ -399,4 +399,4 @@ class GamesCatalogContract:
     rtplevel: RtplevelSectionContract
     manhunt: ManhuntSectionContract
     poker: PokerSectionContract
-    xeno: XenoSectionContract
+    kurofuda: KurofudaSectionContract

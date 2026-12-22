@@ -20,6 +20,8 @@ from domain.ports.catalog_types.games import (
     HorseCatalogContract,
     HorseStatContract,
     JackpotContract,
+    KurofudaCardContract,
+    KurofudaSectionContract,
     LaborCatalogContract,
     ManhuntSectionContract,
     MissionContract,
@@ -38,8 +40,6 @@ from domain.ports.catalog_types.games import (
     StyleContract,
     ToolContract,
     WorkerContract,
-    XenoCardContract,
-    XenoSectionContract,
 )
 from infra.catalogs.loader import STRICT_CONFIG, load_yaml_model
 
@@ -463,7 +463,7 @@ class PokerSection(PokerSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
-class XenoCardConfig(XenoCardContract):
+class KurofudaCardConfig(KurofudaCardContract):
     rank: int = Field(ge=1, le=10)
     name: str = Field(min_length=1)
     emoji: str = Field(min_length=1)
@@ -472,20 +472,20 @@ class XenoCardConfig(XenoCardContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
-class XenoSection(XenoSectionContract):
+class KurofudaSection(KurofudaSectionContract):
     rake: float = Field(ge=0, lt=1)
     join_seconds: int = Field(gt=0)
     join_choices: tuple[int, ...] = Field(min_length=1)
     turn_seconds: int = Field(gt=0)
-    cards: tuple[XenoCardConfig, ...] = Field(min_length=10, max_length=10)
+    cards: tuple[KurofudaCardConfig, ...] = Field(min_length=10, max_length=10)
 
     @model_validator(mode="after")
     def _validate_deck(self) -> Self:
         ranks = tuple(sorted(c.rank for c in self.cards))
         if ranks != tuple(range(1, 11)):
-            raise ValueError("games.yaml: xeno.cards must define unique ranks 1..10")
+            raise ValueError("games.yaml: kurofuda.cards must define unique ranks 1..10")
         if sum(c.count for c in self.cards) != 18:
-            raise ValueError("games.yaml: xeno.cards total count must be 18")
+            raise ValueError("games.yaml: kurofuda.cards total count must be 18")
         return self
 
 
@@ -501,7 +501,7 @@ class GamesCatalog(GamesCatalogContract):
     rtplevel: RtplevelSection
     manhunt: ManhuntSection
     poker: PokerSection
-    xeno: XenoSection
+    kurofuda: KurofudaSection
 
 
 @lru_cache(maxsize=1)
