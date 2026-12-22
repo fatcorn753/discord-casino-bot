@@ -246,18 +246,45 @@ def test_unified_panel_updates_on_join_finish_spectator_and_drop_failed():
         assert res.ok
         assert lobby_msg.edits[-1]["view"] is None
         assert lobby_msg.edits[-1]["embed"].title and "決着" in lobby_msg.edits[-1]["embed"].title
-        # 降参決着では公開盤面の勝者手札・未使用再起札は伏せられたまま、神視点パネルでは公開される
+        # 脱落/降参決着では勝者の手札を公開し、未使用再起札は公開盤面・本人画面では伏せる（神視点では全公開）
         pub_result = lobby_msg.edits[-1]["embed"].fields[0].value or ""
-        assert "🂠（伏せ）" in pub_result
+        assert match.game is not None and rules.card_label(match.game.hands[P2][0]) in pub_result
+        assert "**再起札**: 🂠（伏せ）" in pub_result
         god_result = spec_msg.edits[-1]["embed"].fields[0].value or ""
         assert "🂠（伏せ）" not in god_result
-        # 勝者本人のパネルには自分の手札が見え、未使用再起札は伏せられている
         p2_result = joiner_panel_msg.edits[-1]["embed"].fields[0].value or ""
-        assert match.game is not None and rules.card_label(match.game.hands[P2][0]) in p2_result
+        assert rules.card_label(match.game.hands[P2][0]) in p2_result
         assert "**再起札**: 🂠（伏せ）" in p2_result
         assert host_panel_msg.edits[-1]["view"] is None
         assert joiner_panel_msg.edits[-1]["view"] is None
         assert spec_msg.edits[-1]["view"] is None
+
+
+def test_showdown_hides_survivor_hands_on_public_board_and_logs():
+    async def _run():
+        _, match = _make_match(100)
+        err, started = await match.join(P2, "ボブ")
+        assert err is None and started and match.game is not None
+        match.game.hands[P1] = [rules.RANK_INFORMANT, rules.RANK_BODYGUARD]
+        match.game.hands[P2] = [rules.RANK_COLLECTOR]
+        match.game.active_uid = P1
+        match.game.phase = rules.PHASE_TURN
+        match.game.deck.clear()
+        res = await match.play_card(P1, 1)  # 用心棒 -> 山札切れ手札比べ（P1:8 > P2:5）
+        assert res.ok and match.game.end_reason == rules.END_SHOWDOWN
+        pub = embeds.result_embed(match)
+        pub_field = pub.fields[0].value or ""
+        assert pub_field.count("🂠（伏せ）") >= 2
+        assert rules.card_label(rules.RANK_INFORMANT) not in pub_field
+        assert rules.card_label(rules.RANK_COLLECTOR) not in pub_field
+        # 公開ログにも手札名は出さない
+        assert all(rules.card_short(rules.RANK_INFORMANT) not in line for line in match.game.logs)
+        # 神視点では全公開
+        god_field = embeds.result_embed(match, god_view=True).fields[0].value or ""
+        assert rules.card_label(rules.RANK_INFORMANT) in god_field
+        assert rules.card_label(rules.RANK_COLLECTOR) in god_field
+
+    asyncio.run(_run())
 
     asyncio.run(_run())
 

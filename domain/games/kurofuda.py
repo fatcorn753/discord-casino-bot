@@ -240,14 +240,13 @@ class KurofudaGame:
         values = {uid: self.hands[uid][0] if self.hands[uid] else 0 for uid in survivors}
         best = max(values.values())
         winners = [uid for uid in survivors if values[uid] == best]
-        summary = " / ".join(card_short(values[uid]) for uid in survivors)
         if len(winners) == len(self.players):
-            self._finish((), END_SHOWDOWN, f"山札切れ！全員同数（{summary}）で引き分け")
+            self._finish((), END_SHOWDOWN, "山札切れ！全員同数で引き分け！")
             return
         if len(winners) == 1:
-            self._finish(winners, END_SHOWDOWN, f"山札切れ！手札比べで決着（{summary}）")
+            self._finish(winners, END_SHOWDOWN, "山札切れ！手札比べで決着！")
             return
-        self._finish(winners, END_SHOWDOWN, f"山札切れ！最高数同数（{summary}）で山分け")
+        self._finish(winners, END_SHOWDOWN, "山札切れ！最高数同数で山分け！")
 
     def _begin_turn(self, uid: int) -> None:
         self.active_uid = uid

@@ -350,8 +350,8 @@ def result_embed(
         alive = game.alive.get(uid, False)
         status = "👑勝利" if uid in winners else ("💀脱落" if not alive else "生存")
         if not alive:
-            cards_txt = "（脱落）"
-        elif god_view or is_showdown or uid == viewer_uid:
+            cards_txt = "（脱落・捨て札公開済み）"
+        elif god_view or not is_showdown or uid == viewer_uid:
             cards_txt = " / ".join(rules.card_label(c) for c in game.hands[uid]) or "（なし）"
         else:
             cards_txt = "🂠（伏せ）"
@@ -364,7 +364,7 @@ def result_embed(
         comeback = "🂠（伏せ）"
     reveal_lines.append(f"**再起札**: {comeback}")
 
-    field_title = "最終手札（ショーダウン公開）" if is_showdown else "最終結果・手札"
+    field_title = "最終結果（手札非公開）" if is_showdown and not god_view else "最終結果・手札"
     emb = ui.embed(_title(match, "（決着）"), f"{headline}\n\n{match.status_line}", color)
     emb.add_field(name=field_title, value="\n".join(reveal_lines), inline=False)
     if game.logs:
