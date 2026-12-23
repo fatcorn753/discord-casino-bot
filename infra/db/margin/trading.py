@@ -20,7 +20,7 @@ class MarginRepo(Base):
     def _margin_open(
         self, user_id: int, side: str, units: int, price: float, leverage: int, symbol: str
     ) -> CryptoResult:
-        """units 口を建てる。担保 = 総額 ÷ レバレッジ（切り上げ）を、残高から預かる。口座の維持率が OPEN_RATIO を下回る建玉は受け付けない。"""
+        """units 口を建てる。預かり額 = 総額 ÷ レバレッジ（切り上げ）を残高から預かり、うちスプレッド分を差し引いた額を担保として記録する。口座の維持率が OPEN_RATIO を下回る建玉は受け付けない。"""
         label = self.SIDE_NAME[side]
         with self._db.tx():
             gid = self._g()
@@ -57,10 +57,11 @@ class MarginRepo(Base):
                 if eb_quote is not None:
                     exec_price = eb_quote[1].exec_price
             notional = units * exec_price / market_mod.UNIT
-            margin = math.ceil(round(notional / leverage, 6))
+            margin = math.ceil(round(notional / leverage, 6))  # 預かり総額（スプレッド込み）
             fee = math.ceil(
                 round(notional * self._spread_for(symbol), 6)
-            )  # 動的売買スプレッド（#155: PIN 連動。スナイプ防止）
+            )  # 動的売買スプレッド（#155: PIN 連動。スナイプ防止）。預かり額から差し引く
+            net_margin = margin - fee  # 実質担保（スプレッド控除後）
             bal = self._account.raw_balance(gid, user_id)
             if margin < market_mod.SHORT_MIN_MARGIN:
                 return CryptoResult(
@@ -74,15 +75,15 @@ class MarginRepo(Base):
                     ),
                     balance=bal,
                 )
-            if bal < margin + fee:
+            if bal < margin:
                 return CryptoResult(
                     False,
-                    fail("margin_insufficient_collateral", need=margin + fee, balance=bal),
+                    fail("margin_insufficient_collateral", need=margin, balance=bal),
                     balance=bal,
                 )
             prices = {**self._market.latest_prices(), symbol: price}
             after = self._margin_status_locked_for(
-                gid, user_id, prices, add=(side, symbol, notional, margin), jump=self._jump_map()
+                gid, user_id, prices, add=(side, symbol, notional, net_margin), jump=self._jump_map()
             )
             if after["ratio"] is not None and after["ratio"] < market_mod.OPEN_RATIO:
                 return CryptoResult(
@@ -100,12 +101,11 @@ class MarginRepo(Base):
                 f"{name}{label}担保:{market_mod.lots(units)}@{market_mod.fmt(exec_price)}（{leverage}倍）",
                 kind="margin_deposit",
             )
-            if fee > 0:  # 動的スプレッドは帝愛銀行の収入（往復で取られるので、発表直前のスナイプは回避できない・#155）
-                self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド", kind="margin_spread")
+            if fee > 0:  # 動的スプレッドは預かり額から差し引き、帝愛銀行の収入とする（往復で取られる・#155）
                 self._bank.bank_income_for(gid, fee, now)
             self._conn.execute(
                 sql("margin/queries", "upsert_position"),
-                (gid, user_id, symbol, side, units, notional, margin),
+                (gid, user_id, symbol, side, units, notional, net_margin),
             )
             return CryptoResult(True, units=units, money=margin, balance=self._account.raw_balance(gid, user_id))
 
