@@ -377,6 +377,10 @@ class KurofudaCardContract:
 @dataclass(frozen=True)
 class KurofudaSectionContract:
     rake: float
+    min_players: int
+    max_players: int
+    default_players: int
+    player_choices: tuple[int, ...]
     join_seconds: int
     join_choices: tuple[int, ...]
     turn_seconds: int
