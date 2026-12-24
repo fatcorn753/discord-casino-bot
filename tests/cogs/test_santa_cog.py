@@ -47,6 +47,24 @@ async def _test_nothing_is_given_until_accepted():
     svc.santa_claim.assert_called_once()
 
 
+def test_earlier_draws_stay_on_screen():
+    asyncio.run(_test_earlier_draws_stay_on_screen())
+
+
+async def _test_earlier_draws_stay_on_screen():
+    cog, _svc = _cog()
+    it = _interaction()
+    await cog.open_box(it, "願い")
+    first = cog.sessions[KEY].prize.label
+    await cog.redraw(it, KEY)
+    second = cog.sessions[KEY].prize.label
+    assert f"1 回目: ~~{first}~~" in it.edit_original_response.await_args.kwargs["embed"].description
+    await cog.redraw(it, KEY)  # 3 回目は自動で受け取り
+    received = it.edit_original_response.await_args.kwargs["embed"].description
+    assert f"1 回目: ~~{first}~~" in received
+    assert f"2 回目: ~~{second}~~" in received
+
+
 def test_third_draw_is_given_automatically():
     asyncio.run(_test_third_draw_is_given_automatically())
 
