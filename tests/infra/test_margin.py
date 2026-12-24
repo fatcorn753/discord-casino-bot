@@ -460,3 +460,63 @@ def test_margin_rates_info_reflects_rumor_pin_surcharge_and_ui_shows_it(eco):
 
     line = _margin_rates_line(after)
     assert "上乗せ中" in line and "逆日歩" in line and "噂・決算リーク" in line
+
+
+def test_margin_open_full_balance_succeeds_with_spread_deducted_from_collateral(eco, monkeypatch):
+    """残高満額（100%）の建玉でも、スプレッドは預かり額から差し引かれるので約定する。
+
+    以前は「担保 + スプレッド ≤残高」が必要で、100%注文はスプレッド分だけ不足して弾かれた。
+    現在は「預かり額 ≤残高」でよく、スプレッドは預かり額から差し引かれて実質担保になる。
+    """
+    a = eco.for_guild(G)
+    set_price(eco, "cs", 1000.0)
+    monkeypatch.setattr(a.margin, "_spread_for", lambda symbol: 0.02)  # 売買スプレッド 2%
+
+    bal = a.wallet.balance(U)
+    assert bal > 0
+
+    # 残高ちょうどを預かり額にする最大口数を二分探索で求める
+    lev = 2
+    lo, hi = 1, bal * lev * market.UNIT // 1000 + 1
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        notional = mid * 1000.0 / market.UNIT
+        if math.ceil(round(notional / lev, 6)) <= bal:
+            lo = mid
+        else:
+            hi = mid - 1
+    units = lo
+    notional = units * 1000.0 / market.UNIT
+    expected_margin = math.ceil(round(notional / lev, 6))
+    expected_fee = math.ceil(round(notional * 0.02, 6))
+    assert expected_margin <= bal  # 預かり額は残高内
+    assert expected_fee > 0  # スプレッドが発生している
+
+    bank_cash_before = eco.db.conn.execute("SELECT cash FROM teiai_bank WHERE guild_id = ?", (G,)).fetchone()
+    bank_cash_before = bank_cash_before["cash"] if bank_cash_before else 0.0
+
+    res = a.margin.long_open(U, units, 1000.0, lev, "cs")
+    assert res.ok, res.reason
+    assert res.money == expected_margin  # 預かり総額（スプレッド込み）
+
+    # ポジションに記録される担保は「預かり額 − スプレッド」
+    _units, _entry, recorded_margin = a.margin.margin_position(U, "cs", "long")
+    assert recorded_margin == expected_margin - expected_fee
+
+    # 残高は預かり額ちょうど引かれる（スプレッドの二重取りはない）
+    assert a.wallet.balance(U) == bal - expected_margin
+
+    # スプレッド分は帝愛銀行の手元現金に増えている
+    bank_cash_after = eco.db.conn.execute("SELECT cash FROM teiai_bank WHERE guild_id = ?", (G,)).fetchone()
+    bank_cash_after = bank_cash_after["cash"] if bank_cash_after else 0.0
+    assert bank_cash_after > bank_cash_before
+
+    # 台帳は担保とスプレッドの 2 行に分かれる（資金フロー集計の「売買スプレッド」に残す）
+    rows = eco.db.conn.execute(
+        "SELECT kind, delta FROM ledger WHERE guild_id = ? AND user_id = ? AND kind IN ('margin_deposit','margin_spread')",
+        (G, U),
+    ).fetchall()
+    assert {r["kind"]: r["delta"] for r in rows} == {
+        "margin_deposit": -(expected_margin - expected_fee),
+        "margin_spread": -expected_fee,
+    }

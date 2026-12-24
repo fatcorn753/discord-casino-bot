@@ -631,14 +631,14 @@ def test_margin_quote_never_takes_more_than_the_collateral():
         price = round(rng.uniform(market.MIN_PRICE, market.MAX_PRICE), 2)
         spread = rng.choice((0.0, 0.005, 0.01, 0.02, 0.05))
         units, notional, margin, fee = orders.margin_quote(collateral, leverage, price, spread)
-        assert margin + fee <= collateral and notional <= collateral * leverage
+        assert margin <= collateral and notional <= collateral * leverage
+        assert fee <= margin  # スプレッドは預かり額から差し引かれるので、預かり額を超えない
         if spread == 0.0:
             assert fee == 0
         # 1口増やすと予算（collateral）を超えること（最大口数であること）
         next_notional = (units + 1) * price / market.UNIT
         next_margin = math.ceil(round(next_notional / leverage, 6))
-        next_fee = math.ceil(round(next_notional * spread, 6))
-        assert next_margin + next_fee > collateral
+        assert next_margin > collateral
 
 
 def _refusal(cog, collateral, leverage, price):

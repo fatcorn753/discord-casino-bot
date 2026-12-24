@@ -138,6 +138,7 @@ class KurofudaGame:
         self.protected: dict[int, bool] = dict.fromkeys(self.players, False)
         self.strategist_pending: dict[int, bool] = dict.fromkeys(self.players, False)
         self.private_notes: dict[int, list[str]] = {uid: [] for uid in self.players}
+        self.interrogation_hits: set[int] = set()  # 尋問を当てた人（ミッション用）
         self.deck: list[int] = initial_deck
 
         self.turn: int = 0
@@ -536,6 +537,7 @@ class KurofudaGame:
             self._add_log(msg)
             self._advance_after_action()
             return KurofudaActionResult(True, message=msg)
+        self.interrogation_hits.add(uid)
         if guessed_rank == RANK_REBEL:
             self._discard_target_card(opp, opp_card, CAUSE_BLACKSUIT, actor_uid=uid)
             if self.phase != PHASE_DONE:
@@ -624,6 +626,10 @@ class KurofudaGame:
         if self._check_last_standing(reason, f"{label}により決着！{suffix}"):
             return
         self._add_log(msg)
-        if loser_uid == self.active_uid:
+        # 手番の本人が抜けた場合に加え、狙っている相手が抜けた・狙える相手がいなくなった場合も効果を取り消して次の手番へ
+        target_lost = self.phase != PHASE_TURN and self.target_uid == loser_uid
+        no_target = self.phase == PHASE_TARGET_PICK and not self.valid_targets_for(self.active_uid)
+        if loser_uid == self.active_uid or target_lost or no_target:
             self._clear_pending()
+            self.phase = PHASE_TURN
             self._advance_after_action()

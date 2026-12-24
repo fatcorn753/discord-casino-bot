@@ -1,97 +1,255 @@
-# デイリーミッションと連勝・大勝ち演出
-blackjack_game: "ブラックジャック"
+# デイリーミッションと連勝・大勝ち演出。毎日 6 件（難度ごとに「共通」と「ゲーム指定」を1件ずつ）
 games:
   - "スロット"
   - "ルーレット"
   - "チンチロ"
   - "ブラックジャック"
   - "パチンコ"
+  - "ポーカー"
+  - "Eカード"
+  - "黒服狙撃"
+  - "黒札"
+# 相手がいないと遊べないゲーム。お題に出るのは、合わせて1日1件まで
+human_only:
+  - "黒服狙撃"
+  - "黒札"
 
 min_bet: 100
-complete_bonus: 100
-per_day: 3
+complete_bonus: 400
+per_day: 6
 
-universal:
-  - id: play5
-    name: "ゲームを5回遊ぶ"
+easy:
+  - id: v2_easy_play3
+    name: "ゲームを3回遊ぶ"
     kind: play
-    target: 5
-    reward: 50
-  - id: play10
-    name: "ゲームを10回遊ぶ"
-    kind: play
-    target: 10
-    reward: 90
-  - id: win3
-    name: "3回勝つ"
-    kind: win
-    target: 3
-    reward: 70
-  - id: win5
-    name: "5回勝つ"
-    kind: win
-    target: 5
-    reward: 110
-  - id: wager5k
-    name: "合計5,000ペリカ賭ける"
-    kind: wager
-    target: 5000
-    reward: 120
-  - id: wager20k
-    name: "合計20,000ペリカ賭ける"
-    kind: wager
-    target: 20000
-    reward: 300
-  - id: streak2
-    name: "2連勝する"
-    kind: streak
-    target: 2
-    reward: 80
-  - id: streak3
-    name: "3連勝する"
-    kind: streak
     target: 3
     reward: 150
-
-other_game_play_target: 3
-other_game_play_reward: 60
-other_game_win_target: 2
-other_game_win_reward: 100
-
-blackjack_missions:
-  - id: "game_ブラックジャック"
+  - id: v2_easy_win1
+    name: "1回勝つ"
+    kind: win
+    target: 1
+    reward: 150
+  - id: v2_easy_wager2k
+    name: "合計2,000ペリカ賭ける"
+    kind: wager
+    target: 2000
+    reward: 150
+  - id: v2_easy_slot
+    name: "スロットを3回遊ぶ"
+    kind: play_game
+    target: 3
+    reward: 150
+    game: "スロット"
+  - id: v2_easy_roulette
+    name: "ルーレットを3回遊ぶ"
+    kind: play_game
+    target: 3
+    reward: 150
+    game: "ルーレット"
+  - id: v2_easy_chinchiro
+    name: "チンチロを3回遊ぶ"
+    kind: play_game
+    target: 3
+    reward: 150
+    game: "チンチロ"
+  - id: v2_easy_bj
     name: "ブラックジャックを3回遊ぶ"
     kind: play_game
     target: 3
-    reward: 50
+    reward: 150
     game: "ブラックジャック"
-  - id: "gwin_ブラックジャック"
-    name: "ブラックジャックで2回勝つ"
+  - id: v2_easy_pachinko
+    name: "パチンコを3回遊ぶ"
+    kind: play_game
+    target: 3
+    reward: 150
+    game: "パチンコ"
+  - id: v2_easy_poker
+    name: "ポーカーを1回遊ぶ"
+    kind: play_game
+    target: 1
+    reward: 150
+    game: "ポーカー"
+  - id: v2_easy_ecard
+    name: "Eカードを1回遊ぶ"
+    kind: play_game
+    target: 1
+    reward: 150
+    game: "Eカード"
+  - id: v2_easy_manhunt
+    name: "黒服狙撃を1回遊ぶ"
+    kind: play_game
+    target: 1
+    reward: 150
+    game: "黒服狙撃"
+  - id: v2_easy_kurofuda
+    name: "黒札を1回遊ぶ"
+    kind: play_game
+    target: 1
+    reward: 150
+    game: "黒札"
+
+normal:
+  - id: v2_normal_play8
+    name: "ゲームを8回遊ぶ"
+    kind: play
+    target: 8
+    reward: 250
+  - id: v2_normal_win3
+    name: "3回勝つ"
+    kind: win
+    target: 3
+    reward: 250
+  - id: v2_normal_streak2
+    name: "2連勝する"
+    kind: streak
+    target: 2
+    reward: 250
+  - id: v2_normal_wager8k
+    name: "合計8,000ペリカ賭ける"
+    kind: wager
+    target: 8000
+    reward: 250
+  - id: v2_normal_slot
+    name: "スロットで2回勝つ"
     kind: game_win
     target: 2
-    reward: 80
-    game: "ブラックジャック"
-  - id: bj_double
+    reward: 250
+    game: "スロット"
+  - id: v2_normal_roulette
+    name: "ルーレットで2回勝つ"
+    kind: game_win
+    target: 2
+    reward: 250
+    game: "ルーレット"
+  - id: v2_normal_chinchiro
+    name: "チンチロで2回勝つ"
+    kind: game_win
+    target: 2
+    reward: 250
+    game: "チンチロ"
+  - id: v2_normal_bj
     name: "ブラックジャックでダブルダウンに成功する"
     kind: tag
     target: 1
-    reward: 120
+    reward: 250
     game: "ブラックジャック"
     tag: double_win
-  - id: bj_natural
-    name: "ナチュラルブラックジャックを出す"
+  - id: v2_normal_pachinko
+    name: "パチンコで2回勝つ"
+    kind: game_win
+    target: 2
+    reward: 250
+    game: "パチンコ"
+  - id: v2_normal_poker
+    name: "ポーカーを収支プラスで終える"
+    kind: game_win
+    target: 1
+    reward: 250
+    game: "ポーカー"
+  - id: v2_normal_ecard
+    name: "Eカードで1回勝つ"
+    kind: game_win
+    target: 1
+    reward: 250
+    game: "Eカード"
+  - id: v2_normal_manhunt
+    name: "黒服狙撃で1回勝つ"
+    kind: game_win
+    target: 1
+    reward: 250
+    game: "黒服狙撃"
+  - id: v2_normal_kurofuda
+    name: "黒札で1回勝つ"
+    kind: game_win
+    target: 1
+    reward: 250
+    game: "黒札"
+
+hard:
+  - id: v2_hard_win5
+    name: "5回勝つ"
+    kind: win
+    target: 5
+    reward: 400
+  - id: v2_hard_streak3
+    name: "3連勝する"
+    kind: streak
+    target: 3
+    reward: 400
+  - id: v2_hard_wager20k
+    name: "合計20,000ペリカ賭ける"
+    kind: wager
+    target: 20000
+    reward: 400
+  - id: v2_hard_big3x
+    name: "賭け金の3倍以上の利益を1回で出す"
+    kind: big_win
+    target: 3
+    reward: 400
+  - id: v2_hard_slot
+    name: "スロットで🔔以上の絵柄をそろえる"
     kind: tag
     target: 1
-    reward: 150
+    reward: 400
+    game: "スロット"
+    tag: slot_bell
+  - id: v2_hard_roulette
+    name: "ルーレットで数字の一点賭けを当てる"
+    kind: tag
+    target: 1
+    reward: 400
+    game: "ルーレット"
+    tag: roulette_number
+  - id: v2_hard_chinchiro
+    name: "チンチロでゾロ目を出して勝つ"
+    kind: tag
+    target: 1
+    reward: 400
+    game: "チンチロ"
+    tag: zorome
+  - id: v2_hard_bj
+    name: "ブラックジャックでナチュラルを出す"
+    kind: tag
+    target: 1
+    reward: 400
     game: "ブラックジャック"
     tag: natural
-
-big_win:
-  id: big3x
-  name: "賭け金の3倍以上の利益を1回で出す"
-  kind: big_win
-  target: 3
-  reward: 120
+  - id: v2_hard_pachinko
+    name: "パチンコで3連チャン以上を出す"
+    kind: tag
+    target: 1
+    reward: 400
+    game: "パチンコ"
+    tag: pachinko_chain3
+  - id: v2_hard_poker
+    name: "ポーカーでフラッシュ以上の役で勝つ"
+    kind: tag
+    target: 1
+    reward: 400
+    game: "ポーカー"
+    tag: poker_flush
+  - id: v2_hard_ecard
+    name: "Eカードで奴隷側で勝つ"
+    kind: tag
+    target: 1
+    reward: 400
+    game: "Eカード"
+    tag: ecard_slave
+  - id: v2_hard_manhunt
+    name: "黒服狙撃で潜伏者を撃ち抜く"
+    kind: tag
+    target: 1
+    reward: 400
+    game: "黒服狙撃"
+    tag: sniped
+  - id: v2_hard_kurofuda
+    name: "黒札で尋問を的中させる"
+    kind: tag
+    target: 1
+    reward: 400
+    game: "黒札"
+    tag: interrogation_hit
 
 jackpot_multiplier: 50
 

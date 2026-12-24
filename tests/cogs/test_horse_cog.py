@@ -319,7 +319,7 @@ def test_stake_modal_buys_every_selected_horse_and_announces_once(setup, monkeyp
     )
     panel.kind, panel.multi = "place", [3, 6]
     modal = views.StakeModal(panel)
-    assert "1頭あたり" in must(modal.stake.label)
+    assert "1頭あたり" in must(modal.stake.to_component_dict()["label"])
     modal.stake._value = "400"
     sent = []
 

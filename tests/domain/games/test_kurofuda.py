@@ -256,3 +256,18 @@ class TestMultiplayerRules:
         assert not g.is_finished() and not g.alive[1] and g.active_uid == 2
         g.forfeit(2)
         assert g.is_finished() and g.winner_uids == (3,)
+
+
+@pytest.mark.parametrize(
+    "card",
+    [rules.RANK_BLACKSUIT, rules.RANK_COLLECTOR, rules.RANK_CHAIRMAN],
+)
+def test_target_forfeit_while_pending_passes_the_turn(card):
+    """選択待ちの間に狙った相手が降参しても、効果を取り消して次の手番へ進む。"""
+    games = (rules.KurofudaGame([1, 2, 3], rng=random.Random(s), first_uid=1) for s in range(3000))
+    game = next(g for g in games if card in g.hands[1] and g.can_play_index(1, g.hands[1].index(card)))
+    game.play_card(1, game.hands[1].index(card))
+    game.pick_target(1, 2)
+    assert game.phase != rules.PHASE_TURN
+    game.forfeit(2)
+    assert (game.phase, game.active_uid, game.target_uid) == (rules.PHASE_TURN, 3, None)

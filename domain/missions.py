@@ -1,7 +1,7 @@
 """デイリーミッションと連勝・大勝ちの演出。Discord に依存しない純粋なロジック。
 
-ミッションは毎日、日付から全員共通の3つが決まる。達成すると自動でペリカがもらえ、3つそろえるとボーナス。
-報酬は小さめ（デイリーボーナスの半分程度）にして、遊ぶきっかけになっても経済を壊さないようにしている。
+ミッションは毎日、日付から全員共通の6つが決まる。達成すると自動でペリカがもらえ、全部そろえるとボーナス。
+難度ごとに「どのゲームでも進むもの」と「ゲーム指定」を1つずつ出すので、1日の合計は毎日同じになる。
 """
 
 import datetime
@@ -11,10 +11,10 @@ from dataclasses import dataclass
 from domain.ports import get_catalogs
 
 _CFG = get_catalogs().missions()
-BLACKJACK = _CFG.blackjack_game
 GAMES = list(_CFG.games)
+HUMAN_ONLY = frozenset(_CFG.human_only)
 MIN_BET = _CFG.min_bet  # これ未満の賭けは、ミッションの進み具合に数えない（小さい賭けの量産で報酬を稼がせない）
-COMPLETE_BONUS = _CFG.complete_bonus  # 3つ全部達成したときの追加ボーナス
+COMPLETE_BONUS = _CFG.complete_bonus  # 全部達成したときの追加ボーナス
 PER_DAY = _CFG.per_day
 
 
@@ -29,45 +29,52 @@ class Mission:
     tag: str | None = None  # kind が tag のとき、ゲームが付ける印（例: ブラックジャックのダブル勝ち）
 
 
-UNIVERSAL = [
-    Mission(m.id, m.name, m.kind, m.target, m.reward, m.game, m.tag) for m in _CFG.universal
-]  # どのゲームでも進む
-OTHER_GAMES = [
-    Mission(f"game_{g}", f"{g}を3回遊ぶ", "play_game", _CFG.other_game_play_target, _CFG.other_game_play_reward, g)
-    for g in GAMES
-    if g != BLACKJACK
-] + [
-    Mission(f"gwin_{g}", f"{g}で2回勝つ", "game_win", _CFG.other_game_win_target, _CFG.other_game_win_reward, g)
-    for g in GAMES
-    if g != BLACKJACK
-]  # 特定のゲーム向け
-BLACKJACK_MISSIONS = [
-    Mission(m.id, m.name, m.kind, m.target, m.reward, m.game, m.tag) for m in _CFG.blackjack_missions
-]  # ブラックジャック向け
-BIG_WIN = Mission(
-    _CFG.big_win.id,
-    _CFG.big_win.name,
-    _CFG.big_win.kind,
-    _CFG.big_win.target,
-    _CFG.big_win.reward,
-    _CFG.big_win.game,
-    _CFG.big_win.tag,
-)  # ブラックジャックでは出ない（最大でも1.5倍）
+TIERS = tuple(
+    [Mission(m.id, m.name, m.kind, m.target, m.reward, m.game, m.tag) for m in tier]
+    for tier in (_CFG.easy, _CFG.normal, _CFG.hard)
+)
+BY_ID = {m.id: m for tier in TIERS for m in tier}
 
-POOL = UNIVERSAL + OTHER_GAMES + BLACKJACK_MISSIONS + [BIG_WIN]
-BY_ID = {m.id: m for m in POOL}
+
+def _pick_games(rng: random.Random, candidates: list[str], count: int, human_used: int = 0) -> list[str]:
+    """重複なしでゲームを選ぶ。相手が必要なゲームは、合わせて1つまで。"""
+    picked: list[str] = []
+    for game in rng.sample(candidates, len(candidates)):
+        if len(picked) == count:
+            break
+        if game in HUMAN_ONLY:
+            if human_used:
+                continue
+            human_used += 1
+        picked.append(game)
+    return picked
 
 
 def today_missions(day: datetime.date) -> list[Mission]:
-    """その日のミッション（全員共通）。日付が同じなら何度呼んでも同じ。
-
-    毎日、(1) どのゲームでも進むもの、(2) ブラックジャック向け、(3) 残り全部からランダムに1つ。
-    ブラックジャックだけで遊ぶ人も、毎日少なくとも2つは達成できる。
-    """
+    """その日のミッション（全員共通）。日付が同じなら何度呼んでも同じ。難度順に「共通・ゲーム指定」の組で返す。"""
     rng = random.Random(f"mission:{day.isoformat()}")
-    first, second = rng.choice(UNIVERSAL), rng.choice(BLACKJACK_MISSIONS)
-    third = rng.choice([m for m in POOL if m.id not in (first.id, second.id)])
-    return [first, second, third]
+    games = _pick_games(rng, GAMES, len(TIERS))
+    out: list[Mission] = []
+    for tier, game in zip(TIERS, games, strict=True):
+        out.append(rng.choice([m for m in tier if m.game is None]))
+        out.append(next(m for m in tier if m.game == game))
+    return out
+
+
+def replace_stopped(base: list[Mission], day: datetime.date, stopped: set[str]) -> list[Mission]:
+    """そのサーバーで止まっているゲームのお題を、同じ難度の別のゲームに差し替える。ほかの枠は動かさない。"""
+    out = list(base)
+    for i, m in enumerate(base):
+        if m.game is None or m.game not in stopped:
+            continue
+        used = {x.game for x in out if x.game}
+        human_used = sum(1 for x in out if x.game in HUMAN_ONLY and x is not out[i])
+        candidates = [g for g in GAMES if g not in stopped and g not in used]
+        picked = _pick_games(random.Random(f"mission:{day.isoformat()}:{m.game}"), candidates, 1, human_used)
+        if picked:
+            tier = next(t for t in TIERS if any(x.id == m.id for x in t))
+            out[i] = next(x for x in tier if x.game == picked[0])
+    return out
 
 
 def progress_after(m: Mission, current: int, game: str, bet: int, net: int, streak: int, tags=()) -> int:
@@ -88,7 +95,7 @@ def progress_after(m: Mission, current: int, game: str, bet: int, net: int, stre
         case "game_win":
             return current + (1 if game == m.game and net > 0 else 0)
         case "tag":
-            return current + (1 if m.tag in tags else 0)
+            return current + (1 if m.tag in tags and m.game in (None, game) else 0)
         case _:
             return current
 
