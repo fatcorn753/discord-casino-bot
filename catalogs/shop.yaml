@@ -116,6 +116,15 @@ items:
     desc: "500番目の夜の記念。今回限りで、ほかの経路では手に入らない"
     limited: true
 
+  # サンタの箱（2026-12-24）の限定称号。買えない・売れない・価値 0
+  - id: title_santa
+    name: "聖夜の当選者"
+    kind: title
+    price: 0
+    mark: "🎅"
+    desc: "サンタの箱の当たり。今回限りで、ほかの経路では手に入らない"
+    limited: true
+
   # 残高カードの色
   - id: cardcolor_red
     name: "赤"
