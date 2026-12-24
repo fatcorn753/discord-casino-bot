@@ -118,7 +118,7 @@ items:
 
   # サンタの箱（2026-12-24）の限定称号。買えない・売れない・価値 0
   - id: title_santa
-    name: "聖夜の当選者"
+    name: "サンタクロース"
     kind: title
     price: 0
     mark: "🎅"
