@@ -22,6 +22,7 @@ def _interaction():
     it.response.send_message = AsyncMock()
     it.response.edit_message = AsyncMock()
     it.edit_original_response = AsyncMock()
+    it.followup.send = AsyncMock()
     return it
 
 
@@ -45,6 +46,24 @@ async def _test_nothing_is_given_until_accepted():
     await cog.accept(_interaction(), KEY)
     await cog.accept(_interaction(), KEY)
     svc.santa_claim.assert_called_once()
+
+
+def test_earlier_draws_stay_on_screen():
+    asyncio.run(_test_earlier_draws_stay_on_screen())
+
+
+async def _test_earlier_draws_stay_on_screen():
+    cog, _svc = _cog()
+    it = _interaction()
+    await cog.open_box(it, "願い")
+    first = cog.sessions[KEY].prize.label
+    await cog.redraw(it, KEY)
+    second = cog.sessions[KEY].prize.label
+    assert f"1 回目: ~~{first}~~" in it.edit_original_response.await_args.kwargs["embed"].description
+    await cog.redraw(it, KEY)  # 3 回目は自動で受け取り
+    received = it.edit_original_response.await_args.kwargs["embed"].description
+    assert f"1 回目: ~~{first}~~" in received
+    assert f"2 回目: ~~{second}~~" in received
 
 
 def test_third_draw_is_given_automatically():
@@ -140,7 +159,8 @@ async def _test_buying_an_extra_box(tmp_path):
     buy_view = it.response.edit_message.await_args.kwargs["view"]
     assert isinstance(buy_view, BuyView)  # 受け取った画面から、そのまま買える
     await cog.buy(it, KEY)
-    assert isinstance(it.response.edit_message.await_args.kwargs["view"], BoxView)
+    assert isinstance(it.followup.send.await_args.kwargs["view"], BoxView)
+    assert "embed" not in it.response.edit_message.await_args.kwargs  # 前の結果は書き換えない
 
     clock.now_ts.return_value = santa.ENDS_AT + 60  # 払った箱は、終了後でも開けられる
     assert svc.santa_status(gid, uid) == "ok"

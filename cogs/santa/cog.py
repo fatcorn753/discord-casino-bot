@@ -8,7 +8,7 @@
 import asyncio
 import logging
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import discord
@@ -53,6 +53,7 @@ class _Session:
     draws: int = 1
     public: bool = True  # 願い事を、みんなに見せるか
     view: "PrizeView | None" = None
+    history: list[str] = field(default_factory=list)  # 引き直して消えた中身
 
 
 class _BoxButton(discord.ui.Button["BoxView"]):
@@ -188,7 +189,9 @@ class SantaCog(commands.Cog):
         if status != "ok":
             await ui.reply_error(interaction, _REFUSALS[status])
             return
-        await ui.safe_edit_message(interaction, embed=self._box_embed(key), view=BoxView(self, key[1]))
+        # 前の箱の結果が残るように、新しい箱は別のメッセージで出す
+        await ui.safe_edit_message(interaction, view=None)
+        await interaction.followup.send(embed=self._box_embed(key), view=BoxView(self, key[1]))
 
     def _box_embed(self, key: tuple[int, int]) -> discord.Embed:
         return discord.Embed(
@@ -228,6 +231,7 @@ class SantaCog(commands.Cog):
         if session.view is not None:
             session.view.stop()
             session.view = None
+        session.history.append(session.prize.label)
         session.draws += 1
         session.interaction = interaction
         session.prize = santa.draw(self._rng)
@@ -253,7 +257,7 @@ class SantaCog(commands.Cog):
 
     async def _reveal(self, interaction: discord.Interaction, key: tuple[int, int], session: _Session) -> None:
         draws = session.draws
-        await self._animate(interaction, key)
+        await self._animate(interaction, key, session)
         if self.sessions.get(key) is not session or session.draws != draws:
             return  # 演出の間に、別の画面で受け取った・引き直した
         if draws >= MAX_DRAWS:
@@ -262,9 +266,11 @@ class SantaCog(commands.Cog):
             return
         await self._show(interaction, self._prize_embed(key, session), self._new_view(key, session))
 
-    async def _animate(self, interaction: discord.Interaction, key: tuple[int, int]) -> None:
+    async def _animate(self, interaction: discord.Interaction, key: tuple[int, int], session: _Session) -> None:
         for index, frame in enumerate(_FRAMES):
-            embed = discord.Embed(description=f"<@{key[1]}> さんの箱\n# {frame}", colour=discord.Colour.red())
+            embed = discord.Embed(
+                description=f"<@{key[1]}> さんの箱\n# {frame}{self._history_line(session)}", colour=discord.Colour.red()
+            )
             if index == 0:
                 await ui.safe_edit_message(interaction, embed=embed, view=None)
             else:
@@ -297,7 +303,7 @@ class SantaCog(commands.Cog):
         return discord.Embed(
             title=f"🎁 {session.draws} 回目の中身",
             description=(
-                f"<@{key[1]}> さんの箱\n# {session.prize.label}{self._wish_line(session)}\n"
+                f"<@{key[1]}> さんの箱\n# {session.prize.label}{self._wish_line(session)}{self._history_line(session)}\n"
                 "受け取りますか？ 引き直すと、この中身は消えます。そのままにすると、この中身を受け取ります。"
             ),
             colour=discord.Colour.gold(),
@@ -307,9 +313,13 @@ class SantaCog(commands.Cog):
         hint = "\n`/ショップ` の「🎒 持ち物」で確認できます。" if session.prize.item_id else ""
         return discord.Embed(
             title="🎉 受け取りました！",
-            description=f"<@{key[1]}> さんの箱\n# {session.prize.label}{self._wish_line(session)}{hint}",
+            description=f"<@{key[1]}> さんの箱\n# {session.prize.label}{self._wish_line(session)}{self._history_line(session)}{hint}",
             colour=discord.Colour.gold(),
         )
+
+    def _history_line(self, session: _Session) -> str:
+        """引き直す前の中身。画面を上書きするので、ここに残す。"""
+        return "".join(f"\n{n} 回目: ~~{label}~~" for n, label in enumerate(session.history, 1))
 
     def _wish_line(self, session: _Session) -> str:
         if not session.public:
