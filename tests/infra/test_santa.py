@@ -55,6 +55,7 @@ def test_santa_prizes_exist_in_shop_and_title_is_worthless():
     for prize in santa.PRIZES:
         if prize.item_id:
             assert prize.item_id in shop_mod.BY_ID
-    title = shop_mod.BY_ID[santa.TITLE_ID]
-    assert title.price == 0 and shop_mod.kept_on_seizure(santa.TITLE_ID)
+    for title_id in santa.TITLE_IDS:
+        assert shop_mod.BY_ID[title_id].price == 0 and shop_mod.kept_on_seizure(title_id)
+    assert sum(p.weight for p in santa.PRIZES) == 100
     assert santa.draw(random.Random(1)) in santa.PRIZES
