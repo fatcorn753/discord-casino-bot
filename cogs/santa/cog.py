@@ -1,4 +1,4 @@
-"""サンタの箱 — `/サンタ` で 3 つの箱から 1 つ選ぶ。期間中、サーバーごとに 1 人 1 回。
+"""サンタの箱 — `/サンタ` で 3 つの箱から 1 つ選ぶ。期間中、サーバーごとに無料の 1 回と、追加で買う 2 回。
 
 中身は「受け取る」か 3 回目まで確定しない（確定するまで何も渡さないので、返却の処理がいらない）。
 画面はチャンネルの全員に見える（ボタンを押せるのは本人だけ）。
@@ -33,7 +33,11 @@ FRAME_SECONDS = 0.9
 PRIZE_VIEW_SECONDS = 120
 _FRAMES = ("🎁\n箱が ガタガタ…", "🎁💥\nリボンが ほどけて…", "✨🎊✨\nふたが ひらく！")
 _REFUSALS = {
-    "done": "この箱は 1 人 1 回だけです。また次の機会に！",
+    "done": "開けられる箱はもうありません。また次の機会に！",
+    "limit": f"追加の箱は {santa.MAX_PAID} 回までです。",
+    "debt": "借金があるあいだは、追加の箱は買えません。",
+    "balance": f"ペリカが足りません（{santa.BOX_PRICE:,} ペリカ必要です）。",
+    "unopened": "まだ開けていない箱があります。`/サンタ` で開けてください。",
     "no_account": "今回は、イベントが始まる前から遊んでいる人が対象です。",
     "ended": "サンタはもう帰りました。また次の機会に！",
 }
@@ -110,6 +114,20 @@ class BoxView(_OwnerView):
         self.add_item(_PublicToggle())
 
 
+class BuyView(_OwnerView):
+    """追加の箱を買うボタン。"""
+
+    def __init__(self, cog: "SantaCog", key: tuple[int, int], left: int) -> None:
+        super().__init__(key[1], 600)
+        self.cog = cog
+        self.key = key
+        self.buy.label = f"{santa.BOX_PRICE:,} ペリカでもう 1 箱（あと {left} 回）"
+
+    @discord.ui.button(label="もう 1 箱", emoji="💰", style=discord.ButtonStyle.primary)
+    async def buy(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
+        await self.cog.buy(interaction, self.key)
+
+
 class PrizeView(_OwnerView):
     """中身を見て「受け取る」か「引き直す」を選ぶ。放置したら、今の中身を受け取る。"""
 
@@ -151,17 +169,40 @@ class SantaCog(commands.Cog):
             )
             return
         status = self._shop_svc.santa_status(*key)
+        buy_view = self._buy_view(key) if status == "done" else None
+        if buy_view is not None:
+            embed = discord.Embed(
+                title="🎅 サンタの箱",
+                description=f"<@{key[1]}> さん、追加の箱を買えます。",
+                colour=discord.Colour.red(),
+            )
+            await interaction.response.send_message(embed=embed, view=buy_view)
+            return
         if status != "ok":
             await ui.reply_error(interaction, _REFUSALS[status])
             return
-        embed = discord.Embed(
+        await interaction.response.send_message(embed=self._box_embed(key), view=BoxView(self, key[1]))
+
+    async def buy(self, interaction: discord.Interaction, key: tuple[int, int]) -> None:
+        status = self._shop_svc.santa_buy(*key)
+        if status != "ok":
+            await ui.reply_error(interaction, _REFUSALS[status])
+            return
+        await ui.safe_edit_message(interaction, embed=self._box_embed(key), view=BoxView(self, key[1]))
+
+    def _box_embed(self, key: tuple[int, int]) -> discord.Embed:
+        return discord.Embed(
             title="🎅 サンタの箱",
             description=(
-                f"<@{key[1]}> さんの箱です。1 つ選んで、願い事を書いてください。\n中身は **{MAX_DRAWS} 回** まで引けます。\n願い事を公開するかは、下のボタンで切り替えられます。"
+                f"<@{key[1]}> さんの箱です。1 つ選んで、願い事を書いてください。\n"
+                f"中身は **{MAX_DRAWS} 回** まで引けます。\n願い事を公開するかは、下のボタンで切り替えられます。"
             ),
             colour=discord.Colour.red(),
         )
-        await interaction.response.send_message(embed=embed, view=BoxView(self, key[1]))
+
+    def _buy_view(self, key: tuple[int, int]) -> BuyView | None:
+        left = self._shop_svc.santa_extra_left(*key)
+        return BuyView(self, key, left) if left > 0 else None
 
     async def open_box(self, interaction: discord.Interaction, wish: str, public: bool = True) -> None:
         assert interaction.guild_id is not None
@@ -201,14 +242,14 @@ class SantaCog(commands.Cog):
         if status != "ok":
             await ui.reply_error(interaction, _REFUSALS[status])
             return
-        await ui.safe_edit_message(interaction, embed=self._received_embed(key, session), view=None)
+        await ui.safe_edit_message(interaction, embed=self._received_embed(key, session), view=self._buy_view(key))
 
     async def expire(self, key: tuple[int, int], view: PrizeView) -> None:
         session = self.sessions.get(key)
         if session is None or session.view is not view:
             return
         if self._finalize(key) == "ok":
-            await self._show(session.interaction, self._received_embed(key, session), None)
+            await self._show(session.interaction, self._received_embed(key, session), self._buy_view(key))
 
     async def _reveal(self, interaction: discord.Interaction, key: tuple[int, int], session: _Session) -> None:
         draws = session.draws
@@ -217,7 +258,7 @@ class SantaCog(commands.Cog):
             return  # 演出の間に、別の画面で受け取った・引き直した
         if draws >= MAX_DRAWS:
             if self._finalize(key) == "ok":
-                await self._show(interaction, self._received_embed(key, session), None)
+                await self._show(interaction, self._received_embed(key, session), self._buy_view(key))
             return
         await self._show(interaction, self._prize_embed(key, session), self._new_view(key, session))
 
@@ -230,7 +271,7 @@ class SantaCog(commands.Cog):
                 await self._show(interaction, embed, None)
             await asyncio.sleep(self._frame_seconds)
 
-    async def _show(self, interaction: discord.Interaction, embed: discord.Embed, view: PrizeView | None) -> None:
+    async def _show(self, interaction: discord.Interaction, embed: discord.Embed, view: discord.ui.View | None) -> None:
         try:
             if view is None:
                 await interaction.edit_original_response(embed=embed, view=None)

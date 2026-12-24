@@ -1,10 +1,16 @@
 """サンタの箱の引き直し（合計 3 回・確定まで渡さない・二重に渡さない）。"""
 
 import asyncio
+import inspect
 import random
 from unittest.mock import AsyncMock, MagicMock
 
-from cogs.santa.cog import MAX_DRAWS, BoxView, SantaCog
+import pytest
+
+from cogs.santa.cog import MAX_DRAWS, BoxView, BuyView, SantaCog
+from domain import santa
+from infra.db.repositories import open_repositories
+from services.shop import ShopService
 
 KEY = (1, 10)
 
@@ -23,6 +29,7 @@ def _cog():
     svc = MagicMock()
     svc.santa_status.return_value = "ok"
     svc.santa_claim.return_value = "ok"
+    svc.santa_extra_left.return_value = 0
     return SantaCog(svc, rng=random.Random(1), frame_seconds=0), svc
 
 
@@ -107,3 +114,37 @@ async def _test_wish_is_shown_only_when_chosen():
         await cog.open_box(it, "ひみつの願い", public)
         embed = it.edit_original_response.await_args.kwargs["embed"]
         assert ("ひみつの願い" in embed.description) is public
+
+
+@pytest.mark.real_scope
+def test_buying_an_extra_box_works_through_the_real_service(tmp_path):
+    asyncio.run(_test_buying_an_extra_box(tmp_path))
+
+
+async def _test_buying_an_extra_box(tmp_path):
+    eco = open_repositories(str(tmp_path / "t.db"), strict=True)
+    gid, uid = KEY
+    eco.db.conn.execute(
+        "INSERT INTO accounts (guild_id, user_id, balance, created_at) VALUES (?, ?, 20000, ?)",
+        (gid, uid, santa.STARTS_AT - 1),
+    )
+    clock = MagicMock()
+    clock.now_ts.return_value = santa.ENDS_AT - 60
+    args = {name: MagicMock() for name in inspect.signature(ShopService).parameters}
+    svc = ShopService(**{**args, "shop_repo": eco.shop, "clock": clock})
+    cog = SantaCog(svc, rng=random.Random(1), frame_seconds=0)
+
+    it = _interaction()
+    await cog.open_box(it, "願い")
+    await cog.accept(it, KEY)
+    buy_view = it.response.edit_message.await_args.kwargs["view"]
+    assert isinstance(buy_view, BuyView)  # 受け取った画面から、そのまま買える
+    await cog.buy(it, KEY)
+    assert isinstance(it.response.edit_message.await_args.kwargs["view"], BoxView)
+
+    clock.now_ts.return_value = santa.ENDS_AT + 60  # 払った箱は、終了後でも開けられる
+    assert svc.santa_status(gid, uid) == "ok"
+    await cog.open_box(it, "願い")
+    await cog.accept(it, KEY)
+    assert svc.santa_status(gid, uid) == "ended"
+    assert svc.santa_buy(gid, uid) == "ended"  # 終了後は、もう買えない

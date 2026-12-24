@@ -153,6 +153,7 @@ KIND_SPECS: dict[str, KindSpec] = {
     "raffle_prize": KindSpec(CF_OPERATING, PL_REVENUE, FLOW_FAUCET, "抽選当選"),
     "raffle_refund": KindSpec(CF_OPERATING, PL_REVENUE, FLOW_FAUCET, "抽選の返金"),
     "recall": KindSpec(CF_FINANCING, PL_EXCLUDED, FLOW_DRAIN, "資産回収"),
+    "santa_fee": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_DRAIN, "サンタの箱の追加"),
     "santa_gift": KindSpec(CF_OPERATING, PL_REVENUE, FLOW_FAUCET, "サンタの箱"),
     "seed_loan": KindSpec(CF_FINANCING, PL_EXCLUDED, FLOW_FAUCET, "帝愛の種銭貸付"),
     "seizure_cash": KindSpec(CF_FINANCING, PL_EXCLUDED, FLOW_DRAIN, "強制回収"),

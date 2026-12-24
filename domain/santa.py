@@ -13,6 +13,9 @@ TITLE_ID = "title_santa"
 REINDEER_ID = "title_reindeer"
 TITLE_IDS = (TITLE_ID, REINDEER_ID)
 LEDGER_KIND = "santa_gift"
+FEE_KIND = "santa_fee"
+BOX_PRICE = 5000  # 追加の箱の値段。中身の平均（定価換算で約 3,500）より高くして、稼ぐ手段にしない
+MAX_PAID = 2  # 追加で買える箱の数（無料の 1 箱と合わせて 3 箱）
 
 
 @dataclass(frozen=True)
