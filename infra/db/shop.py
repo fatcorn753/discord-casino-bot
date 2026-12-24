@@ -41,20 +41,44 @@ class ShopRepo(ScopedRepo, IShopRepo):
         self._profile = profile or ProfileCore(db)
 
     def santa_status(self, user_id: int) -> str:
-        """サンタの箱を引けるか。"ok" / "done"（受取済み） / "no_account"（対象外）。"""
+        """開けられる箱があるか。"ok" / "done"（全部受取済み） / "no_account"（対象外）。"""
         with self._lock:
-            gid = self._g()
             if not self._one(
                 "SELECT 1 FROM accounts WHERE guild_id=? AND user_id=? AND created_at < ?",
-                (gid, user_id, santa.STARTS_AT),
+                (self._g(), user_id, santa.STARTS_AT),
             ):
                 return "no_account"
-            # 1 人 1 回の記録は台帳が兼ねる（品物が当たった場合も、増減 0 の行を残す）
-            if self._one(
-                "SELECT 1 FROM ledger WHERE guild_id=? AND user_id=? AND kind=?", (gid, user_id, santa.LEDGER_KIND)
-            ):
-                return "done"
-            return "ok"
+            # 箱の数の記録は台帳が兼ねる（品物が当たった場合も、増減 0 の行を残す）。
+            # 買った箱は、受け取るまで残るので、再起動で引き直しの途中が消えても失われない
+            opened = self._santa_count(user_id, santa.LEDGER_KIND)
+            return "ok" if opened < 1 + self.santa_paid(user_id) else "done"
+
+    def santa_paid(self, user_id: int) -> int:
+        """追加で買った箱の数。"""
+        with self._lock:
+            return self._santa_count(user_id, santa.FEE_KIND)
+
+    def _santa_count(self, user_id: int, kind: str) -> int:
+        row = self._one(
+            "SELECT COUNT(*) AS n FROM ledger WHERE guild_id=? AND user_id=? AND kind=?", (self._g(), user_id, kind)
+        )
+        return int(row["n"]) if row else 0
+
+    def santa_buy(self, user_id: int) -> str:
+        """追加の箱を買う。"ok" / "no_account" / "unopened" / "limit" / "debt" / "balance" を返す。"""
+        with self._db.tx():
+            status = self.santa_status(user_id)
+            if status != "done":
+                return "unopened" if status == "ok" else status
+            if self.santa_paid(user_id) >= santa.MAX_PAID:
+                return "limit"
+            gid = self._g()
+            if self._account.debt(gid, user_id) > 0:
+                return "debt"
+            if self._account.raw_balance(gid, user_id) < santa.BOX_PRICE:
+                return "balance"
+            self._account.apply(gid, user_id, -santa.BOX_PRICE, "サンタの箱の追加", kind=santa.FEE_KIND)
+        return "ok"
 
     def santa_claim(self, user_id: int, prize: santa.Prize, wish: str) -> str:
         """サンタの箱の中身を渡す。"ok" / "done"（受取済み） / "no_account"（対象外）を返す。"""

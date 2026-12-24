@@ -59,3 +59,21 @@ def test_santa_prizes_exist_in_shop_and_title_is_worthless():
         assert shop_mod.BY_ID[title_id].price == 0 and shop_mod.kept_on_seizure(title_id)
     assert sum(p.weight for p in santa.PRIZES) == 100
     assert santa.draw(random.Random(1)) in santa.PRIZES
+
+
+def test_santa_extra_boxes_are_paid_and_limited(tmp_path):
+    eco = open_repositories(str(tmp_path / "t.db"), strict=True)
+    _player(eco, U, santa.STARTS_AT - 1)
+    a = eco.for_guild(G)
+    assert a.shop.santa_buy(U) == "unopened"  # 無料の箱が先
+    assert a.shop.santa_claim(U, ITEM, WISH) == "ok"
+    assert a.shop.santa_buy(U) == "balance"  # 残高 100
+    eco.db.conn.execute("UPDATE accounts SET balance = 20000 WHERE guild_id=? AND user_id=?", (G, U))
+    for _ in range(santa.MAX_PAID):
+        assert a.shop.santa_buy(U) == "ok"
+        assert a.shop.santa_buy(U) == "unopened"  # 連打しても二重に取らない
+        assert a.shop.santa_claim(U, ITEM, WISH) == "ok"
+    assert a.shop.santa_buy(U) == "limit"
+    assert a.shop.santa_claim(U, ITEM, WISH) == "done"
+    assert a.wallet.balance(U) == 20000 - santa.BOX_PRICE * santa.MAX_PAID
+    assert a.inventory.items(G, U) == {"insurance": 30}

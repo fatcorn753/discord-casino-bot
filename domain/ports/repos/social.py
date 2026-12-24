@@ -157,6 +157,12 @@ class IShopRepo(IGuildScopedRepo):
     def santa_status(self, user_id: int) -> str:
         raise NotImplementedError
 
+    def santa_paid(self, user_id: int) -> int:
+        raise NotImplementedError
+
+    def santa_buy(self, user_id: int) -> str:
+        raise NotImplementedError
+
     def santa_claim(self, user_id: int, prize: Prize, wish: str) -> str:
         raise NotImplementedError
 

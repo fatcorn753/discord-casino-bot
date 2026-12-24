@@ -277,10 +277,23 @@ class ShopService:
         )
 
     def santa_status(self, guild_id: int, user_id: int) -> str:
-        """箱を引けるか（"ok" / "done" / "no_account" / "ended"）。"""
+        """箱を開けられるか（"ok" / "done" / "no_account" / "ended"）。買った箱は、終了後でも開けられる。"""
+        repo = self._shop.for_guild(guild_id)
+        status = repo.santa_status(user_id)
+        if self._clock.now_ts() < santa.ENDS_AT or (status == "ok" and repo.santa_paid(user_id) > 0):
+            return status
+        return "ended"
+
+    def santa_extra_left(self, guild_id: int, user_id: int) -> int:
+        """いま追加で買える箱の数（開けていない箱があるときは 0）。"""
+        if self.santa_status(guild_id, user_id) != "done":
+            return 0
+        return santa.MAX_PAID - self._shop.for_guild(guild_id).santa_paid(user_id)
+
+    def santa_buy(self, guild_id: int, user_id: int) -> str:
         if self._clock.now_ts() >= santa.ENDS_AT:
             return "ended"
-        return self._shop.for_guild(guild_id).santa_status(user_id)
+        return self._shop.for_guild(guild_id).santa_buy(user_id)
 
     def santa_claim(self, guild_id: int, user_id: int, prize: santa.Prize, wish: str) -> str:
         """確定した中身を渡す。終了前に引いたものは、終了後でも受け取れる。"""
