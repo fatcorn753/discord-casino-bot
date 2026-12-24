@@ -510,3 +510,13 @@ def test_margin_open_full_balance_succeeds_with_spread_deducted_from_collateral(
     bank_cash_after = eco.db.conn.execute("SELECT cash FROM teiai_bank WHERE guild_id = ?", (G,)).fetchone()
     bank_cash_after = bank_cash_after["cash"] if bank_cash_after else 0.0
     assert bank_cash_after > bank_cash_before
+
+    # 台帳は担保とスプレッドの 2 行に分かれる（資金フロー集計の「売買スプレッド」に残す）
+    rows = eco.db.conn.execute(
+        "SELECT kind, delta FROM ledger WHERE guild_id = ? AND user_id = ? AND kind IN ('margin_deposit','margin_spread')",
+        (G, U),
+    ).fetchall()
+    assert {r["kind"]: r["delta"] for r in rows} == {
+        "margin_deposit": -(expected_margin - expected_fee),
+        "margin_spread": -expected_fee,
+    }

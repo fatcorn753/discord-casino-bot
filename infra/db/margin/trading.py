@@ -97,11 +97,12 @@ class MarginRepo(Base):
             self._account.apply(
                 gid,
                 user_id,
-                -margin,
+                -net_margin,
                 f"{name}{label}担保:{market_mod.lots(units)}@{market_mod.fmt(exec_price)}（{leverage}倍）",
                 kind="margin_deposit",
             )
             if fee > 0:  # 動的スプレッドは預かり額から差し引き、帝愛銀行の収入とする（往復で取られる・#155）
+                self._account.apply(gid, user_id, -fee, f"{name}{label}の売買スプレッド", kind="margin_spread")
                 self._bank.bank_income_for(gid, fee, now)
             self._conn.execute(
                 sql("margin/queries", "upsert_position"),
