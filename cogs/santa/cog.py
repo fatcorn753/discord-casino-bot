@@ -105,7 +105,7 @@ class SantaCog(commands.Cog):
         self._frame_seconds = frame_seconds
         self.sessions: dict[tuple[int, int], _Session] = {}
 
-    @app_commands.command(name="サンタ", description="🎅 今夜だけ。3 つの箱から 1 つ選んでプレゼントを受け取る")
+    @app_commands.command(name="サンタ", description="🎅 クリスマス限定。3 つの箱から 1 つ選んでプレゼントを受け取る")
     @app_commands.guild_only()
     async def santa_box(self, interaction: discord.Interaction) -> None:
         assert interaction.guild_id is not None
