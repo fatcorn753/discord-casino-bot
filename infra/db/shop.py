@@ -40,9 +40,9 @@ class ShopRepo(ScopedRepo, IShopRepo):
         self._inventory = inventory or InventoryCore(db)
         self._profile = profile or ProfileCore(db)
 
-    def santa_claim(self, user_id: int, prize: santa.Prize, wish: str) -> str:
-        """サンタの箱の中身を渡す。"ok" / "done"（受取済み） / "no_account"（対象外）を返す。"""
-        with self._db.tx():
+    def santa_status(self, user_id: int) -> str:
+        """サンタの箱を引けるか。"ok" / "done"（受取済み） / "no_account"（対象外）。"""
+        with self._lock:
             gid = self._g()
             if not self._one(
                 "SELECT 1 FROM accounts WHERE guild_id=? AND user_id=? AND created_at < ?",
@@ -54,6 +54,15 @@ class ShopRepo(ScopedRepo, IShopRepo):
                 "SELECT 1 FROM ledger WHERE guild_id=? AND user_id=? AND kind=?", (gid, user_id, santa.LEDGER_KIND)
             ):
                 return "done"
+            return "ok"
+
+    def santa_claim(self, user_id: int, prize: santa.Prize, wish: str) -> str:
+        """サンタの箱の中身を渡す。"ok" / "done"（受取済み） / "no_account"（対象外）を返す。"""
+        with self._db.tx():
+            status = self.santa_status(user_id)
+            if status != "ok":
+                return status
+            gid = self._g()
             reason = f"サンタの箱: {prize.label}（願い事: {wish}）"
             if prize.pelica:
                 self._account.apply(gid, user_id, prize.pelica, reason, kind=santa.LEDGER_KIND)
