@@ -150,8 +150,8 @@ async def margin_order(
         gain = "下がると利益、上がると損失" if side == "short" else "上がると利益、下がると損失"
         rate_note = _rate_hint(cog, gid, side, sym.key)
         cost_line = (
-            f"預ける担保 **{ui.pelica(margin)}** ＋ 売買スプレッド **{ui.pelica(fee)}**"
-            f" ＝ 計 **{ui.pelica(margin + fee)}**（指定額 {ui.pelica(collateral)} 以内）"
+            f"預ける額 **{ui.pelica(margin)}**（うち売買スプレッド {ui.pelica(fee)}・実質担保 {ui.pelica(margin - fee)}）"
+            f"（指定額 {ui.pelica(collateral)} 以内）"
             if fee > 0
             else f"預ける担保 **{ui.pelica(margin)}**（価格で割り切れない分は切り捨てるので、証拠金以下）"
         )

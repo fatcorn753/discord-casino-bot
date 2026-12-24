@@ -19,19 +19,20 @@ CONFIRM_FROM = get_catalogs().market().market.confirm_from  # この額以上の
 
 
 def margin_quote(collateral: int, leverage: int, price: float, spread: float = 0.0) -> tuple[int, float, int, int]:
-    """証拠金予算（担保＋動的スプレッド）とレバレッジで建てられる最大の (口数, 実際の総額, 担保, スプレッド)。
+    """証拠金予算（預かり総額。うちスプレッドは担保から差し引かれる）とレバレッジで建てられる最大の (口数, 実際の総額, 預かり額, スプレッド)。
 
-    担保・スプレッドの式は repo（infra/db/margin.py）と同じ。担保 + スプレッド <= collateral を満たす最大口数を返す。
+    預かり額・スプレッドの式は repo（infra/db/margin/trading.py）と同じ。預かり額 <= collateral を満たす最大口数を返す。
+    実質担保は 預かり額 − スプレッド。
     """
     if collateral <= 0 or leverage <= 0 or price <= 0:
         return 0, 0.0, 0, 0
     spread = max(0.0, spread)
-    units = int(collateral * leverage * market.UNIT // (price * (1 + leverage * spread)))
+    units = int(collateral * leverage * market.UNIT // price)
     while units > 0:
         notional = units * price / market.UNIT
         margin = math.ceil(round(notional / leverage, 6))
         fee = math.ceil(round(notional * spread, 6))
-        if margin + fee <= collateral:
+        if margin <= collateral:
             return units, notional, margin, fee
         units -= 1
     return 0, 0.0, 0, 0
