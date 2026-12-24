@@ -22,6 +22,7 @@ def _interaction():
     it.response.send_message = AsyncMock()
     it.response.edit_message = AsyncMock()
     it.edit_original_response = AsyncMock()
+    it.followup.send = AsyncMock()
     return it
 
 
@@ -158,7 +159,8 @@ async def _test_buying_an_extra_box(tmp_path):
     buy_view = it.response.edit_message.await_args.kwargs["view"]
     assert isinstance(buy_view, BuyView)  # 受け取った画面から、そのまま買える
     await cog.buy(it, KEY)
-    assert isinstance(it.response.edit_message.await_args.kwargs["view"], BoxView)
+    assert isinstance(it.followup.send.await_args.kwargs["view"], BoxView)
+    assert "embed" not in it.response.edit_message.await_args.kwargs  # 前の結果は書き換えない
 
     clock.now_ts.return_value = santa.ENDS_AT + 60  # 払った箱は、終了後でも開けられる
     assert svc.santa_status(gid, uid) == "ok"

@@ -189,7 +189,9 @@ class SantaCog(commands.Cog):
         if status != "ok":
             await ui.reply_error(interaction, _REFUSALS[status])
             return
-        await ui.safe_edit_message(interaction, embed=self._box_embed(key), view=BoxView(self, key[1]))
+        # 前の箱の結果が残るように、新しい箱は別のメッセージで出す
+        await ui.safe_edit_message(interaction, view=None)
+        await interaction.followup.send(embed=self._box_embed(key), view=BoxView(self, key[1]))
 
     def _box_embed(self, key: tuple[int, int]) -> discord.Embed:
         return discord.Embed(
