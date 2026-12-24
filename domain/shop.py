@@ -3,7 +3,7 @@
 import unicodedata
 from dataclasses import dataclass
 
-from domain import labor, relics
+from domain import labor, relics, santa
 from domain.errors import Outcome, fail
 from domain.ports import get_catalogs
 
@@ -165,7 +165,7 @@ ANNIVERSARY_TITLE = "title_500"  # PR 500 件目の記念称号
 
 def kept_on_seizure(item_id: str) -> bool:
     """破産でも没収しない品か（記念称号。価値 0 で、競売にも出さない）。"""
-    return item_id in (NAMED_TITLE, ANNIVERSARY_TITLE)
+    return item_id in (NAMED_TITLE, ANNIVERSARY_TITLE, santa.TITLE_ID)
 
 
 def title_text(item: Item, custom_name: str | None = None) -> str:

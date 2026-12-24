@@ -488,6 +488,7 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
         "ペリカ",
         "カジノ",
         "ショップ",
+        "サンタ",
         "help",
         "証券",
         "運営",

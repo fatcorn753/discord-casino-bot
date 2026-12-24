@@ -25,6 +25,7 @@ from domain.ports.contracts import (
     TeiaiMarketListing,
 )
 from domain.ports.repos.base import IGuildScopedRepo
+from domain.santa import Prize
 
 if TYPE_CHECKING:
     from domain.types import MarketPurchase, PurchaseResult
@@ -152,6 +153,9 @@ class IStreamRepo(IGuildScopedRepo):
 
 class IShopRepo(IGuildScopedRepo):
     SLOTS: tuple[str, ...]
+
+    def santa_claim(self, user_id: int, prize: Prize, wish: str) -> str:
+        raise NotImplementedError
 
     def shop_stock(self, user_id: int, item_id: str, now: float) -> ShopStockInfo | None:
         raise NotImplementedError

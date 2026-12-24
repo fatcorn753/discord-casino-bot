@@ -1,8 +1,9 @@
 """ショップ・帝愛の競売・装備・称号のアプリケーションサービス。"""
 
+import random
 from dataclasses import dataclass
 
-from domain import shop, teiai
+from domain import santa, shop, teiai
 from domain.earnings import MemoHistoryEntry, MemoInfo
 from domain.errors import Failure, Outcome
 from domain.ports.clock import IClock
@@ -275,3 +276,13 @@ class ShopService:
         return self._earnings.for_guild(guild_id).rumor_buy(
             user_id, self._clock.now_ts(), self._rumor_capacity(guild_id)
         )
+
+    def santa_open(self) -> bool:
+        return self._clock.now_ts() < santa.ENDS_AT
+
+    def santa_claim(self, guild_id: int, user_id: int, rng: random.Random, wish: str) -> tuple[str, santa.Prize]:
+        """箱を開ける。状態（"ok" / "done" / "no_account" / "ended"）と中身を返す。"""
+        prize = santa.draw(rng)
+        if not self.santa_open():
+            return "ended", prize
+        return self._shop.for_guild(guild_id).santa_claim(user_id, prize, wish), prize
