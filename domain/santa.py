@@ -1,4 +1,4 @@
-"""サンタの箱（2026-12-24 の一晩だけのイベント）。中身と期間の定義。Discord と DB に依存しない。"""
+"""サンタの箱（2026-12-24 からクリスマス当日までのイベント）。中身と期間の定義。Discord と DB に依存しない。"""
 
 import random
 from dataclasses import dataclass
@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 _JST = timezone(timedelta(hours=9))
 # この時刻より前に口座があった人だけが引ける（配布目当ての新規アカウントを防ぐ）
 STARTS_AT = datetime(2026, 12, 24, 22, 0, tzinfo=_JST).timestamp()
-ENDS_AT = datetime(2026, 12, 25, 3, 0, tzinfo=_JST).timestamp()
+ENDS_AT = datetime(2026, 12, 26, 0, 0, tzinfo=_JST).timestamp()
 BOXES = 3
 TITLE_ID = "title_santa"
 LEDGER_KIND = "santa_gift"
