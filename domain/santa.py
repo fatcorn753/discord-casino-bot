@@ -27,8 +27,7 @@ PRIZES: tuple[Prize, ...] = (
     Prize(20, "5,000 ペリカ", pelica=5000),
     Prize(15, "🎟️ デイリー2倍券 ×10", item_id="daily_double", qty=10),
     Prize(15, "🛡️ 保険券 ×10", item_id="insurance", qty=10),
-    Prize(7, "🕴️ 裏情報メモ（決算） ×3", item_id="insider_memo", qty=3),
-    Prize(3, "🎅 限定称号「聖夜の当選者」", item_id=TITLE_ID, qty=1),
+    Prize(10, "🎅 限定称号「聖夜の当選者」", item_id=TITLE_ID, qty=1),
 )
 
 
