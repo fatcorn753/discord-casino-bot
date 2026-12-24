@@ -10,6 +10,8 @@ STARTS_AT = datetime(2026, 12, 24, 22, 0, tzinfo=_JST).timestamp()
 ENDS_AT = datetime(2026, 12, 26, 0, 0, tzinfo=_JST).timestamp()
 BOXES = 3
 TITLE_ID = "title_santa"
+REINDEER_ID = "title_reindeer"
+TITLE_IDS = (TITLE_ID, REINDEER_ID)
 LEDGER_KIND = "santa_gift"
 
 
@@ -23,10 +25,11 @@ class Prize:
 
 
 PRIZES: tuple[Prize, ...] = (
-    Prize(40, "2,000 ペリカ", pelica=2000),
+    Prize(25, "2,000 ペリカ", pelica=2000),
     Prize(20, "5,000 ペリカ", pelica=5000),
     Prize(15, "🎟️ デイリー2倍券 ×10", item_id="daily_double", qty=10),
     Prize(15, "🛡️ 保険券 ×10", item_id="insurance", qty=10),
+    Prize(15, "🦌 限定称号「トナカイ」", item_id=REINDEER_ID, qty=1),
     Prize(10, "🎅 限定称号「サンタクロース」", item_id=TITLE_ID, qty=1),
 )
 

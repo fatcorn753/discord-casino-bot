@@ -125,6 +125,14 @@ items:
     desc: "サンタの箱の当たり。今回限りで、ほかの経路では手に入らない"
     limited: true
 
+  - id: title_reindeer
+    name: "トナカイ"
+    kind: title
+    price: 0
+    mark: "🦌"
+    desc: "サンタの箱の当たり。今回限りで、ほかの経路では手に入らない"
+    limited: true
+
   # 残高カードの色
   - id: cardcolor_red
     name: "赤"
