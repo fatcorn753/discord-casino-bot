@@ -1,6 +1,7 @@
 """サンタの箱 — `/サンタ` で 3 つの箱から 1 つ選ぶ。期間中、サーバーごとに 1 人 1 回。
 
 中身は「受け取る」か 3 回目まで確定しない（確定するまで何も渡さないので、返却の処理がいらない）。
+画面はチャンネルの全員に見える（ボタンを押せるのは本人だけ）。
 引き直しの途中はメモリに持つ。`/サンタ` を打ち直しても続きからになり、回数は戻らない。
 """
 
@@ -26,6 +27,8 @@ if TYPE_CHECKING:
 RNG = random.SystemRandom()
 WISH_MAX = 100
 MAX_DRAWS = 3
+_PUBLIC = "願い事: 公開する"
+_PRIVATE = "願い事: 公開しない"
 FRAME_SECONDS = 0.9
 PRIZE_VIEW_SECONDS = 120
 _FRAMES = ("🎁\n箱が ガタガタ…", "🎁💥\nリボンが ほどけて…", "✨🎊✨\nふたが ひらく！")
@@ -42,8 +45,9 @@ class _Session:
 
     wish: str
     prize: santa.Prize
-    channel: Any
+    interaction: discord.Interaction  # 放置で確定したときに、画面を書き換える
     draws: int = 1
+    public: bool = True  # 願い事を、みんなに見せるか
     view: "PrizeView | None" = None
 
 
@@ -53,35 +57,64 @@ class _BoxButton(discord.ui.Button["BoxView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         assert self.view is not None
-        await interaction.response.send_modal(_WishModal(self.view.cog))
+        await interaction.response.send_modal(_WishModal(self.view.cog, self.view.public))
+
+
+class _PublicToggle(discord.ui.Button["BoxView"]):
+    def __init__(self) -> None:
+        super().__init__(label=_PUBLIC, emoji="📢", style=discord.ButtonStyle.secondary, row=1)
+
+    async def callback(self, interaction: discord.Interaction) -> None:
+        assert self.view is not None
+        self.view.public = not self.view.public
+        self.label, self.emoji = (_PUBLIC, "📢") if self.view.public else (_PRIVATE, "🔒")
+        await ui.safe_edit_message(interaction, view=self.view)
 
 
 class _WishModal(discord.ui.Modal, title="サンタへの願い事"):
     wish: discord.ui.TextInput["_WishModal"] = discord.ui.TextInput(
-        label="願い事を書くと、箱が開きます", placeholder="例: 来年こそ当たりますように", max_length=WISH_MAX
+        label="願い事（公開しません）", placeholder="例: 来年こそ当たりますように", max_length=WISH_MAX
     )
 
-    def __init__(self, cog: "SantaCog") -> None:
+    def __init__(self, cog: "SantaCog", public: bool) -> None:
         super().__init__()
         self.cog = cog
+        self.public = public
+        self.wish.label = "願い事（みんなに見えます）" if public else "願い事（公開しません）"
 
     async def on_submit(self, interaction: discord.Interaction) -> None:
-        await self.cog.open_box(interaction, self.wish.value)
+        await self.cog.open_box(interaction, self.wish.value, self.public)
 
 
-class BoxView(discord.ui.View):
-    def __init__(self, cog: "SantaCog") -> None:
-        super().__init__(timeout=180)
+class _OwnerView(discord.ui.View):
+    """画面は全員に見えるので、押せる人を本人に限る。"""
+
+    def __init__(self, owner_id: int, timeout: float) -> None:
+        super().__init__(timeout=timeout)
+        self.owner_id = owner_id
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id == self.owner_id:
+            return True
+        await ui.reply_error(interaction, "これは他の人の箱です。`/サンタ` で自分の箱を開けてください。")
+        return False
+
+
+class BoxView(_OwnerView):
+    def __init__(self, cog: "SantaCog", owner_id: int) -> None:
+        super().__init__(owner_id, 180)
         self.cog = cog
         for number in range(1, santa.BOXES + 1):
             self.add_item(_BoxButton(number))
+        self.public = True
+        self.add_item(_PublicToggle())
 
 
-class PrizeView(discord.ui.View):
+class PrizeView(_OwnerView):
     """中身を見て「受け取る」か「引き直す」を選ぶ。放置したら、今の中身を受け取る。"""
 
     def __init__(self, cog: "SantaCog", key: tuple[int, int], draws: int) -> None:
-        super().__init__(timeout=PRIZE_VIEW_SECONDS)
+        super().__init__(key[1], PRIZE_VIEW_SECONDS)
         self.cog = cog
         self.key = key
         self.redraw.label = f"引き直す（あと {MAX_DRAWS - draws} 回）"
@@ -112,8 +145,9 @@ class SantaCog(commands.Cog):
         key = (interaction.guild_id, interaction.user.id)
         session = self.sessions.get(key)
         if session is not None:  # 途中の人は続きから（終了時刻を過ぎていても受け取れる）
+            session.interaction = interaction
             await interaction.response.send_message(
-                embed=self._prize_embed(session), view=self._new_view(key, session), ephemeral=True
+                embed=self._prize_embed(key, session), view=self._new_view(key, session)
             )
             return
         status = self._shop_svc.santa_status(*key)
@@ -122,12 +156,14 @@ class SantaCog(commands.Cog):
             return
         embed = discord.Embed(
             title="🎅 サンタの箱",
-            description=f"箱を 1 つ選んで、願い事を書いてください。\n中身は **{MAX_DRAWS} 回** まで引けます。",
+            description=(
+                f"<@{key[1]}> さんの箱です。1 つ選んで、願い事を書いてください。\n中身は **{MAX_DRAWS} 回** まで引けます。\n願い事を公開するかは、下のボタンで切り替えられます。"
+            ),
             colour=discord.Colour.red(),
         )
-        await interaction.response.send_message(embed=embed, view=BoxView(self), ephemeral=True)
+        await interaction.response.send_message(embed=embed, view=BoxView(self, key[1]))
 
-    async def open_box(self, interaction: discord.Interaction, wish: str) -> None:
+    async def open_box(self, interaction: discord.Interaction, wish: str, public: bool = True) -> None:
         assert interaction.guild_id is not None
         key = (interaction.guild_id, interaction.user.id)
         wish = " ".join(wish.split())
@@ -140,7 +176,7 @@ class SantaCog(commands.Cog):
             if status != "ok":
                 await ui.reply_error(interaction, _REFUSALS[status])
                 return
-            session = self.sessions[key] = _Session(wish, santa.draw(self._rng), interaction.channel)
+            session = self.sessions[key] = _Session(wish, santa.draw(self._rng), interaction, public=public)
         await self._reveal(interaction, key, session)
 
     async def redraw(self, interaction: discord.Interaction, key: tuple[int, int]) -> None:
@@ -152,6 +188,7 @@ class SantaCog(commands.Cog):
             session.view.stop()
             session.view = None
         session.draws += 1
+        session.interaction = interaction
         session.prize = santa.draw(self._rng)
         await self._reveal(interaction, key, session)
 
@@ -164,31 +201,29 @@ class SantaCog(commands.Cog):
         if status != "ok":
             await ui.reply_error(interaction, _REFUSALS[status])
             return
-        await ui.safe_edit_message(interaction, embed=self._received_embed(session.prize), view=None)
-        await self._publish(key, session)
+        await ui.safe_edit_message(interaction, embed=self._received_embed(key, session), view=None)
 
     async def expire(self, key: tuple[int, int], view: PrizeView) -> None:
         session = self.sessions.get(key)
         if session is None or session.view is not view:
             return
         if self._finalize(key) == "ok":
-            await self._publish(key, session)
+            await self._show(session.interaction, self._received_embed(key, session), None)
 
     async def _reveal(self, interaction: discord.Interaction, key: tuple[int, int], session: _Session) -> None:
         draws = session.draws
-        await self._animate(interaction)
+        await self._animate(interaction, key)
         if self.sessions.get(key) is not session or session.draws != draws:
             return  # 演出の間に、別の画面で受け取った・引き直した
         if draws >= MAX_DRAWS:
             if self._finalize(key) == "ok":
-                await self._show(interaction, self._received_embed(session.prize), None)
-                await self._publish(key, session)
+                await self._show(interaction, self._received_embed(key, session), None)
             return
-        await self._show(interaction, self._prize_embed(session), self._new_view(key, session))
+        await self._show(interaction, self._prize_embed(key, session), self._new_view(key, session))
 
-    async def _animate(self, interaction: discord.Interaction) -> None:
+    async def _animate(self, interaction: discord.Interaction, key: tuple[int, int]) -> None:
         for index, frame in enumerate(_FRAMES):
-            embed = discord.Embed(description=f"# {frame}", colour=discord.Colour.red())
+            embed = discord.Embed(description=f"<@{key[1]}> さんの箱\n# {frame}", colour=discord.Colour.red())
             if index == 0:
                 await ui.safe_edit_message(interaction, embed=embed, view=None)
             else:
@@ -217,30 +252,29 @@ class SantaCog(commands.Cog):
             session.view.stop()
         return self._shop_svc.santa_claim(*key, session.prize, session.wish)
 
-    def _prize_embed(self, session: _Session) -> discord.Embed:
+    def _prize_embed(self, key: tuple[int, int], session: _Session) -> discord.Embed:
         return discord.Embed(
             title=f"🎁 {session.draws} 回目の中身",
             description=(
-                f"# {session.prize.label}\n受け取りますか？ 引き直すと、この中身は消えます。\n"
-                "そのままにすると、この中身を受け取ります。"
+                f"<@{key[1]}> さんの箱\n# {session.prize.label}{self._wish_line(session)}\n"
+                "受け取りますか？ 引き直すと、この中身は消えます。そのままにすると、この中身を受け取ります。"
             ),
             colour=discord.Colour.gold(),
         )
 
-    def _received_embed(self, prize: santa.Prize) -> discord.Embed:
-        hint = "\n`/ショップ` の「🎒 持ち物」で確認できます。" if prize.item_id else ""
+    def _received_embed(self, key: tuple[int, int], session: _Session) -> discord.Embed:
+        hint = "\n`/ショップ` の「🎒 持ち物」で確認できます。" if session.prize.item_id else ""
         return discord.Embed(
-            title="🎉 受け取りました！", description=f"# {prize.label}{hint}", colour=discord.Colour.gold()
+            title="🎉 受け取りました！",
+            description=f"<@{key[1]}> さんの箱\n# {session.prize.label}{self._wish_line(session)}{hint}",
+            colour=discord.Colour.gold(),
         )
 
-    async def _publish(self, key: tuple[int, int], session: _Session) -> None:
-        try:
-            await session.channel.send(
-                f"🎅 <@{key[1]}> がサンタの箱で **{session.prize.label}** を受け取りました！",
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-        except (discord.HTTPException, AttributeError) as exc:
-            _log.warning("サンタの箱: 結果の投稿に失敗: %r", exc)
+    def _wish_line(self, session: _Session) -> str:
+        if not session.public:
+            return ""
+        # 埋め込みはメンションの通知が飛ばない。飾りやリンクは効かないようにする
+        return f"\n🌟 願い事: {discord.utils.escape_markdown(session.wish)}"
 
 
 async def setup(bot: "CasinoBot") -> None:
