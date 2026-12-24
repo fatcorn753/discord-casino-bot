@@ -8,6 +8,7 @@ from cogs.casino import texts as casino_texts
 from domain import missions
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
+from tests.support import fixed_mission
 
 pytestmark = pytest.mark.real_scope
 
@@ -38,7 +39,7 @@ def test_streak_counts_wins_resets_on_loss_and_ignores_draws(eco):
 
 
 def test_completing_missions_pays_once_and_all_three_give_a_bonus(eco, monkeypatch):
-    fixed = [missions.BY_ID["play5"], missions.BY_ID["win3"], missions.BY_ID["wager5k"]]
+    fixed = [fixed_mission("play5"), fixed_mission("win3"), fixed_mission("wager5k")]
     monkeypatch.setattr(missions, "today_missions", lambda day: fixed)
     eco.wallet.balance(U)
     paid, bonus = 0, 0
@@ -47,7 +48,6 @@ def test_completing_missions_pays_once_and_all_three_give_a_bonus(eco, monkeypat
         paid += sum(r for _, r in ev["completed"])
         bonus += ev["bonus"]
     assert paid == sum(m.reward for m in fixed) and bonus == missions.COMPLETE_BONUS  # 報酬は1回ずつ、ボーナスも1回
-    assert missions.BY_ID["play5"].reward < missions.BY_ID["wager5k"].reward < missions.BY_ID["wager20k"].reward
     assert eco.wallet.balance(U) == INITIAL_BALANCE + paid + bonus
     assert all(done for _, _, done in eco.records.mission_status(U, DAY))
     ev = eco.records.record_play(U, "スロット", 1_000, 500, DAY)
@@ -90,7 +90,7 @@ def test_small_bets_do_not_count_for_missions(eco, monkeypatch):
     monkeypatch.setattr(
         missions,
         "today_missions",
-        lambda day: [missions.BY_ID["play5"], missions.BY_ID["win3"], missions.BY_ID["wager5k"]],
+        lambda day: [fixed_mission("play5"), fixed_mission("win3"), fixed_mission("wager5k")],
     )
     for _ in range(20):
         ev = eco.records.record_play(U, "コイン", missions.MIN_BET - 1, 5, DAY)
@@ -103,7 +103,7 @@ def test_mission_streak_does_not_carry_over_from_yesterday(eco, monkeypatch):
     monkeypatch.setattr(
         missions,
         "today_missions",
-        lambda day: [missions.BY_ID["streak3"], missions.BY_ID["play5"], missions.BY_ID["win3"]],
+        lambda day: [fixed_mission("streak3"), fixed_mission("play5"), fixed_mission("win3")],
     )
     yesterday = DAY - datetime.timedelta(days=1)
     for _ in range(3):
@@ -117,22 +117,44 @@ def test_mission_streak_does_not_carry_over_from_yesterday(eco, monkeypatch):
     assert any(m.id == "streak3" for m, _ in ev["completed"])
 
 
-# ----------------------------- ブラックジャック向けのミッション ----------------------------- #
+# ----------------------------- 1日の構成 ----------------------------- #
 @pytest.mark.real_missions
-def test_blackjack_only_player_can_always_do_two_of_three_missions():
-    doable = {"play", "win", "wager", "streak"}
+def test_every_day_has_two_per_tier_totaling_2000_with_at_most_one_human_only_game():
     for i in range(400):
         day = datetime.date(2026, 1, 1) + datetime.timedelta(days=i)
         ms = missions.today_missions(day)
-        assert len(ms) == 3 and len({m.id for m in ms}) == 3
-        ok = [m for m in ms if m.kind in doable or m.game == missions.BLACKJACK or m.kind == "big_win"]
-        bj_ok = [m for m in ms if m.kind in doable or m.game == missions.BLACKJACK]
-        assert len(bj_ok) >= 2, (day, [m.id for m in ms])
-        assert ok
+        assert len({m.id for m in ms}) == missions.PER_DAY == 6
+        assert sorted(m.reward for m in ms) == [150, 150, 250, 250, 400, 400]
+        assert sum(m.reward for m in ms) + missions.COMPLETE_BONUS == 2000
+        games = [m.game for m in ms if m.game]
+        assert len(games) == len(set(games)) == 3
+        assert len(missions.HUMAN_ONLY.intersection(games)) <= 1, day
+
+
+@pytest.mark.real_missions
+def test_stopped_game_is_swapped_within_the_same_tier_only():
+    base = missions.today_missions(DAY)
+    stopped = next(m.game for m in base if m.game)
+    swapped = missions.replace_stopped(base, DAY, {stopped})
+    assert [m.reward for m in swapped] == [m.reward for m in base]
+    assert stopped not in {m.game for m in swapped}
+    assert sum(a != b for a, b in zip(base, swapped, strict=True)) == 1
+
+
+@pytest.mark.real_missions
+def test_bonus_waits_for_todays_six_even_if_older_missions_were_done(eco):
+    eco.wallet.balance(U)
+    for old in ("play5", "win3", "wager5k"):
+        eco.records._conn.execute(
+            "INSERT INTO missions (guild_id, user_id, day, mission_id, progress, done) VALUES (?, ?, ?, ?, 1, 1)",
+            (G, U, DAY.isoformat(), old),
+        )
+    ev = eco.records.record_play(U, "コイン", 1_000_000, 5_000_000, DAY)
+    assert ev["completed"] and ev["bonus"] == 0
 
 
 def test_game_win_and_tag_missions_progress(eco, monkeypatch):
-    fixed = [missions.BY_ID["gwin_スロット"], missions.BY_ID["bj_double"], missions.BY_ID["bj_natural"]]
+    fixed = [fixed_mission("gwin_スロット"), fixed_mission("bj_double"), fixed_mission("bj_natural")]
     monkeypatch.setattr(missions, "today_missions", lambda day: fixed)
     ev = eco.records.record_play(U, "コイン", 100, 100, DAY)  # 別のゲームの勝ちは数えない
     assert ev["completed"] == []
@@ -148,3 +170,14 @@ def test_game_win_and_tag_missions_progress(eco, monkeypatch):
     ev = eco.records.record_play(U, "ブラックジャック", 100, 150, DAY, tags={"natural"})
     assert [m.id for m, _ in ev["completed"]] == ["bj_natural"] and ev["bonus"] == missions.COMPLETE_BONUS
     assert "hint" not in ev  # 別のゲームへの案内は出さない
+
+
+@pytest.mark.parametrize(
+    "tag,game",
+    [("slot_bell", "スロット"), ("sniped", "黒服狙撃"), ("interrogation_hit", "黒札"), ("poker_flush", "ポーカー")],
+)
+def test_tag_mission_needs_both_the_tag_and_its_game(tag, game):
+    m = next(x for x in missions.TIERS[2] if x.tag == tag)
+    assert missions.progress_after(m, 0, game, 100, 100, 1, [tag]) == 1
+    assert missions.progress_after(m, 0, game, 100, 100, 1, []) == 0
+    assert missions.progress_after(m, 0, "コイン", 100, 100, 1, [tag]) == 0

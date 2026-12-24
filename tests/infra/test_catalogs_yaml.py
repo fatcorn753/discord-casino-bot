@@ -49,7 +49,7 @@ def test_all_yaml_catalogs_load_and_validate() -> None:
     assert len(catalogs.skins().skins) == len(skins.SKINS)
     assert len(catalogs.relics().buffs) > 0
     assert len(catalogs.bonds().kinds) == len(bonds.KINDS)
-    assert len(catalogs.missions().universal) == len(missions.UNIVERSAL)
+    assert len(catalogs.missions().easy) == len(missions.TIERS[0])
     assert len(catalogs.events().games) == len(events.GAMES)
     assert len(catalogs.labor().ores) == len(labor.ORE_VALUE)
     assert len(catalogs.horse().npc_names) == len(horse.NPC_NAMES)

@@ -195,7 +195,7 @@ def missions_embed(board: MissionBoard, reset_text: str) -> discord.Embed:
     lines.append(
         f"\n※ 賭け金 {ui.pelica(missions_mod.MIN_BET)} 以上のゲームだけが数えられます。連勝はその日の分だけです。"
     )
-    lines.append(f"🎁 3つ全部で、さらに **+{ui.pelica(missions_mod.COMPLETE_BONUS)}**")
+    lines.append(f"🎁 全部で、さらに **+{ui.pelica(missions_mod.COMPLETE_BONUS)}**")
     lines.append(f"🔥 いまの連勝: **{board.win_streak}** ／ 自己ベスト: **{board.best_streak}**")
     lines.append(f"🕛 次の更新: **{reset_text}**（<t:{int(board.next_reset.timestamp())}:R>）")
     return ui.embed("📜 今日のミッション", "\n".join(lines), ui.GOLD)

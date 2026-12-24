@@ -659,6 +659,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
             sum(adjusted),
             keep_session=True,
             rtp_done=True,
+            tags={"pachinko_chain3"} if any(r.chains >= 3 for r in results) else set(),
             event_payouts=tuple((bet, p) for p in adjusted),
         )
         for r in results:

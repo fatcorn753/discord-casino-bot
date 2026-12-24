@@ -364,3 +364,21 @@ def make_weekly_cog(bot: Any):
         bot.repos.guild,
         clock=bot.services.clock,
     )
+
+
+def fixed_mission(mission_id: str):
+    """お題を固定するテスト用のミッション（カタログの構成が変わっても、テストの前提を保つ）。"""
+    from domain import missions
+
+    table = {
+        "play5": ("ゲームを5回遊ぶ", "play", 5, 50, None, None),
+        "win3": ("3回勝つ", "win", 3, 70, None, None),
+        "wager5k": ("合計5,000ペリカ賭ける", "wager", 5000, 120, None, None),
+        "streak2": ("2連勝する", "streak", 2, 80, None, None),
+        "streak3": ("3連勝する", "streak", 3, 150, None, None),
+        "game_スロット": ("スロットを3回遊ぶ", "play_game", 3, 60, "スロット", None),
+        "gwin_スロット": ("スロットで2回勝つ", "game_win", 2, 100, "スロット", None),
+        "bj_double": ("ブラックジャックでダブルダウンに成功する", "tag", 1, 120, "ブラックジャック", "double_win"),
+        "bj_natural": ("ナチュラルブラックジャックを出す", "tag", 1, 150, "ブラックジャック", "natural"),
+    }
+    return missions.Mission(mission_id, *table[mission_id])

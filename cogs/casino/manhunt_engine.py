@@ -544,7 +544,9 @@ class ManhuntMatch:
                 uid = self.user_of[role]
                 ctx = self.seats[uid]
                 won = role == winner_role
-                net = ctx.settle(win_payout if won else lose_payout, rtp_done=True)
+                sniped = won and role == rules.ROLE_GUARD and self.game.end_reason == rules.END_SNIPED
+                tags = {"sniped"} if sniped else set()
+                net = ctx.settle(win_payout if won else lose_payout, rtp_done=True, tags=tags)
                 results.append(PlayerResult(uid, self.name_of(uid), role, stake, net, won, list(ctx.notices)))
             results.sort(key=lambda r: (not r.won, r.role))
             self.results = results

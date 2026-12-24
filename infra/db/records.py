@@ -7,6 +7,7 @@ import collections
 import datetime
 from collections.abc import Iterable
 
+from domain import features
 from domain import history as history_mod
 from domain import missions as missions_mod
 from domain import shop as shop_mod
@@ -17,6 +18,8 @@ from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
 from infra.db.inventory import InventoryCore
 from infra.db.profile import ProfileCore
+
+_BONUS_MARK = "__bonus__"  # 全達成ボーナスを払った印
 
 
 class RecordRepo(ScopedRepo, IRecordRepo):
@@ -84,7 +87,8 @@ class RecordRepo(ScopedRepo, IRecordRepo):
                 (g, weekly_mod.week_id(day), user_id, net),
             )
             completed, bonus = [], 0
-            missions = missions_mod.today_missions(day) if counts else []
+            todays = self._todays_missions(g, day)
+            missions = todays if counts else []
             tag_list = list(tags)
             for m in missions:
                 r = self._one(
@@ -108,22 +112,41 @@ class RecordRepo(ScopedRepo, IRecordRepo):
                     )
                     completed.append((m, m.reward))
             if completed:
+                # 今日のお題だけを数える。同じ日に前の構成で達成した行が残っていても、数に入れない
+                ids = [m.id for m in todays]
+                marks = ",".join("?" * len(ids))
                 n = self._scalar(
-                    "SELECT COUNT(*) FROM missions WHERE guild_id=? AND user_id=? AND day=? AND done=1", (g, user_id, d)
+                    f"SELECT COUNT(*) FROM missions WHERE guild_id=? AND user_id=? AND day=? AND done=1 AND mission_id IN ({marks})",
+                    (g, user_id, d, *ids),
                 )
-                if n >= missions_mod.PER_DAY:
+                # ボーナスは1日1回。機能の停止でお題が差し替わっても、二重に払わないように印を残す
+                paid = self._one(
+                    "SELECT 1 FROM missions WHERE guild_id=? AND user_id=? AND day=? AND mission_id=?",
+                    (g, user_id, d, _BONUS_MARK),
+                )
+                if n >= len(todays) and paid is None:
+                    self._conn.execute(
+                        "INSERT INTO missions (guild_id, user_id, day, mission_id, progress, done) VALUES (?, ?, ?, ?, 0, 1)",
+                        (g, user_id, d, _BONUS_MARK),
+                    )
                     bonus = missions_mod.COMPLETE_BONUS
                     self._account.apply(
                         g, user_id, bonus, "ミッション全達成ボーナス", income=bonus, kind="mission_bonus"
                     )
             return {"streak": streak, "new_best": new_best, "completed": completed, "bonus": bonus}
 
+    def _todays_missions(self, guild_id: int, day: datetime.date) -> list[missions_mod.Mission]:
+        rows = self._all("SELECT feature FROM features_off WHERE guild_id=?", (guild_id,))
+        off = {r["feature"] for r in rows}
+        stopped = {name for name, key in features.CASINO_GAMES.items() if key in off}
+        return missions_mod.replace_stopped(missions_mod.today_missions(day), day, stopped)
+
     def mission_status(self, user_id: int, day: datetime.date) -> list[tuple[missions_mod.Mission, int, bool]]:
         """今日のミッションごとの (ミッション, 進み具合, 達成済みか)。口座は作らない。"""
         with self._lock:
             g = self._g()
             out = []
-            for m in missions_mod.today_missions(day):
+            for m in self._todays_missions(g, day):
                 r = self._one(
                     "SELECT progress, done FROM missions WHERE guild_id=? AND user_id=? AND day=? AND mission_id=?",
                     (g, user_id, day.isoformat(), m.id),
