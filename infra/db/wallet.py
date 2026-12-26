@@ -16,6 +16,7 @@ from domain.ports.bridges import (
 from domain.ports.contracts import LedgerEntry, RankEntry, UserRow
 from domain.ports.repos import IWalletRepo
 from domain.shop import STREAK_GUARD
+from domain.streak import missed_days
 from domain.types import DAILY_BASE, DAILY_STREAK_BONUS, DAILY_STREAK_CAP, DailyResult, TransferResult
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
@@ -174,9 +175,11 @@ class WalletRepo(ScopedRepo, IWalletRepo):
                 streak, guarded = cur_streak + 1, 0
             else:
                 # 受け取れなかった日が守り券の枚数以内なら、1枚で1日ぶん埋めて連続をつなぐ（足りなければ1枚も使わない）
-                missed = (today - last).days - 1 if last is not None else 0
+                missed = missed_days(last, today) if last is not None else 0
                 streak, guarded = 1, 0
-                if missed > 0 and cur_streak > 0:
+                if last is not None and missed == 0 and cur_streak > 0:
+                    streak = cur_streak + 1  # 受け取らなかったのは停止期間の日だけ
+                elif missed > 0 and cur_streak > 0:
                     streak, guarded = (
                         (cur_streak + 1, missed)
                         if self._inventory.consume(gid, user_id, STREAK_GUARD, missed)
