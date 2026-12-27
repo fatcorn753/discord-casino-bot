@@ -98,7 +98,7 @@ class Casino(commands.Cog):
     @app_commands.rename(bet="賭け金", sets="回数")
     @app_commands.describe(
         bet="1セット（100発）の賭け金",
-        sets=f"連続で打つセット数（1〜{pachinko_game.MAX_SETS}。省略で1）。賭け金×回数が上限以内",
+        sets=f"連続で打つセット数（1〜{pachinko_game.MAX_SETS}。省略で1）。賭け金×回数が残高以内",
     )
     @app_commands.autocomplete(bet=_bet_autocomplete)
     async def pachinko(

@@ -240,10 +240,10 @@ class AddModal(QuizForm, title="クイズを追加"):
 
 class UserModal(QuizForm, title="クイズを出題"):
     terms = discord.ui.TextInput(
-        label="報酬 / 期間（例: 100 / 2日。期間は省略可）",
+        label="報酬 / 期間（例: 100 / 2日）",
         default="100",
         max_length=30,
-        placeholder=f"報酬は正解1人あたり 1 以上（上限なし。あなたのペリカ）。期間は最長7日、省略で{format_minutes(quizpay.USER_DEFAULT_MINUTES)}",
+        placeholder=f"正解1人ごとに、あなたが払う額（足りないと借金）。期間は最長7日、省略で{format_minutes(quizpay.USER_DEFAULT_MINUTES)}",
     )
     verdicts = verdicts_input()
 

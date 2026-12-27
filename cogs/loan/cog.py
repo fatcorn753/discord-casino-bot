@@ -287,7 +287,7 @@ class LoanCog(commands.Cog, ILoanButtonBridge):
                     await self._say(
                         guild,
                         loan,
-                        f"⚠️ 貸付 #{loan['id']} は延滞です。{ui.pelica(loan['collected'])}を回収しましたが、残り {ui.pelica(loan['left'])} があります。<@{loan['borrower_id']}> さんに入るお金から、自動で回収していきます。",
+                        f"⚠️ 貸付 #{loan['id']} は延滞です。{ui.pelica(loan['collected'])}を回収しましたが、残り {ui.pelica(loan['left'])} があります。<@{loan['borrower_id']}> さんに入るお金から、自動で回収していきます（帝愛への借金があれば、その返済が先です）。",
                     )
 
         await run_for_allowed_guilds(
