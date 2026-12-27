@@ -407,22 +407,23 @@ class ShopView(ui.OwnerView):
                 for i in owned
             ]
         )
+        paged = len(pages) > 1  # 多いときだけ、種類 → 品 の順に2段で選ぶ
         if pages:
             self.inv_page = min(self.inv_page, len(pages) - 1)
-            if len(pages) > 1:
-                page = ui.page_select(pages, self.inv_page, row=2)
+            if paged:
+                page = ui.page_select(pages, self.inv_page, row=0)
                 page.callback = self._on_inv_page
                 self.add_item(page)
             use = discord.ui.Select(
-                placeholder="身につける・使う景品を選ぶ" + (f"（{pages[self.inv_page][0]}）" if len(pages) > 1 else ""),
-                row=0,
+                placeholder=f"{pages[self.inv_page][0]} から選ぶ" if paged else "身につける・使う景品を選ぶ",
+                row=int(paged),
                 options=pages[self.inv_page][1],
             )
             use.callback = self._on_use
             self.add_item(use)
         unequip = discord.ui.Select(
             placeholder="外すものを選ぶ",
-            row=1,
+            row=1 + int(paged),
             options=[discord.SelectOption(label=name, value=value) for value, name in UNEQUIP_NAMES.items()],
         )
         unequip.callback = self._on_unequip

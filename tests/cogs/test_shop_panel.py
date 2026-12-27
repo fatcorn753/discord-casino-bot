@@ -297,12 +297,12 @@ def test_more_than_25_owned_items_are_all_reachable(cog, eco):
     eco.db.conn.commit()
     view = ShopView(cog, 1, 0, screen="inv")
     seen = []
-    for page in [o.value for o in select(view, 2).options]:
+    for page in [o.value for o in select(view, 0).options]:
         it = It(values=[page])
         run(view._on_inv_page(as_interaction(it)))
-        assert it.edits and 1 <= len(select(view, 0).options) <= 25
-        assert [o.value for o in select(view, 2).options if o.default] == [page]
-        seen += [o.value for o in select(view, 0).options]
+        assert it.edits and 1 <= len(select(view, 1).options) <= 25
+        assert [o.value for o in select(view, 0).options if o.default] == [page]
+        seen += [o.value for o in select(view, 1).options]
     assert sorted(seen) == sorted(i.id for i in owned)
 
 

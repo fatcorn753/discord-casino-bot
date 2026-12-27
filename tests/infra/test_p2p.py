@@ -920,3 +920,21 @@ def test_settle_loop_posts_the_teiai_auction_with_teiai_as_the_seller(cog, eco, 
     assert "帝愛" in text and "<@0>" not in text
     row = eco.p2p.p2p_active(mode="auction")[0]
     assert "🕴️ 帝愛" in p2p_cog.entry_text(row, "x") and "<@0>" not in p2p_cog.entry_text(row, "x")
+
+
+def test_sell_view_reaches_every_item_when_there_are_many(cog, eco):
+    """26 件目からの品も、種類を選べば出品できる（前は、切り捨てられて選べなかった）。"""
+    items = [i.id for i in shop.CATALOG if p2p.tradable(i.id)][:40]
+    for item_id in items:
+        give(eco, S, item_id)
+    view = p2p_cog.SellView(cog, S, G)
+    assert len(items) > 25 and sorted(o.value for _, page in view.pages for o in page) == sorted(
+        f"item:{i}" for i in items
+    )
+    last = len(view.pages) - 1
+    asyncio.run(view._on_page(as_interaction(_PickIt(S, str(last)))))
+    value = view.pages[last][1][0].value
+    asyncio.run(view._on_pick(as_interaction(_PickIt(S, value))))
+    assert view.target == value and view.page == last
+    asyncio.run(view._on_page(as_interaction(_PickIt(S, "0"))))
+    assert view.target is None  # 種類を変えたら、見えていない品を出品しない

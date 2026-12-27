@@ -178,14 +178,19 @@ class SellView(ui.OwnerView):
         self.clear_items()
         if not self.pages:
             return
-        if len(self.pages) > 1:
-            page = ui.page_select(self.pages, self.page, row=1)
+        paged = len(self.pages) > 1  # 多いときだけ、種類 → 品 の順に2段で選ぶ
+        if paged:
+            page = ui.page_select(self.pages, self.page, row=0)
             page.callback = self._on_page
             self.add_item(page)
         options = self.pages[self.page][1]
         for option in options:  # 選んだものを、選択肢に残して見せる
             option.default = option.value == self.target
-        select = discord.ui.Select(placeholder="出す品・馬を選ぶ", row=0, options=options)
+        select = discord.ui.Select(
+            placeholder=f"{self.pages[self.page][0]} から選ぶ" if paged else "出す品・馬を選ぶ",
+            row=int(paged),
+            options=options,
+        )
         select.callback = self._on_pick
         self.add_item(select)
         for label, mode in (("💴 定価で出す", "fixed"), ("🔨 競りに出す", "auction")):
