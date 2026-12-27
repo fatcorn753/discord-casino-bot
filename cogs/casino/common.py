@@ -11,6 +11,7 @@ from cogs.casino.texts import JACKPOT_ART, big_win_line, streak_line
 from cogs.shared import approval_guard, ui
 from cogs.shared.messages import format_notices
 from domain import features, missions, teiai
+from domain.games import jackpot
 from domain.games.rtplevel import MIN_BET as MIN_BET
 from domain.ports.contracts import PlayRecord
 from domain.ports.repos import IGuildRepo
@@ -151,7 +152,11 @@ def _begin_failure(res: BeginGameResult, bet: int, balance_factor: int, factor_r
             )
             return BeginFailure("ペリカが足りません", msg)
         case "balance":
-            msg = f"賭け金 {ui.pelica(bet)} に対して、残高は {ui.pelica(res.balance)} です。\n`/ペリカ デイリー` で6時間ごとにもらえます。"
+            top = f"いまの残高なら、**{ui.pelica(res.balance)}** まで賭けられます。\n" if res.balance >= MIN_BET else ""
+            msg = (
+                f"賭け金 {ui.pelica(bet)} に対して、残高は {ui.pelica(res.balance)} です。\n{top}"
+                "`/ペリカ デイリー` で6時間ごとにもらえます。`/地下 作業` なら、元手なしで稼げます。"
+            )
             return BeginFailure("ペリカが足りません", msg)
         case _:
             return BeginFailure(
@@ -253,16 +258,24 @@ def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_
         stats.append(f"借金: **{ui.pelica(debt)}**（収入の{int(teiai.REPAY_RATE * 100)}%が天引きで返済されます）")
     stats += ctx.notices  # 強制執行・種銭の一言
     if ctx.jackpot_pool and not ctx.jackpot_won:  # 当てたときは、上の演出で出す
-        stats.append(f"💰 共有ジャックポット: いま **{ui.pelica(ctx.jackpot_pool)}**")
+        stats.append(jackpot_line(ctx.jackpot_pool))
     head, tail = _celebration(ctx, net)
     if top and head:
         top.append("")
     return "\n".join(top + head + stats + tail)
 
 
-def result_color(bet: int, net: int, base: int) -> int:
-    """特大勝ち（賭け金の10倍以上の利益）は金色にして目立たせる。"""
-    return ui.GOLD if bet > 0 and net >= bet * 10 else base
+def jackpot_line(pool: int) -> str:
+    """いまの積み立て。まだ当たらない額のうちは、解放までの残りも出す。"""
+    line = f"💰 共有ジャックポット: いま **{ui.pelica(pool)}**"
+    if pool < jackpot.MIN_POOL:
+        line += f"（あと {ui.pelica(jackpot.MIN_POOL - pool)} で抽選スタート）"
+    return line
+
+
+def result_color(ctx: GameContext, net: int, base: int) -> int:
+    """特大勝ち（賭け金の10倍以上の利益）とジャックポットは、金色にして目立たせる。"""
+    return ui.GOLD if ctx.jackpot_won or (ctx.bet > 0 and net >= ctx.bet * 10) else base
 
 
 def _celebration(ctx: GameContext, net: int) -> tuple[list[str], list[str]]:

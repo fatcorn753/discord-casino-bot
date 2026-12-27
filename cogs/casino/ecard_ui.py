@@ -214,7 +214,7 @@ def _ai_result_embed(
     headline = "🎉 **勝利！！** 利根川を打ち破った！" if won else "💀 **敗北…** 帝愛の壁は厚い…"
     extra = f"{headline}\n*{quote}*\n\n**最終盤面**\n{_history_lines(rnd)}\n"
     body = result_lines(host_ctx, payout, net, extra=extra)
-    color = result_color(host_ctx.bet, net, ui.OK if won else ui.ERROR)
+    color = result_color(host_ctx, net, ui.OK if won else ui.ERROR)
     return ui.embed(game_title("🃏 Eカード（決着）", host_ctx), body, color)
 
 

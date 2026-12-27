@@ -126,7 +126,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         final = ui.embed(
             f"{title} — {signed(net)}ペリカ",
             result_lines(ctx, payout, net, body),
-            result_color(bet, net, ui.OK if net > 0 else (ui.INFO if net == 0 else ui.ERROR)),
+            result_color(ctx, net, ui.OK if net > 0 else (ui.INFO if net == 0 else ui.ERROR)),
         )
         await show(
             interaction,
@@ -178,7 +178,7 @@ async def play_roulette(
         final = ui.embed(
             f"{title} — {roulette_color_emoji(color)} **{result}**（{color}） {verdict}　{signed(net)}ペリカ",
             result_lines(ctx, payout, net, head.rstrip()),
-            result_color(bet, net, ui.OK if payout else ui.ERROR),
+            result_color(ctx, net, ui.OK if payout else ui.ERROR),
         )
         await show(
             interaction,

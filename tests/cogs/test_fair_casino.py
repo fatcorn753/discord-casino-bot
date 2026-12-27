@@ -4,6 +4,7 @@ import datetime
 
 import pytest
 
+from cogs.casino.common import jackpot_line
 from cogs.help.cog import page_embed
 from cogs.weekly.embeds import weekly_embed
 from domain import weekly
@@ -36,6 +37,33 @@ def test_odds_page_follows_the_real_level():
     for game in rtplevel.GAMES:
         assert f"{rtplevel.approx_rtp(game, 3) * 100:.1f}" in body()
     assert f"{rtplevel.approx_rtp('スロット', 1) * 100:.1f}" in body({"スロット": 1})
+
+
+def test_odds_page_never_claims_an_edge_the_house_does_not_have():
+    def body(levels):
+        return "".join(f.value or "" for f in page_embed("odds", levels=levels).fields)
+
+    assert "胴元が少し有利" in body({})
+    assert "胴元が少し有利" not in body({"スロット": 6})
+    assert "還元アップ中" in body({"スロット": 6})
+
+
+def test_jackpot_line_shows_the_way_to_unlock():
+    assert "あと 6,800ペリカ" in jackpot_line(jackpot.MIN_POOL - 6_800)
+    assert "あと" not in jackpot_line(jackpot.MIN_POOL)
+
+
+@pytest.mark.real_scope
+def test_other_servers_do_not_share_the_comp(tmp_path):
+    eco = open_repositories(str(tmp_path / "t.db"), strict=True)
+    for _ in range(weekly.MIN_PLAYS):
+        eco.for_guild(G).records.record_play(A, "コイン", 10, -10, MON)
+    other = eco.for_guild(G + 1)
+    before = other.wallet.balance(A)
+    res = other.records.weekly_award(WEEK)
+    assert res is not None
+    assert res["comps"] == []
+    assert other.wallet.balance(A) == before
 
 
 def test_comp_amount():
@@ -75,6 +103,9 @@ def test_comp_is_paid_once_by_wager_in_the_week(tmp_path):
     assert res["comps"] == [(A, weekly.COMP_BASE + 500), (C, weekly.COMP_BASE)]  # B は回数が足りない
     assert a.wallet.balance(A) == before[A] + weekly.COMP_BASE + 500
     assert a.wallet.balance(B) == before[B]
-    assert "遊んだお礼" in (weekly_embed(WEEK, res).description or "")
+    text = weekly_embed(WEEK, res).description or ""
+    assert "遊んだお礼" in text
+    assert f"<@{A}>・<@{C}>" in text
+    assert f"{weekly.COMP_BASE + 500:,}" not in text  # 額を並べると、賭けた量が分かってしまう
     assert a.records.weekly_award(WEEK) is None  # 二重には払わない
     assert a.wallet.balance(A) == before[A] + weekly.COMP_BASE + 500
