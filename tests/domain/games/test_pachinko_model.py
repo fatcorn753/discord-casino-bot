@@ -451,10 +451,10 @@ def test_the_script_is_chosen_per_spin_not_every_cue_every_time():
     assert all("全回転" in t for t in premium) and all("擬似連" in t for t in premium)  # プレミアムは、豪華
     assert len({next(x for x in ("波の予告", "魚群", "ロングリーチ") if x in t) for t in normal}) == 3
     assert (
-        len({next(x for x in ("ストーリー", "ダッシュ", "スーパーリーチ") if x in t) for t in superr}) == 3
+        len({next(x for x in ("つるはし", "トロッコ", "黒服リーチ") if x in t) for t in superr}) == 3
     )  # 発展は、毎回1つを選ぶ
     assert not any(
-        sum(x in t for x in ("ストーリー", "ダッシュ", "スーパーリーチ")) > 1 for t in superr
+        sum(x in t for x in ("つるはし", "トロッコ", "黒服リーチ")) > 1 for t in superr
     )  # 全部が流れることはない
 
 

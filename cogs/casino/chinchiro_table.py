@@ -33,7 +33,7 @@ def _call(table: ChinchiroTable) -> str:
     n = len(table.rolls.get(uid, []))  # この人の、いまが何回目か
     if hand.kind == rules.MENASHI:
         if not table.is_done(uid):
-            line = "ノーカン！ノーカン！ もう一度…！" if n == 1 else "ノーカン…！ 頼む…あと1回…！"
+            line = "まだだ…！ まだ2回ある…！" if n == 1 else "あと1回…！ 頼む…！"
         else:
             line = "目なし…確定…！ ククク…終わった…"
         return f"{who}「{line}」"

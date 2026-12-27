@@ -555,7 +555,7 @@ class ECardGameView(discord.ui.View):
             self.match.winner_uid = self.match.guest_uid
             payout = 0
             net = self.host_ctx.settle(0)
-            body = result_lines(self.host_ctx, payout, net)
+            body = f"*{TONEGAWA_LINES['timeout'][0]}*\n\n" + result_lines(self.host_ctx, payout, net)
         else:
             guest_lost = loser == self.guest_ctx.user_id
             win_ctx, lose_ctx = (self.host_ctx, self.guest_ctx) if guest_lost else (self.guest_ctx, self.host_ctx)
