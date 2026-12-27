@@ -54,6 +54,22 @@ def test_transfers_show_the_person_and_other_rows_are_kept():
     assert "送金 → <@42>" in lines[0] and "送金 ← <@7>" in lines[1] and "デイリーボーナス" in lines[2]
 
 
+def test_margin_interest_is_one_line_a_day_and_does_not_split_a_game():
+    memo = "帝愛の信用金利（空売り TEIO重工）担保から-"
+    rows = [
+        row(0, memo + "1,000", 3195, ts=1_090_000),  # 次の日
+        row(195, "払い戻し:コイン", 3195, ts=1_003_000),
+        row(0, memo + "10", 3000, ts=1_002_000),  # 賭けと払い戻しの間
+        row(-100, "賭け:コイン", 3000, ts=1_001_000),
+        row(0, memo + "10", 3100, ts=1_000_000),
+    ]
+    lines = format_history(rows)
+    assert len(lines) == 3
+    assert "担保から **-1,000**" in lines[0]
+    assert "コイン 賭100" in lines[1] and "**+95**" in lines[1]
+    assert "担保から **-20**" in lines[2] and "+0" not in "".join(lines)
+
+
 def test_consecutive_games_do_not_merge_and_limit_applies():
     rows = []
     for i in range(20):

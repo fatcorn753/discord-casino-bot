@@ -104,6 +104,9 @@ class MessageFormatter(IMessageFormatter):
                 case "transfer":
                     arrow = "→" if e.direction == "送" else "←"
                     text = f"送金 {arrow} <@{e.target_user_id}>"
+                case "interest":  # 手元の残高は動かないので、増減の欄は出さない
+                    lines.append(f"<t:{int(e.ts)}:d> 信用取引の金利（1日分）　担保から **{e.delta:+,}**")
+                    continue
                 case _:
                     text = _USER_ID.sub(r"<@\g<0>>", e.reason)  # 貸付などの記録は、相手がIDの数字で残っている
             lines.append(f"<t:{int(e.ts)}:d> <t:{int(e.ts)}:t> {text}　**{e.delta:+,}**　→ {e.balance_after:,}ペリカ")

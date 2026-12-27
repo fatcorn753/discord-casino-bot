@@ -383,8 +383,8 @@ class EconomyCog(commands.Cog):
 
     @group.command(name="履歴", description="最近の増減を表示（自分だけに見えます）")
     async def history(self, interaction: discord.Interaction):
-        # 1ゲームは複数の行なので、多めに読んでまとめる
-        rows = self._economy_svc.history(ui.guild_id_of(interaction), interaction.user.id, 60)
+        # 1ゲームは複数の行で、信用金利は建玉ごとに毎時1行増えるので、多めに読んでまとめる
+        rows = self._economy_svc.history(ui.guild_id_of(interaction), interaction.user.id, 500)
         await interaction.response.send_message(
             embed=embeds.history_embed(rows), ephemeral=True, allowed_mentions=discord.AllowedMentions.none()
         )

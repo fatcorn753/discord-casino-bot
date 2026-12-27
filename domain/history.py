@@ -3,18 +3,21 @@
 1回のゲームは、台帳では「賭け」「払い戻し」などの複数の行になる。画面では1ゲームを1行にまとめる。
 """
 
+import datetime
 import re
 from dataclasses import dataclass
 from typing import Any
 
 _GAME_ROWS = ("追加の賭け:", "払い戻し:", "保険券で半額返金:", "追加の支払い:", "返金:")
+_JST = datetime.timezone(datetime.timedelta(hours=9))
+_INTEREST_MEMO = re.compile(r"^帝愛の信用金利（.*担保から-([\d,]+)$")  # 担保から引いた記録（手元の残高は動かない）
 _TRANSFER = re.compile(r"^送金（(送|受)）[→←](\d+)$")
 
 
 @dataclass(frozen=True)
 class HistoryEntry:
     ts: float
-    kind: str  # "game" | "transfer" | "other"
+    kind: str  # "game" | "transfer" | "interest"（delta は担保から引かれた額）| "other"
     delta: int
     balance_after: int
     game: str | None = None
@@ -48,9 +51,32 @@ def _is_transfer_fee_row(r: dict[str, Any]) -> bool:
     return r.get("kind") == "transfer_fee" or r["reason"] == "送金手数料"
 
 
+def _interest_charge(r: dict[str, Any]) -> int | None:
+    """担保から引いた信用金利の記録なら、その額を返す。"""
+    m = _INTEREST_MEMO.match(r["reason"]) if r["delta"] == 0 else None
+    return int(m.group(1).replace(",", "")) if m else None
+
+
+def _interest_entries(rows_oldest_first: list[dict[str, Any]]) -> list[HistoryEntry]:
+    """信用金利の記録を、1日（JST）1件にまとめる。1時間ごとに1行増えるので、そのままでは履歴が埋まる。"""
+    days: dict[datetime.date, HistoryEntry] = {}
+    for r in rows_oldest_first:
+        charge = _interest_charge(r)
+        if charge is None:
+            continue
+        day = datetime.datetime.fromtimestamp(r["ts"], tz=_JST).date()
+        so_far = days[day].delta if day in days else 0
+        days[day] = HistoryEntry(
+            ts=r["ts"], kind="interest", delta=so_far - charge, balance_after=r["balance_after"], reason=r["reason"]
+        )
+    return list(days.values())
+
+
 def _entries_oldest_first(rows: list[dict[str, Any]]) -> list[HistoryEntry]:
     """台帳の行（古い順）を HistoryEntry の並びにする。"""
-    rows = [dict(r) for r in rows]  # sqlite3.Row なども dict にそろえ、.get で構造化列を読めるようにする
+    # sqlite3.Row なども dict にそろえ、.get で構造化列を読めるようにする。
+    # 信用金利の記録は除く（ゲームの賭けと払い戻しの間に入ると、1ゲームが2件に割れてしまう）
+    rows = [dict(r) for r in rows if _interest_charge(r) is None]
     out: list[HistoryEntry] = []
     i = 0
     while i < len(rows):
@@ -113,7 +139,10 @@ def _entries_oldest_first(rows: list[dict[str, Any]]) -> list[HistoryEntry]:
 
 def summarize_history(rows_newest_first: list[dict[str, Any]], limit: int = 12) -> list[HistoryEntry]:
     """新しい順の台帳の行から、1ゲーム1件にまとめたエントリ（新しい順）を返す。"""
-    grouped = _entries_oldest_first(list(reversed(rows_newest_first)))
+    rows = list(reversed(rows_newest_first))
+    grouped = _entries_oldest_first(rows)
+    if interest := _interest_entries(rows):
+        grouped = sorted([*grouped, *interest], key=lambda e: e.ts)
     return list(reversed(grouped))[:limit]
 
 
