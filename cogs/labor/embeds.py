@@ -166,7 +166,9 @@ def hire_embed(state: LaborState, note: str = "") -> discord.Embed:
     )
     e.add_field(
         name="🔁 自動更新",
-        value="**オン**\n切れたら、貯まった稼ぎから契約料を払う" if state["renew"] else "**オフ**\n切れたら、退職する",
+        value="**オン**\n切れたら、契約料を払って続ける（貯まった稼ぎから。足りない分は手元から）"
+        if state["renew"]
+        else "**オフ**\n切れたら、退職する",
         inline=True,
     )
     role_desc = {

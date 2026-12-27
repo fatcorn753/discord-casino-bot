@@ -331,7 +331,7 @@ def settle_plan(
 ) -> dict[str, Any]:
     """作業員の稼ぎと契約の決算（DB に触らない）。workers は [{id, kind, expires_at}]。
 
-    稼ぎに数える時間は、最後に数えてから（STOCK_HOURS まで）。契約が切れた人は、更新されても退職しても、
+    稼ぎに数える時間は、最後に数えてから STOCK_HOURS が過ぎるまで（満杯になったら止まる）。契約が切れた人は、更新されても退職しても、
     切れるまでの分だけ稼ぐ（切れてから いま までの無契約の隙間は、稼ぎに数えない）。
     - 自動更新オンで、契約料が払えれば、更新する（貯まった稼ぎから先に払い、足りなければ手元から）。新しい期限は、いまから CONTRACT_DAYS 日後
     - 払えない・オフなら、退職する
@@ -341,7 +341,8 @@ def settle_plan(
     """
     rng = rng or random.SystemRandom()
     hours = idle_hours(idle_at, now) if idle_at > 0 else 0.0
-    start = now - hours * 3600
+    start = idle_at if idle_at > 0 else now  # 貯まるのは最初の STOCK_HOURS だけ（満杯になったら止まる）
+    end = start + hours * 3600
     active = [w for w in workers if w["expires_at"] > now]
     expired = sorted((w for w in workers if w["expires_at"] <= now), key=lambda w: -CONTRACT_FEE[w["kind"]])
 
@@ -353,7 +354,7 @@ def settle_plan(
 
     def worked_hours(w):
         """この決算で稼ぎに数える、その人の時間。契約が切れた人は、切れるまでだけ（無契約の隙間 [expires_at, now] は数えない）。"""
-        return max(0.0, min(now, w["expires_at"]) - start) / 3600.0
+        return max(0.0, min(end, w["expires_at"]) - start) / 3600.0
 
     avail_pot = (
         pot + int(idle_rate(counts_of(active)) * hours + sum(WORKER_RATE[w["kind"]] * worked_hours(w) for w in expired))

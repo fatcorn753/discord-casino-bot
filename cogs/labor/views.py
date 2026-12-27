@@ -223,7 +223,7 @@ class LaborView(ui.OwnerView):
         self._svc.set_renew(self.guild_id, self.user_id, want, self._svc.clock.now_ts())
         await self._show(
             interaction,
-            "🔁 自動更新を **オン** にした。契約が切れたら、貯まった稼ぎから契約料を払います。"
+            "🔁 自動更新を **オン** にした。契約が切れたら、貯まった稼ぎから契約料を払います（足りない分は手元から）。"
             if want
             else "🔁 自動更新を **オフ** にした。契約が切れた作業員は、退職します。",
         )

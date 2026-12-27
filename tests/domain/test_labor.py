@@ -265,12 +265,12 @@ def test_workers_earn_while_idle_only_inside_the_contract(eco):
     assert s["rate"] == 2 and s["idle_pending"] == 4 and s["pot_total"] == 4
     assert eco.labor.labor_collect(U, T0 + 2 * H, DAY) == 4
     eco.labor.labor_collect(U, T0 + 2 * H, DAY)
-    # 100時間後: 契約は T0+24H で切れているので、数える窓（直近 STOCK_HOURS）は まるごと無契約の時間。稼ぎは 0
-    assert eco.labor.labor_collect(U, T0 + 100 * H, DAY) == 0
+    # 100時間後: 契約は T0+24H で切れている。稼ぎは、前に受け取った T0+2H から切れるまでの 22 時間分だけ
+    assert eco.labor.labor_collect(U, T0 + 100 * H, DAY) == 0  # 44 は、更新料の一部に充てられる
     s = eco.labor.labor_state(U, T0 + 100 * H, DAY)
-    assert s["earned_total"] == 4  # 無契約の時間は、稼ぎに足されない
+    assert s["earned_total"] == 4 + 44  # 無契約の時間は、稼ぎに足されない
     assert s["workers"] == 2  # 自動更新オンなら、契約は いまから更新される
-    assert eco.wallet.balance(U) == 5_000 - 800 + 4 - 800  # 更新料 2人分は、手元から引かれる
+    assert eco.wallet.balance(U) == 5_000 - 800 + 4 - (800 - 44)  # 更新料 2人分のうち、足りない分は手元から引かれる
 
 
 def test_idle_income_is_taxed_for_debt_and_counts_for_ranking(eco):
@@ -500,8 +500,8 @@ def test_renewal_fee_comes_from_balance_when_the_pot_is_empty(eco):
     eco.labor.labor_collect(U, now, DAY)
     assert eco.labor.labor_state(U, now, DAY)["excavator"] == 1
     assert eco.wallet.balance(U) == 5_000 - fee + int(
-        3.75 * 23
-    )  # 手元から契約料が引かれる。稼ぎは 契約内の23時間分（窓にかかる分）だけで、それが更新料に充てられる（#464）
+        3.75 * 24
+    )  # 手元から契約料が引かれる。稼ぎは 契約内の24時間分だけで、それが更新料に充てられる（#464）
     assert any(
         "契約の更新" in r["reason"] for r in eco.db.conn.execute("SELECT reason FROM ledger WHERE user_id=?", (U,))
     )
