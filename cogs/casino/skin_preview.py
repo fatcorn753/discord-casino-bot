@@ -74,6 +74,6 @@ def _dice(skin) -> tuple[str, str, int]:
     """ピンゾロを振ったところと、勝ったときの文。"""
     dice = (1, 1, 1)
     hand = rules.classify(dice)
-    line = f"1回目: {skin_dice_text(dice, skin)} **{hand.name}**{roll_comment(skin, hand.name)}"
+    line = f"1回目: {skin_dice_text(dice, skin)} **{hand.name}**{roll_comment(skin, hand)}"
     win = (skin.role_win or {}).get(rules.PINZORO) or skin.win_line
     return CHINCHIRO_TITLE, f"{line}\n{win}", ui.GOLD

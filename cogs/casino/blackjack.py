@@ -1,5 +1,6 @@
 """ブラックジャック。ヒット・スタンド・ダブルダウンをボタンで選ぶ。"""
 
+import asyncio
 import random
 
 import discord
@@ -11,9 +12,10 @@ from cogs.casino.common import (
     ReplayView,
     game_title,
     log_display_failure,
+    result_color,
     result_lines,
-    signed,
     start_game,
+    title_net,
 )
 from cogs.casino.texts import (
     BLACKJACK_FLAIR_BLACKJACK,
@@ -24,6 +26,12 @@ from cogs.casino.texts import (
     BLACKJACK_RESULT_TEXT as RESULT_TEXT,
 )
 from cogs.casino.texts import (
+    BLACKJACK_RULES as RULES,
+)
+from cogs.casino.texts import (
+    BLACKJACK_STEP_SECONDS as STEP,
+)
+from cogs.casino.texts import (
     BLACKJACK_TITLE as TITLE,
 )
 from cogs.shared import ui
@@ -32,6 +40,7 @@ from cogs.shared.messages import format_failure
 from domain.games import blackjack as rules
 
 RNG = random.SystemRandom()
+TIMEOUT = 90  # 操作を待つ秒数。過ぎたらスタンド
 
 
 def flair(res: str, g) -> str:
@@ -63,10 +72,11 @@ async def play_blackjack(interaction: discord.Interaction, deps: CasinoDeps, bet
 
 class BlackjackView(GameOwnerView):
     def __init__(self, ctx: GameContext, origin: discord.Interaction, game: rules.Game):
-        super().__init__(ctx, timeout=90)
+        super().__init__(ctx, timeout=TIMEOUT)
         self.origin = origin
         self.base_bet = ctx.bet
         self.game = game
+        self._timed_out = False
         self._final = None  # 精算した結果の表示。精算は一度きりなので、2回目以降はこれを返す
 
     def embed(self) -> discord.Embed:
@@ -81,7 +91,22 @@ class BlackjackView(GameOwnerView):
                 f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）",
             ]
         )
+        if len(g.player) == 2:
+            body += f"\n\n{RULES}\n⏱️ {TIMEOUT}秒操作がなければ、スタンドになります"
         return ui.embed(game_title(TITLE, self.ctx), body, ui.INFO)
+
+    def dealer_frames(self) -> list[discord.Embed]:
+        """結果の前に見せる、ディーラーの番のコマ。伏せ札をめくり、引いた札を1枚ずつ出す（最後の1枚は、結果の画面で出る）。"""
+        g = self.game
+        if rules.value(g.player) > 21:  # バーストは、その場で決着
+            return []
+        mine = f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）"
+        hands = [f"{rules.hand_text(g.dealer[:1])} `？`　伏せ札をめくる…"]
+        hands += [
+            f"{rules.hand_text(g.dealer[:n])}（**{rules.value(g.dealer[:n])}**）　もう1枚引く…"
+            for n in range(2, len(g.dealer))
+        ]
+        return [ui.embed(game_title(TITLE, self.ctx), f"**ディーラー**  {hand}\n{mine}", ui.DARK) for hand in hands]
 
     def replay_view(self) -> ReplayView:
         """結果の下に付ける「もう一度」ボタン（ダブルで増えた賭け金ではなく、最初の賭け金）。"""
@@ -113,10 +138,13 @@ class BlackjackView(GameOwnerView):
         text, color = RESULT_TEXT[res]
         if res == "win" and rules.value(g.dealer) > 21:
             text = "ディーラーがバースト！ 勝ち🎉"
+        elif res == "lose" and rules.is_blackjack(g.dealer):
+            text = "負け… ディーラーが最初の2枚で21（ブラックジャック）"
         skin = self.ctx.skin
         banner = [skin.banner] if skin and skin.banner and won else []  # 勝ち結果の見出し（変更品が持っていれば）
         body = "\n".join(
             [
+                *(["⏱️ 操作がなかったので、スタンドにしました。"] if self._timed_out else []),
                 *banner,
                 f"**ディーラー**  {rules.hand_text(g.dealer)}（**{rules.value(g.dealer)}**）",
                 f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）"
@@ -127,7 +155,8 @@ class BlackjackView(GameOwnerView):
         )
         if won and g.doubled:
             color = ui.GOLD
-        self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {signed(net)}ペリカ", body, color)
+        color = result_color(self.ctx, net, color)
+        self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {title_net(self.ctx, net)}", body, color)
         return self._final
 
     def settle_abandoned(self) -> None:
@@ -147,16 +176,33 @@ class BlackjackView(GameOwnerView):
     async def _after(self, interaction: discord.Interaction) -> None:
         if self.game.finished:
             self.stop()
-            await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
+            self.final_embed()  # 先に精算する。演出の途中でメッセージが消えても、結果は変わらない
+            frames = self.dealer_frames()
+            if not frames:
+                return await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
+            await ui.safe_edit_message(interaction, embed=frames[0], view=None)
+            await self._show_result(frames[1:])
         else:
             self.double_button.disabled = True  # ダブルは最初の判断のときだけ
             await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
+
+    async def _show_result(self, frames: list[discord.Embed]) -> None:
+        """残りのコマを順に見せて、結果を出す（もとのメッセージを書き換える）。精算は済んでいる。"""
+        try:
+            for frame in frames:
+                await asyncio.sleep(STEP)
+                await self.origin.edit_original_response(embed=frame, view=None)
+            await asyncio.sleep(STEP)
+            await self.origin.edit_original_response(embed=self.final_embed(), view=self.replay_view())
+        except discord.HTTPException as exc:
+            log_display_failure("ブラックジャック", "結果の表示", exc)
 
     async def _after_origin(self) -> None:
         """_after の、確認ボタンを挟んだあと版（もとのメッセージを書き換える）。"""
         if self.game.finished:
             self.stop()
-            await self.origin.edit_original_response(embed=self.final_embed(), view=self.replay_view())
+            self.final_embed()
+            await self._show_result(self.dealer_frames())
         else:
             self.double_button.disabled = True
             await self.origin.edit_original_response(embed=self.embed(), view=self)
@@ -222,6 +268,7 @@ class BlackjackView(GameOwnerView):
         """放置したらスタンド扱いで精算する。"""
         if self.ctx.done:
             return
+        self._timed_out = True
         self.game.stand()
         try:
             await self.origin.edit_original_response(embed=self.final_embed(), view=self.replay_view())

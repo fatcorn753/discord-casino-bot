@@ -286,7 +286,8 @@ def test_reveal_frames_hide_the_chain_count_until_it_ends():
     assert any("5連 達成" in t for t in texts)  # 5連は節目
     assert any("8連チャン" in t for t in texts[-2:])  # 表示しきれない分は、終わりにまとめて出す
     assert "連チャン終了" in texts[-1] and "+16倍" in texts[-1] and "好調" in texts[-1]
-    first_count = min(i for i, t in enumerate(texts) if "8連" in t)
+    assert "7連目" in "".join(texts) and "継続！ 8連目" in "".join(texts)  # 上限より先も、合計へ飛ばずに見せる
+    first_count = min(i for i, t in enumerate(texts) if "8連チャン" in t)
     assert first_count >= len(texts) - 2
     one, two = (
         play_pa.reveal_frames(pachinko.SpinInfo("", "", True, r, 0.1), rng=random.Random(1)) for r in ((10,), (10, 2))
@@ -297,7 +298,9 @@ def test_reveal_frames_hide_the_chain_count_until_it_ends():
     huge = play_pa.reveal_frames(pachinko.SpinInfo("", "", True, (30,) * 8, 0.1))
     assert "+240倍" in huge[-1].text and "伝説級" in huge[-1].text  # 200倍を超えても、そのまま出る
     long = play_pa.reveal_frames(pachinko.SpinInfo("", "", True, (2,) * 25, 0.1))
-    assert len(long) <= 2 * play_pa.SHOWN_ROUNDS + 3 and any("20連 突破" in f.text for f in long)
+    assert len(long) <= 2 * (play_pa.SHOWN_ROUNDS + play_pa.LATE_CHUNKS) + 3 and any(
+        "20連 突破" in f.text for f in long
+    )
 
 
 def test_reveal_colors_follow_the_size_of_the_win():
@@ -402,7 +405,7 @@ def test_reels_follow_the_rules_of_a_real_machine_in_every_script():
                         if r is None:
                             continue
                         if (
-                            "外れた" in frames[i].text
+                            "ハズレ" in frames[i].text
                         ):  # 復活演出: 左右が揃ったまま3つ目がずれて止まり、そのあと再回転して、最後に揃う
                             assert tier and r[0] == r[1] != r[2] and play_pa.SPINNING not in r and reach is not None
                             assert reels[i + 1] == r and "復活" in frames[i + 2].text and i + 3 == len(frames) - 1
@@ -477,7 +480,7 @@ def test_revival_scene_appears_only_in_hits_with_a_reach_and_more_often_for_high
     def share(tier, n=1500):
         return (
             sum(
-                "外れた"
+                "ハズレ"
                 in "\n".join(
                     f.text for f in play_pa.spin_frames(rng, hit_spin(tier), "1回転目", play_pa.Staging("", tier))
                 )
@@ -499,6 +502,39 @@ def test_revival_scene_appears_only_in_hits_with_a_reach_and_more_often_for_high
         for f in play_pa.spin_frames(rng, hit_spin(pachinko.PREMIUM), "1回転目", play_pa.Staging("", pachinko.PREMIUM)):
             lines.update(t for t, _ in play_pa.REVIVE_TEXT if f"**{t}**" in f.text)
     assert {"それでも!!!", "と、思っていたのか"} <= lines  # 台詞は、回ごとに選ぶ
+
+
+def test_the_miss_before_a_revival_looks_the_same_as_a_real_miss():
+    """復活の前の「外れ」は、本当の外れと同じ文字・色にする（違うと、その時点で当たりが分かってしまう）。"""
+    rng = random.Random(3)
+    miss = play_pa.spin_frames(
+        rng,
+        pachinko.SpinInfo("", pachinko.SUPER, False, (), 0.1),
+        "4回転目",
+        play_pa.Staging("", pachinko.SUPER),
+    )[-1]
+    fake = next(
+        f
+        for _ in range(200)
+        for f in play_pa.spin_frames(rng, hit_spin(pachinko.SUPER), "4回転目", play_pa.Staging("", pachinko.SUPER))
+        if "ハズレ" in f.text
+    )
+
+    def shape(frame):
+        return [line for line in frame.text.splitlines() if not line.startswith("┃")], frame.mood
+
+    assert shape(fake) == shape(miss)
+
+
+def test_nothing_is_shown_missing_after_the_last_hit():
+    """最後の当たりのあとに、外れるリーチで終わらせない。"""
+    hit = pachinko.SpinInfo("", pachinko.NORMAL, True, (2,), 0.1)
+    miss = pachinko.SpinInfo("", pachinko.NORMAL, False, (), 0.1)
+    for seed in range(20):
+        texts = [
+            f.text for f in play_pa.single_frames(random.Random(seed), pachinko.SetResult(3, (hit, miss, miss), 2))
+        ]
+        assert not any("2回転目" in t or "3回転目" in t for t in texts)
 
 
 def test_a_miss_never_gets_a_revival_scene():

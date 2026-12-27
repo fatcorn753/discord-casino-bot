@@ -73,7 +73,7 @@ class FakeSessions(ISessionGuard):
     def __init__(self) -> None:
         self.active: set[int] = set()
 
-    def try_start(self, user_id: int, now: float | None = None) -> str | None:
+    def try_start(self, user_id: int, now: float | None = None, label: str = "") -> str | None:
         if user_id in self.active:
             return "プレイ中"
         self.active.add(user_id)

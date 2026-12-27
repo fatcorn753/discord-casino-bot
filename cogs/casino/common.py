@@ -224,6 +224,11 @@ def signed(n: int) -> str:
     return f"+{n:,}" if n > 0 else f"{n:,}"
 
 
+def title_net(ctx: GameContext, net: int) -> str:
+    """結果の見出しに出す損益。ジャックポットを当てたら、その額も足す（見出しだけ小さい数字のままにしない）。"""
+    return f"{signed(net + ctx.jackpot_won)}ペリカ"
+
+
 def _event_lines(ctx: GameContext) -> list[str]:
     """突発イベントのボーナス／負け分軽減の行（#337, #449）。"""
     if not ctx.event_bonus:
@@ -252,13 +257,16 @@ def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_
     stats = event + [
         f"賭け金: **{ui.pelica(ctx.bet)}**",
         f"払い戻し: **{ui.pelica(payout + ctx.rtp_shift + ctx.insured_refund)}**",
-        f"損益: **{signed(net)}ペリカ**",
+        f"損益: **{signed(net)}ペリカ**"
+        + (f"（ジャックポット込み **{signed(net + ctx.jackpot_won)}ペリカ**）" if ctx.jackpot_won else ""),
         f"残高: **{ui.pelica(balance)}**",
     ]
     debt = ctx.deps.teiai.debt_of(ctx.guild_id, ctx.user_id)
     if debt:
         stats.append(f"借金: **{ui.pelica(debt)}**（収入の{int(teiai.REPAY_RATE * 100)}%が天引きで返済されます）")
     stats += ctx.notices  # 強制執行・種銭の一言
+    if balance < MIN_BET:  # もう賭けられない。次にできることを出す
+        stats.append("💡 `/ペリカ デイリー`（6時間ごと）か、元手のいらない `/地下 作業` で、また始められます")
     if ctx.jackpot_pool and not ctx.jackpot_won:  # 当てたときは、上の演出で出す
         stats.append(jackpot_line(ctx.jackpot_pool))
     head, tail = _celebration(ctx, net)
@@ -327,6 +335,8 @@ class ReplayView(ui.OwnerView):
         withheld = guild_id is not None and deps.teiai.status_of(guild_id, user_id) != teiai.KATAGI
         self.double_mult = (2.0 - teiai.REPAY_RATE) if withheld else 2.0
         self.double_bet = max(bet, int(bet * self.double_mult)) if withheld else bet * 2
+        # 結果を出した時点の残高。足りないボタンは押せなくする（押してから断らない）
+        self.balance = None if guild_id is None else deps.casino.balance_of(guild_id, user_id)
         self._refresh_labels()
 
     def _refresh_labels(self) -> None:
@@ -335,6 +345,11 @@ class ReplayView(ui.OwnerView):
             self.double.label = f"⏫ 倍にして（{self.double_bet:,}）"
         else:
             self.double.label = f"⏫ {self.double_mult:g}倍にして（{self.double_bet:,}）"
+        self.again.disabled = not self._can_afford(self.bet)
+        self.double.disabled = not self._can_afford(self.double_bet)
+
+    def _can_afford(self, bet: int) -> bool:
+        return self.balance is None or self.balance >= bet
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if not await super().interaction_check(interaction):

@@ -16,12 +16,19 @@ from cogs.casino.common import (
     game_title,
     is_display_lost,
     log_display_failure,
+    result_color,
     result_lines,
-    signed,
     start_game,
+    title_net,
 )
 from cogs.casino.texts import (
     CHINCHIRO_LOSE_LINE as LOSE_LINE,
+)
+from cogs.casino.texts import (
+    CHINCHIRO_ROLL_LINES as ROLL_LINES,
+)
+from cogs.casino.texts import (
+    CHINCHIRO_RULES as RULES,
 )
 from cogs.casino.texts import (
     CHINCHIRO_STEP_SECONDS as STEP,
@@ -39,13 +46,14 @@ from cogs.shared import ui
 from domain.games import chinchiro as rules
 
 RNG = random.SystemRandom()
+TIMEOUT = 60  # ボタンを待つ秒数。過ぎたら、代わりに振る
 
 
-def roll_comment(skin, hand_name: str) -> str:
+def roll_comment(skin, hand: rules.Hand) -> str:
     if skin is None:
         return ""
     if skin.roll_speaker:
-        return f"\u3000{skin.roll_speaker}「…{hand_name}」"
+        return f"\u3000{skin.roll_speaker}{ROLL_LINES[hand.kind]}"
     if skin.roll_mark:
         return f"\u3000{skin.roll_mark}"
     return ""
@@ -55,7 +63,7 @@ def _rolls_text(rolls: list, who: str, skin=None) -> str:
     lines = []
     for i, (dice, hand) in enumerate(rolls, 1):
         again = "　→ 振り直し" if hand.kind == rules.MENASHI and i < rules.MAX_ROLLS else ""
-        comment = roll_comment(skin, hand.name)  # 演出の変更品の実況
+        comment = roll_comment(skin, hand)  # 演出の変更品の実況
         lines.append(f"{i}回目: {skin_dice_text(dice, skin)} **{hand.name}**{again}{comment}")
     return f"**{who}**\n" + "\n".join(lines)
 
@@ -123,7 +131,7 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
 
 class ChinchiroView(GameOwnerView):
     def __init__(self, ctx: GameContext, origin: discord.Interaction, dealer_rolls: list):
-        super().__init__(ctx, timeout=60)
+        super().__init__(ctx, timeout=TIMEOUT)
         self.origin = origin
         self.base_bet = ctx.bet
         self.dealer_rolls = dealer_rolls
@@ -131,6 +139,7 @@ class ChinchiroView(GameOwnerView):
         self._busy = False
         self._roll_finished = asyncio.Event()  # 振りの演出が終わったことを、タイムアウト処理へ伝える
         self._roll_finished.set()
+        self._timed_out = False
         self._final = None  # 精算した結果の表示。精算は一度きりなので、2回目以降はこれを返す
 
     # --------------------------- 表示 --------------------------- #
@@ -148,6 +157,8 @@ class ChinchiroView(GameOwnerView):
                 else f"目なし…！ あと **{left}回** 振れる"
             )
             parts.append(f"ざわ…ざわ…\n{hint}")
+            if not self.player_rolls:
+                parts.append(f"{RULES}\n⏱️ {TIMEOUT}秒たつと、代わりに振ります")
         return ui.embed(game_title(TITLE, self.ctx), "\n\n".join(parts), ui.DARK)
 
     def replay_view(self) -> ReplayView:
@@ -204,11 +215,13 @@ class ChinchiroView(GameOwnerView):
                 _rolls_text(self.player_rolls, "あなた", skin)
                 if self.player_rolls
                 else "**あなた**\n時間切れ…（目なし扱い）",
+                *(["⏱️ 時間がたったので、代わりに振りました。"] if self._timed_out else []),
                 f"**{line}**{mult}",
                 result_lines(self.ctx, payout, net, skin_line=not skin_text),
             ]
         )
-        self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {signed(net)}ペリカ", body, color)
+        color = result_color(self.ctx, net, color)
+        self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {title_net(self.ctx, net)}", body, color)
         return self._final
 
     def settle_abandoned(self) -> None:
@@ -248,11 +261,18 @@ class ChinchiroView(GameOwnerView):
             self._roll_finished.set()
 
     async def on_timeout(self) -> None:
-        """振らずに放置したら、目なし扱いで精算する（賭け金を預かったままにしない）。"""
+        """振らずに放置したら、残りを代わりに振って精算する（賭け金を預かったままにしない）。
+        目なし扱いにすると、席を外しただけで、最弱の役で倍払いになってしまう。"""
         # 振りの演出中は、その結果が出るまで待ってから精算する（期限内に押された最後の一振りを目なし扱いで潰さない）
         await self._roll_finished.wait()
         if self.ctx.done:
             return
+        self._timed_out = True
+        while len(self.player_rolls) < rules.MAX_ROLLS and (
+            not self.player_rolls or self.player_rolls[-1][1].kind == rules.MENASHI
+        ):
+            dice = rules.roll_dice(RNG)
+            self.player_rolls.append((dice, rules.classify(dice)))
         try:
             await self.origin.edit_original_response(embed=self.final_embed(), view=self.replay_view())
         except discord.HTTPException as exc:

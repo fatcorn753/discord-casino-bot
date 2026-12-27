@@ -104,7 +104,7 @@ def test_chinchiro_timeout_does_not_discard_an_in_time_roll(bot, monkeypatch):
 
 
 def test_chinchiro_timeout_waits_for_roll_then_settles_with_the_recorded_roll(bot, monkeypatch):
-    """目なしの振り直し中にタイムアウトが来ても、その出目を記録したうえで精算する（#465）。"""
+    """目なしの振り直し中にタイムアウトが来ても、その出目を記録し、残りを代わりに振って精算する（#465）。"""
     real_sleep = asyncio.sleep
 
     async def _run() -> None:
@@ -123,8 +123,8 @@ def test_chinchiro_timeout_waits_for_roll_then_settles_with_the_recorded_roll(bo
 
         gate.release.set()
         await roll_task  # 目なしで残り回数があるので、_roll 自身は精算せず振り直し画面を出す
-        await timeout_task  # 待っていたタイムアウトが、記録された出目で精算する
-        assert ctx.done and len(view.player_rolls) == 1  # 振った出目が破棄されずに記録されている
+        await timeout_task  # 待っていたタイムアウトが、残り2回を代わりに振って精算する
+        assert ctx.done and len(view.player_rolls) == ch.MAX_ROLLS  # 振った出目も破棄されずに記録されている
         assert bot.repos.wallet.balance(1) == INITIAL_BALANCE - 300  # 目なし対「4の目」で負け
         assert_clean(bot)
 

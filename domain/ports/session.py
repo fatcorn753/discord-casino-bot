@@ -6,7 +6,7 @@ class ISessionGuard:
 
     cooldown: float
 
-    def try_start(self, user_id: int, now: float | None = None) -> str | None:
+    def try_start(self, user_id: int, now: float | None = None, label: str = "") -> str | None:
         raise NotImplementedError
 
     def end(self, user_id: int, now: float | None = None) -> None:

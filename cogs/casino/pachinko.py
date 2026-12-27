@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import math
 import random
 from dataclasses import dataclass, replace
 
@@ -17,8 +18,8 @@ from cogs.casino.common import (
     game_title,
     log_display_failure,
     result_lines,
-    signed,
     start_game,
+    title_net,
 )
 from cogs.casino.texts import (
     PACHINKO_BANNER as BANNER,
@@ -40,6 +41,9 @@ from cogs.casino.texts import (
 )
 from cogs.casino.texts import (
     PACHINKO_GRADES as GRADES,
+)
+from cogs.casino.texts import (
+    PACHINKO_LATE_CHUNKS as LATE_CHUNKS,
 )
 from cogs.casino.texts import (
     PACHINKO_MULTI_SHOWN_MISSES as MULTI_SHOWN_MISSES,
@@ -243,12 +247,20 @@ def _pseudo_cycles(
     return frames
 
 
-def _revive_frames(rng: random.Random, sym: str, full: bool = False, texts=REVIVE_TEXT) -> list:
+def _miss_frame(head: str, reels: tuple, skin) -> Frame:
+    """外れの出目。本当の外れと復活の前とで、同じコマにする（文字や色が違うと、復活が先に分かってしまう）。"""
+    return _text_frame(head, reels, "…**ハズレ**…" + (f"\n{skin.lose_line}" if skin else ""))
+
+
+def _revive_frames(
+    rng: random.Random, sym: str, full: bool = False, texts=REVIVE_TEXT, head: str = "", skin=None
+) -> list:
     """復活演出のコマ: 左右が揃ったまま、3つ目がずれて止まる（外れ）→ セリフ → 再回転（full なら全回転と名乗る）→ （呼び出し側が）出目。"""
     other = rng.choice([x for x in pachinko.REEL_SYMBOLS if x != sym])
     line, sub = rng.choice(texts)
     return [
-        _text_frame("", (sym, sym, other), "…**外れた**…", "blue"),
+        *push_frames(skin),  # 外れるリーチと同じく、出目の直前に PUSH を出す
+        _miss_frame(head, (sym, sym, other), skin),
         _text_frame("", (sym, sym, other), f"**{line}**", "red"),
         _text_frame(
             "🔥🔥 **復活！全回転！！** 🔥🔥\n" if full else "💥 **復活！！** 💥\n", (SPINNING,) * 3, sub, "gold"
@@ -343,7 +355,7 @@ def _spin_frames(
         if rng.random() < 0.5:
             frames.append(_text_frame("", (sym, sym, SPINNING), rng.choice(whispers), mood))
         if revive:
-            frames += _revive_frames(rng, sym, texts=revive_texts)
+            frames += _revive_frames(rng, sym, texts=revive_texts, head=head, skin=skin)
     else:
         frames.append(_text_frame(f"{title}\n", (sym, sym, SPINNING), sub, "red"))  # 発展
         if tier == pachinko.PREMIUM:
@@ -354,16 +366,17 @@ def _spin_frames(
             )
         if revive:  # スローのあと、いったん外れて、復活する
             frames.append(_text_frame("⚡ スローになった… ⚡\n", (sym, sym, SPINNING), "…ここで決まる…！", mood))
-            frames += _revive_frames(rng, sym, tier == pachinko.PREMIUM, revive_texts)
+            frames += _revive_frames(rng, sym, tier == pachinko.PREMIUM, revive_texts, head, skin)
         elif tier == pachinko.PREMIUM:
             frames.append(
                 _text_frame("🔥🔥 **全回転！！** 🔥🔥\n", (SPINNING,) * 3, "すべての絵柄が光る…！！", "gold")
             )  # 全回転のあとは、すぐ出目
         else:
             frames.append(_text_frame("⚡ スローになった… ⚡\n", (sym, sym, SPINNING), "…ここで決まる…！", mood))
-    frames += push_frames(skin)  # PUSH ボタン（当たりでも外れでも出す。ボタンで出目が変わらないようにする）
+    if not revive:  # 復活は、外れのコマの前で、もう出している
+        frames += push_frames(skin)  # PUSH ボタン（当たりでも外れでも出す。ボタンで出目が変わらないようにする）
     if not spin.hit:  # ⑤ 外れ: 3つ目がずれて止まる
-        frames.append(_text_frame(head, reels, "…**ハズレ**…" + (f"\n{skin.lose_line}" if skin else "")))
+        frames.append(_miss_frame(head, reels, skin))
         return frames
     frames.append(
         _text_frame(head, reels, skin.win_line if skin else "")
@@ -407,6 +420,16 @@ def _reveal_frames(
         frames.append(
             Frame(f"累計 **+{total}倍**\n{rng.choice(chain_wait)}", "red")
         )  # 毎回待つ（待ちの有無で、続くかを先に教えない）
+    rest = rounds[limit:]
+    size = max(1, math.ceil(len(rest) / LATE_CHUNKS))
+    for at in range(0, len(rest), size):  # 上限より先は、何連ぶんかをまとめて見せる（いきなり合計へ飛ばさない）
+        chunk = rest[at : at + size]
+        total += sum(chunk)
+        start, end = limit + at + 1, limit + at + len(chunk)
+        span = f"{start}連目" if start == end else f"{start}〜{end}連目"
+        gains = "・".join(f"+{r}倍" for r in chunk)
+        frames.append(Frame(f"# 🔥 継続！ {span} 🔥\n出玉 **{gains}**\n累計 **+{total}倍**", _size_mood(max(chunk))))
+        frames.append(Frame(f"累計 **+{total}倍**\n{rng.choice(chain_wait)}", "red"))
     if n > limit:
         title = "20連 突破！！！" if n >= 20 else ("10連 突破！！" if n >= 10 else f"{n}連チャン！！")
         frames.append(Frame(f"# 🎆🎆 {title} 🎆🎆\n合計 **{n}連**　累計 **+{spin.raw}倍**", "gold"))
@@ -452,8 +475,8 @@ def single_frames(rng: random.Random, result: pachinko.SetResult, skin=None) -> 
         scenes[index] = scene
         used += len(scene)
     shown_hits = len(scenes)
-    # 省いた当たりより後ろのガセは、順番が崩れるので見せない
-    last_hit = max(scenes) if shown_hits < len(hits) else result.starts
+    # 最後の当たりより後ろのガセは見せない（いちばん盛り上がったあとに、外れて終わらせない。省いた当たりとの順番も崩さない）
+    last_hit = max(scenes) if scenes else result.starts
     for index, spin in reach_misses(rng, result.spins, SHOWN_MISSES):  # 残りのコマで、ガセを混ぜる
         scene = spin_frames(rng, spin, f"{index}回転目", skin=skin)
         if index > last_hit or used + len(scene) > FRAME_BUDGET:
@@ -630,7 +653,9 @@ class PachinkoView(ReplayView):
         extra = next((n for n in EXTRA_SETS if n > sets), None)
         if extra is not None:
             button = discord.ui.Button(
-                label=f"🎰 ×{extra}連続（{per_bet * extra:,}）", style=discord.ButtonStyle.success
+                label=f"🎰 ×{extra}連続（{per_bet * extra:,}）",
+                style=discord.ButtonStyle.success,
+                disabled=not self._can_afford(per_bet * extra),
             )
             button.callback = self._make_extra(extra)
             self.add_item(button)
@@ -669,7 +694,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                 _log.warning(f"パチンコの記録に失敗: {exc!r}")
         top = top_round(results)
         body = result_body(ctx, results, sum(raw), net)
-        color = ui.GOLD if top >= 10 else (ui.OK if net > 0 else ui.ERROR)
+        color = ui.GOLD if top >= 10 or ctx.jackpot_won else (ui.OK if net > 0 else ui.ERROR)
         head = f"賭け金: **{ui.pelica(bet)}**" + (f" × {sets}セット" if sets > 1 else "") + "\n"
         frames = single_frames(RNG, results[0], ctx.skin) if sets == 1 else multi_frames(RNG, results, ctx.skin)
         legend = pachinko_legend(ctx.skin)  # 変更品の絵柄が、元のどれか（全コマの下に出す）
@@ -712,7 +737,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
             )
             view.origin = interaction
             await interaction.edit_original_response(
-                embed=_with_legend(ui.embed(f"{game_title(TITLE, ctx)} — {signed(net)}ペリカ", body, color), legend),
+                embed=_with_legend(ui.embed(f"{game_title(TITLE, ctx)} — {title_net(ctx, net)}", body, color), legend),
                 view=view,
             )
         except discord.HTTPException as exc:

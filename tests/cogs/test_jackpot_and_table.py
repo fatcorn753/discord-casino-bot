@@ -619,7 +619,7 @@ def test_table_skin_of_the_host_changes_title_dice_lines_but_not_the_payout(bot,
     assert eco.wallet.balance(1) - before[1] == win and eco.wallet.balance(2) - before[2] == -1_000  # 配当は同じ
     assert must(lobby.title).startswith(kuro.title_prefix) and kuro.start_line in must(lobby.description)
     assert must(rolling.title).startswith(kuro.title_prefix) and "⚫⚀" in must(rolling.description)
-    assert "黒服「…" in must(rolling.description)  # 1回振るごとの実況
+    assert "黒服「" in must(rolling.description)  # 1回振るごとの実況
     body = must(final.description)
     assert must(final.title).startswith(kuro.title_prefix) and "決着" in must(final.title)
     assert must(kuro.role_win)["arashi"] in body  # 勝った人: 自分の役の文
