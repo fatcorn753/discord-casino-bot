@@ -130,3 +130,70 @@ def test_poker_table_auto_falls_back_to_dealer_and_respects_cap(tmp_path):
         assert eco.wallet.balance(1) == bal_before
 
     asyncio.run(_run())
+
+
+def _two_player_table(turn_seconds: float = 30.0) -> engine.PokerTable:
+    bot = make_test_bot()
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    table = engine.PokerTable(
+        deps, host_id=1, buyin=1_000, total_hands=1, rng=random.Random(5), turn_seconds=turn_seconds
+    )
+    for uid in (1, 2):
+        bot.repos.for_guild(10).wallet.credit(uid, 5_000, "テスト")
+        ctx = begin_context(deps, 10, uid, f"P{uid}", 1_000, "ポーカー")
+        assert not isinstance(ctx, BeginFailure)
+        table.seats[uid], table.names[uid] = ctx, f"P{uid}"
+    return table
+
+
+def test_all_in_opens_the_board_street_by_street_without_the_result():
+    """プリフロップのオールインでも、場札を 0 → 3 → 4 枚と開いてから結果へ進む。途中のコマに、残りの札や勝者を出さない。"""
+    from cogs.casino import poker_ui
+
+    async def _run() -> None:
+        table = _two_player_table()
+        await table.start()
+        assert table.hand is not None
+        assert poker_ui.runout_embeds(table) == []  # 決着の前は、なにも出さない
+        for _ in range(2):
+            uid = table.hand.current_uid
+            assert uid is not None
+            assert await table.act(uid, "all_in" if table.hand.current_bet <= 100 else "check_call") is None
+        assert table.phase == engine.FINISHED and table.hand.runout_from == 0
+        texts = [e.description or "" for e in poker_ui.runout_embeds(table)]
+        assert [t.count("🂠") for t in texts] == [5, 2, 1]
+        assert rules.card_text(table.hand.board[4]) not in "".join(t.split("💰")[0] for t in texts)
+        assert not any("👑" in t or "勝利" in t for t in texts)
+        # 手札パネルの額は、勝ち分を足したあとの額
+        for uid in (1, 2):
+            assert f"{table.stacks[uid]:,}ペリカ" in (poker_ui.hand_embed(table, uid).description or "")
+
+    asyncio.run(_run())
+
+
+def test_the_deadline_on_screen_belongs_to_the_player_whose_turn_it_is():
+    """画面を描く時点で、いまの手番の締切が決まっている（最初の手番に締切が出ない・前の人の締切が残る、を防ぐ）。"""
+
+    async def _run() -> None:
+        table = _two_player_table()
+        seen: list[float | None] = []
+
+        async def listener(t: engine.PokerTable) -> None:
+            seen.append(t.turn_deadline)
+
+        table.add_listener(listener)
+        await table.start()
+        first = seen[-1]
+        assert first is not None
+        await asyncio.sleep(0.02)
+        assert table.hand is not None and table.hand.current_uid is not None
+        await table.act(table.hand.current_uid, "check_call")
+        assert seen[-1] is not None and seen[-1] > first
+        table._cancel_turn()
+
+    asyncio.run(_run())
+
+
+def test_hand_label_tells_apart_the_same_hand():
+    assert rules.hand_label(rules.best_hand([(13, 0), (13, 1), (9, 2), (4, 3), (2, 0)])) == "ワンペア・K"
+    assert rules.hand_label(rules.best_hand([(13, 0), (13, 1), (3, 2), (3, 3), (2, 0)])) == "ツーペア・K と 3"

@@ -126,6 +126,16 @@ def hand_name(rank_key: tuple[int, tuple[int, ...]]) -> str:
     return HAND_NAMES[cat]
 
 
+def hand_label(rank_key: tuple[int, tuple[int, ...]]) -> str:
+    """結果に出す役名。同じ役どうしの勝負が分かるように、役を作る数字を添える（例: ワンペア・K / ツーペア・K と 3）。"""
+    cat, tb = rank_key
+    name = hand_name(rank_key)
+    if name == "ロイヤルフラッシュ":
+        return name
+    ranks = tb[:2] if cat in (2, 6) else tb[:1]  # ツーペアとフルハウスは、数字が2つ
+    return f"{name}・{' と '.join(RANK_LABEL[r] for r in ranks)}"
+
+
 HAND_HINTS = (
     "役なし（いちばん大きい数字で勝負）",
     "同じ数字が2枚",
@@ -228,6 +238,9 @@ class PokerHand:
     turn_idx: int | None = None
     logs: list[str] = field(default_factory=list)
     summary: HandSummary | None = None
+    runout_from: int | None = (
+        None  # オールインで残りの場札を一気に開いたとき、その前に出ていた場札の枚数（1枚ずつ見せるのに使う）
+    )
 
     @property
     def street(self) -> str:
@@ -375,6 +388,7 @@ class PokerHand:
         if self.street_idx >= 3:
             self._finish(showdown=True)
             return
+        before = len(self.board)
         self.street_idx += 1
         deal_count = 3 if self.street_idx == 1 else 1
         for _ in range(deal_count):
@@ -387,13 +401,14 @@ class PokerHand:
         # 2人以上がまだ行動可能ならベッティング続行、1人以下ならランアウト
         can_act = [p for p in self._active_players() if not p.all_in]
         if len(can_act) <= 1:
-            self._runout_to_showdown()
+            self._runout_to_showdown(before)
             return
         self.turn_idx = self._next_actor_from(0)
         if self.turn_idx is None:
-            self._runout_to_showdown()
+            self._runout_to_showdown(before)
 
-    def _runout_to_showdown(self) -> None:
+    def _runout_to_showdown(self, before: int = 0) -> None:
+        self.runout_from = before
         while len(self.board) < 5:
             self.board.append(self.deck.pop())
         self.street_idx = 4
@@ -410,7 +425,7 @@ class PokerHand:
             for p in active:
                 sc = best_hand(list(p.hole) + self.board)
                 scores[p.uid] = sc
-                hand_labels[p.uid] = hand_name(sc)
+                hand_labels[p.uid] = hand_label(sc)
         pot_won, total_rake, all_winners = _distribute_pots(self.seats, self.players, scores, showdown)
         for uid, won in pot_won.items():
             payouts[uid] += won

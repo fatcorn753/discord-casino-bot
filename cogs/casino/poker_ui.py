@@ -1,5 +1,6 @@
 """テキサスホールデム卓（`/カジノ ポーカー`）の Discord 表示とボタン操作。"""
 
+import asyncio
 import logging
 
 import discord
@@ -7,12 +8,13 @@ import discord
 from cogs.casino import poker_engine as engine
 from cogs.casino.common import CasinoDeps, signed, start_game
 from cogs.casino.poker_engine import PokerTable
-from cogs.shared import ui
+from cogs.shared import approval_guard, ui
 from domain.games import poker as rules
 
 _log = logging.getLogger(__name__)
 
 TITLE = "🃏 テキサスホールデム"
+RUNOUT_SECONDS = 2.0  # オールインのあと、場札を開く間隔
 
 
 def _board_cards_large(board: list[rules.Card]) -> str:
@@ -96,6 +98,29 @@ def playing_embed(table: PokerTable) -> discord.Embed:
         e.add_field(name="📜 直近の動き", value=recent_logs, inline=False)
     e.set_footer(text="「🃏 手札を見る」で自分の2枚と現在の役を確認できます（自分だけに見えます）")
     return e
+
+
+def runout_embeds(table: PokerTable) -> list[discord.Embed]:
+    """オールインで残りの場札を開くときのコマ。手札を見せてから、フロップ・ターンと順に開く。最後の1枚は、結果の画面で開く。"""
+    hand = table.hand
+    if hand is None or not hand.finished or hand.runout_from is None:
+        return []
+    start = hand.runout_from
+    holes = "\n".join(
+        f"**{p.name}**　{rules.cards_text(p.hole)}" for p in (hand.players[u] for u in hand.seats) if not p.folded
+    )
+    embeds = []
+    for shown in [start, *(n for n in (3, 4) if n > start)]:
+        note = "💥 オールイン！ 手札を開いて、残りの場札をめくります…" if shown == start else "…次の1枚…"
+        embeds.append(
+            ui.embed(
+                f"{TITLE} — {_hand_tag(table)}・オールイン勝負",
+                f"### 🃏 場札\n# {_board_cards_large(hand.board[:shown])}\n"
+                f"💰 ポット: **{ui.pelica(hand.pot)}**\n\n{holes}\n\n{note}",
+                ui.GOLD,
+            )
+        )
+    return embeds
 
 
 def _hand_result_lines(table: PokerTable) -> list[str]:
@@ -229,7 +254,12 @@ class LobbyView(discord.ui.View):
             await ui.reply_warn(interaction, "席を立てませんでした。", title="操作できません")
             return
         if self._hand_messages is not None:
-            self._hand_messages.pop(interaction.user.id, None)
+            panel = self._hand_messages.pop(interaction.user.id, None)
+            if panel is not None:
+                try:
+                    await panel.edit(embed=ui.embed("🚪 席を立ちました", "バイインは全額戻っています。", ui.INFO))
+                except discord.HTTPException:
+                    pass
         await interaction.response.defer()
 
     @discord.ui.button(label="始める", emoji="▶️", style=discord.ButtonStyle.success)
@@ -275,6 +305,8 @@ def hand_embed(table: PokerTable, uid: int) -> discord.Embed:
         )
         e.set_footer(text="このメッセージは閉じずにそのままにしておくと便利です")
         return e
+    if table.phase == engine.FOLDED:
+        return ui.embed("🃏 あなたの手札", table.fold_reason or "卓を閉じました。", ui.INFO)
     if hand is None or uid not in hand.players:
         return ui.embed("🃏 あなたの手札", "現在は次の局を待っています。", ui.INFO)
     p = hand.players[uid]
@@ -287,6 +319,8 @@ def hand_embed(table: PokerTable, uid: int) -> discord.Embed:
     else:
         extra = f"\n💡 手札メモ: {rules.preflop_hint(p.hole)}"
     board_note = f"\n場札: {_board_cards_large(hand.board)}" if hand.board else ""
+    # 局が終わったら、勝った分を足したあとの額を出す（手の中の額は、賭けて減ったまま）
+    stack = table.stacks.get(uid, p.stack) if hand.finished else p.stack
     status_note = ""
     if table.phase == engine.FINISHED:
         status_note = "\n🏁 ゲーム終了（精算済み）"
@@ -295,7 +329,7 @@ def hand_embed(table: PokerTable, uid: int) -> discord.Embed:
     e = ui.embed(
         f"🃏 あなたの手札（{_hand_tag(table)}・自分だけに見えます）",
         f"# ` {rules.card_text(p.hole[0])} ` ` {rules.card_text(p.hole[1])} `{extra}{board_note}{status_note}\n"
-        f"持ちペリカ: **{ui.pelica(p.stack)}** ｜ この局の掛金計: **{p.total_bet:,}**",
+        f"持ちペリカ: **{ui.pelica(stack)}** ｜ この局の掛金計: **{p.total_bet:,}**",
         ui.INFO,
     )
     e.set_footer(text="場札や手札が変わると、この画面も自動で更新されます")
@@ -366,11 +400,49 @@ class PlayingView(discord.ui.View):
         await self._do_action(interaction, "fold")
 
     async def _do_action(self, interaction: discord.Interaction, action: str) -> None:
+        await interaction.response.defer()  # 先に応答する（オールインの演出は、応答の期限の3秒より長い）
         err = await self.table.act(interaction.user.id, action)
         if err is not None:
             await ui.reply_warn(interaction, err, title="操作できません")
-            return
-        await interaction.response.defer()
+
+
+class RematchView(discord.ui.View):
+    """決着のあとの「もう一度」。座っていた人が押すと、同じ条件でその人が新しい卓を立てる。"""
+
+    def __init__(self, table: PokerTable) -> None:
+        super().__init__(timeout=90)
+        self.table = table
+        self.message: discord.Message | None = None
+        self.again.label = f"同じ条件で、もう一度卓を立てる（{table.buyin:,}）"
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id not in self.table.seats:
+            await ui.reply_warn(interaction, "この卓に座っていた人だけが押せます。", title="操作できません")
+            return False
+        return await approval_guard.allow_component(
+            interaction,
+            self.table.deps.guild_repo,
+            self.table.deps.config,
+            title="使えません",
+            text="このサーバーでは、いまは遊べません。",
+        )
+
+    async def _close(self) -> None:
+        self.stop()
+        if self.message is not None:
+            try:
+                await self.message.edit(view=None)
+            except discord.HTTPException:
+                pass
+
+    @discord.ui.button(emoji="🔁", style=discord.ButtonStyle.primary)
+    async def again(self, interaction: discord.Interaction, _button: discord.ui.Button) -> None:
+        table = self.table
+        if await open_poker_table(interaction, table.deps, table.buyin, table.join_seconds, table.total_hands):
+            await self._close()
+
+    async def on_timeout(self) -> None:
+        await self._close()
 
 
 def table_view(
@@ -382,6 +454,8 @@ def table_view(
         return PlayingView(table, hand_messages)
     if table.phase == engine.BETWEEN_HANDS:
         return BetweenHandsView(table)
+    if table.phase == engine.FINISHED:
+        return RematchView(table)
     return None
 
 
@@ -401,10 +475,11 @@ async def open_poker_table(
     buyin: int,
     join_seconds: int | None = None,
     total_hands: int | None = None,
-) -> None:
+) -> bool:
+    """卓を立てる。立てられたら True（賭けられないときは、理由を返信して False）。"""
     got = await start_game(interaction, deps, buyin, "ポーカー")
     if got is None:
-        return
+        return False
     table = PokerTable(
         deps,
         interaction.user.id,
@@ -429,9 +504,19 @@ async def open_poker_table(
     except discord.HTTPException:
         pass
 
+    shown_runouts: set[int] = set()  # オールインの演出を見せた局
+
     async def _update(t: PokerTable) -> None:
         try:
-            await msg.edit(embed=table_embed(t), view=table_view(t, hand_messages))
+            if t.hand_num not in shown_runouts:
+                for embed in runout_embeds(t):
+                    shown_runouts.add(t.hand_num)
+                    await msg.edit(embed=embed, view=None)
+                    await asyncio.sleep(RUNOUT_SECONDS)
+            view = table_view(t, hand_messages)
+            if isinstance(view, RematchView):
+                view.message = msg
+            await msg.edit(embed=table_embed(t), view=view)
         except discord.HTTPException as exc:
             _log.warning("ポーカー卓メッセージ更新失敗: %r", exc)
         if hand_messages:
@@ -439,3 +524,4 @@ async def open_poker_table(
 
     table.add_listener(_update)
     table.schedule_start()
+    return True

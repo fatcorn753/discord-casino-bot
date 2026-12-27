@@ -190,8 +190,7 @@ class PokerTable:
                 self.stacks = dict.fromkeys(seat_ids, self.buyin)
                 self._start_hand_locked()
         self._cancel_lobby()
-        await self._notify()
-        self._schedule_after_notify()
+        await self._show_and_continue()
 
     async def next_hand(self) -> bool:
         """局間インターバル（BETWEEN_HANDS）から次の局へ進む。"""
@@ -200,9 +199,17 @@ class PokerTable:
                 return False
             self._cancel_turn()
             self._start_hand_locked()
+        await self._show_and_continue()
+        return True
+
+    async def _show_and_continue(self) -> None:
+        """画面を更新して、次の手番（または次の局）の時計を動かす。"""
+        hand = self.hand
+        human = self.phase == PLAYING and hand is not None and hand.current_uid not in (None, rules.DEALER_UID)
+        # 画面に出す締切は、描く前に決める（描いたあとに決めると、1つ前の手番の締切が出る）
+        self.turn_deadline = self.deps.casino.clock.now_ts() + self._turn_seconds if human else None
         await self._notify()
         self._schedule_after_notify()
-        return True
 
     def _schedule_after_notify(self) -> None:
         if self.phase == PLAYING:
@@ -246,8 +253,7 @@ class PokerTable:
             self.hand.act(rules.DEALER_UID, action, raise_to=raise_to)
             if self.hand.finished:
                 self._on_hand_finished_locked()
-        await self._notify()
-        self._schedule_after_notify()
+        await self._show_and_continue()
 
     async def _turn_timeout(self, uid: int) -> None:
         await asyncio.sleep(self._turn_seconds)
@@ -258,8 +264,7 @@ class PokerTable:
             self.hand.act(uid, action)
             if self.hand.finished:
                 self._on_hand_finished_locked()
-        await self._notify()
-        self._schedule_after_notify()
+        await self._show_and_continue()
 
     async def act(self, uid: int, action: str) -> str | None:
         """プレイヤーのアクションを処理する。失敗時は理由文字列、成功時は None。"""
@@ -273,8 +278,7 @@ class PokerTable:
                 return err
             if self.hand.finished:
                 self._on_hand_finished_locked()
-        await self._notify()
-        self._schedule_after_notify()
+        await self._show_and_continue()
         return None
 
     def _on_hand_finished_locked(self) -> None:
