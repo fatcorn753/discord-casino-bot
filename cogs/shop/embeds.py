@@ -74,6 +74,8 @@ def item_line(item, inv: dict[str, int], stock: ShopStockInfo | None = None) -> 
     line = f"{mark} `{item.price:>10,}`　{icon}{item.name}"
     if item.kind in (shop.CONSUMABLE, shop.RACING) and inv.get(item.id, 0) > 0:
         line += f"　（持っている: {inv[item.id]}）"
+    if item.kind == shop.MARKET:  # 値段は、そのときの売れ行きで動く
+        line += "　（値段は目安。買う前の確認に、いまの値段が出ます）"
     line += f"\n　　📦 {stock_text(stock)}" if stock else ""
     return line + (f"\n　　└ {item.desc}" if item.desc else "")
 

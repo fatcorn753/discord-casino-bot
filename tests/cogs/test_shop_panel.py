@@ -281,6 +281,10 @@ def test_shop_top_has_a_button_for_every_counter(cog):
     labels = {c.label for c in view.children if isinstance(c, discord.ui.Button)}
     for name, _kinds in TABS.values():
         assert name in labels or name.split(" ", 1)[1] in labels, name
+    for tab in TABS:  # ボタンがあるだけでなく、押した先の画面が作れる
+        it = It()
+        run(view._make_tab(tab)(as_interaction(it)))
+        assert it.edits[0]["embed"].fields, tab
 
 
 def test_more_than_25_owned_items_are_all_reachable(cog, eco):

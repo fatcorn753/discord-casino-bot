@@ -129,7 +129,8 @@ class ShopView(ui.OwnerView):
                         + (shop.label(i) if mixed else i.name)[:90],
                         value=i.id,
                         default=self.picked == ("shop", i.id),
-                        description=f"{i.price:,}ペリカ"
+                        description=("目安 " if i.kind == shop.MARKET else "")
+                        + f"{i.price:,}ペリカ"
                         + (f"　在庫 {st['stock']}/{st['max']}" if (st := stocks.get(i.id)) else "")
                         + (f"　{i.desc}" if i.desc else "")[:60],
                         emoji=i.mark or None,

@@ -46,6 +46,7 @@ SECTION_NAME: dict[str, str] = {
     shop.CARD_ICON: "🖼️ アイコン",
     shop.CONSUMABLE: "品ぞろえ（安い順）",
     shop.RACING: "品ぞろえ（安い順）",
+    shop.MARKET: "情報",
     shop.SKIN_DICE: "🎲 チンチロの演出",
     shop.SKIN_PACHINKO: "🌀 パチンコの演出",
     shop.SKIN_SLOT: "🎰 スロットの演出",
