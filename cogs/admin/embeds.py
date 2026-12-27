@@ -108,7 +108,7 @@ def rtp_table_embed(levels: dict, title: str) -> discord.Embed:
         lines.append(f"**{game}**　レベル **{level}**（{LEVEL_NAME[level]}）　還元率 約{shown:.1%}{extra}{mark}")
     e = ui.embed(title, "\n".join(lines), ui.INFO)
     e.set_footer(
-        text="レベル1〜6。3が標準。1段階で還元率が約4ポイント動きます。勝ち分だけが増減します（ユーザーには見せません）"
+        text="レベル1〜6。3が標準。1段階で還元率が約4ポイント動きます。勝ち分だけが増減します（/help の還元率のページにも反映されます）"
     )
     return e
 

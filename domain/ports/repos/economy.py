@@ -55,7 +55,7 @@ class IRecordRepo(IGuildScopedRepo):
     def weekly_champion_count(self, user_id: int) -> int:
         raise NotImplementedError
 
-    def weekly_award(self, week: str) -> WeeklyAward | None:
+    def weekly_award(self, week: str, utc_offset_hours: float = 9) -> WeeklyAward | None:
         raise NotImplementedError
 
     def backfill_weekly(self, utc_offset_hours: float = 9) -> int:

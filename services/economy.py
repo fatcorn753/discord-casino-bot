@@ -222,8 +222,8 @@ class EconomyService:
         self._records.for_guild(guild_id).set_weekly_announced(week)
 
     def weekly_award(self, guild_id: int, week: str) -> WeeklyAward | None:
-        """その週の王者に限定称号を贈り、順位を返す（発表済みなら None）。"""
-        return self._records.for_guild(guild_id).weekly_award(week)
+        """その週の王者に限定称号を、遊んだ人にお礼を贈り、順位を返す（発表済みなら None）。"""
+        return self._records.for_guild(guild_id).weekly_award(week, self.clock.offset_hours())
 
     def backfill_weekly(self) -> int:
         return self._records.backfill_weekly(self.clock.offset_hours())

@@ -81,6 +81,10 @@ weekly:
   min_plays: 5
   announce_top: 5
   check_minutes: 5
+  # 遊んだお礼（コンプ）。min_plays 以上遊んだ人に、勝ち負けに関係なく base + 賭けた額 × rate を渡す（cap まで）
+  comp_base: 300
+  comp_rate: 0.001
+  comp_cap: 3000
 
 p2p:
   fee_rate: 0.05

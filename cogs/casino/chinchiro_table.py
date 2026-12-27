@@ -10,7 +10,7 @@ import discord
 from cogs.casino import chinchiro_engine as engine
 from cogs.casino.chinchiro import roll_comment
 from cogs.casino.chinchiro_engine import ChinchiroTable
-from cogs.casino.common import BeginFailure, CasinoDeps, signed, start_game
+from cogs.casino.common import BeginFailure, CasinoDeps, jackpot_line, signed, start_game
 from cogs.casino.texts import CHINCHIRO_TITLE, skin_dice_text
 from cogs.shared import ui
 from domain.games import chinchiro as rules
@@ -185,7 +185,7 @@ def _jackpot_lines(seats) -> list[str]:
     ]
     pools = [c.jackpot_pool for c in seats if c.jackpot_pool]
     if pools and not lines:
-        lines.append(f"💰 共有ジャックポット: いま **{ui.pelica(pools[-1])}**")
+        lines.append(jackpot_line(pools[-1]))
     return lines
 
 

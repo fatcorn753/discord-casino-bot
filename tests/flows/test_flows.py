@@ -788,10 +788,14 @@ def test_help_is_short_and_has_a_page_per_category():
     assert [o.value for o in pick.options] == list(PAGES) and len(pick.options) <= 25
     assert all(o.description and len(o.description) <= 100 and len(o.label) <= 100 for o in pick.options)
     text = ""
+    odds_text = ""
     for key in PAGES:
         page = page_embed(key)
         body = must(page.description) + "".join(must(f.name) + must(f.value) for f in page.fields)
-        text += must(page.title) + body
+        if key == "odds":
+            odds_text = must(page.title) + body
+        else:
+            text += must(page.title) + body
         assert len(page) <= 6000 and len(page.fields) <= 25  # Discord の上限
         assert all(len(must(f.value)) <= 1024 and len(must(f.name)) <= 256 for f in page.fields)
         # 読みやすさ: 1ページは欄2〜5個、1欄は6行まで、1行は80文字まで（詰め込まない）
@@ -799,6 +803,7 @@ def test_help_is_short_and_has_a_page_per_category():
         for f in page.fields:
             lines = must(f.value).split("\n")
             assert len(lines) <= 6 and all(len(line) <= 80 for line in lines), (key, f.name)
+    assert "還元率" in odds_text  # 還元率は、専用のページだけに出す
     assert "7️⃣" in text and "還元率" not in text and "期待値" not in text and "借金" in text and "空売り" in text
     assert "共有ジャックポット" in text and "チンチロ卓" in text and "発掘品" in text
     admin = page_embed("admin")

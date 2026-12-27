@@ -5,9 +5,12 @@
 ページは、画面下の選択肢（label と summary が出る）から開く。
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from domain import stream
+from domain import events, stream, weekly
+from domain.games import jackpot, rtplevel
+from domain.games.chinchiro import TABLE_RAKE
 from domain.missions import COMPLETE_BONUS as MISSION_COMPLETE_BONUS
 from domain.p2p import PAIR_DAILY_LIMIT_FLOOR, PAIR_DAILY_LIMIT_RATE
 from domain.poll import RIG_COST as POLL_RIG_COST
@@ -41,6 +44,49 @@ class Page:
     sections: tuple[tuple[str, tuple[str, ...]], ...]  # (見出し, 行)
 
 
+ODDS = "odds"
+_ODDS_NOTE = {
+    "ルーレット": "（どの賭け方でも同じ）",
+    "ブラックジャック": "（17以上で止めた場合。打ち方で変わる）",
+}
+
+
+def odds_sections(levels: Mapping[str, int]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """還元率のページの欄。運営がレベルを変えたら、その数字で出す（公開している数字を、実際とずらさない）。"""
+    rtps = {g: rtplevel.approx_rtp(g, levels.get(g, rtplevel.DEFAULT_LEVEL)) for g in rtplevel.GAMES}
+    edge = (
+        "長く遊ぶと胴元が少し有利。短い勝負なら、誰でも大きく勝てる"
+        if all(r < 1 for r in rtps.values())
+        else "100を超えるゲームは、いま還元アップ中。平均でプレイヤーが有利"
+    )
+    return (
+        (
+            "🎰 100ペリカ賭けると、平均で戻る額",
+            tuple(f"{game} — 約 **{rtp * 100:.1f}**{_ODDS_NOTE.get(game, '')}" for game, rtp in rtps.items()),
+        ),
+        (
+            "➕ さらに戻るもの",
+            (
+                f"共有ジャックポット — 負けた額の{jackpot.SHARE * 100:g}%を積み立て、当てた人が総取り",
+                "積み立てが大きく育つと、平均でプレイヤーが有利になることもある",
+                f"遊んだお礼 — 週{weekly.MIN_PLAYS}回以上遊んだ人へ、毎週月曜に{weekly.COMP_BASE:,}＋賭けた額の{weekly.COMP_RATE * 100:g}%"
+                f"（最大{weekly.COMP_CAP:,}）",
+                f"突発イベント — 勝ち分が増え、負けも軽くなる（1回の賭け金{events.BET_CAP:,}までの分が対象）",
+                "借金があるときは、増えた分の一部が返済に回る",
+            ),
+        ),
+        (
+            "⚖️ 公平のしくみ",
+            (
+                "確率は全員同じ。勝っている人や負けている人で変えることはない",
+                edge,
+                "運営が還元率を変えることがある。そのときも全員同じで、この数字も変わる",
+                f"チンチロ卓は参加者どうしの勝負。場代は合計{TABLE_RAKE:.0%}",
+            ),
+        ),
+    )
+
+
 PAGES: dict[str, Page] = {
     "game": Page(
         "🎰 ゲーム",
@@ -72,16 +118,17 @@ PAGES: dict[str, Page] = {
                     "`ルーレット` — 色・偶奇・範囲は2〜3倍、数字ぴったりは36倍",
                     "`ポーカー` — 2〜6人テキサスホールデム（詳細は「🃏 ポーカー」へ）",
                     "`黒服狙撃` — 1on1心理戦（詳細は「🎯 黒服狙撃」へ）",
-                    "`eカード` — 皇帝＞市民＞奴隷の心理戦（対人2戦交代 / 利根川AI戦）",
+                    "`eカード` — 皇帝＞市民＞奴隷の心理戦（対人2戦交代 / 利根川AI戦・放置は棄権負け）",
                     "`黒札` — 全18枚の2〜4人序列心理戦（観戦対応・再起札・公開粛清あり・場代2%）",
                 ),
             ),
             (
                 "💰 共有ジャックポット",
                 (
-                    "負けた額の5%がサーバー共通のプールへ積み立てられる",
+                    f"負けた額の{jackpot.SHARE * 100:g}%がサーバー共通のプールへ積み立てられる",
                     "ゲーム精算のたびに抽選され、当たればプールを総取り",
                     "賭け金が大きいほど当たりやすい（1回の上限2%・1万ペリカ以上で解放）",
+                    "対人戦は当たる確率が控えめ（ポーカーは、その勝負で減った額で抽選）",
                 ),
             ),
             (
@@ -94,6 +141,13 @@ PAGES: dict[str, Page] = {
                 ),
             ),
         ),
+    ),
+    ODDS: Page(
+        "⚖️ 還元率と公平性",
+        "ゲームごとに平均でどれだけ戻るか・確率は全員同じ",
+        "⚖️ 還元率と公平性",
+        "どのゲームが、平均でどれだけ戻るかを公開しています。1回ごとの結果は運しだいです。",
+        odds_sections({}),
     ),
     "poker": Page(
         "🃏 ポーカー",
@@ -189,6 +243,7 @@ PAGES: dict[str, Page] = {
                 "📣 定期・突発イベント",
                 (
                     "毎週月曜0時に先週の稼ぎ上位5人を表彰（1位に👑週間王者・5回以上プレイ）",
+                    f"同じときに、週{weekly.MIN_PLAYS}回以上遊んだ人へ「遊んだお礼」（最大{weekly.COMP_CAP:,}ペリカ）",
                     "毎日1回（12時以降）、1ゲームが30分間「勝ち分増幅＋負け分軽減」になる突発イベント",
                     "`/イベント 予定` — 今日と明日のくじ・競馬・突発イベント時刻を確認",
                 ),

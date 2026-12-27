@@ -92,6 +92,7 @@ KIND_SPECS: dict[str, KindSpec] = {
     "gains_tax": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_DRAIN, "キャピタルゲイン税"),
     "gains_tax_memo": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_INTERNAL, "源泉徴収（メモ）"),
     "game_bet": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_DRAIN, "ゲームの賭け金"),
+    "casino_comp": KindSpec(CF_OPERATING, PL_REVENUE, FLOW_FAUCET, "遊んだお礼"),
     "game_bet_add": KindSpec(CF_OPERATING, PL_EXPENSE, FLOW_DRAIN, "追加の賭け"),
     "game_insurance": KindSpec(CF_OPERATING, PL_REVENUE, FLOW_FAUCET, "保険券の払戻"),
     "game_payout": KindSpec(CF_OPERATING, PL_REVENUE, FLOW_FAUCET, "ゲームの払戻"),

@@ -290,6 +290,9 @@ class WeeklySection(WeeklySectionContract):
     min_plays: int = Field(gt=0)
     announce_top: int = Field(gt=0)
     check_minutes: int = Field(gt=0)
+    comp_base: int = Field(ge=0)
+    comp_rate: float = Field(ge=0, lt=1)
+    comp_cap: int = Field(ge=0)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

@@ -11,6 +11,7 @@ from cogs.casino.texts import JACKPOT_ART, big_win_line, streak_line
 from cogs.shared import approval_guard, ui
 from cogs.shared.messages import format_notices
 from domain import features, missions, teiai
+from domain.games import jackpot
 from domain.games.rtplevel import MIN_BET as MIN_BET
 from domain.ports.contracts import PlayRecord
 from domain.ports.repos import IGuildRepo
@@ -81,6 +82,8 @@ class GameContext:
         rtp_kind: str | None = None,
         rtp_done: bool = False,
         event_payouts: Sequence[tuple[int, int]] | None = None,
+        jackpot_bet: int | None = None,
+        pvp: bool = False,
     ) -> int:
         """払い戻し総額で精算し、損益を返す。二重に呼んでも一度しか払わない。"""
         if self.done:
@@ -98,6 +101,8 @@ class GameContext:
             rtp_kind=rtp_kind,
             rtp_done=rtp_done,
             event_payouts=event_payouts,
+            jackpot_bet=jackpot_bet,
+            pvp=pvp,
             now=self.casino.clock.now(),
         )
         self.done = True
@@ -149,7 +154,11 @@ def _begin_failure(res: BeginGameResult, bet: int, balance_factor: int, factor_r
             )
             return BeginFailure("ペリカが足りません", msg)
         case "balance":
-            msg = f"賭け金 {ui.pelica(bet)} に対して、残高は {ui.pelica(res.balance)} です。\n`/ペリカ デイリー` で6時間ごとにもらえます。"
+            top = f"いまの残高なら、**{ui.pelica(res.balance)}** まで賭けられます。\n" if res.balance >= MIN_BET else ""
+            msg = (
+                f"賭け金 {ui.pelica(bet)} に対して、残高は {ui.pelica(res.balance)} です。\n{top}"
+                "`/ペリカ デイリー` で6時間ごとにもらえます。`/地下 作業` なら、元手なしで稼げます。"
+            )
             return BeginFailure("ペリカが足りません", msg)
         case _:
             return BeginFailure(
@@ -251,16 +260,24 @@ def result_lines(ctx: GameContext, payout: int, net: int, extra: str = "", skin_
         stats.append(f"借金: **{ui.pelica(debt)}**（収入の{int(teiai.REPAY_RATE * 100)}%が天引きで返済されます）")
     stats += ctx.notices  # 強制執行・種銭の一言
     if ctx.jackpot_pool and not ctx.jackpot_won:  # 当てたときは、上の演出で出す
-        stats.append(f"💰 共有ジャックポット: いま **{ui.pelica(ctx.jackpot_pool)}**")
+        stats.append(jackpot_line(ctx.jackpot_pool))
     head, tail = _celebration(ctx, net)
     if top and head:
         top.append("")
     return "\n".join(top + head + stats + tail)
 
 
-def result_color(bet: int, net: int, base: int) -> int:
-    """特大勝ち（賭け金の10倍以上の利益）は金色にして目立たせる。"""
-    return ui.GOLD if bet > 0 and net >= bet * 10 else base
+def jackpot_line(pool: int) -> str:
+    """いまの積み立て。まだ当たらない額のうちは、解放までの残りも出す。"""
+    line = f"💰 共有ジャックポット: いま **{ui.pelica(pool)}**"
+    if pool < jackpot.MIN_POOL:
+        line += f"（あと {ui.pelica(jackpot.MIN_POOL - pool)} で抽選スタート）"
+    return line
+
+
+def result_color(ctx: GameContext, net: int, base: int) -> int:
+    """特大勝ち（賭け金の10倍以上の利益）とジャックポットは、金色にして目立たせる。"""
+    return ui.GOLD if ctx.jackpot_won or (ctx.bet > 0 and net >= ctx.bet * 10) else base
 
 
 def _celebration(ctx: GameContext, net: int) -> tuple[list[str], list[str]]:
@@ -346,8 +363,21 @@ class ReplayView(ui.OwnerView):
                 log_display_failure("ボタンの片付け", "時間切れ", exc)
 
 
+def is_display_lost(error: BaseException) -> bool:
+    """盤面のメッセージが消えた・書き込めなくなった失敗か（Discord 側の障害や、二重応答などは含めない）。
+
+    利用者の操作（メッセージの削除・スレッドを閉じるなど）で起こせるので、返金すると、負けが見えたゲームを取り消す手段になる。
+    """
+    if isinstance(error, discord.NotFound | discord.Forbidden):
+        return True
+    return isinstance(error, discord.HTTPException) and error.code == THREAD_ARCHIVED
+
+
+THREAD_ARCHIVED = 50083  # Discord のエラーコード「Thread is archived」
+
+
 class GameOwnerView(ui.OwnerView):
-    """賭けた本人だけが押せるボタン。エラーや時間切れでも、賭け金を失わないようにする。"""
+    """賭けた本人だけが押せるボタン。エラーでは返金し、盤面が消えたときは settle_abandoned に任せる。"""
 
     def __init__(self, ctx: GameContext, timeout: float = 90):
         super().__init__(
@@ -357,12 +387,17 @@ class GameOwnerView(ui.OwnerView):
         )
         self.ctx = ctx
 
+    def settle_abandoned(self) -> None:
+        """盤面が消えたときに、放置と同じ扱いで精算する。何もしなければ返金になる。"""
+
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item[Any]) -> None:
         if isinstance(error, discord.NotFound) and error.code == 10062:
             _log.info(f"ゲーム中のボタン応答が3秒超過で失効しました（ゲームは続行）: {self.ctx.game}")
             return
         _log.warning(f"ゲーム中のエラー: {self.ctx.game}: {error!r}")
-        self.ctx.abort()  # 賭け金を返す
+        if is_display_lost(error) and not self.ctx.done:
+            self.settle_abandoned()
+        self.ctx.abort()  # 精算していなければ、賭け金を返す
         try:
             await ui.send_channel(
                 interaction.channel,

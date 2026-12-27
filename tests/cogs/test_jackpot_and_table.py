@@ -79,7 +79,7 @@ def test_a_hit_pays_the_whole_pool_once_and_resets_it(bot, monkeypatch):
         eco.wallet.balance(uid)
     with eco.db.tx():
         eco.db.conn.execute("INSERT INTO jackpot (guild_id, pool) VALUES (?, 50000)", (eco.escrow.guild_id,))
-    monkeypatch.setattr(jackpot, "draw", lambda rng, bet, pool: True)
+    monkeypatch.setattr(jackpot, "draw", lambda rng, bet, pool, **_: True)
     ctx = play(bot, 2, 1_000, 0)
     assert ctx.jackpot_won == 50_000 + int(1_000 * jackpot.SHARE) and ctx.jackpot_pool == 0
     assert eco.wallet.balance(2) == INITIAL_BALANCE - 1_000 + ctx.jackpot_won

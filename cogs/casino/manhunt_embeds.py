@@ -3,7 +3,7 @@
 import discord
 
 from cogs.casino import manhunt_engine as engine
-from cogs.casino.common import signed
+from cogs.casino.common import jackpot_line, signed
 from cogs.casino.manhunt_engine import ManhuntMatch
 from cogs.casino.texts import MANHUNT_END_REASON, MANHUNT_ROLE_LABEL, MANHUNT_TITLE
 from cogs.shared import ui
@@ -149,7 +149,7 @@ def _jackpot_lines(match: ManhuntMatch) -> list[str]:
     ]
     pools = [c.jackpot_pool for c in match.seats.values() if c.jackpot_pool]
     if pools and not lines:
-        lines.append(f"💰 共有ジャックポット: いま **{ui.pelica(pools[-1])}**")
+        lines.append(jackpot_line(pools[-1]))
     return lines
 
 

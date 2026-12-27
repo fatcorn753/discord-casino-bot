@@ -250,6 +250,9 @@ class WeeklySectionContract:
     min_plays: int
     announce_top: int
     check_minutes: int
+    comp_base: int
+    comp_rate: float
+    comp_cap: int
 
 
 @dataclass(frozen=True)

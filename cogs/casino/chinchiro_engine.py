@@ -297,7 +297,7 @@ class ChinchiroTable:
             ctx = self.seats[uid]
             zorome = payouts[uid] > self.bet and hands[uid].kind in (rules.PINZORO, rules.ARASHI)
             # 還元率の補正はかけない（ペリカは参加者の間で動く）
-            net = ctx.settle(payouts[uid], rtp_done=True, tags={"zorome"} if zorome else set())
+            net = ctx.settle(payouts[uid], rtp_done=True, tags={"zorome"} if zorome else set(), pvp=True)
             results.append(
                 SeatResult(uid, self.name_of(uid), self.rolls[uid], net, hands[uid].strength == best, list(ctx.notices))
             )
