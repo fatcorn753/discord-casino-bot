@@ -16,6 +16,7 @@ from cogs.casino.common import (
     ReplayView,
     begin_context,
     game_title,
+    is_display_lost,
     result_color,
     result_lines,
     signed,
@@ -163,7 +164,7 @@ def _board_embed(
     if not match.vs_ai and match.round_results:
         parts.append("\n**対戦スコア**\n" + "\n".join(match.round_results))
 
-    footer = "先攻→後攻の順にカードを伏せます（ターンごとに先攻・後攻が交代）"
+    footer = f"先攻→後攻の順に伏せます（ターンごとに交代）｜ {TURN_TIMEOUT:g}秒操作がないと、手番の人の棄権負け"
     emb = ui.embed(game_title("🃏 Eカード", host_ctx), "\n".join(parts), ui.INFO)
     emb.set_footer(text=footer)
     return emb
@@ -543,21 +544,42 @@ class ECardGameView(discord.ui.View):
                 view=self,
             )
 
+    def _forfeit(self) -> discord.Embed:
+        """手番の人の負けとして精算する。
+
+        返金にすると、時計で伏せ札を見たあとや負けが見えたあとに放置するだけで、賭けを取り消せてしまう。
+        """
+        loser = self.host_ctx.user_id if self.match.vs_ai else self.match.current.expected_uid
+        self.match.finished = True
+        if self.guest_ctx is None:
+            self.match.winner_uid = self.match.guest_uid
+            payout = 0
+            net = self.host_ctx.settle(0)
+            body = result_lines(self.host_ctx, payout, net)
+        else:
+            guest_lost = loser == self.guest_ctx.user_id
+            win_ctx, lose_ctx = (self.host_ctx, self.guest_ctx) if guest_lost else (self.guest_ctx, self.host_ctx)
+            self.match.winner_uid = win_ctx.user_id
+            payout = pvp_payout(self.host_ctx.bet)
+            net = win_ctx.settle(payout)
+            lose_ctx.settle(0)
+            win_name = _name_of(win_ctx.user_id, self.host_ctx, self.guest_ctx)
+            body = f"🏆 **{win_name} の不戦勝！** 獲得: **{ui.pelica(payout)}**（純損益 **{signed(net)}ペリカ**）"
+        name = _name_of(loser, self.host_ctx, self.guest_ctx) if loser is not None else "手番の人"
+        return ui.embed(
+            "🃏 Eカード（時間切れ）",
+            f"**{name}** が時間内にカードを伏せなかったため、棄権として決着しました。\n\n{body}",
+            ui.DARK,
+        )
+
     async def on_timeout(self) -> None:
         async with self.lock:
             if self.closed:
                 return
             self.closed = True
-            self._abort_all()
+            embed = self._forfeit()
         try:
-            await self.message.edit(
-                embed=ui.embed(
-                    "🃏 Eカード（時間切れ）",
-                    "一定時間操作がなかったため勝負を中止し、賭け金を全額返金しました。",
-                    ui.DARK,
-                ),
-                view=None,
-            )
+            await self.message.edit(embed=embed, view=None)
         except discord.HTTPException:
             pass
 
@@ -569,7 +591,10 @@ class ECardGameView(discord.ui.View):
         async with self.lock:
             if not self.closed:
                 self.closed = True
-                self._abort_all()
+                if self.match.vs_ai and is_display_lost(error):
+                    self._forfeit()  # 伏せ札を見たあとに盤面を消して、賭けを取り消すのを防ぐ
+                else:
+                    self._abort_all()
         self.stop()
         try:
             await ui.send_channel(

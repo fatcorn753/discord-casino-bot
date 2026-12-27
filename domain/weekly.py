@@ -42,6 +42,15 @@ def previous_week_id(day: datetime.date) -> str:
     return (week_start(day) - datetime.timedelta(days=7)).isoformat()
 
 
+def weeks_between(last: str, until: str) -> list[str]:
+    """last の次の週から until まで（両端は週の ID）を、古い順に。"""
+    day, end = datetime.date.fromisoformat(last), datetime.date.fromisoformat(until)
+    weeks = []
+    while (day := day + datetime.timedelta(days=7)) <= end:
+        weeks.append(day.isoformat())
+    return weeks
+
+
 def week_label(week: str) -> str:
     """\"2026-10-26\" -> \"10/26〜11/1\"。"""
     start = datetime.date.fromisoformat(week)

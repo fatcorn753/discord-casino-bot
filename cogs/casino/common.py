@@ -81,6 +81,7 @@ class GameContext:
         rtp_kind: str | None = None,
         rtp_done: bool = False,
         event_payouts: Sequence[tuple[int, int]] | None = None,
+        jackpot_bet: int | None = None,
     ) -> int:
         """払い戻し総額で精算し、損益を返す。二重に呼んでも一度しか払わない。"""
         if self.done:
@@ -98,6 +99,7 @@ class GameContext:
             rtp_kind=rtp_kind,
             rtp_done=rtp_done,
             event_payouts=event_payouts,
+            jackpot_bet=jackpot_bet,
             now=self.casino.clock.now(),
         )
         self.done = True
@@ -346,8 +348,21 @@ class ReplayView(ui.OwnerView):
                 log_display_failure("ボタンの片付け", "時間切れ", exc)
 
 
+def is_display_lost(error: BaseException) -> bool:
+    """盤面のメッセージが消えた・書き込めなくなった失敗か（Discord 側の障害や、二重応答などは含めない）。
+
+    利用者の操作（メッセージの削除・スレッドを閉じるなど）で起こせるので、返金すると、負けが見えたゲームを取り消す手段になる。
+    """
+    if isinstance(error, discord.NotFound | discord.Forbidden):
+        return True
+    return isinstance(error, discord.HTTPException) and error.code == THREAD_ARCHIVED
+
+
+THREAD_ARCHIVED = 50083  # Discord のエラーコード「Thread is archived」
+
+
 class GameOwnerView(ui.OwnerView):
-    """賭けた本人だけが押せるボタン。エラーや時間切れでも、賭け金を失わないようにする。"""
+    """賭けた本人だけが押せるボタン。エラーでは返金し、盤面が消えたときは settle_abandoned に任せる。"""
 
     def __init__(self, ctx: GameContext, timeout: float = 90):
         super().__init__(
@@ -357,12 +372,17 @@ class GameOwnerView(ui.OwnerView):
         )
         self.ctx = ctx
 
+    def settle_abandoned(self) -> None:
+        """盤面が消えたときに、放置と同じ扱いで精算する。何もしなければ返金になる。"""
+
     async def on_error(self, interaction: discord.Interaction, error: Exception, item: discord.ui.Item[Any]) -> None:
         if isinstance(error, discord.NotFound) and error.code == 10062:
             _log.info(f"ゲーム中のボタン応答が3秒超過で失効しました（ゲームは続行）: {self.ctx.game}")
             return
         _log.warning(f"ゲーム中のエラー: {self.ctx.game}: {error!r}")
-        self.ctx.abort()  # 賭け金を返す
+        if is_display_lost(error) and not self.ctx.done:
+            self.settle_abandoned()
+        self.ctx.abort()  # 精算していなければ、賭け金を返す
         try:
             await ui.send_channel(
                 interaction.channel,

@@ -1,7 +1,7 @@
 """週間ランキングの自動発表。毎週月曜0時（設定の時差）に、先週の稼ぎ1位へ限定称号を贈り、結果を投稿する。
 
 発表の場所は、ランキング掲示をしているチャンネル。無ければサーバーのシステムチャンネル。
-Bot が止まっていて月曜0時を逃しても、次に起動したときに1回だけ発表する（二重には発表しない）。
+Bot が止まっていて月曜0時を逃しても、次に起動したときに、まだの週を古い順に1回ずつ発表する（二重には発表しない）。
 """
 
 import logging
@@ -75,8 +75,10 @@ class WeeklyCog(commands.Cog):
             if last is None:
                 # 初めて動いたときは、先週までを発表済みとして、次の月曜から発表する
                 self._economy_svc.set_weekly_announced(guild.id, prev_week)
-            elif last < prev_week:
-                await self.announce(guild, prev_week)
+            else:
+                # 何週も止まっていたときも、間の週の王者とお礼を落とさない（誰も遊んでいない週は投稿しない）
+                for week in weekly.weeks_between(last, prev_week):
+                    await self.announce(guild, week)
 
         await run_for_allowed_guilds(
             self.bot,

@@ -130,6 +130,10 @@ class BlackjackView(GameOwnerView):
         self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {signed(net)}ペリカ", body, color)
         return self._final
 
+    def settle_abandoned(self) -> None:
+        self.game.stand()
+        self.final_embed()
+
     async def _guard(self, interaction: discord.Interaction) -> bool:
         """ほぼ同時に2回押されたり、精算済みのゲームに押されたときは、何もしない。"""
         if self.ctx.done or self.game.finished:

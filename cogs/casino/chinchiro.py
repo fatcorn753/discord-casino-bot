@@ -14,6 +14,7 @@ from cogs.casino.common import (
     GameOwnerView,
     ReplayView,
     game_title,
+    is_display_lost,
     log_display_failure,
     result_lines,
     signed,
@@ -108,7 +109,10 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
         view = ChinchiroView(ctx, interaction, dealer_rolls)
         await asyncio.sleep(STEP)
         await interaction.edit_original_response(embed=view.embed(), view=view)
-    except discord.NotFound:
+    except discord.HTTPException as exc:
+        if not is_display_lost(exc):
+            ctx.abort()
+            raise
         # 親の出目が見えたあとにメッセージを消して、賭けや倍払いを無かったことにするのを防ぐ（目なしで振ったものとして精算）
         payout, extra = rules.payout(bet, rules.compare(rules.Hand(rules.MENASHI), dealer_rolls[-1][1]))
         ctx.settle(payout, penalty=extra)
@@ -206,6 +210,9 @@ class ChinchiroView(GameOwnerView):
         )
         self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {signed(net)}ペリカ", body, color)
         return self._final
+
+    def settle_abandoned(self) -> None:
+        self.final_embed()
 
     # --------------------------- 操作 --------------------------- #
     @discord.ui.button(label="🎲 サイコロを振る", style=discord.ButtonStyle.danger)

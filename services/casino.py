@@ -141,9 +141,13 @@ class CasinoService:
         rtp_kind: str | None = None,
         rtp_done: bool = False,
         event_payouts: Sequence[tuple[int, int]] | None = None,
+        jackpot_bet: int | None = None,
         now: datetime.datetime | None = None,
     ) -> SettleGameResult:
-        """RTP・突発イベント補正を適用して預かり金を精算し、通知とミッション/連勝記録を更新する。"""
+        """RTP・突発イベント補正を適用して預かり金を精算し、通知とミッション/連勝記録を更新する。
+
+        jackpot_bet は、ジャックポットの抽選に使う額（省略時は bet）。預けた額と実際に失う額が違うゲームで渡す。
+        """
         rtp_repo = self._rtp.for_guild(guild_id)
         escrow_repo = self._escrow.for_guild(guild_id)
         event_repo = self._events.for_guild(guild_id)
@@ -207,7 +211,7 @@ class CasinoService:
             ev_result = record_repo.record_play(user_id, game, bet, net, current_now.date(), tags)
         except Exception:
             _log.exception("連勝・ミッションの記録に失敗: %s", game)
-        won, pool = self._draw_jackpot(escrow_repo, user_id, bet)
+        won, pool = self._draw_jackpot(escrow_repo, user_id, bet if jackpot_bet is None else jackpot_bet)
         return SettleGameResult(
             duplicate=False,
             net=net,
