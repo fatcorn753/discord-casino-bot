@@ -304,7 +304,7 @@ class PokerTable:
             try:
                 # 持ち込み額で抽選すると、大金を持ち込んですぐ降りるだけで、ジャックポットを安く引けてしまう
                 lost = max(0, ctx.bet - payout)
-                ctx.settle(payout, rtp_done=True, tags=self.tags.get(uid, set()), jackpot_bet=lost)
+                ctx.settle(payout, rtp_done=True, tags=self.tags.get(uid, set()), jackpot_bet=lost, pvp=True)
             except Exception:
                 # 1席の精算失敗で、残りの参加者のエスクロー・セッションが解放されないままにしない
                 _log.exception("ポーカーの精算に失敗しました: user_id=%s", uid)

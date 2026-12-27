@@ -142,11 +142,13 @@ class CasinoService:
         rtp_done: bool = False,
         event_payouts: Sequence[tuple[int, int]] | None = None,
         jackpot_bet: int | None = None,
+        pvp: bool = False,
         now: datetime.datetime | None = None,
     ) -> SettleGameResult:
         """RTP・突発イベント補正を適用して預かり金を精算し、通知とミッション/連勝記録を更新する。
 
         jackpot_bet は、ジャックポットの抽選に使う額（省略時は bet）。預けた額と実際に失う額が違うゲームで渡す。
+        pvp は、ペリカが参加者の間で動くゲーム（抽選の期待値を場代より小さく抑える）。
         """
         rtp_repo = self._rtp.for_guild(guild_id)
         escrow_repo = self._escrow.for_guild(guild_id)
@@ -211,7 +213,7 @@ class CasinoService:
             ev_result = record_repo.record_play(user_id, game, bet, net, current_now.date(), tags)
         except Exception:
             _log.exception("連勝・ミッションの記録に失敗: %s", game)
-        won, pool = self._draw_jackpot(escrow_repo, user_id, bet if jackpot_bet is None else jackpot_bet)
+        won, pool = self._draw_jackpot(escrow_repo, user_id, bet if jackpot_bet is None else jackpot_bet, pvp)
         return SettleGameResult(
             duplicate=False,
             net=net,
@@ -227,11 +229,11 @@ class CasinoService:
             jackpot_pool=pool,
         )
 
-    def _draw_jackpot(self, escrow_repo: IEscrowRepo, user_id: int, bet: int) -> tuple[int, int]:
+    def _draw_jackpot(self, escrow_repo: IEscrowRepo, user_id: int, bet: int, pvp: bool = False) -> tuple[int, int]:
         """共有ジャックポットの抽選。(当てた額, 抽選のあとの積み立て)。失敗しても、精算そのものは済んでいる。"""
         try:
             pool = escrow_repo.jackpot_pool()
-            if jackpot.draw(self._rng, bet, pool):
+            if jackpot.draw(self._rng, bet, pool, pvp=pvp):
                 return escrow_repo.jackpot_claim(user_id), escrow_repo.jackpot_pool()
             return 0, pool
         except Exception:

@@ -301,6 +301,7 @@ class JackpotSection(JackpotContract):
     scale: int = Field(gt=0)
     max_chance: float = Field(gt=0, le=1)
     min_pool: int = Field(ge=0)
+    pvp_return: float = Field(gt=0, lt=1)
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

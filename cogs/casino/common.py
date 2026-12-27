@@ -83,6 +83,7 @@ class GameContext:
         rtp_done: bool = False,
         event_payouts: Sequence[tuple[int, int]] | None = None,
         jackpot_bet: int | None = None,
+        pvp: bool = False,
     ) -> int:
         """払い戻し総額で精算し、損益を返す。二重に呼んでも一度しか払わない。"""
         if self.done:
@@ -101,6 +102,7 @@ class GameContext:
             rtp_done=rtp_done,
             event_payouts=event_payouts,
             jackpot_bet=jackpot_bet,
+            pvp=pvp,
             now=self.casino.clock.now(),
         )
         self.done = True

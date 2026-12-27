@@ -11,7 +11,7 @@ import pytest
 
 from cogs.casino import blackjack, chinchiro, common, ecard_ui, poker_engine
 from domain import weekly
-from domain.games import jackpot
+from domain.games import ecard, jackpot, kurofuda, manhunt, poker
 from domain.games.ecard import EMPEROR, SIDE_SLAVE, TONEGAWA_UID, ECardMatch, pvp_payout
 from infra.clock import ConfigClock
 from infra.db.repositories import open_repositories
@@ -154,7 +154,7 @@ def test_chinchiro_dealer_roll_cannot_be_cancelled(env, monkeypatch, error, refu
 
 def test_poker_jackpot_uses_the_lost_amount(env, monkeypatch):
     seen = []
-    monkeypatch.setattr(jackpot, "draw", lambda rng, bet, pool: seen.append(bet) or False)
+    monkeypatch.setattr(jackpot, "draw", lambda rng, bet, pool, pvp: seen.append(bet) or False)
     table = SimpleNamespace(
         _cancel_turn=lambda: None,
         seats={A: _begin(env, A, "ポーカー", 6000), B: _begin(env, B, "ポーカー", 6000)},
@@ -169,3 +169,26 @@ def test_poker_jackpot_uses_the_lost_amount(env, monkeypatch):
 def test_missed_weeks_are_listed_oldest_first():
     assert weekly.weeks_between("2026-12-07", "2026-12-28") == ["2026-12-14", "2026-12-21", "2026-12-28"]
     assert weekly.weeks_between("2026-12-28", "2026-12-28") == []
+
+
+def test_colluding_pvp_players_cannot_profit_from_the_jackpot():
+    """勝ち負けを回せば費用は場代だけなので、抽選の期待値はどの対人戦の場代よりも小さいこと。"""
+    rake = min(ecard.PVP_RAKE, kurofuda.RAKE, manhunt.RAKE / 2, poker.TABLE_RAKE, chinchiro.rules.TABLE_RAKE)
+    for pool in (jackpot.MIN_POOL, 30_000, 1_000_000):
+        for bet in (100, 6_000, 500_000):
+            assert jackpot.chance(bet, pool, pvp=True) * pool < bet * rake
+            assert jackpot.chance(bet, pool, pvp=True) <= jackpot.chance(bet, pool)
+
+
+def test_table_games_draw_as_pvp(env, monkeypatch):
+    seen = []
+    monkeypatch.setattr(jackpot, "draw", lambda rng, bet, pool, pvp: seen.append(pvp) or False)
+
+    async def run():
+        view, _ = _ecard(env, guest=True)
+        await view.on_timeout()
+        view, _ = _ecard(env)
+        await view.on_timeout()
+
+    asyncio.run(run())
+    assert seen == [True, True, False]  # 対人の2人と、利根川AI戦の1人

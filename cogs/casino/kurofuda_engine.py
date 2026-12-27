@@ -169,7 +169,7 @@ class KurofudaMatch:
         for uid, ctx in self.seats.items():
             got = payouts.get(uid, 0)
             tags = {"interrogation_hit"} if uid in self.game.interrogation_hits else set()
-            net = ctx.settle(got, tags=tags)
+            net = ctx.settle(got, tags=tags, pvp=True)
             results.append(PlayerResult(uid, self.name_of(uid), got, net, uid in winners, list(ctx.notices)))
         self.results = results
 

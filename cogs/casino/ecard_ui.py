@@ -335,12 +335,12 @@ class ECardGameView(discord.ui.View):
             return _pvp_result_embed(self.host_ctx, self.guest_ctx, self.match, 0)
         payout = pvp_payout(self.host_ctx.bet)
         if self.match.winner_uid == self.host_ctx.user_id:
-            self.host_ctx.settle(payout, tags={"ecard_slave"})
-            self.guest_ctx.settle(0)
+            self.host_ctx.settle(payout, tags={"ecard_slave"}, pvp=True)
+            self.guest_ctx.settle(0, pvp=True)
         else:
-            self.host_ctx.settle(0)
+            self.host_ctx.settle(0, pvp=True)
             # 対人は1勝1敗が引き分けなので、勝者は必ず奴隷側で1勝している
-            self.guest_ctx.settle(payout, tags={"ecard_slave"})
+            self.guest_ctx.settle(payout, tags={"ecard_slave"}, pvp=True)
         return _pvp_result_embed(self.host_ctx, self.guest_ctx, self.match, payout)
 
     async def _finish(self, interaction: discord.Interaction) -> None:
@@ -561,8 +561,8 @@ class ECardGameView(discord.ui.View):
             win_ctx, lose_ctx = (self.host_ctx, self.guest_ctx) if guest_lost else (self.guest_ctx, self.host_ctx)
             self.match.winner_uid = win_ctx.user_id
             payout = pvp_payout(self.host_ctx.bet)
-            net = win_ctx.settle(payout)
-            lose_ctx.settle(0)
+            net = win_ctx.settle(payout, pvp=True)
+            lose_ctx.settle(0, pvp=True)
             win_name = _name_of(win_ctx.user_id, self.host_ctx, self.guest_ctx)
             body = f"🏆 **{win_name} の不戦勝！** 獲得: **{ui.pelica(payout)}**（純損益 **{signed(net)}ペリカ**）"
         name = _name_of(loser, self.host_ctx, self.guest_ctx) if loser is not None else "手番の人"

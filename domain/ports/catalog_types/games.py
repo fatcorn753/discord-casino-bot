@@ -320,6 +320,7 @@ class JackpotContract:
     scale: int
     max_chance: float
     min_pool: int
+    pvp_return: float
 
 
 @dataclass(frozen=True)
