@@ -157,26 +157,41 @@ class SellView(ui.OwnerView):
         super().__init__(user_id, timeout=300)
         self.cog, self.user_id = cog, user_id
         self.target: str | None = None
-        self.options = []
+        self.page = 0  # 出せる品が多いとき、見ている種類
+        options: list[tuple[str, discord.SelectOption]] = []
         for item_id, qty in cog.p2p.sellable_items(guild_id, user_id).items():
             if p2p.tradable(item_id):
-                label = f"{shop_mod.label(shop_mod.BY_ID[item_id])}（持っている {qty}）"
-                self.options.append(discord.SelectOption(label=label[:100], value=f"item:{item_id}"))
-        for horse in cog.p2p.sellable_horses(guild_id, user_id):
-            self.options.append(
-                discord.SelectOption(
-                    label=f"{horse['name']}（馬）"[:100], value=f"horse:{horse['id']}", emoji=horse["silks"]
+                item = shop_mod.BY_ID[item_id]
+                option = discord.SelectOption(
+                    label=f"{shop_mod.label(item)}（持っている {qty}）"[:100], value=f"item:{item_id}"
                 )
+                options.append((shop_mod.KIND_LABEL[item.kind].split(" ", 1)[1], option))
+        for horse in cog.p2p.sellable_horses(guild_id, user_id):
+            option = discord.SelectOption(
+                label=f"{horse['name']}（馬）"[:100], value=f"horse:{horse['id']}", emoji=horse["silks"]
             )
-        self.options = self.options[:25]
-        if self.options:
-            select = discord.ui.Select(placeholder="出す品・馬を選ぶ", options=self.options)
-            select.callback = self._on_pick
-            self.add_item(select)
-            for label, mode in (("💴 定価で出す", "fixed"), ("🔨 競りに出す", "auction")):
-                button = discord.ui.Button(label=label, style=discord.ButtonStyle.success, row=1)
-                button.callback = self._make_go(mode)
-                self.add_item(button)
+            options.append(("競走馬", option))
+        self.pages = ui.option_pages(options)
+        self._build()
+
+    def _build(self) -> None:
+        self.clear_items()
+        if not self.pages:
+            return
+        if len(self.pages) > 1:
+            page = ui.page_select(self.pages, self.page, row=1)
+            page.callback = self._on_page
+            self.add_item(page)
+        options = self.pages[self.page][1]
+        for option in options:  # 選んだものを、選択肢に残して見せる
+            option.default = option.value == self.target
+        select = discord.ui.Select(placeholder="出す品・馬を選ぶ", row=0, options=options)
+        select.callback = self._on_pick
+        self.add_item(select)
+        for label, mode in (("💴 定価で出す", "fixed"), ("🔨 競りに出す", "auction")):
+            button = discord.ui.Button(label=label, style=discord.ButtonStyle.success, row=2)
+            button.callback = self._make_go(mode)
+            self.add_item(button)
 
     def embed(self) -> discord.Embed:
         return ui.embed(
@@ -188,8 +203,12 @@ class SellView(ui.OwnerView):
 
     async def _on_pick(self, interaction: discord.Interaction):
         self.target = ui.selected_values(interaction)[0]
-        for option in self.options:  # 選んだものを、選択肢に残して見せる
-            option.default = option.value == self.target
+        self._build()
+        await interaction.response.edit_message(view=self)
+
+    async def _on_page(self, interaction: discord.Interaction):
+        self.page, self.target = int(ui.selected_values(interaction)[0]), None
+        self._build()
         await interaction.response.edit_message(view=self)
 
     def _make_go(self, mode: str):

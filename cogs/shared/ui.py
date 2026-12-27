@@ -1,7 +1,7 @@
 """画面の部品: 埋め込みの生成とペリカの表記。"""
 
 import datetime
-from collections.abc import Hashable
+from collections.abc import Hashable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import discord
@@ -262,3 +262,39 @@ class OwnerView(discord.ui.View):
             await self._reject_non_owner(interaction)
             return False
         return True
+
+
+def option_pages(
+    options: Sequence[tuple[str, discord.SelectOption]],
+) -> list[tuple[str, list[discord.SelectOption]]]:
+    """(種類, 選択肢) の並びを、1つの選択肢に入る 25 件ずつに分ける。25 件までなら、分けずに1つで返す。
+
+    1つの選択肢には 25 件までしか入らない（Discord の決まり）。超えたぶんを切り捨てると、持っている品を選べなくなる。
+    """
+    if len(options) <= 25:
+        return [("すべて", [o for _, o in options])] if options else []
+    groups: dict[str, list[discord.SelectOption]] = {}
+    for kind, option in options:
+        groups.setdefault(kind, []).append(option)
+    pages = []
+    for kind, items in groups.items():
+        for i in range(0, len(items), 25):
+            part = items[i : i + 25]
+            pages.append(
+                (f"{kind}（{i + 1}〜{i + len(part)}）" if len(items) > 25 else f"{kind}（{len(items)}）", part)
+            )
+    return pages[:25]
+
+
+def page_select(
+    pages: Sequence[tuple[str, list[discord.SelectOption]]], current: int, row: int
+) -> discord.ui.Select[Any]:
+    """`option_pages` のどれを見るかを選ぶ選択肢（値は番号）。"""
+    return discord.ui.Select(
+        placeholder="種類を選ぶ",
+        row=row,
+        options=[
+            discord.SelectOption(label=label[:100], value=str(i), default=i == current)
+            for i, (label, _) in enumerate(pages)
+        ],
+    )

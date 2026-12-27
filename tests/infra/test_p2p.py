@@ -407,7 +407,7 @@ def test_sell_view_lists_tradable_items_and_horses_and_the_modal_lists_it(cog, e
     give(eco, S, "title_regular")  # 称号は、候補に出ない
     hid = horse(eco, S)
     view = p2p_cog.SellView(cog, S, G)
-    values = [o.value for o in view.options]
+    values = [o.value for _, page in view.pages for o in page]
     assert f"item:{CARROT}" in values and f"horse:{hid}" in values and "item:title_regular" not in values
     go = view.children[1]
     no_pick = It(S)

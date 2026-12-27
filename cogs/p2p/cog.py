@@ -265,7 +265,7 @@ class P2PCog(commands.Cog, IP2PNavigationBridge):
             return
 
         view = SellView(self, interaction.user.id, ui.guild_id_of(interaction))
-        if not view.options:
+        if not view.pages:
             await ui.reply_error(
                 interaction,
                 "売れる品（消耗品・カードの色など・発掘品）か、馬を、持っていません。",

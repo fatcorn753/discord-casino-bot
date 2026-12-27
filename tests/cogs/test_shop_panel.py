@@ -281,3 +281,34 @@ def test_shop_top_has_a_button_for_every_counter(cog):
     labels = {c.label for c in view.children if isinstance(c, discord.ui.Button)}
     for name, _kinds in TABS.values():
         assert name in labels or name.split(" ", 1)[1] in labels, name
+
+
+def test_more_than_25_owned_items_are_all_reachable(cog, eco):
+    """選択肢は 25 件までなので、多いときは種類ごとに分ける（前は、26 件目から選べなかった）。"""
+    owned = [i for i in shop.CATALOG if i.unique and i.kind not in (shop.COLLECTION, shop.RELIC)][:40]
+    assert len(owned) > 25
+    eco.db.conn.executemany(
+        "INSERT INTO inventory (guild_id, user_id, item_id, qty) VALUES (0, 1, ?, 1)", [(i.id,) for i in owned]
+    )
+    eco.db.conn.commit()
+    view = ShopView(cog, 1, 0, screen="inv")
+    seen = []
+    for page in [o.value for o in select(view, 2).options]:
+        it = It(values=[page])
+        run(view._on_inv_page(as_interaction(it)))
+        assert it.edits and 1 <= len(select(view, 0).options) <= 25
+        assert [o.value for o in select(view, 2).options if o.default] == [page]
+        seen += [o.value for o in select(view, 0).options]
+    assert sorted(seen) == sorted(i.id for i in owned)
+
+
+def test_option_pages_splits_a_big_group():
+    from cogs.shared import ui
+
+    def opts(kind, n):
+        return [(kind, discord.SelectOption(label=f"{kind}{i}", value=f"{kind}{i}")) for i in range(n)]
+
+    assert ui.option_pages([]) == []
+    assert [(label, len(p)) for label, p in ui.option_pages(opts("品", 25))] == [("すべて", 25)]
+    pages = ui.option_pages(opts("称号", 30) + opts("馬", 2))
+    assert [(label, len(p)) for label, p in pages] == [("称号（1〜25）", 25), ("称号（26〜30）", 5), ("馬（2）", 2)]
