@@ -10,7 +10,7 @@ from cogs.casino.cog import Casino
 from cogs.economy.cog import EconomyCog
 from cogs.loan.cog import LoanCog
 from cogs.market.cog import MarketCog
-from cogs.shared.amount import balance_choices, typed_amount
+from cogs.shared.amount import balance_choices, bet_choices, typed_amount
 from domain.types import INITIAL_BALANCE
 from infra.db.repositories import open_repositories
 from tests.fakes import as_interaction
@@ -57,7 +57,7 @@ def test_typed_amount_reads_digits_commas_and_full_width():
 
 def test_empty_input_shows_only_the_balance(eco):
     set_balance(eco, 8_000)
-    assert choices(eco) == [(100, "残高 8,000ペリカ（選ぶと 100 になります）")]  # 全額・半分などの候補は出さない
+    assert choices(eco) == [(100, "残高 8,000ペリカ（選ぶと 100 になります）")]
 
 
 def test_typed_number_in_range_is_shown_with_the_balance(eco):
@@ -87,6 +87,30 @@ def test_new_player_sees_the_starting_balance_and_no_account_is_created(eco):
     assert (
         eco.db.conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0] == 0
     )  # 候補を出しただけでは、口座を作らない
+
+
+def bets(eco, current="", times=1, minimum=100):
+    found = bet_choices(economy(eco), as_interaction(interaction()), current, minimum, times)
+    return [(c.value, c.name) for c in found]
+
+
+def test_bet_field_offers_half_and_all_after_the_balance_line(eco):
+    set_balance(eco, 8_001)
+    assert bets(eco) == [
+        (100, "残高 8,001ペリカ（選ぶと 100 になります）"),
+        (4_000, "半額 4,000ペリカ"),
+        (8_001, "全額 8,001ペリカ"),
+    ]
+    assert bets(eco, "500") == [(500, "500（残高 8,001ペリカ）")]  # 打ち始めたら、その数字だけ
+
+
+def test_bet_field_hides_shares_below_the_minimum_and_fits_repeated_sets(eco):
+    set_balance(eco, 150)
+    assert [v for v, _ in bets(eco)] == [100, 150]  # 半額の 75 は、最小に届かない
+    set_balance(eco, 40)
+    assert [v for v, _ in bets(eco)] == [100]
+    set_balance(eco, 8_001)
+    assert bets(eco, times=5)[1:] == [(800, "半額 800ペリカ × 5回"), (1_600, "全額 1,600ペリカ × 5回")]
 
 
 def test_dm_has_no_balance_and_no_choices(eco):
