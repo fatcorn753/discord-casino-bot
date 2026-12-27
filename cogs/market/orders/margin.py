@@ -29,6 +29,7 @@ async def margin_close(
     """信用取引の決済（空売りは買い戻し、信用買いは売り戻し）。percent（1〜100）で割合を決める。省略すると全部。"""
     sym, label = market.BY_KEY[symbol], market.SIDE_NAME[side]
     verb = "買い戻し" if side == "short" else "売り戻し"
+    close_sign = 1 if side == "short" else -1
     cannot = "買い戻せません" if side == "short" else "売り戻せません"
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
 
@@ -42,13 +43,15 @@ async def margin_close(
             return
         units = units_from(have, percent)
         price = cog._market_svc.latest_price(sym.key)
-        shown = market.lots(have if units is None else units)
+        closing = have if units is None else units
+        shown = market.lots(closing)
+        expected = cog._market_svc.expected_price(sym.key, price, closing, close_sign)
         reply = await fn(
             interaction,
             worth(have, units, price) >= CONFIRM_FROM,
             f"{verb}ますか？",
-            f"**{shown}** を{verb}て、{label}を閉じます。\n\n{margin_position_text(side, have, entry_value, margin, price)}{spread_note(cog, sym.key)}",
-            f"{verb}る",
+            f"**{shown}** を{verb}て、{label}を閉じます。\n\n{margin_position_text(side, have, entry_value, margin, expected)}{spread_note(cog, sym.key)}",
+            f"{verb[:-1]}す",
         )
         if reply is None:
             return
@@ -59,7 +62,7 @@ async def margin_close(
             return
         left, left_entry, left_margin = cog._market_svc.margin_position(gid, uid, sym.key, side)
         rest = (
-            f"\n\n残りの建玉\n{margin_position_text(side, left, left_entry, left_margin, price)}"
+            f"\n\n残りの建玉\n{margin_position_text(side, left, left_entry, left_margin, cog._market_svc.expected_price(sym.key, price, left, close_sign))}"
             if left > 0
             else f"\n{label}を全部閉じました。"
         )
@@ -70,7 +73,7 @@ async def margin_close(
         await reply(
             embed=ui.embed(
                 f"{interaction.user.display_name} が{sym.name}を{verb}ました（{label}の決済）",
-                f"**{market.lots(res.units)}**（価格 {market.pel(price)}）\n"
+                f"**{market.lots(res.units)}**（価格 {market.pel(res.price or price)}）\n"
                 f"戻ってきた額: {ui.pelica(res.money)}（担保 + 損益）\n損益: **{res.profit:+,}ペリカ**\n{tax_line(res)}残高: **{ui.pelica(res.balance)}**{owed}{rest}",
                 ui.OK if res.profit >= 0 else ui.ERROR,
             )
@@ -126,15 +129,23 @@ async def margin_order(
     sym = market.BY_KEY[symbol]
     fn = orders.default_confirmed_reply if confirm_fn is None else confirm_fn
     target_notional = collateral * leverage
+    open_sign = -1 if side == "short" else 1
+
+    def quote() -> tuple[float, float, int, float, int, int]:
+        """(市況の価格, 約定の見込み, 口数, 総額, 預かり額, スプレッド)。決算・噂の間は約定価格がずれるので、ずれたあとの価格で口数を決め、預かり額が指定額を超えないようにする。"""
+        price = cog._market_svc.latest_price(sym.key)
+        spread = cog._market_svc.trade_spread_rate(sym.key)
+        units = margin_quote(collateral, leverage, price, spread)[0]
+        expected = cog._market_svc.expected_price(sym.key, price, units, open_sign)
+        units, notional, margin, fee = margin_quote(collateral, leverage, expected, spread)
+        return price, expected, units, notional, margin, fee
 
     async def refuse(text: str) -> None:
         await ui.reply_error(interaction, text, title=f"{label}できません")
 
     async def run(uid: int) -> None:
         gid = ui.guild_id_of(interaction)
-        price = cog._market_svc.latest_price(sym.key)
-        spread = cog._market_svc.trade_spread_rate(sym.key)
-        units, notional, margin, fee = margin_quote(collateral, leverage, price, spread)
+        _price, expected, units, notional, margin, fee = quote()
         if units < 1:
             await refuse(
                 "その証拠金とレバレッジでは 0.001枚も建てられません。証拠金を増やすか、レバレッジを上げてください。"
@@ -159,7 +170,7 @@ async def margin_order(
             interaction,
             notional >= CONFIRM_FROM,  # 確認を挟むかは、建てる総額で決める（証拠金ではない）
             f"{label}しますか？",
-            f"**{sym.name}** を、いまの価格 **{market.pel(price)}** で{direction}ます。\n"
+            f"**{sym.name}** を、いまの価格 **{market.pel(expected)}** で{direction}ます。\n"
             f"証拠金 {ui.pelica(collateral)} × レバレッジ **{leverage}倍** → 建玉総額 約 {ui.pelica(target_notional)}"
             f"（実際は **{market.lots(units)}**・{ui.pelica(int(notional))}）\n"
             f"{cost_line}\n"
@@ -169,9 +180,7 @@ async def margin_order(
         )
         if reply is None:
             return
-        price = cog._market_svc.latest_price(sym.key)
-        spread = cog._market_svc.trade_spread_rate(sym.key)
-        units = margin_quote(collateral, leverage, price, spread)[0]  # 確認を待つ間に動いた価格・スプレッドで確定する
+        price, _expected, units, *_ = quote()  # 確認を待つ間に動いた価格・スプレッドで確定する
         res = cog._market_svc.margin_open(gid, uid, side, units, price, leverage, sym.key)
         if not res.ok:
             await ui.reply_error(interaction, format_failure(res.reason), title=f"{label}できませんでした")
@@ -181,9 +190,9 @@ async def margin_order(
         await reply(
             embed=ui.ok_embed(
                 f"{interaction.user.display_name} が{sym.name}を{label}しました",
-                f"**{market.lots(res.units)}**（価格 {market.pel(price)}・{leverage}倍）\n"
+                f"**{market.lots(res.units)}**（価格 {market.pel(res.price or price)}・{leverage}倍）\n"
                 f"預けた担保: {ui.pelica(res.money)}\n残高: **{ui.pelica(res.balance)}**\n{rate_note}\n\n"
-                f"{margin_position_text(side, have, entry_value, margin_all, price)}\n\n"
+                f"{margin_position_text(side, have, entry_value, margin_all, cog._market_svc.expected_price(sym.key, price, have, -open_sign))}\n\n"
                 f"{margin_ratio_text(cog._market_svc.margin_status(gid, uid, cog._market_svc.latest_prices()))}\n"
                 "閉じるには `/証券 保有` のパネルか、`/証券 決済` を使います。",
             )

@@ -199,6 +199,13 @@ class MarketService:
         margin_status = margin_g.margin_status(uid, prices) if margins else None
         margin_unpaid = margin_g.margin_unpaid_fees(uid)
         margin_rates = margin_g.margin_rates_info(now)
+        exec_prices = {
+            ("spot", symbol): self.expected_price(symbol, prices[symbol], units, -1)
+            for symbol, (units, _cost) in spots.items()
+        } | {
+            (side, symbol): self.expected_price(symbol, prices[symbol], units, 1 if side == "short" else -1)
+            for (side, symbol), (units, _entry, _margin) in margins.items()
+        }
         return {
             "prices": prices,
             "spots": spots,
@@ -210,6 +217,8 @@ class MarketService:
             "margin_status": margin_status,
             "margin_unpaid": margin_unpaid,
             "margin_rates": margin_rates,
+            "exec_prices": exec_prices,
+            "spreads": {symbol: self.trade_spread_rate(symbol) for symbol in spots},
         }
 
     # ------------------------------ 定時処理・チャート掲示（Cog の tick から） ------------------------------ #
@@ -230,6 +239,11 @@ class MarketService:
         if self._event_book is None:
             return None
         return self._event_book.quote(symbol, spot, signed_notional, self.clock.now_ts())
+
+    def expected_price(self, symbol: str, price: float, units: int, sign: int) -> float:
+        """units 口をいま売買したときの約定価格の見込み（sign: 買い +1 / 売り -1）。決算・噂の間は市況の価格からずれる。"""
+        hit = self.event_book_quote(symbol, price, sign * units * price / market.UNIT)
+        return price if hit is None else hit[1].exec_price
 
     def event_book_spot_buy_quote(self, symbol: str, spot: float, amount: int) -> Any | None:
         """イベント擬似板を使った現物買いの読み取り専用見積もり（#441）。イベント外なら None。"""
