@@ -1371,6 +1371,26 @@ def test_send_pre_edited_keeps_send_kwargs_but_drops_edit_only_kwargs():
     assert calls[1][1]["view"] is calls[0][1]["view"]
 
 
+def test_send_pre_edited_passes_positional_text_as_content():
+    """本文を位置引数で渡しても落ちない（discord.py の編集 API は本文を位置引数で受け取らない）。"""
+    from cogs.shared import ui
+
+    edits: list[dict] = []
+
+    class Response:
+        async def send_message(self, *args, **kw):
+            assert args == ("相手を選んでください",)
+
+    class Inter:
+        response = Response()
+
+        async def edit_original_response(self, **kw):
+            edits.append(kw)
+
+    asyncio.run(ui.send_pre_edited(Inter(), "相手を選んでください", view=object()))  # type: ignore[arg-type]
+    assert edits[0]["content"] == "相手を選んでください"
+
+
 def test_pre_edit_message_edits_a_sent_message_once_with_the_same_content():
     """channel.send 等で送信済みの盤面に、同じ内容で1回だけ編集して「(編集済)」を先に付ける（#444）。"""
     from cogs.shared import ui

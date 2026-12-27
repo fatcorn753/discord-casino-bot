@@ -225,8 +225,11 @@ async def send_pre_edited(interaction: discord.Interaction, *args: Any, **kwargs
     編集に失敗しても盤面は出ているので、黙って続ける。
     """
     await interaction.response.send_message(*args, **kwargs)
+    edit = _pre_edit_kwargs(kwargs)
+    if args:
+        edit["content"] = args[0]  # 編集の API は、本文を位置引数で受け取らない
     try:
-        await interaction.edit_original_response(*args, **_pre_edit_kwargs(kwargs))
+        await interaction.edit_original_response(**edit)
     except (discord.HTTPException, AttributeError):  # AttributeError: テストの偽 interaction
         pass
 

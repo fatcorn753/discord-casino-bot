@@ -99,6 +99,7 @@ class ShopView(ui.OwnerView):
             ("style", 0),
             ("collection", 1),
             ("horse", 1),
+            ("market", 1),
         ):
             style = discord.ButtonStyle.primary if tab == self.tab else discord.ButtonStyle.secondary
             btn = discord.ui.Button(label=TABS[tab][0], style=style, row=row)

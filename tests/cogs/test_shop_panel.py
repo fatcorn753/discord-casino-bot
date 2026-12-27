@@ -271,3 +271,13 @@ def test_picking_a_skin_offers_a_private_sample_without_buying(cog, eco):
     other = next(i for i in tab_items("style") if not i.kind.startswith("skin_"))
     run(view._on_buy(as_interaction(It(values=[other.id]))))
     assert "👀 サンプル" not in buttons(view)
+
+
+def test_shop_top_has_a_button_for_every_counter(cog):
+    """売り場は、どれもボタンから開ける（帝愛市だけボタンがなく、開けない時期があった）。"""
+    from cogs.shop.texts import TABS
+
+    view = ShopView(cog, 1, 0)
+    labels = {c.label for c in view.children if isinstance(c, discord.ui.Button)}
+    for name, _kinds in TABS.values():
+        assert name in labels or name.split(" ", 1)[1] in labels, name
