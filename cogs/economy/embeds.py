@@ -142,6 +142,8 @@ def daily_embed(
     )
     if season and season.daily_title:  # 季節の見出しは、自前の絵文字で始まるので ✅ を付けない
         return ui.embed(season.daily_title, body, ui.OK)
+    if result.lottery_label and result.multiplier <= 0:  # もらえなかったのに ✅ を付けない
+        return ui.embed("🎲 デイリーボーナス", body, ui.INFO)
     return ui.ok_embed("デイリーボーナス", body)
 
 

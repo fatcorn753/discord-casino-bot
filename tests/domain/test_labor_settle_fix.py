@@ -51,11 +51,11 @@ def test_pre_expiry_wages_fund_auto_renewal():
     assert broke["renewed"] == [] and broke["removed"] == [1]
 
 
-def test_expired_before_the_stock_window_earns_nothing():
-    """数える窓（STOCK_HOURS）が まるごと無契約の期間にずれているときは、稼ぎ 0。これからの契約は更新される。"""
+def test_late_visit_still_pays_the_hours_worked_under_the_contract():
+    """何日も来なくても、契約のあいだに働いた分（最初の STOCK_HOURS まで）は受け取れる。直近だけを数えると、契約料だけ取られて稼ぎが 0 になる。"""
     now = T0 + 100 * H
     plan = lab.settle_plan([worker(1, "miner", T0 + 24 * H)], True, T0, now, 0, 10_000)
-    assert plan["gain"] == 0 and plan["ores"] == {} and plan["relics"] == {} and plan["finds"] == []
+    assert plan["gain"] == 24 and all(at <= T0 + 24 * H for at, *_ in plan["finds"])
     assert plan["renewed"] == [(1, now + W)]
 
 

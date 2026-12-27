@@ -37,8 +37,10 @@ class MarketDataRepo(ScopedRepo, IMarketDataRepo):
     def market_latest(self, symbol: str = DEFAULT) -> PricePoint | None:
         """いまの価格 (時刻, 価格, 出来事)。まだ無ければ None。時計が戻っても、最後に記録した行を最新とする。"""
         with self._lock:
+            # +symbol は、索引を使わせない印。索引で絞ると、その銘柄の全行を並べ替えてから1行を取るので遅い。
+            # 新しい行から順に見れば、数行で見つかる（どの銘柄も、毎回いっしょに記録するため）
             r = self._one(
-                "SELECT ts, price, event FROM market_prices WHERE symbol=? ORDER BY rowid DESC LIMIT 1", (symbol,)
+                "SELECT ts, price, event FROM market_prices WHERE +symbol=? ORDER BY rowid DESC LIMIT 1", (symbol,)
             )
             return (r["ts"], r["price"], r["event"]) if r else None
 

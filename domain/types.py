@@ -166,6 +166,7 @@ class CryptoResult:
     balance: int = 0
     profit: int = 0  # 売り: 買った額に対する損益（税の前）
     tax: int = 0  # 売り・決済で利益が出たときに、帝愛が源泉徴収した税（money からは、引いてある）
+    price: float = 0.0  # 実際に約定した価格（決算・噂の間は、市況の価格と違う）
 
 
 @dataclass(frozen=True)

@@ -205,6 +205,10 @@ class HoldingsSnapshot(TypedDict):
     margin_status: MarginStatus | None  # 建玉がなければ None
     margin_unpaid: NotRequired[dict[tuple[str, str], float]]
     margin_rates: NotRequired[MarginRateQuote]
+    exec_prices: NotRequired[
+        dict[tuple[str, str], float]
+    ]  # {(spot / long / short, 銘柄): いま全部手放したときの約定価格の見込み}
+    spreads: NotRequired[dict[str, float]]  # {銘柄: いまのスプレッド}
 
 
 class FundSummary(TypedDict):

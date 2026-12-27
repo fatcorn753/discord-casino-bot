@@ -149,7 +149,12 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
                 (gid, user_id, symbol, units, total),
             )
             return CryptoResult(
-                True, units=units, money=total, fee=fee, balance=self._account.raw_balance(gid, user_id)
+                True,
+                units=units,
+                money=total,
+                fee=fee,
+                balance=self._account.raw_balance(gid, user_id),
+                price=exec_price,
             )
 
     def crypto_sell(self, user_id: int, units: int | None, price: float, symbol: str = DEFAULT) -> CryptoResult:
@@ -236,6 +241,7 @@ class CryptoRepo(ScopedRepo, ICryptoRepo):
             balance=self._account.raw_balance(guild_id, user_id),
             profit=proceeds - removed,
             tax=tax,
+            price=exec_price,
         )
 
     def apply_corporate_action(self, symbol: str, kind: str, ratio: int, current_price: float) -> None:

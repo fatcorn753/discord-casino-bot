@@ -108,7 +108,9 @@ class MarginRepo(Base):
                 sql("margin/queries", "upsert_position"),
                 (gid, user_id, symbol, side, units, notional, net_margin),
             )
-            return CryptoResult(True, units=units, money=margin, balance=self._account.raw_balance(gid, user_id))
+            return CryptoResult(
+                True, units=units, money=margin, balance=self._account.raw_balance(gid, user_id), price=exec_price
+            )
 
     def short_open(self, user_id: int, units: int, price: float, leverage: int, symbol: str = DEFAULT) -> CryptoResult:
         """units 口を売り建てる。"""
@@ -221,6 +223,7 @@ class MarginRepo(Base):
             money=payout,
             balance=self._account.raw_balance(guild_id, user_id),
             profit=net_pnl if owe else payout + tax - part_margin,
+            price=exec_price,
             tax=tax,
         )
 

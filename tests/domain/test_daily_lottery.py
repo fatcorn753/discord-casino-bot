@@ -68,6 +68,7 @@ def test_daily_embed_displays_lottery_and_max_payout(eco):
     d1 = datetime.date(2026, 12, 1)
     r_miss = eco.wallet.claim_daily(1, d1, rng=_FixedRng(0.0))
     e_miss = daily_embed(r_miss, "06:00", 1_800_000_000)
+    assert "✅" not in (e_miss.title or "")
     assert "ハズレ（×0）" in (e_miss.description or "") and "最大 ×10" in (e_miss.description or "")
 
     r_hit = eco.wallet.claim_daily(2, d1, rng=_FixedRng(0.999))

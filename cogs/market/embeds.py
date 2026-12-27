@@ -55,10 +55,10 @@ def margin_ratio_text(status: MarginStatus) -> str:
     )
 
 
-def spot_position_text(units: int, cost: int, price: float) -> str:
-    """持ち分の状態（保有・取得価格・いまの価格と％・評価損益）。"""
+def spot_position_text(units: int, cost: int, price: float, spread: float = 0.0) -> str:
+    """持ち分の状態（保有・取得価格・いまの価格と％・評価損益）。price は、売ったときの約定価格の見込みを渡す。"""
     pct = market.pnl_percent(price, units, cost)
-    value, _fee = market.sell_quote(units, price)
+    value, _fee = market.sell_quote(units, price, spread)
     diff = value - cost
     return (
         f"保有: **{market.lots(units)}**\n取得 {market.fmt(market.avg_price(units, cost))} → いま {market.fmt(price)}　"
@@ -394,7 +394,11 @@ def holdings_embed(
     margin_status: MarginStatus | None,
     margin_unpaid: Mapping[tuple[str, str], float] | None = None,
     margin_rates: MarginRateQuote | None = None,
+    exec_prices: Mapping[tuple[str, str], float] | None = None,
+    spreads: Mapping[str, float] | None = None,
 ) -> discord.Embed:
+    """保有の画面。exec_prices は (spot / long / short, 銘柄) ごとの、いま手放したときの約定価格の見込み。"""
+    exec_prices = exec_prices or {}
     if (
         not spots
         and not margins
@@ -412,7 +416,8 @@ def holdings_embed(
         lines = [f"{sym.emoji} **{sym.name}**　価格 {market.pel(price)}"]
         if sym.key in spots:
             units, cost = spots[sym.key]
-            value, _fee = market.sell_quote(units, price)  # 売ったら受け取れる額
+            got = exec_prices.get(("spot", sym.key), price)
+            value, _fee = market.sell_quote(units, got, (spreads or {}).get(sym.key, 0.0))  # 売ったら受け取れる額
             diff = value - cost
             total += diff
             lines.append(
@@ -423,10 +428,11 @@ def holdings_embed(
             if (side, sym.key) in margins:
                 units, entry, margin = margins[(side, sym.key)]
                 unpaid = (margin_unpaid or {}).get((side, sym.key), 0.0)
+                got = exec_prices.get((side, sym.key), price)
                 lines.append(
-                    f"{icon} **{market.SIDE_NAME[side]}**\n{margin_position_text(side, units, entry, margin, price, unpaid)}"
+                    f"{icon} **{market.SIDE_NAME[side]}**\n{margin_position_text(side, units, entry, margin, got, unpaid)}"
                 )
-                total += market.margin_pnl(side, units, entry, price)
+                total += market.margin_pnl(side, units, entry, got)
         parts.append("\n".join(lines))
     if options["active"]:
         lines = [

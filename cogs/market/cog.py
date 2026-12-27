@@ -329,7 +329,7 @@ class MarketCog(commands.Cog):
         return self._amount_choices(interaction, current, bonds.MIN_AMOUNT)
 
     # ------------------------------ 注文 ------------------------------ #
-    @order_group.command(name="株", description="株を買う（1倍は現物買い・2倍以上は信用買い）か、空売りする(#157)")
+    @order_group.command(name="株", description="株を買う（1倍は現物買い・2倍以上は信用買い）か、空売りする")
     @app_commands.rename(symbol="銘柄", side="売買", amount="金額", leverage="レバレッジ", schedule="予約時刻")
     @app_commands.describe(
         symbol="売買する銘柄",
@@ -401,7 +401,7 @@ class MarketCog(commands.Cog):
 
     @order_group.command(
         name="オプション",
-        description="コール・プットを買う（6時間後の当たりに賭ける。損失は掛け金だけ）か、売る（借金リスクあり）(#157)",
+        description="コール・プットを買う（6時間後の当たりに賭ける。損失は掛け金だけ）か、売る（借金リスクあり）",
     )
     @app_commands.rename(symbol="銘柄", kind="種類", amount="金額", side="売買", target="目標割合")
     @app_commands.describe(
@@ -499,6 +499,8 @@ class MarketCog(commands.Cog):
             snap["margin_status"],
             snap.get("margin_unpaid"),
             snap.get("margin_rates"),
+            snap.get("exec_prices"),
+            snap.get("spreads"),
         )
 
     async def open_holdings(self, interaction: discord.Interaction) -> None:

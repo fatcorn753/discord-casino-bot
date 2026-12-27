@@ -8,6 +8,7 @@
 いずれも `ephemeral=True` で本人にだけ表示されます。他人の `/ペリカ 残高` にはボタンを出しません。
 """
 
+import datetime
 import logging
 
 import discord
@@ -26,14 +27,25 @@ PERIOD_LABELS: dict[str, str] = {fin.PERIOD_TODAY: "今日", fin.PERIOD_WEEK: "�
 
 
 def _kind_lines(by_kind: dict[str, int], limit: int = 5) -> str:
-    """区分の細目を、絶対値の大きい順に最大 limit 件。「・label +1,234ペリカ」の改行区切り。"""
-    rows = sorted(by_kind.items(), key=lambda kv: -abs(kv[1]))[:limit]
-    return "".join(f"\n　・{KIND_LABELS.get(kind, kind)} {value:+,}ペリカ" for kind, value in rows)
+    """区分の細目を、絶対値の大きい順に最大 limit 件。残りは「その他」にまとめる（足すと、必ず区分の合計になる）。"""
+    rows = sorted(by_kind.items(), key=lambda kv: -abs(kv[1]))
+    shown = [(KIND_LABELS.get(kind, kind), value) for kind, value in rows[:limit]]
+    if rest := rows[limit:]:
+        shown.append((f"その他（{len(rest)}件）", sum(value for _, value in rest)))
+    return "".join(f"\n　・{label} {value:+,}ペリカ" for label, value in shown)
+
+
+_JST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def _date_text(ts: float) -> str:
+    return datetime.datetime.fromtimestamp(ts, tz=_JST).strftime("%Y/%m/%d")
 
 
 def _period_range_text(since: float, until: float) -> str:
-    start = "はじめから" if since <= 0 else f"<t:{int(since)}:D>"
-    return f"{start} 〜 <t:{int(until)}:D>"
+    """期間の文字。フッターに出すので、<t:…> は使えない（そのままの文字で出てしまう）。"""
+    start = "はじめから" if since <= 0 else _date_text(since)
+    return f"{start} 〜 {_date_text(until)}"
 
 
 def bs_embed(repos: RankingService, user_id: int, name: str) -> discord.Embed:

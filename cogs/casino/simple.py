@@ -17,8 +17,8 @@ from cogs.casino.common import (
     log_display_failure,
     result_color,
     result_lines,
-    signed,
     start_game,
+    title_net,
 )
 from cogs.casino.texts import SIMPLE_STEP_SECONDS as STEP
 from cogs.casino.texts import roulette_color_emoji
@@ -124,7 +124,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
             + ("\n" + "\n".join(lines) if lines else "")
         )
         final = ui.embed(
-            f"{title} — {signed(net)}ペリカ",
+            f"{title} — {title_net(ctx, net)}",
             result_lines(ctx, payout, net, body),
             result_color(ctx, net, ui.OK if net > 0 else (ui.INFO if net == 0 else ui.ERROR)),
         )
@@ -176,7 +176,7 @@ async def play_roulette(
         verdict = "当たり🎉" if payout else "ハズレ"
         color = roulette.color_of(result)
         final = ui.embed(
-            f"{title} — {roulette_color_emoji(color)} **{result}**（{color}） {verdict}　{signed(net)}ペリカ",
+            f"{title} — {roulette_color_emoji(color)} **{result}**（{color}） {verdict}　{title_net(ctx, net)}",
             result_lines(ctx, payout, net, head.rstrip()),
             result_color(ctx, net, ui.OK if payout else ui.ERROR),
         )

@@ -54,6 +54,22 @@ def test_transfers_show_the_person_and_other_rows_are_kept():
     assert "送金 → <@42>" in lines[0] and "送金 ← <@7>" in lines[1] and "デイリーボーナス" in lines[2]
 
 
+def test_margin_interest_is_one_line_a_day_and_does_not_split_a_game():
+    memo = "帝愛の信用金利（空売り TEIO重工）担保から-"
+    rows = [
+        row(0, memo + "1,000", 3195, ts=1_090_000),  # 次の日
+        row(195, "払い戻し:コイン", 3195, ts=1_003_000),
+        row(0, memo + "10", 3000, ts=1_002_000),  # 賭けと払い戻しの間
+        row(-100, "賭け:コイン", 3000, ts=1_001_000),
+        row(0, memo + "10", 3100, ts=1_000_000),
+    ]
+    lines = format_history(rows)
+    assert len(lines) == 3
+    assert "担保から **-1,000**" in lines[0]
+    assert "コイン 賭100" in lines[1] and "**+95**" in lines[1]
+    assert "担保から **-20**" in lines[2] and "+0" not in "".join(lines)
+
+
 def test_consecutive_games_do_not_merge_and_limit_applies():
     rows = []
     for i in range(20):
@@ -258,3 +274,25 @@ def test_users_table_without_last_slot_is_upgraded_and_old_claim_counts_as_that_
     again = open_repositories(path, strict=True).for_guild(G)
     assert not again.wallet.claim_daily(U, day).ok  # 旧方式のままなら、同じ日は不可
     assert again.wallet.claim_daily(U, day, day.toordinal() * 4 + 3).ok  # 時間帯方式では、その日の2回目として受け取れる
+
+
+def test_history_shows_the_date_and_names_the_other_party_of_a_loan():
+    """12件は数日分になるので日付も出す。貸付の相手は、IDの数字ではなく名前（メンション）で出す。"""
+    uid = 123456789012345678
+    line = format_history([row(500, f"借入←{uid}（#3）", 1500)])[0]
+    assert "<t:1000000:d>" in line and f"借入←<@{uid}>（#3）" in line
+
+
+def test_standings_give_no_medal_to_someone_who_lost():
+    from cogs.shared.messages import format_standings_lines
+
+    lines = format_standings_lines([(1, 300, 5), (2, -50, 4)], {1: "🥇", 2: "🥈"})
+    assert "🥇" in lines[0] and "🥈" not in lines[1]
+
+
+def test_statement_details_always_add_up_to_the_total():
+    from cogs.economy.financials import _kind_lines, _period_range_text
+
+    text = _kind_lines({f"k{i}": 10 * (i + 1) for i in range(8)})
+    assert "その他（3件） +60ペリカ" in text  # 10 + 20 + 30
+    assert "<t:" not in _period_range_text(1.0, 1_700_000_000.0)  # フッターでは、時刻の記法が変換されない

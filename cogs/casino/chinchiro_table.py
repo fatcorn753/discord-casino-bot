@@ -33,7 +33,7 @@ def _call(table: ChinchiroTable) -> str:
     n = len(table.rolls.get(uid, []))  # この人の、いまが何回目か
     if hand.kind == rules.MENASHI:
         if not table.is_done(uid):
-            line = "ノーカン！ノーカン！ もう一度…！" if n == 1 else "ノーカン…！ 頼む…あと1回…！"
+            line = "まだだ…！ まだ2回ある…！" if n == 1 else "あと1回…！ 頼む…！"
         else:
             line = "目なし…確定…！ ククク…終わった…"
         return f"{who}「{line}」"
@@ -71,9 +71,7 @@ def _title(table: ChinchiroTable, suffix: str = "") -> str:
 
 def _hand_line(rolls: engine.Rolls, skin=None) -> str:
     """振った目を1行で（目なしの振り直しも並べる）。変更品があれば、サイコロの飾りと実況が付く。"""
-    return " → ".join(
-        f"{skin_dice_text(dice, skin)} **{hand.name}**{roll_comment(skin, hand.name)}" for dice, hand in rolls
-    )
+    return " → ".join(f"{skin_dice_text(dice, skin)} **{hand.name}**{roll_comment(skin, hand)}" for dice, hand in rolls)
 
 
 def _skin_line(table: ChinchiroTable, r: engine.SeatResult, best_kind: str) -> str:

@@ -22,6 +22,7 @@ def terms_lines(loan: Mapping[str, Any]) -> list[str]:
         f"金額: **{ui.pelica(p)}**　日利: **{loans.rate_text(r)}**　期間: **{t}日**",
         f"期間いっぱい借りた場合の返済: **{ui.pelica(loans.full_term_total(p, r, t))}**（利息 {ui.pelica(loans.interest(p, r, t))}）",
         "早く返せば、利息は日割りで減ります（経過日数は切り上げで、最低1日）。",
+        f"期限を過ぎると、1日 **{loans.rate_text(loans.late_rate_tenths(r))}** の遅延損害金がつきます（合計は元本の{loans.LATE_CAP}倍まで）。",
     ]
 
 

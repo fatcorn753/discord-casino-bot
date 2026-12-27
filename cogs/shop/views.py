@@ -16,6 +16,7 @@ from cogs.shop.embeds import (
     SHOWN,
     TABS,
     UNEQUIP_NAMES,
+    kind_name,
     market_label,
     tab_items,
 )
@@ -51,6 +52,7 @@ class ShopView(ui.OwnerView):
         )
         self.auction_tab: str | None = None  # 競売の画面のタブ（players / teiai）。None は、開いたときに決める
         self.p2p_filter, self.p2p_order = "all", "end"  # プレイヤーの出品の、絞り込みと並び順
+        self.inv_page = 0  # 持ち物が多いとき、見ている種類
         self._screen_data: Mapping[str, Any] = {}
         self._build()
 
@@ -99,6 +101,7 @@ class ShopView(ui.OwnerView):
             ("style", 0),
             ("collection", 1),
             ("horse", 1),
+            ("market", 1),
         ):
             style = discord.ButtonStyle.primary if tab == self.tab else discord.ButtonStyle.secondary
             btn = discord.ui.Button(label=TABS[tab][0], style=style, row=row)
@@ -126,7 +129,8 @@ class ShopView(ui.OwnerView):
                         + (shop.label(i) if mixed else i.name)[:90],
                         value=i.id,
                         default=self.picked == ("shop", i.id),
-                        description=f"{i.price:,}ペリカ"
+                        description=("目安 " if i.kind == shop.MARKET else "")
+                        + f"{i.price:,}ペリカ"
                         + (f"　在庫 {st['stock']}/{st['max']}" if (st := stocks.get(i.id)) else "")
                         + (f"　{i.desc}" if i.desc else "")[:60],
                         emoji=i.mark or None,
@@ -392,35 +396,47 @@ class ShopView(ui.OwnerView):
             for i in (shop.BY_ID.get(item_id) for item_id in inv)
             if i is not None and i.kind not in (shop.COLLECTION, shop.RELIC)  # 持っているだけの品は、選択肢に出さない
         ]
-        if owned:
-            use = discord.ui.Select(
-                placeholder="身につける・使う景品を選ぶ",
-                row=0,
-                options=[
+        pages = ui.option_pages(
+            [
+                (
+                    kind_name(i.kind),
                     discord.SelectOption(
                         label=shop.label(i)[:100], value=i.id, description=(f"×{inv[i.id]}" if not i.unique else "")
-                    )
-                    for i in owned[:25]
-                ],
+                    ),
+                )
+                for i in owned
+            ]
+        )
+        paged = len(pages) > 1  # 多いときだけ、種類 → 品 の順に2段で選ぶ
+        if pages:
+            self.inv_page = min(self.inv_page, len(pages) - 1)
+            if paged:
+                page = ui.page_select(pages, self.inv_page, row=0)
+                page.callback = self._on_inv_page
+                self.add_item(page)
+            use = discord.ui.Select(
+                placeholder=f"{pages[self.inv_page][0]} から選ぶ" if paged else "身につける・使う景品を選ぶ",
+                row=int(paged),
+                options=pages[self.inv_page][1],
             )
             use.callback = self._on_use
             self.add_item(use)
         unequip = discord.ui.Select(
             placeholder="外すものを選ぶ",
-            row=1,
+            row=1 + int(paged),
             options=[discord.SelectOption(label=name, value=value) for value, name in UNEQUIP_NAMES.items()],
         )
         unequip.callback = self._on_unequip
         self.add_item(unequip)
-        for label, mode, row in (("称号を名前の後ろに付ける", "on", 2), ("称号を名前に付けない", "off", 2)):
+        for label, mode, row in (("称号を名前の後ろに付ける", "on", 3), ("称号を名前に付けない", "off", 3)):
             btn = discord.ui.Button(label=label, style=discord.ButtonStyle.secondary, row=row)
             btn.callback = self._make_nick(mode)
             self.add_item(btn)
         if inv.get(shop.NAMED_TITLE):  # 回収の記念称号を持つ人だけ、名前を変えられる
-            rename = discord.ui.Button(label="✏️ 記念称号の名前を変える", style=discord.ButtonStyle.secondary, row=2)
+            rename = discord.ui.Button(label="✏️ 記念称号の名前を変える", style=discord.ButtonStyle.secondary, row=3)
             rename.callback = self._on_rename_title
             self.add_item(rename)
-        back = discord.ui.Button(label="🛍️ ショップ", style=discord.ButtonStyle.primary, row=3)
+        back = discord.ui.Button(label="🛍️ ショップ", style=discord.ButtonStyle.primary, row=4)
         back.callback = self._to_shop
         self.add_item(back)
 
@@ -486,6 +502,10 @@ class ShopView(ui.OwnerView):
 
     async def _to_shop(self, interaction: discord.Interaction):
         self.screen, self.picked = "shop", None
+        await self._redraw(interaction)
+
+    async def _on_inv_page(self, interaction: discord.Interaction):
+        self.inv_page = int(ui.selected_values(interaction)[0])
         await self._redraw(interaction)
 
     async def _on_use(self, interaction: discord.Interaction):

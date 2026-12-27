@@ -34,10 +34,24 @@ def public(it) -> bool:
     return not it.sent[-1].get("ephemeral", False)
 
 
-def test_seed_borrow_is_public_on_success_and_private_on_failure(bot):
+def test_seed_borrow_is_public_on_success_and_private_on_failure(bot, monkeypatch):
+    from cogs.teiai import panel as panel_mod
+
+    asked, answer = [], [False]
+
+    async def confirm(interaction, title, description, label):
+        asked.append(description)
+        return answer[0]
+
+    monkeypatch.setattr(panel_mod, "confirm_action", confirm)
     eco = bot.repos.for_guild(G)
     eco.wallet.debit_up_to(U, eco.wallet.balance(U) - 100, "テスト")  # 手元 100 → 借りられる
     panel = make_panel(bot, U)
+    it = It()
+    run(invoke(panel.seed, it))  # 確認でやめたら、借りない
+    assert eco.debt.debt(U) == 0 and not it.sent
+    assert "1日1%の利息" in asked[0] and "30%が返済" in asked[0]  # 条件を、借りる前に見せる
+    answer[0] = True
     it = It()
     run(invoke(panel.seed, it))
     assert public(it) and "種銭を借りました" in it.sent[-1]["embed"].title and "テスト" in it.sent[-1]["embed"].title

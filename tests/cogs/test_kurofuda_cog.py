@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 
@@ -183,6 +184,39 @@ def test_3p_eliminated_player_panel_switches_to_spectator_mode():
         # 脱落者の View には「降参する」ボタンが出ない
         assert all(getattr(c, "label", "") != "降参する" for c in view.children)
         assert bot.repos.wallet.balance(P1) == INITIAL_BALANCE - 100
+
+    asyncio.run(_run())
+
+
+def test_forfeit_needs_two_presses():
+    """「降参する」は札のボタンの近くにあるので、1回の押し間違いで賭け金を失わないようにする。"""
+
+    async def _run():
+        bot, match = _make_match(100)
+        assert (await match.join(P2, "ボブ"))[0] is None
+        post = kurofuda_ui.KurofudaPost(match)
+        match.add_listener(post)
+        view = post.build_hand_view(P1)
+        assert view is not None
+        button = next(c for c in view.children if getattr(c, "label", "") == "降参する")
+        edits = []
+
+        async def edit_message(**kw):
+            edits.append(kw)
+
+        async def noop(*_a, **_kw):
+            return None
+
+        it = SimpleNamespace(
+            user=SimpleNamespace(id=P1),
+            message=None,
+            response=SimpleNamespace(is_done=lambda: False, edit_message=edit_message, defer=noop),
+            followup=SimpleNamespace(send=noop),
+        )
+        await button.callback(it)  # type: ignore[arg-type]
+        assert match.stage == engine.STAGE_PLAYING and edits and "もう一度" in str(getattr(button, "label", ""))
+        await button.callback(it)  # type: ignore[arg-type]
+        assert match.stage == engine.STAGE_DONE and bot.repos.wallet.balance(P1) == INITIAL_BALANCE - 100
 
     asyncio.run(_run())
 

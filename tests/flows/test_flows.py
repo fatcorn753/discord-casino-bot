@@ -283,7 +283,7 @@ def test_chinchiro_skins_change_only_the_look_not_the_payout(bot):
     assert (
         must(skins.SKINS["skin_gold_dice"].role_win)["pinzoro"] in gold and "黄金のピンゾロ" not in plain
     )  # 役ごとの地の文
-    assert "黒服「ピンゾロ…。5倍" in kuro and "⚫⚀ ⚫⚀ ⚫⚀" in kuro and "黒服「…ピンゾロ」" in kuro  # 実況と、役の文
+    assert "黒服「ピンゾロ…。5倍" in kuro and "⚫⚀ ⚫⚀ ⚫⚀" in kuro and "黒服「…失礼。" in kuro  # 実況と、役の文
 
 
 def test_chinchiro_loss_beyond_balance_becomes_debt(bot):
@@ -312,10 +312,13 @@ def test_chinchiro_draw_returns_bet(bot):
     assert bot.repos.wallet.balance(1) == INITIAL_BALANCE
 
 
-def test_chinchiro_timeout_settles_as_menashi_loss(bot):
+def test_chinchiro_timeout_rolls_for_the_player(bot, monkeypatch):
+    """放置したら、代わりに振る。席を外しただけで、最弱の役の倍払いにはしない。賭け金は預かったままにならない。"""
+    monkeypatch.setattr(ch, "roll_dice", lambda rng: (4, 5, 6))
     ctx, view = make_chinchiro_view(bot, 400, (2, 2, 4), [])  # 放置
     run(view.on_timeout())
-    assert bot.repos.wallet.balance(1) == INITIAL_BALANCE - 400  # 目なし扱いで負け。賭け金は預かったままにならない
+    assert bot.repos.wallet.balance(1) == INITIAL_BALANCE + 800  # シゴロの2倍勝ち
+    assert "代わりに振りました" in must(view.final_embed().description)
     assert_clean(bot)
 
 
@@ -895,6 +898,7 @@ def test_blackjack_result_replay_uses_the_original_bet_not_the_doubled_one(bot):
     bot.repos.wallet.credit(1, 2000, "テスト")  # ダブルの追加分を手元で払えるようにする
     ctx, view = make_bj(bot, 1000, ("5", "6"), ("10", "7"), deck=("10",))
     it = FakeInteraction()
+    view.origin = as_interaction(it)  # 結果は、ゲームの画面（origin）を書き換えて出す
     run(invoke(view.double_button, it))  # ダブルで賭け金が2000になる
     replay = _last_view(it)
     assert "1,000" in replay.again.label and "2,000" in replay.double.label
@@ -912,12 +916,72 @@ def test_blackjack_double_win_shows_flair_counts_for_mission_and_has_no_other_ga
     bot.repos.wallet.credit(1, 2000, "テスト")  # ダブルの追加分を手元で払えるようにする
     ctx, view = make_bj(bot, 1000, ("5", "6"), ("10", "7"), deck=("10",))  # 11 に10を引いて21。ダブルで勝つ
     it = FakeInteraction()
+    view.origin = as_interaction(it)
     run(invoke(view.double_button, it))
     text = it.edits[-1]["embed"].description
     assert (
         "ダブルダウン成功" in text and "ミッション達成" in text and "ブラックジャックでダブルダウンに成功する" in text
     )
     assert "別のゲーム" not in text and "👉" not in text
+
+
+def test_blackjack_turns_the_dealer_cards_one_by_one_without_leaking_the_result(bot, monkeypatch):
+    """スタンドのあと、ディーラーの札を1枚ずつ見せる。結果のコマまで、勝敗も損益も出さない。精算は先に済ませる。"""
+    from cogs.casino import blackjack as play_bj
+
+    settled: list[bool] = []
+
+    async def sleep(_seconds):
+        settled.append(ctx.done)
+
+    monkeypatch.setattr(play_bj.asyncio, "sleep", sleep)
+    ctx, view = make_bj(bot, 1000, ("10", "9"), ("2", "3"), deck=("10", "4"))  # 2+3+4+10=19 か、それに近い形で引く
+    it = FakeInteraction()
+    view.origin = as_interaction(it)
+    run(invoke(view.stand_button, it))
+    texts = [e["embed"].description for e in it.edits]
+    drawn = len(view.game.dealer) - 2
+    assert drawn >= 1 and len(texts) == 1 + drawn + 1  # 伏せ札 → 引くたびに1コマ → 結果
+    assert all("損益" not in t and "勝ち" not in t and "負け" not in t for t in texts[:-1]) and "損益" in texts[-1]
+    assert settled and all(settled)
+
+
+def test_blackjack_timeout_says_it_stood_for_you(bot):
+    ctx, view = make_bj(bot, 1000, ("10", "9"), ("10", "7"))
+    run(view.on_timeout())
+    assert "操作がなかったので、スタンド" in must(view.final_embed().description)
+
+
+def test_replay_buttons_are_disabled_when_the_balance_is_short(bot):
+    """押してから「足りません」と断らない。残高が尽きたら、次にできることを出す。"""
+    from cogs.casino.common import ReplayView, result_lines
+
+    deps = make_casino_deps(bot)
+    bot.repos.wallet.set_balance(1, 150, "テスト")
+    view = ReplayView(deps, 1, 100, None, guild_id=0)
+    assert not view.again.disabled and view.double.disabled
+    bot.repos.wallet.set_balance(1, 0, "テスト")
+    assert ReplayView(deps, 1, 100, None, guild_id=0).again.disabled
+    bot.repos.wallet.set_balance(1, 1_000, "テスト")
+    game, _ = make_bj(bot, 1000, ("10", "9"), ("10", "7"))
+    game.settle(0)
+    assert "/地下 作業" in result_lines(game, 0, -1000)
+
+
+def test_jackpot_win_is_included_in_the_headline(bot):
+    from cogs.casino.common import result_lines, title_net
+
+    ctx, _view = make_bj(bot, 100, ("10", "9"), ("10", "7"))
+    ctx.settle(0)
+    ctx.jackpot_won = 12_000
+    assert title_net(ctx, -100) == "+11,900ペリカ" and "ジャックポット込み **+11,900ペリカ**" in result_lines(
+        ctx, 0, -100
+    )
+
+
+def test_busy_message_names_the_game_in_progress(bot):
+    make_bj(bot, 100, ("10", "9"), ("10", "7"))
+    assert "ブラックジャック" in must(bot.sessions.try_start(1))
 
 
 def test_blackjack_natural_flair(bot):

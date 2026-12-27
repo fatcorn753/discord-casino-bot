@@ -181,6 +181,10 @@ class _ForfeitButton(discord.ui.Button["KurofudaActionView"]):
         self._uid = uid
 
     async def callback(self, interaction: discord.Interaction) -> None:
+        if self.label == "降参する":  # 札のボタンの近くにあり、押し間違えると賭け金を失うので、2回押してもらう
+            self.label = "もう一度押すと、降参します"
+            await ui.safe_edit_message(interaction, view=self.view)
+            return
         await _handle_action(interaction, self._post, self._uid, self._post.match.forfeit(self._uid))
 
 

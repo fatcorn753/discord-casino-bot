@@ -362,7 +362,7 @@ def test_each_press_throws_once_and_menashi_needs_another_press(bot, monkeypatch
         assert await table.roll(1) is None
         assert len(table.rolls[1]) == 1 and table.current_uid == 1  # 目なし: 1 の番のまま
         assert "2回目を振る番" in must(chinchiro_table.table_embed(table).description)  # 次は同じ人の2回目
-        assert "ノーカン" in must(chinchiro_table.table_embed(table).description)  # 目なしの実況
+        assert "まだ2回ある" in must(chinchiro_table.table_embed(table).description)  # 目なしの実況
         assert "の番です" in must(await table.roll(2))
         assert await table.roll(1) is None
         assert await table.roll(1) is None
@@ -394,7 +394,7 @@ def test_calls_follow_the_situation(bot, monkeypatch):
         assert await table.sit(2, "u2") is None and await table.sit(3, "u3") is None
         await table.play()
         await table.roll(1)
-        assert "ノーカン！ノーカン！" in call(table)  # 目なしの1回目
+        assert "まだ2回ある" in call(table)  # 目なしの1回目
         await table.roll(1)
         assert "2回目でやっと" in call(table) and "これが基準" in call(table)  # 最初に役が決まった人
         await table.roll(2)
@@ -619,7 +619,7 @@ def test_table_skin_of_the_host_changes_title_dice_lines_but_not_the_payout(bot,
     assert eco.wallet.balance(1) - before[1] == win and eco.wallet.balance(2) - before[2] == -1_000  # 配当は同じ
     assert must(lobby.title).startswith(kuro.title_prefix) and kuro.start_line in must(lobby.description)
     assert must(rolling.title).startswith(kuro.title_prefix) and "⚫⚀" in must(rolling.description)
-    assert "黒服「…" in must(rolling.description)  # 1回振るごとの実況
+    assert "黒服「" in must(rolling.description)  # 1回振るごとの実況
     body = must(final.description)
     assert must(final.title).startswith(kuro.title_prefix) and "決着" in must(final.title)
     assert must(kuro.role_win)["arashi"] in body  # 勝った人: 自分の役の文

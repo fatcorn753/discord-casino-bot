@@ -1,5 +1,6 @@
 """ドメイン・永続化層のエラー・通知・表示データを Discord UI 向けに整形する基底契約（Bridge / §8.1）。"""
 
+import re
 from collections.abc import Callable, Mapping
 from typing import Any
 
@@ -8,6 +9,8 @@ from domain.errors import Failure, Notice
 from domain.history import summarize_history
 
 MessageEntry = str | Callable[[dict[str, Any]], str]
+
+_USER_ID = re.compile(r"(?<=[→←])\d{15,}")  # 履歴の文字の中の、相手のユーザーID
 
 
 class IMessageFormatter:
@@ -101,9 +104,12 @@ class MessageFormatter(IMessageFormatter):
                 case "transfer":
                     arrow = "→" if e.direction == "送" else "←"
                     text = f"送金 {arrow} <@{e.target_user_id}>"
+                case "interest":  # 手元の残高は動かないので、増減の欄は出さない
+                    lines.append(f"<t:{int(e.ts)}:d> 信用取引の金利（1日分）　担保から **{e.delta:+,}**")
+                    continue
                 case _:
-                    text = e.reason
-            lines.append(f"<t:{int(e.ts)}:t> {text}　**{e.delta:+,}**　→ {e.balance_after:,}ペリカ")
+                    text = _USER_ID.sub(r"<@\g<0>>", e.reason)  # 貸付などの記録は、相手がIDの数字で残っている
+            lines.append(f"<t:{int(e.ts)}:d> <t:{int(e.ts)}:t> {text}　**{e.delta:+,}**　→ {e.balance_after:,}ペリカ")
         return lines
 
     def format_standings_lines(
@@ -111,7 +117,8 @@ class MessageFormatter(IMessageFormatter):
     ) -> list[str]:
         lines: list[str] = []
         for rank, (uid, net, plays) in enumerate(rows, 1):
-            mark = medals.get(rank, f"`{rank:>2}`")
+            mark = medals.get(rank, "") if net > 0 else ""  # 負け越した人に、メダルは出さない
+            mark = mark or f"`{rank:>2}`"
             me = "　◀ あなた" if viewer_id == uid else ""
             lines.append(f"{mark} <@{uid}>　**{net:+,}ペリカ**（{plays}戦）{me}")
         return lines

@@ -98,7 +98,7 @@ class CasinoService:
         wallet = self._wallet.for_guild(guild_id)
         escrow_repo = self._escrow.for_guild(guild_id)
         shop_repo = self._shop.for_guild(guild_id)
-        reason = self.sessions.try_start(user_id)
+        reason = self.sessions.try_start(user_id, label=game)
         if reason:
             return BeginGameResult(False, reason_kind="session", reason=reason)
         escrow_id: int | None = None

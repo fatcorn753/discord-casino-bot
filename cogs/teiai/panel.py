@@ -284,15 +284,26 @@ class TeiaiPanel(ui.OwnerView):
 
     @discord.ui.button(label="種銭を借りる", style=discord.ButtonStyle.secondary)
     async def seed(self, interaction: discord.Interaction, button: discord.ui.Button):
-        ok, result = self.teiai.borrow_seed(ui.guild_id_of(interaction), interaction.user.id)
-        if ok:  # 成功は公開（「💸 ○○ が帝愛から種銭を借りた」）。失敗は本人だけ
+        ok = await confirm_action(
+            interaction,
+            "帝愛から種銭を借りますか？",
+            f"手元が **{ui.pelica(teiai.SEED)}** になるまで借ります。借りた分は、帝愛への借金になります。\n"
+            f"借金がある間は、1日{teiai.DEBT_RATE_PER_DAY:.0%}の利息がつき、収入の{teiai.REPAY_RATE:.0%}が返済に回ります。"
+            "送金・買い物・証券の購入はできません（ゲームとデイリーはできます）。",
+            "借りる",
+        )
+        if ok is not True:
+            return
+        done, result = self.teiai.borrow_seed(ui.guild_id_of(interaction), interaction.user.id)
+        if done:  # 成功は公開（「💸 ○○ が帝愛から種銭を借りた」）。失敗は本人だけ
             assert not isinstance(result, Failure)
-            return await interaction.response.send_message(
-                embed=ui.embed(
+            return await post_public(
+                interaction,
+                ui.embed(
                     f"💸 {interaction.user.display_name} が帝愛から種銭を借りました",
                     f"**{ui.pelica(result)}** を借りました（借金に加わります）。「これで取り返してこい…！」",
                     ui.GOLD,
-                )
+                ),
             )
         await ui.reply_error(interaction, format_failure(result), title="借りられません")
 

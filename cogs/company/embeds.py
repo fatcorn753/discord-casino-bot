@@ -217,8 +217,10 @@ def guide_embed() -> discord.Embed:
         f"＋事業所の建設費 {ui.pelica(company_mod.BUILD_COSTS[0])}）。",
         "",
     ]
-    for key, kind in company_mod.KINDS.items():
-        lines.append(f"{kind_label(key)}（1日の生産 {kind.yield_rate:.1%}）: {KIND_BLURB.get(key, '')}")
+    for key in company_mod.KINDS:
+        lines.append(
+            f"{kind_label(key)}（ふつうの日の生産 {ui.pelica(int(company_mod.daily_output(key, 1)))}／日）: {KIND_BLURB.get(key, '')}"
+        )
     lines += [
         "",
         f"維持費は建設費の {company_mod.UPKEEP_RATE:.1%}／日、変動費は生産量の {company_mod.VARIABLE_COST_RATE:.0%}（生産停止中は0）。"

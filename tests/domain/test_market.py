@@ -944,3 +944,63 @@ def test_holdings_without_buttons_does_not_pass_view_none(cog):
     it = It()
     run(invoke(MarketCog.holdings, cog, it))
     assert it.sent[-1].get("view", 0) is not None
+
+
+async def always_confirm(interaction, needed, title, text, label, **kw):
+    async def reply(**k):
+        await interaction.response.send_message(**k)
+
+    return reply
+
+
+def _start_earnings(cog, symbol="cs"):
+    """決算の発表前（イベント時の擬似板が動く時間）にする。約定価格が、市況の価格からずれる。"""
+    db, now = cog.bot.repos.db, time_now()
+    with db.tx():
+        db.conn.execute(
+            "INSERT INTO earnings (symbol, announce_at, release_at, direction, size, announced, released, leak_hint) "
+            "VALUES (?, ?, ?, 1, 0.15, 1, 0, 1)",
+            (symbol, now - 60.0, now + 3600.0),
+        )
+
+
+@pytest.mark.parametrize("side", ["long", "short"])
+def test_margin_order_during_earnings_never_takes_more_than_the_asked_collateral(cog, side):
+    """決算の間は約定価格がずれる。ずれたあとの価格で口数を決め、指定した証拠金を超えて預からない。"""
+    _start_earnings(cog)
+    cog.bot.repos.for_guild(G).wallet.credit(U, 100_000, "テスト")
+    before = cog._economy_svc.balance_of(G, U)
+    spot = cog._market_svc.latest_price()
+    it = It()
+    run(orders.margin_order(cog, as_interaction(it), side, "cs", 20_000, 1, confirm_fn=always_confirm))
+    paid = before - cog._economy_svc.balance_of(G, U)
+    assert 19_000 < paid <= 20_000
+    text = it.sent[-1]["embed"].description
+    units, entry, _margin = cog.bot.repos.for_guild(G).margin.margin_position(U, "cs", side)
+    filled = entry * market.UNIT / units
+    assert abs(filled - spot) > 0.5  # 市況の価格とは違う値段で約定している
+    assert market.pel(filled) in text  # 結果に出るのは、実際に約定した価格
+
+
+def test_sell_confirmation_and_holdings_show_the_price_you_would_get(cog):
+    """決算の間の「売りますか？」と保有画面の評価額は、実際に受け取る額と同じになる。"""
+    g = cog.bot.repos.for_guild(G)
+    g.wallet.credit(U, 100_000, "テスト")
+    price = cog._market_svc.latest_price()
+    assert g.crypto.crypto_buy(U, 50_000, price, "cs").ok
+    _start_earnings(cog)
+    snap = cog._market_svc.holdings_snapshot(G, U, random.Random(1))
+    units = snap["spots"]["cs"][0]
+    value, _fee = market.sell_quote(units, snap["exec_prices"][("spot", "cs")], snap["spreads"]["cs"])
+    assert f"{value:,}" in cog.holdings_embed(U, G).description
+    it = It()
+    seen: list[str] = []
+
+    async def confirm(interaction, needed, title, text, label, **kw):
+        seen.append(text)
+        return await always_confirm(interaction, needed, title, text, label, **kw)
+
+    before = cog._economy_svc.balance_of(G, U)
+    run(orders.sell_spot(cog, as_interaction(it), "cs", confirm_fn=confirm))
+    assert cog._economy_svc.balance_of(G, U) - before == value
+    assert f"手取り {value:,}" in seen[0]

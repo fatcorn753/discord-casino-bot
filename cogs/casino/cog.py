@@ -17,7 +17,7 @@ from cogs.casino.manhunt_ui import open_match
 from cogs.casino.pachinko import play_pachinko
 from cogs.casino.poker_ui import open_poker_table
 from cogs.casino.simple import play_roulette, play_slot
-from cogs.shared.amount import balance_choices
+from cogs.shared.amount import bet_choices
 from domain.games import ecard as ecard_game
 from domain.games import kurofuda as kurofuda_game
 from domain.games import manhunt as manhunt_game
@@ -64,8 +64,14 @@ class Casino(commands.Cog):
     casino = app_commands.Group(name="カジノ", description="🎰 ペリカを賭けて遊ぶ（遊びのゲーム用の仮想通貨です）")
 
     async def _bet_autocomplete(self, interaction: discord.Interaction, current: str):
-        """賭け金の欄に、残高を見せる。"""
-        return balance_choices(self._economy_svc, interaction, current, MIN_BET)
+        """賭け金の欄に、残高と、半額・全額を見せる。"""
+        return bet_choices(self._economy_svc, interaction, current, MIN_BET)
+
+    async def _pachinko_bet_autocomplete(self, interaction: discord.Interaction, current: str):
+        """パチンコの賭け金の欄。回数を先に入れていたら、合計が残高に収まる額を出す。"""
+        sets = getattr(interaction.namespace, "回数", None)
+        times = sets if isinstance(sets, int) and 1 <= sets <= pachinko_game.MAX_SETS else 1
+        return bet_choices(self._economy_svc, interaction, current, MIN_BET, times)
 
     @casino.command(name="チンチロ", description="🎲 チンチロ。親と勝負、目が出なければ3回まで振れる")
     @app_commands.rename(bet="賭け金")
@@ -98,9 +104,9 @@ class Casino(commands.Cog):
     @app_commands.rename(bet="賭け金", sets="回数")
     @app_commands.describe(
         bet="1セット（100発）の賭け金",
-        sets=f"連続で打つセット数（1〜{pachinko_game.MAX_SETS}。省略で1）。賭け金×回数が上限以内",
+        sets=f"連続で打つセット数（1〜{pachinko_game.MAX_SETS}。省略で1）。賭け金×回数が残高以内",
     )
-    @app_commands.autocomplete(bet=_bet_autocomplete)
+    @app_commands.autocomplete(bet=_pachinko_bet_autocomplete)
     async def pachinko(
         self,
         interaction: discord.Interaction,

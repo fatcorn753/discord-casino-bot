@@ -1,6 +1,6 @@
 """金額の入力欄に、自分の現在の残高を見せる。
 
-金額の欄は、押すと候補の枠が開く。そこに残高を1行だけ出す（全額・半分などの候補は出さない）。
+金額の欄は、押すと候補の枠が開く。そこに残高を1行だけ出す。カジノの賭け金は、半額・全額の候補も出す（`bet_choices`）。
 数字を打ち始めると、その数字に残高を添えた1行になり、そのまま選べる。
 `_` で始まるファイルは部品で、Bot は読み込まない。コマンドの `amount` / `bet` などの欄に
 `@app_commands.autocomplete(bet=...)` でつなぐ。
@@ -103,3 +103,22 @@ def balance_choices(
     if typed is not None and typed >= minimum and (maximum is None or typed <= maximum):
         return [app_commands.Choice(name=f"{typed:,}（残高 {balance:,}ペリカ）", value=typed)]
     return [app_commands.Choice(name=f"残高 {balance:,}ペリカ（選ぶと {minimum:,} になります）", value=minimum)]
+
+
+def bet_choices(
+    economy: EconomyService, interaction: discord.Interaction, current: str, minimum: int, times: int = 1
+) -> list[app_commands.Choice[int]]:
+    """賭け金の候補。何も打っていないときは、残高の行の下に、半額と全額を実際の額で出す。
+
+    先頭は残高の行（選んでも最小の額）のままにする。うっかり先頭を選んで、全額を賭けることがないように。
+    times は同じ額を続けて賭ける回数（パチンコの連続）。合計が残高に収まるように、1回分に割る。
+    """
+    choices = balance_choices(economy, interaction, current, minimum)
+    balance = own_balance(economy, interaction.guild_id, interaction.user.id)
+    if balance is None or current.strip():
+        return choices
+    suffix = f" × {times}回" if times > 1 else ""
+    for label, total in (("半額", balance // 2), ("全額", balance)):
+        if (value := total // times) >= minimum:
+            choices.append(app_commands.Choice(name=f"{label} {value:,}ペリカ{suffix}", value=value))
+    return choices

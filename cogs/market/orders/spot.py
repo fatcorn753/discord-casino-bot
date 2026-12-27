@@ -66,7 +66,7 @@ async def buy_spot(
         await reply(
             embed=ui.ok_embed(
                 f"{interaction.user.display_name} が{sym.name}を買いました",
-                f"**{market.lots(res.units)}**（価格 {market.pel(price)}）\n"
+                f"**{market.lots(res.units)}**（価格 {market.pel(res.price or price)}）\n"
                 f"支払い: {ui.pelica(res.money)}\n残高: **{ui.pelica(res.balance)}**",
             )
         )
@@ -96,12 +96,15 @@ async def sell_spot(
             return
         units = units_from(have, percent)
         price = cog._market_svc.latest_price(sym.key)
-        shown = market.lots(have if units is None else units)
+        selling = have if units is None else units
+        shown = market.lots(selling)
+        expected = cog._market_svc.expected_price(sym.key, price, selling, -1)
+        spread = cog._market_svc.trade_spread_rate(sym.key)
         reply = await fn(
             interaction,
             worth(have, units, price) >= CONFIRM_FROM,
             "売りますか？",
-            f"**{shown}** を売ります。\n\n{spot_position_text(have, cost, price)}{spread_note(cog, sym.key)}",
+            f"**{shown}** を売ります。\n\n{spot_position_text(have, cost, expected, spread)}{spread_note(cog, sym.key)}",
             "売る",
         )
         if reply is None:
@@ -112,13 +115,19 @@ async def sell_spot(
             await ui.reply_error(interaction, format_failure(res.reason), title="売れませんでした")
             return
         left, left_cost = cog._market_svc.crypto_holding(gid, uid, sym.key)
-        pct = market.pnl_percent(price, have, cost)  # 売った分の、取得価格に対する増減
-        rest = f"\n\n残りの持ち分\n{spot_position_text(left, left_cost, price)}" if left > 0 else "\n全部売りました。"
+        sold_at = res.price or price
+        pct = market.pnl_percent(sold_at, have, cost)  # 売った分の、取得価格に対する増減
+        left_price = cog._market_svc.expected_price(sym.key, price, left, -1)
+        rest = (
+            f"\n\n残りの持ち分\n{spot_position_text(left, left_cost, left_price, spread)}"
+            if left > 0
+            else "\n全部売りました。"
+        )
         await reply(
             embed=ui.embed(
                 f"{interaction.user.display_name} が{sym.name}を売りました",
-                f"**{market.lots(res.units)}**（価格 {market.pel(price)}）\n"
-                f"取得 {market.fmt(market.avg_price(have, cost))} → 売値 {market.fmt(price)}　{'🔺' if pct >= 0 else '🔻'}**{pct:+.1f}%**\n"
+                f"**{market.lots(res.units)}**（価格 {market.pel(res.price or price)}）\n"
+                f"取得 {market.fmt(market.avg_price(have, cost))} → 売値 {market.fmt(sold_at)}　{'🔺' if pct >= 0 else '🔻'}**{pct:+.1f}%**\n"
                 f"受け取り: {ui.pelica(res.money)}\n"
                 f"買った額との差: **{res.profit:+,}ペリカ**\n{tax_line(res)}残高: **{ui.pelica(res.balance)}**{rest}",
                 ui.OK if res.profit >= 0 else ui.ERROR,
