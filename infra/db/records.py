@@ -191,7 +191,32 @@ class RecordRepo(ScopedRepo, IRecordRepo):
                 "SELECT COUNT(*) FROM weekly_champions WHERE guild_id=? AND user_id=?", (self._g(), user_id)
             )
 
-    def weekly_award(self, week: str) -> WeeklyAward | None:
+    def _pay_comps(self, g: int, week: str, utc_offset_hours: float) -> list[tuple[int, int]]:
+        """遊んだお礼を払う（呼び出し側のトランザクション内で使う）。[(ユーザーID, 額)] を多い順に返す。"""
+        since, until = weekly_mod.week_range(week, utc_offset_hours)
+        paid = []
+        for r in self._all(
+            "SELECT user_id, plays FROM weekly_stats WHERE guild_id=? AND week=? AND plays>=? ORDER BY user_id",
+            (g, week, weekly_mod.MIN_PLAYS),
+        ):
+            uid = r["user_id"]
+            # 賭け金は負、返金は正の行なので、符号を反転した合計が「実際に賭けた額」になる
+            wagered = -int(
+                self._scalar(
+                    "SELECT COALESCE(SUM(delta), 0) FROM ledger WHERE guild_id=? AND user_id=? "
+                    "AND kind IN ('game_bet', 'game_bet_add', 'game_refund') AND ts>=? AND ts<?",
+                    (g, uid, since, until),
+                )
+                or 0
+            )
+            amount = weekly_mod.comp(r["plays"], wagered)
+            if amount > 0:
+                self._account.ensure(g, uid)
+                self._account.apply(g, uid, amount, "遊んだお礼", income=amount, kind="casino_comp")
+                paid.append((uid, amount))
+        return sorted(paid, key=lambda x: (-x[1], x[0]))
+
+    def weekly_award(self, week: str, utc_offset_hours: float = 9) -> WeeklyAward | None:
         """その週の発表。王者（稼ぎがプラスで、ゲーム数が規定以上の1位）に限定称号を贈り、前の週の保持者からは外す。"""
         with self._db.tx():
             g, king = self._g(), shop_mod.WEEKLY_KING
@@ -215,12 +240,14 @@ class RecordRepo(ScopedRepo, IRecordRepo):
                 )
                 self._inventory.add(g, top["user_id"], king, 1)
                 wins = self.weekly_champion_count(top["user_id"])
+            comps = self._pay_comps(g, week, utc_offset_hours)
             self.set_weekly_announced(week)
             return {
                 "champion": champion,
                 "previous": [u for u in previous if not champion or u != champion[0]],
                 "wins": wins,
                 "standings": self.weekly_top(week, weekly_mod.ANNOUNCE_TOP),
+                "comps": comps,
             }
 
     def backfill_weekly(self, utc_offset_hours: float = 9) -> int:

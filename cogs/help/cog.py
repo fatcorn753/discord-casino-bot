@@ -1,12 +1,13 @@
 """/help — はじめての人向けの短い案内と、選択肢で開くカテゴリ別の説明。"""
 
+from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.help.texts import HOME_DESCRIPTION, HOME_TITLE, PAGES, home_footer
+from cogs.help.texts import HOME_DESCRIPTION, HOME_TITLE, ODDS, PAGES, home_footer, odds_sections
 from cogs.shared import ui
 from domain.games.rtplevel import MIN_BET
 
@@ -17,7 +18,7 @@ HOME = "home"
 HOME_LABEL = "🏠 はじめに"
 
 
-def page_embed(key: str, version: str = "") -> discord.Embed:
+def page_embed(key: str, version: str = "", levels: Mapping[str, int] | None = None) -> discord.Embed:
     if key == HOME:
         e = ui.embed(HOME_TITLE, HOME_DESCRIPTION, ui.GOLD)
         e.set_footer(text=home_footer(MIN_BET, version))
@@ -25,7 +26,8 @@ def page_embed(key: str, version: str = "") -> discord.Embed:
     page = PAGES[key]
     e = ui.embed(page.title, page.intro, ui.GOLD)
     # 見出しごとの欄にして、行頭に「・」を付ける（詰まった一文の羅列にしない）
-    for heading, lines in page.sections:
+    sections = odds_sections(levels) if key == ODDS and levels else page.sections
+    for heading, lines in sections:
         e.add_field(name=heading, value="\n".join(f"・{line}" for line in lines), inline=False)
     e.set_footer(text="下の選択肢で、ほかの項目に切り替えられます")
     return e
@@ -40,9 +42,16 @@ def _split_label(label: str) -> tuple[str, str]:
 class HelpView(discord.ui.View):
     """項目を選ぶ選択肢（名前とひとことの説明つき）と、はじめに戻るボタン。"""
 
-    def __init__(self, current: str = HOME, timeout: float = 180, version: str = ""):
+    def __init__(
+        self,
+        current: str = HOME,
+        timeout: float = 180,
+        version: str = "",
+        levels_of: Callable[[int], Mapping[str, int]] | None = None,
+    ):
         super().__init__(timeout=timeout)
         self.version = version
+        self.levels_of = levels_of
         options = []
         for key, page in PAGES.items():
             emoji, name = _split_label(page.label)
@@ -65,26 +74,34 @@ class HelpView(discord.ui.View):
 
     async def _pick(self, interaction: discord.Interaction) -> None:
         key = self.pages.values[0]
+        levels = None
+        if key == ODDS and self.levels_of is not None and interaction.guild_id is not None:
+            levels = self.levels_of(interaction.guild_id)
         await interaction.response.edit_message(
-            embed=page_embed(key, self.version), view=HelpView(key, version=self.version)
+            embed=page_embed(key, self.version, levels),
+            view=HelpView(key, version=self.version, levels_of=self.levels_of),
         )
 
     async def _home(self, interaction: discord.Interaction) -> None:
         await interaction.response.edit_message(
-            embed=page_embed(HOME, self.version), view=HelpView(HOME, version=self.version)
+            embed=page_embed(HOME, self.version),
+            view=HelpView(HOME, version=self.version, levels_of=self.levels_of),
         )
 
 
 class Help(commands.Cog):
-    def __init__(self, version: str = "") -> None:
+    def __init__(self, version: str = "", levels_of: Callable[[int], Mapping[str, int]] | None = None) -> None:
         self.version = version
+        self.levels_of = levels_of  # サーバーの、ゲームごとの還元率レベル
 
     @app_commands.command(name="help", description="📖 はじめての人向けの案内（項目を選ぶと、くわしい説明）")
     async def help(self, interaction: discord.Interaction):
         await interaction.response.send_message(
-            embed=page_embed(HOME, self.version), view=HelpView(version=self.version), ephemeral=True
+            embed=page_embed(HOME, self.version),
+            view=HelpView(version=self.version, levels_of=self.levels_of),
+            ephemeral=True,
         )
 
 
 async def setup(bot: "CasinoBot") -> None:
-    await bot.add_cog(Help(bot.version))
+    await bot.add_cog(Help(bot.version, bot.services.casino.rtp_levels))

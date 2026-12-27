@@ -10,6 +10,23 @@ from domain.ports import get_catalogs
 _ECON = get_catalogs().economy()
 MIN_PLAYS = _ECON.weekly.min_plays  # 王者になるのに必要な、その週のゲーム数（1回だけの運で決まらないように）
 ANNOUNCE_TOP = _ECON.weekly.announce_top  # 発表に載せる人数
+COMP_BASE = _ECON.weekly.comp_base
+COMP_RATE = _ECON.weekly.comp_rate
+COMP_CAP = _ECON.weekly.comp_cap
+
+
+def comp(plays: int, wagered: int) -> int:
+    """遊んだお礼の額。勝ち負けは見ない（負けた額で決めると、わざと大きく負ける動機になる）。"""
+    if plays < MIN_PLAYS:
+        return 0
+    return min(COMP_CAP, COMP_BASE + int(max(0, wagered) * COMP_RATE))
+
+
+def week_range(week: str, utc_offset_hours: float) -> tuple[float, float]:
+    """その週の [始まり, 終わり) の時刻（UNIX 秒）。"""
+    tz = datetime.timezone(datetime.timedelta(hours=utc_offset_hours))
+    start = datetime.datetime.combine(datetime.date.fromisoformat(week), datetime.time(), tz)
+    return start.timestamp(), (start + datetime.timedelta(days=7)).timestamp()
 
 
 def week_start(day: datetime.date) -> datetime.date:

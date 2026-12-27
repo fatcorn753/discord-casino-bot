@@ -255,6 +255,9 @@ class CasinoService:
     def rtp_level(self, guild_id: int, game: str) -> int:
         return self._rtp.for_guild(guild_id).rtp_level_get(game)
 
+    def rtp_levels(self, guild_id: int) -> dict[str, int]:
+        return self._rtp.for_guild(guild_id).rtp_levels()
+
     def record_pachinko_set(self, guild_id: int, user_id: int, bet: int, balls: int, result: SetResult) -> None:
         """パチンコの統計用の記録（記録先が無い構成では何もしない）。"""
         if self._pachinko is not None:

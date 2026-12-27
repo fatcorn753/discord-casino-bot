@@ -5,9 +5,12 @@
 ページは、画面下の選択肢（label と summary が出る）から開く。
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 
-from domain import stream
+from domain import stream, weekly
+from domain.games import jackpot, rtplevel
+from domain.games.chinchiro import TABLE_RAKE
 from domain.missions import COMPLETE_BONUS as MISSION_COMPLETE_BONUS
 from domain.p2p import PAIR_DAILY_LIMIT_FLOOR, PAIR_DAILY_LIMIT_RATE
 from domain.poll import RIG_COST as POLL_RIG_COST
@@ -39,6 +42,43 @@ class Page:
     title: str
     intro: str
     sections: tuple[tuple[str, tuple[str, ...]], ...]  # (見出し, 行)
+
+
+ODDS = "odds"
+_ODDS_NOTE = {
+    "ルーレット": "（どの賭け方でも同じ）",
+    "ブラックジャック": "（17以上で止めた場合。打ち方で上がる）",
+}
+
+
+def odds_sections(levels: Mapping[str, int]) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """還元率のページの欄。運営がレベルを変えたら、その数字で出す（公開している数字を、実際とずらさない）。"""
+    return (
+        (
+            "🎰 100ペリカ賭けると、平均で戻る額",
+            tuple(
+                f"{game} — 約 **{rtplevel.approx_rtp(game, levels.get(game, rtplevel.DEFAULT_LEVEL)) * 100:.1f}**"
+                f"{_ODDS_NOTE.get(game, '')}"
+                for game in rtplevel.GAMES
+            ),
+        ),
+        (
+            "➕ さらに戻るもの",
+            (
+                f"共有ジャックポット — 負けた額の{jackpot.SHARE:.0%}を積み立て、当てた人が総取り",
+                f"遊んだお礼 — 週{weekly.MIN_PLAYS}回以上遊ぶと、毎週月曜に全員へ（最大{weekly.COMP_CAP:,}）",
+                "突発イベント — 対象ゲームの勝ち分が増え、負けも軽くなる",
+            ),
+        ),
+        (
+            "⚖️ 公平のしくみ",
+            (
+                "確率は全員同じ。勝っている人や負けている人で変えることはない",
+                "長く遊ぶと胴元が少し有利。短い勝負なら、誰でも大きく勝てる",
+                f"チンチロ卓は参加者どうしの勝負。帝愛は場代{TABLE_RAKE:.0%}だけをもらう",
+            ),
+        ),
+    )
 
 
 PAGES: dict[str, Page] = {
@@ -79,7 +119,7 @@ PAGES: dict[str, Page] = {
             (
                 "💰 共有ジャックポット",
                 (
-                    "負けた額の5%がサーバー共通のプールへ積み立てられる",
+                    f"負けた額の{jackpot.SHARE:.0%}がサーバー共通のプールへ積み立てられる",
                     "ゲーム精算のたびに抽選され、当たればプールを総取り",
                     "賭け金が大きいほど当たりやすい（1回の上限2%・1万ペリカ以上で解放）",
                 ),
@@ -94,6 +134,13 @@ PAGES: dict[str, Page] = {
                 ),
             ),
         ),
+    ),
+    ODDS: Page(
+        "⚖️ 還元率と公平性",
+        "ゲームごとに平均でどれだけ戻るか・確率は全員同じ",
+        "⚖️ 還元率と公平性",
+        "どのゲームが、平均でどれだけ戻るかを公開しています。1回ごとの結果は運しだいです。",
+        odds_sections({}),
     ),
     "poker": Page(
         "🃏 ポーカー",

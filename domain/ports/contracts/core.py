@@ -288,6 +288,7 @@ class WeeklyAward(TypedDict):
     previous: list[int]  # 称号を外された人のユーザーID
     wins: int  # 王者の通算優勝回数
     standings: list[tuple[int, int, int]]  # (ユーザーID, 稼ぎ, ゲーム数) の並び
+    comps: list[tuple[int, int]]  # 遊んだお礼 (ユーザーID, 額)。多い順
 
 
 class GuildStatusRow(TypedDict):
