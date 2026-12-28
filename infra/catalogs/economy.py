@@ -13,6 +13,7 @@ from domain.ports.catalog_types.economy import (
     CdxSectionContract,
     DailyLotteryTierContract,
     EconomyCatalogContract,
+    KarakuriSectionContract,
     KyosaiSectionContract,
     LivingCostSectionContract,
     LoansSectionContract,
@@ -296,6 +297,22 @@ class WeeklySection(WeeklySectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class KarakuriSection(KarakuriSectionContract):
+    check_minutes: int = Field(gt=0)
+    target_growth: float = Field(ge=0, lt=1)
+    tolerance: float = Field(gt=0, lt=1)
+    public_min_plays: int = Field(gt=0)
+    played_rtp: dict[str, float]
+    watch_min_supply: int = Field(gt=0)
+    surge_share: float = Field(gt=0)
+    holder_share: float = Field(gt=0, lt=1)
+    gain_share: float = Field(gt=0)
+    spike_ratio: float = Field(gt=1)
+    spike_min_share: float = Field(gt=0)
+    spike_weeks: int = Field(gt=0)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class P2pSection(P2pSectionContract):
     fee_rate: float = Field(ge=0, lt=1)
     max_active: int = Field(gt=0)
@@ -347,6 +364,7 @@ class EconomyCatalog(EconomyCatalogContract):
     quizpay: QuizpaySection
     raffle: RaffleSection
     weekly: WeeklySection
+    karakuri: KarakuriSection
     p2p: P2pSection
     poll: PollSection
     stream: StreamSection

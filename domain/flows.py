@@ -129,7 +129,8 @@ def _by_net_desc(totals: dict[str, list[int]]) -> tuple[KindTotal, ...]:
     return tuple(sorted(rows, key=lambda t: (-abs(t.net), t.kind)))
 
 
-def _game_name(reason: str) -> str:
+def game_name(reason: str) -> str:
+    """「ラベル:ゲーム名」の形の reason から、ゲーム名を取る。"""
     _, sep, game = reason.partition(":")
     return (game.strip() or UNKNOWN_GAME) if sep else UNKNOWN_GAME
 
@@ -152,7 +153,7 @@ def summarize(rows: Iterable[FlowRow], house_grant: int = 0) -> FlowSummary:
         acc[2] += row.count
         nets_by_kind[kind] = nets_by_kind.get(kind, 0) + row.pos + row.neg
         if kind in GAME_KINDS:
-            name = _game_name(row.reason)
+            name = game_name(row.reason)
             games[name] = games.get(name, 0) + row.pos + row.neg
     group_nets = tuple(
         (label, sum(nets_by_kind.get(k, 0) for k in kinds))

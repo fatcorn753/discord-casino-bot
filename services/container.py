@@ -18,6 +18,7 @@ from services.event import EventService
 from services.financials import FinancialsService
 from services.fund import FundService
 from services.horse import HorseService
+from services.karakuri import KarakuriService
 from services.kyosai import KyosaiService
 from services.labor import LaborService
 from services.loan import LoanService
@@ -59,6 +60,7 @@ class ServiceRegistry:
     event: EventService
     admin: AdminService
     financials: FinancialsService
+    karakuri: KarakuriService
 
 
 def _issue_tracker(config: dict[str, Any]) -> IIssueTracker:
@@ -161,4 +163,5 @@ def build_services(
         ),
         ranking=RankingService(wallet=repos.wallet, assets=repos.assets, company=repos.company, shop=repos.shop),
         financials=FinancialsService(wallet=repos.wallet, clock=clock),
+        karakuri=KarakuriService(repo=repos.karakuri, rtp=repos.rtp, clock=clock),
     )

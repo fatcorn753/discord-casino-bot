@@ -8,6 +8,7 @@ from infra.db.schema.ddl import (
     discord_ui,
     fund,
     horse,
+    karakuri,
     labor,
     market,
     shop,
@@ -30,6 +31,7 @@ ALL_STATEMENTS: tuple[str, ...] = (
     *social.STATEMENTS,
     *discord_ui.STATEMENTS,
     *telemetry.STATEMENTS,
+    *karakuri.STATEMENTS,
 )
 
 

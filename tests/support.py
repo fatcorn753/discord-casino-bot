@@ -318,6 +318,7 @@ def make_approval_cog(bot: Any):
         admin_svc=bot.services.admin,
         quiz_svc=bot.services.quiz,
         labor_svc=bot.services.labor,
+        karakuri_svc=bot.services.karakuri,
     )
     bot.bridges.register(IApprovalBridge, cog)
     return cog

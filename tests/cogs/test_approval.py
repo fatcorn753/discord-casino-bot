@@ -974,6 +974,18 @@ def test_admin_new_user_stats_and_session_commands(tmp_path):
     asyncio.run(invoke(cog.economy_summary, cog, dm(OWNER, log), "5"))
     assert any("経済サマリー" in title for _, title in log)
 
+    # からくりのはかり（記録が無くても、直近7日を出せる）
+    ix, sent = dm(OWNER, log), []
+
+    async def followup(**kw):
+        sent.append(kw["embed"].title)
+
+    ix.response.defer = lambda **_kw: asyncio.sleep(0)
+    ix.followup = SimpleNamespace(send=followup)
+    asyncio.run(invoke(cog.karakuri_stats, cog, ix, "5"))
+    assert len(sent) == 1 and "からくり 直近7日" in sent[0]
+    assert bot.services.karakuri.history(5, 1) == []  # 見るだけで、週は締めない
+
     # セッション解除
     log.clear()
     bot.sessions.try_start(42)

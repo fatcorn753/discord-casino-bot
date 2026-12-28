@@ -13,6 +13,7 @@ from cogs.admin.embeds import (
     user_inspect_embed,
 )
 from cogs.admin.targets import event_targets, pick_channel, pick_guild, pick_member
+from cogs.karakuri.embeds import alerts_embed, owner_embed
 from cogs.shared import ui
 from cogs.shared.bridges import DeferredShopTitleBridge, IEventAdminBridge, require_bridge
 from cogs.shared.tasks import allowed_guilds
@@ -20,6 +21,8 @@ from domain import shop
 
 if TYPE_CHECKING:
     from cogs.admin.cog import ApprovalCog
+
+MAX_KARAKURI = 5  # 一度に見るサーバーの数
 
 
 async def adjust(
@@ -104,6 +107,26 @@ async def economy_summary(cog: "ApprovalCog", interaction: discord.Interaction, 
         await interaction.response.send_message(embeds=embeds, ephemeral=True)
     else:
         await ui.reply_error(interaction, "対象がありません")
+
+
+async def karakuri_stats(cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str | None) -> None:
+    svc = cog._karakuri
+    if svc is None:
+        return await ui.reply_error(interaction, "からくりが接続されていません。")
+    guild = await pick_guild(cog.bot, interaction, guild_id) if guild_id else None
+    if guild_id and guild is None:
+        return
+    targets = [guild] if guild else allowed_guilds(cog.bot, cog._guild_repo, cog._config)
+    if not targets:
+        return await ui.reply_error(interaction, "対象がありません")
+    await interaction.response.defer(ephemeral=True)  # 台帳を何週間分も読むので、先に受け付けだけ返す
+    embeds = []
+    for g in targets[:MAX_KARAKURI]:
+        embeds.append(owner_embed(g.name, svc.last_seven_days(g.id), "からくり 直近7日", svc.history(g.id, 6)))
+        if found := svc.alerts(g.id):
+            embeds.append(alerts_embed(g.name, found))
+    for embed in embeds:  # 1 通の埋め込みの合計 6,000 字を超えないように、分けて送る
+        await interaction.followup.send(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 async def grant(

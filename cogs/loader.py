@@ -31,6 +31,7 @@ COG_MODULES: tuple[str, ...] = (
     "cogs.raffle.cog",
     "cogs.santa.cog",
     "cogs.weekly.cog",
+    "cogs.karakuri.cog",
     "cogs.admin.cog",
 )
 

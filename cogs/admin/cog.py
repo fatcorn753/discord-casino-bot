@@ -34,6 +34,7 @@ from domain.ports.repos import IGuildRepo
 from domain.ports.session import ISessionGuard
 from services.admin import AdminService
 from services.consult import ConsultService
+from services.karakuri import KarakuriService
 from services.labor import LaborService
 from services.quiz import QuizService
 
@@ -61,6 +62,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         quiz_bridge: IQuizAdminBridge | None = None,
         consult_svc: ConsultService | None = None,
         sessions: ISessionGuard | None = None,
+        karakuri_svc: KarakuriService | None = None,
     ):
         self.bot = bot
         self._config = config
@@ -69,6 +71,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         self._quiz = quiz_svc
         self._labor_svc = labor_svc
         self._consult = consult_svc
+        self._karakuri = karakuri_svc
         self._sessions: ISessionGuard | None = sessions if sessions is not None else getattr(bot, "sessions", None)
         self._clock = labor_svc.clock  # 管理操作の時刻（承認依頼の催促・集計の期間）も、共有の IClock から取る
         self._event_bridge = event_bridge
@@ -432,6 +435,17 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
 
     pachinko_stats.autocomplete("guild_id")(guild_autocomplete)
 
+    @stats_group.command(
+        name="からくり", description="[管理者] からくり（自動運営）のはかり。直近7日のお金の増え方を、運を除いて見る"
+    )
+    @app_commands.rename(guild_id="サーバー")
+    @app_commands.describe(guild_id="見るサーバー（候補から選ぶ。空なら許可されている全サーバー）")
+    async def karakuri_stats(self, interaction: discord.Interaction, guild_id: str | None = None):
+        if await approval_ops.owner_only(self, interaction):
+            await economy_ops.karakuri_stats(self, interaction, guild_id)
+
+    karakuri_stats.autocomplete("guild_id")(guild_autocomplete)
+
     # ---- 告知・臨時開催・抽選・クイズ ---- #
     @group.command(
         name="競馬開催", description="[管理者] 臨時の競馬レースを開催する（出走の申し込み → 馬券の発売 → 発走）"
@@ -588,6 +602,7 @@ async def setup(bot: "CasinoBot"):
         labor_svc=bot.services.labor,
         consult_svc=bot.services.consult,
         sessions=bot.sessions,
+        karakuri_svc=bot.services.karakuri,
     )
     bot.bridges.register(IApprovalBridge, cog)
     await bot.add_cog(cog)

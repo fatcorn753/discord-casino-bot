@@ -72,6 +72,7 @@ from infra.db.fund import FundRepo, fund_asset_collector
 from infra.db.guild import GuildRepo
 from infra.db.horse import HorseRepo
 from infra.db.inventory import InventoryCore
+from infra.db.karakuri import KarakuriRepo
 from infra.db.kyosai import KyosaiRepo
 from infra.db.labor import LaborRepo
 from infra.db.lazy_bridges import (
@@ -153,6 +154,7 @@ class RepositoryBundle(IRepositoryBundle):
     kyosai: KyosaiRepo
     wallet: WalletRepo
     assets: AssetRepo
+    karakuri: KarakuriRepo
     db: EcoDb
     account: AccountCore
     inventory: InventoryCore
@@ -200,6 +202,7 @@ class RepositoryBundle(IRepositoryBundle):
             kyosai=self.kyosai.for_guild(guild_id),
             wallet=self.wallet.for_guild(guild_id),
             assets=self.assets.for_guild(guild_id),
+            karakuri=self.karakuri.for_guild(guild_id),
         )
 
     def close(self) -> None:
@@ -310,6 +313,7 @@ def open_repositories(
     )
     polls = PollRepo(db, account, bank, strict=strict)
     consults = ConsultRepo(db, strict=strict)
+    karakuri = KarakuriRepo(db, strict=strict)
     streams = StreamRepo(db, account, bank, strict=strict)
 
     # 純資産は assets（B/S）が後で組み立てられるので遅延解決
@@ -530,4 +534,5 @@ def open_repositories(
         kyosai=kyosai,
         wallet=wallet,
         assets=assets,
+        karakuri=karakuri,
     )

@@ -41,7 +41,8 @@ def _guild_ids(conn: sqlite3.Connection, since: float, until: float, guild_id: i
     return [int(r["guild_id"]) for r in rows]
 
 
-def _flow_rows(conn: sqlite3.Connection, guild_id: int, since: float, until: float) -> tuple[FlowRow, ...]:
+def read_flow_rows(conn: sqlite3.Connection, guild_id: int, since: float, until: float) -> tuple[FlowRow, ...]:
+    """期間内（両端を含む）の台帳を kind ごとに束ねた行。"""
     marks = ",".join("?" for _ in _REASON_KINDS)
     rows = conn.execute(
         "SELECT kind, "
@@ -89,7 +90,7 @@ def read_guild(conn: sqlite3.Connection, guild_id: int, since: float, until: flo
     )
     return GuildFlowData(
         guild_id,
-        _flow_rows(conn, guild_id, since, until),
+        read_flow_rows(conn, guild_id, since, until),
         active,
         read_supply(conn, guild_id),
         read_house_grants(conn, guild_id, since, until, tz_hours),

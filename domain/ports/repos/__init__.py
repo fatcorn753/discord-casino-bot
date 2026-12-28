@@ -25,6 +25,7 @@ from domain.ports.repos.games import (
     IRelicRepo,
     IRtpRepo,
 )
+from domain.ports.repos.karakuri import IKarakuriRepo
 from domain.ports.repos.labor import ILaborRepo
 from domain.ports.repos.market import (
     IBondRepo,
@@ -78,6 +79,7 @@ __all__ = [
     "IGuildRepo",
     "IGuildScopedRepo",
     "IHorseRepo",
+    "IKarakuriRepo",
     "ILaborRepo",
     "ILoanRepo",
     "IMarginRepo",

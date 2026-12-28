@@ -256,6 +256,22 @@ class WeeklySectionContract:
 
 
 @dataclass(frozen=True)
+class KarakuriSectionContract:
+    check_minutes: int
+    target_growth: float
+    tolerance: float
+    public_min_plays: int
+    played_rtp: Mapping[str, float]
+    watch_min_supply: int
+    surge_share: float
+    holder_share: float
+    gain_share: float
+    spike_ratio: float
+    spike_min_share: float
+    spike_weeks: int
+
+
+@dataclass(frozen=True)
 class P2pSectionContract:
     fee_rate: float
     max_active: int
@@ -307,6 +323,7 @@ class EconomyCatalogContract:
     quizpay: QuizpaySectionContract
     raffle: RaffleSectionContract
     weekly: WeeklySectionContract
+    karakuri: KarakuriSectionContract
     p2p: P2pSectionContract
     poll: PollSectionContract
     stream: StreamSectionContract
