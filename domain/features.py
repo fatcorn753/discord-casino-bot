@@ -27,6 +27,7 @@ FEATURES: dict[str, str] = {
     "stream": "配信（スパチャ・勝敗の賭け）",
     "p2p": "P2P の出品・売買",
     "shop": "ショップ",
+    "karakuri": "からくり（自動運営）",
 }
 
 # カジノのゲーム名（GameContext の game）→ 機能のキー

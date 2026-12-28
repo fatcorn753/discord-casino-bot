@@ -11,8 +11,9 @@ from infra.db.schema.migrations_v36 import migrate_v35_to_v36
 from infra.db.schema.migrations_v37 import migrate_v36_to_v37
 from infra.db.schema.migrations_v38 import migrate_v37_to_v38
 from infra.db.schema.migrations_v39 import migrate_v38_to_v39
+from infra.db.schema.migrations_v40 import migrate_v39_to_v40
 
-CURRENT_SCHEMA_VERSION = 39
+CURRENT_SCHEMA_VERSION = 40
 MIN_SUPPORTED_SCHEMA_VERSION = 35
 
 
@@ -63,6 +64,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         fn=migrate_v38_to_v39,
         # 称号を配るので、持ち物の総数は増える
         ignore_invariant_keys=("inventory_qty_sum",),
+    ),
+    MigrationStep(
+        version=40,
+        name="v39_to_v40_karakuri",
+        fn=migrate_v39_to_v40,
     ),
 )
 

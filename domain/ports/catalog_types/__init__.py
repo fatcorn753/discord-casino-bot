@@ -9,6 +9,7 @@ from domain.ports.catalog_types.economy import (
     BondKindContract,
     BondsCatalogContract,
     EconomyCatalogContract,
+    KarakuriSectionContract,
     LoansSectionContract,
     P2pSectionContract,
     QuizpaySectionContract,
@@ -133,5 +134,6 @@ __all__ = [
     "TransferSectionContract",
     "WalletSectionContract",
     "WeeklySectionContract",
+    "KarakuriSectionContract",
     "WorkerContract",
 ]
