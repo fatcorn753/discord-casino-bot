@@ -37,6 +37,10 @@ class KarakuriService:
             governor.shifted(self._rtp.for_guild(guild_id).rtp_base_levels(), repo.recorded_step(since)),
         )
 
+    def game_plays(self, guild_id: int, since: float, until: float) -> dict[str, int]:
+        """{ゲーム: 遊んだ回数}。"""
+        return {g.game: g.plays for g in self._measure(guild_id, since, until).games}
+
     def _report(self, guild_id: int, week: str, since: float, until: float, now: float) -> WeekReport:
         """[since, until) の内訳。期末の総量は、いまの総量から、そのあとの増減を引いて求める。"""
         repo = self._repo.for_guild(guild_id)

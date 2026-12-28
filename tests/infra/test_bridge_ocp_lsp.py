@@ -274,7 +274,9 @@ def test_deferred_and_dynamic_cog_bridges_are_load_order_independent(tmp_path):
         bot.repos.guild,
         bot.sessions,
     )
-    event_cog = EventCog(as_bot(bot), bot.config, bot.services.event, bot.repos.guild, bot.services.clock)
+    event_cog = EventCog(
+        as_bot(bot), bot.config, bot.services.event, bot.repos.guild, bot.services.clock, bot.services.promo
+    )
 
     bot.bridges.register(IShopTitleBridge, StubShop())
     bot.bridges.register(IP2PListingBridge, p2p_cog)

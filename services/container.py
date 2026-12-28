@@ -26,6 +26,7 @@ from services.loan import LoanService
 from services.market import MarketService
 from services.p2p import P2PService
 from services.poll import PollService
+from services.promo import PromoService
 from services.quiz import QuizService
 from services.raffle import RaffleService
 from services.ranking import RankingService
@@ -63,6 +64,7 @@ class ServiceRegistry:
     financials: FinancialsService
     karakuri: KarakuriService
     governor: GovernorService
+    promo: PromoService
 
 
 def _issue_tracker(config: dict[str, Any]) -> IIssueTracker:
@@ -134,6 +136,7 @@ def build_services(
             guild=repos.guild,
             clock=clock,
             bank=repos.bank,
+            karakuri=repos.karakuri,
         ),
         teiai=TeiaiService(
             bank=repos.bank,
@@ -171,4 +174,5 @@ def build_services(
         governor=GovernorService(
             repo=repos.karakuri, rtp=repos.rtp, guilds=repos.guild, karakuri_svc=karakuri, clock=clock
         ),
+        promo=PromoService(repo=repos.karakuri, guilds=repos.guild, karakuri_svc=karakuri, clock=clock),
     )

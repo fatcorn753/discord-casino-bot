@@ -292,9 +292,18 @@ async def buy_rumor_memo(
 
 
 async def buy_item(
-    cog: "ShopCog", interaction: discord.Interaction, item: str, qty: int = 1, *, confirm_fn: Callable | None = None
+    cog: "ShopCog",
+    interaction: discord.Interaction,
+    item: str,
+    qty: int = 1,
+    *,
+    shown_price: int | None = None,
+    confirm_fn: Callable | None = None,
 ) -> None:
-    """景品を買う。item は ID か名前。消耗品だけ qty 個（1〜MAX_QTY）まとめて買える。"""
+    """景品を買う。item は ID か名前。消耗品だけ qty 個（1〜MAX_QTY）まとめて買える。
+
+    shown_price は、画面に出していた 1 個の値段。特価が終わって高くなっていたら、安い品でも確かめる。
+    """
     fn = confirm_action if confirm_fn is None else confirm_fn
     it = shop.find(item)
     if it is None:
@@ -352,7 +361,7 @@ async def buy_item(
         name_qty = f"**{shop.label(it)}**" + (f" ×{qty}" if qty > 1 else "")
         reply = await confirmed_reply(
             interaction,
-            pre.total >= cog.CONFIRM_FROM,
+            pre.total >= cog.CONFIRM_FROM or (shown_price is not None and pre.price > shown_price),
             "購入しますか？",
             f"{name_qty}\n{ui.pelica(pre.total)} かかります。",
             "買う",
@@ -360,7 +369,7 @@ async def buy_item(
         )
         if reply is None:
             return
-        res = cog.service.purchase(gid, uid, it, qty)
+        res = cog.service.purchase(gid, uid, it, qty, pre.price)
         await _complete_purchase(reply, "購入しました", name_qty, res, _item_hint(it.unique))
 
 

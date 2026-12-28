@@ -7,13 +7,14 @@ import collections
 import datetime
 from collections.abc import Iterable
 
-from domain import features
+from domain import features, promo
 from domain import history as history_mod
 from domain import missions as missions_mod
 from domain import shop as shop_mod
 from domain import weekly as weekly_mod
 from domain.ports.contracts import PlayRecord, PlaySummary, WeeklyAward, WeeklyRankEntry
 from domain.ports.repos import IRecordRepo
+from infra.db import promo as promo_reader
 from infra.db.account import AccountCore
 from infra.db.base import EcoDb, ScopedRepo
 from infra.db.inventory import InventoryCore
@@ -139,7 +140,12 @@ class RecordRepo(ScopedRepo, IRecordRepo):
         rows = self._all("SELECT feature FROM features_off WHERE guild_id=?", (guild_id,))
         off = {r["feature"] for r in rows}
         stopped = {name for name, key in features.CASINO_GAMES.items() if key in off}
-        return missions_mod.replace_stopped(missions_mod.today_missions(day), day, stopped)
+        midnight = datetime.datetime.combine(
+            day, datetime.time(), datetime.timezone(datetime.timedelta(hours=self._db.clock.offset_hours()))
+        )
+        weights = promo_reader.active_values(self._conn, guild_id, promo.MISSION, midnight.timestamp())
+        base = missions_mod.today_missions(day, weights) if weights else missions_mod.today_missions(day)
+        return missions_mod.replace_stopped(base, day, stopped)
 
     def mission_status(self, user_id: int, day: datetime.date) -> list[tuple[missions_mod.Mission, int, bool]]:
         """今日のミッションごとの (ミッション, 進み具合, 達成済みか)。口座は作らない。"""

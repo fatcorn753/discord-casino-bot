@@ -1,11 +1,12 @@
 """デイリーミッションと連勝・大勝ちの演出。Discord に依存しない純粋なロジック。
 
-ミッションは毎日、日付から全員共通の6つが決まる。達成すると自動でペリカがもらえ、全部そろえるとボーナス。
+ミッションは毎日、日付から、サーバーの全員に共通の6つが決まる。達成すると自動でペリカがもらえ、全部そろえるとボーナス。
 難度ごとに「どのゲームでも進むもの」と「ゲーム指定」を1つずつ出すので、1日の合計は毎日同じになる。
 """
 
 import datetime
 import random
+from collections.abc import Mapping
 from dataclasses import dataclass
 
 from domain.ports import get_catalogs
@@ -36,10 +37,10 @@ TIERS = tuple(
 BY_ID = {m.id: m for tier in TIERS for m in tier}
 
 
-def _pick_games(rng: random.Random, candidates: list[str], count: int, human_used: int = 0) -> list[str]:
-    """重複なしでゲームを選ぶ。相手が必要なゲームは、合わせて1つまで。"""
+def _pick_games(order: list[str], count: int, human_used: int = 0) -> list[str]:
+    """並び順の前からゲームを選ぶ。相手が必要なゲームは、合わせて1つまで。"""
     picked: list[str] = []
-    for game in rng.sample(candidates, len(candidates)):
+    for game in order:
         if len(picked) == count:
             break
         if game in HUMAN_ONLY:
@@ -50,10 +51,20 @@ def _pick_games(rng: random.Random, candidates: list[str], count: int, human_use
     return picked
 
 
-def today_missions(day: datetime.date) -> list[Mission]:
-    """その日のミッション（全員共通）。日付が同じなら何度呼んでも同じ。難度順に「共通・ゲーム指定」の組で返す。"""
+def _weighted_order(rng: random.Random, games: list[str], weights: Mapping[str, int]) -> list[str]:
+    """重みの大きいゲームほど前に来やすい、並べ替え（重みつきの非復元抽出）。重みの無いゲームは 100。"""
+    keys = {g: rng.random() ** (100 / weights.get(g, 100)) for g in games}
+    return sorted(games, key=lambda g: -keys[g])
+
+
+def today_missions(day: datetime.date, weights: Mapping[str, int] | None = None) -> list[Mission]:
+    """その日のミッション（全員共通）。引数が同じなら何度呼んでも同じ。難度順に「共通・ゲーム指定」の組で返す。
+
+    weights は、ゲームの出やすさ（100 がふつう。domain/promo.py が週ごとに決める）。
+    """
     rng = random.Random(f"mission:{day.isoformat()}")
-    games = _pick_games(rng, GAMES, len(TIERS))
+    order = _weighted_order(rng, GAMES, weights) if weights else rng.sample(GAMES, len(GAMES))
+    games = _pick_games(order, len(TIERS))
     out: list[Mission] = []
     for tier, game in zip(TIERS, games, strict=True):
         out.append(rng.choice([m for m in tier if m.game is None]))
@@ -70,7 +81,8 @@ def replace_stopped(base: list[Mission], day: datetime.date, stopped: set[str]) 
         used = {x.game for x in out if x.game}
         human_used = sum(1 for x in out if x.game in HUMAN_ONLY and x is not out[i])
         candidates = [g for g in GAMES if g not in stopped and g not in used]
-        picked = _pick_games(random.Random(f"mission:{day.isoformat()}:{m.game}"), candidates, 1, human_used)
+        rng = random.Random(f"mission:{day.isoformat()}:{m.game}")
+        picked = _pick_games(rng.sample(candidates, len(candidates)), 1, human_used)
         if picked:
             tier = next(t for t in TIERS if any(x.id == m.id for x in t))
             out[i] = next(x for x in tier if x.game == picked[0])

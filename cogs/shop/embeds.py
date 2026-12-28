@@ -4,6 +4,7 @@ from collections.abc import Mapping, Sequence
 
 import discord
 
+from cogs.karakuri.promo_embeds import sale_line
 from cogs.p2p.embeds import entry_text
 from cogs.shared import ui
 from cogs.shop.texts import (
@@ -27,7 +28,7 @@ from cogs.shop.texts import (
 from cogs.shop.texts import (
     UNEQUIP_NAMES as UNEQUIP_NAMES,
 )
-from domain import p2p, shop, teiai
+from domain import p2p, promo, shop, teiai
 from domain import types as eco_types
 from domain.ports.contracts import (
     AuctionHorseRow,
@@ -67,11 +68,13 @@ def stock_text(stock: ShopStockInfo) -> str:
     return text + (f"（次の補充 <t:{int(stock['next_at'])}:R>）" if stock["next_at"] else "")
 
 
-def item_line(item, inv: dict[str, int], stock: ShopStockInfo | None = None) -> str:
-    """売り場の1行: 持っていれば ✅、値段をそろえて、名前。説明があれば、次の行に。在庫のある品は、このプレイヤーの在庫も。"""
+def item_line(item, inv: dict[str, int], stock: ShopStockInfo | None = None, off: int = 0) -> str:
+    """売り場の1行: 持っていれば ✅、値段をそろえて、名前。説明があれば、次の行に。在庫のある品は、このプレイヤーの在庫も。off は特価の値引き（%）。"""
     icon = item.value if item.kind in (shop.CARD_ICON, shop.COLLECTION) else item.mark
     mark = "✅" if item.unique and inv.get(item.id, 0) > 0 else "▫️"
-    line = f"{mark} `{item.price:>10,}`　{icon}{item.name}"
+    line = f"{mark} `{promo.sale_price(item.price, off):>10,}`　{icon}{item.name}"
+    if off:
+        line += f"　🏷️ **{off}%引き**（定価 {item.price:,}）"
     if item.kind in (shop.CONSUMABLE, shop.RACING) and inv.get(item.id, 0) > 0:
         line += f"　（持っている: {inv[item.id]}）"
     if item.kind == shop.MARKET:  # 値段は、そのときの売れ行きで動く
@@ -92,9 +95,10 @@ def catalog_embed(
     tab: str = "home",
     waiting: int = 0,
     stocks: Mapping[str, ShopStockInfo] | None = None,
+    sales: Mapping[str, int] | None = None,
 ) -> discord.Embed:
     """売り場の画面。トップは、売り場の案内だけ。各売り場は、値段の安い順に、持っている品に ✅ を付けて並べる。"""
-    stocks = stocks or {}
+    stocks, sales = stocks or {}, sales or {}
     if tab == "home":
         e = ui.embed(
             "🛍️ ペリカショップ",
@@ -108,6 +112,9 @@ def catalog_embed(
                 f"**{TABS[key][0]}**　{len(items)}種　{items[0].price:,}〜{items[-1].price:,}ペリカ\n　└ {TAB_NOTE[key]}"
             )
         e.add_field(name="売り場", value="\n".join(lines)[:1024], inline=False)
+        if sales:
+            rows = [sale_line(shop.BY_ID[i], off) for i, off in sales.items()]
+            e.add_field(name="🏷️ 今週の特価（日曜の終わりまで）", value="\n".join(rows)[:1024], inline=False)
         e.add_field(
             name="🕴️ 帝愛の競売",
             value="破産で差し押さえた品が、定価の9割から安く出ます。"
@@ -126,7 +133,7 @@ def catalog_embed(
             if group:
                 e.add_field(
                     name=name,
-                    value="\n".join(item_line(i, inv, stocks.get(i.id)) for i in group)[:1024],
+                    value="\n".join(item_line(i, inv, stocks.get(i.id), sales.get(i.id, 0)) for i in group)[:1024],
                     inline=False,
                 )
             low = limit if limit is not None else low
@@ -140,8 +147,9 @@ def catalog_embed(
                 value = f"{'・'.join(i.mark + i.name for i in group)}\n**各 {group[0].price:,}**" + (
                     f"\n✅ 持っている: {'・'.join(owned)}" if owned else ""
                 )
+                value += "".join(f"\n{item_line(i, inv, off=sales[i.id])}" for i in group if i.id in sales)
             else:
-                value = "\n".join(item_line(i, inv, stocks.get(i.id)) for i in group)
+                value = "\n".join(item_line(i, inv, stocks.get(i.id), sales.get(i.id, 0)) for i in group)
             e.add_field(name=SECTION_NAME[kind], value=value[:1024], inline=False)
     e.set_footer(text=f"あなたの残高: {ui.pelica(balance)}")
     return e

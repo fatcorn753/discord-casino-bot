@@ -66,7 +66,7 @@
 | [docs/stream.md](docs/stream.md) | 配信パネル・スパチャ・勝敗ベット |
 | [docs/consult.md](docs/consult.md) | `/相談` の匿名公開・GitHub Issue 連携 |
 | [docs/admin.md](docs/admin.md) | サーバー承認制・ランキング掲示板・持ち主向け DM コマンド（`/運営`） |
-| [docs/karakuri.md](docs/karakuri.md) | からくり（自動運営）のはかり・見張り・日誌・調速機 |
+| [docs/karakuri.md](docs/karakuri.md) | からくり（自動運営）のはかり・見張り・日誌・調速機・呼び込み・お題・店番 |
 | [docs/glossary.md](docs/glossary.md) | ゲーム内・金融用語集 |
 
 ---

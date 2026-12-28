@@ -13,6 +13,7 @@ from discord import app_commands
 from discord.ext import commands, tasks
 
 from cogs.event.texts import event_copy
+from cogs.karakuri.promo_embeds import event_when
 from cogs.shared import approval_guard, logthrottle, ui
 from cogs.shared.announce import announce_channel
 from cogs.shared.bridges import BotBridges, IEventAdminBridge
@@ -23,6 +24,7 @@ from domain.ports.clock import IClock
 from domain.ports.contracts import ManualEventRow
 from domain.ports.repos import IGuildRepo
 from services.event import EventService
+from services.promo import PromoService
 
 _log = logging.getLogger(__name__)
 
@@ -47,12 +49,14 @@ class EventCog(commands.Cog, IEventAdminBridge):
         event_svc: EventService,
         guild_repo: IGuildRepo,
         clock: IClock,
+        promo_svc: PromoService,
     ) -> None:
         self.bot = bot
         self._config = config
         self._events = event_svc
         self._guild_repo = guild_repo
         self._clock = clock
+        self._promo = promo_svc
 
     async def cog_load(self) -> None:
         self.tick.start()
@@ -94,6 +98,10 @@ class EventCog(commands.Cog, IEventAdminBridge):
                 line = f"{it.icon} **{it.title}**　{it.detail}"
                 lines.append(f"~~{line}~~" if add == 0 and it.end_min <= minutes else line)
             parts.append(f"**{label}（{day.month}/{day.day}）**\n" + "\n".join(lines))
+        coming = self._promo.coming_event(guild_id)
+        if coming is not None:
+            title, _ = event_copy(coming.target)
+            parts.insert(0, f"🎪 **今週の特別イベント**　{title}（{event_when(coming, offset)}）")
         manual = self._events.manual_active(guild_id)
         if manual is not None:
             title, _ = event_copy(manual["game"])
@@ -184,6 +192,7 @@ class EventCog(commands.Cog, IEventAdminBridge):
         done = self._events.finish_due(guild.id, now.timestamp())  # 時間が来た特別イベントの終了を、1回だけ告知する
         if done is not None:
             await self._post(guild, self.manual_embed(done, True), _event_channel(guild, done))
+        await self._open_promo(guild)
         ev = events.schedule(guild.id, now.date())
         phase = self._events.phase(guild.id, now.date())
         if phase == 0 and ev.start_min <= minutes < ev.end_min:
@@ -193,6 +202,15 @@ class EventCog(commands.Cog, IEventAdminBridge):
             self._events.set_phase(guild.id, now.date(), 2)
             if phase == 1:  # 開始を告知した分だけ、終了も告知する
                 await self._post(guild, self.build_embed(ev, True))
+
+    async def _open_promo(self, guild: discord.Guild) -> None:
+        """からくりの呼び込みで決めたイベントを、時間が来たら開く。持ち主のイベントの開催中は、終わるのを待つ。"""
+        due = self._promo.due_event(guild.id)
+        if due is None or self._events.manual_active(guild.id) is not None:
+            return
+        event, minutes = due
+        self._promo.mark_opened(guild.id, event)
+        await self.start_manual(guild, event.target, event.value, minutes)
 
     async def _post(
         self,
@@ -210,6 +228,6 @@ class EventCog(commands.Cog, IEventAdminBridge):
 
 
 async def setup(bot: "CasinoBot") -> None:
-    cog = EventCog(bot, bot.config, bot.services.event, bot.repos.guild, bot.services.clock)
+    cog = EventCog(bot, bot.config, bot.services.event, bot.repos.guild, bot.services.clock, bot.services.promo)
     bot.bridges.register(IEventAdminBridge, cog)
     await bot.add_cog(cog)

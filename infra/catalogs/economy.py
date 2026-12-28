@@ -2,7 +2,7 @@
 
 from collections.abc import Mapping
 from functools import lru_cache
-from typing import Self
+from typing import Annotated, Self
 
 from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
@@ -22,6 +22,7 @@ from domain.ports.catalog_types.economy import (
     LoansSectionContract,
     P2pSectionContract,
     PollSectionContract,
+    PromoSectionContract,
     QuizpaySectionContract,
     RaffleSectionContract,
     StreamSectionContract,
@@ -328,6 +329,20 @@ class GovernorSection(GovernorSectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class PromoSection(PromoSectionContract):
+    event_weekday: int = Field(ge=0, le=6)
+    event_hours: tuple[Annotated[int, Field(ge=12, le=22)], ...] = Field(min_length=1)
+    event_minutes: int = Field(gt=0, le=60)  # 候補の最後の 22 時に始めても、日をまたがない
+    event_min_minutes: int = Field(gt=0)
+    event_boost: int = Field(gt=0, le=100)  # 定例のイベントより強くしない
+    hour_days: int = Field(gt=0)
+    mission_max_weight: int = Field(ge=100)
+    sale_items: int = Field(gt=0)
+    # 破産の換金は定価の半分（teiai.yaml の seize_rate）。それより安く売ると、買って破産するだけで得になる
+    sale_steps: dict[Annotated[int, Field(gt=0)], Annotated[int, Field(gt=0, le=40)]] = Field(min_length=1)
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class KarakuriSection(KarakuriSectionContract):
     check_minutes: int = Field(gt=0)
     target_growth: float = Field(ge=0, lt=1)
@@ -342,6 +357,7 @@ class KarakuriSection(KarakuriSectionContract):
     spike_min_share: float = Field(gt=0)
     spike_weeks: int = Field(gt=0)
     governor: GovernorSection
+    promo: PromoSection
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from domain import santa, shop, teiai
+from domain import promo, santa, shop, teiai
 from domain.earnings import MemoHistoryEntry, MemoInfo
 from domain.errors import Failure, Outcome
 from domain.ports.clock import IClock
@@ -24,6 +24,7 @@ from domain.ports.repos import (
     IEarningsRepo,
     IGuildRepo,
     IHorseRepo,
+    IKarakuriRepo,
     IP2PRepo,
     IShopRepo,
     IWalletRepo,
@@ -38,6 +39,7 @@ class BuyItemPrecheck:
     stock: ShopStockInfo | None = None
     balance: int = 0
     total: int = 0
+    price: int = 0  # 1 個の値段（特価のときは、値引き後）
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,7 @@ class ShopService:
         guild: IGuildRepo,
         clock: IClock,
         bank: IBankRepo | None = None,
+        karakuri: IKarakuriRepo | None = None,
     ) -> None:
         self._clock = clock
         self._shop = shop_repo
@@ -75,6 +78,7 @@ class ShopService:
         self._wallet = wallet
         self._guild = guild
         self._bank = bank
+        self._karakuri = karakuri
 
     def peek_balance(self, guild_id: int, user_id: int) -> int:
         me = self._wallet.for_guild(guild_id).peek_stats(user_id)
@@ -91,10 +95,17 @@ class ShopService:
                     out[item.id] = st
         return out
 
+    def sales(self, guild_id: int) -> dict[str, int]:
+        """今週の特価 {品の ID: 値引き（%）}。からくりの店番が決める。"""
+        if self._karakuri is None:
+            return {}
+        return self._karakuri.for_guild(guild_id).promo_values(promo.SALE, self._clock.now_ts())
+
     def precheck_buy(self, guild_id: int, user_id: int, item: shop.Item, qty: int) -> BuyItemPrecheck:
         shop_repo = self._shop.for_guild(guild_id)
         balance = self._wallet.for_guild(guild_id).balance(user_id)
-        total = item.price * qty
+        price = promo.sale_price(item.price, self.sales(guild_id).get(item.id, 0))
+        total = price * qty
         if item.unique and shop_repo.inventory(user_id).get(item.id, 0) > 0:
             return BuyItemPrecheck(ok=False, status="owned", balance=balance, total=total)
         stock = shop_repo.shop_stock(user_id, item.id, self._clock.now_ts())
@@ -102,7 +113,7 @@ class ShopService:
             return BuyItemPrecheck(ok=False, status="out_of_stock", stock=stock, balance=balance, total=total)
         if balance < total:
             return BuyItemPrecheck(ok=False, status="insufficient_balance", balance=balance, total=total)
-        return BuyItemPrecheck(ok=True, balance=balance, total=total)
+        return BuyItemPrecheck(ok=True, balance=balance, total=total, price=price)
 
     def arm_consumable(self, guild_id: int, user_id: int, item_id: str) -> int | None:
         """消耗品を有効化し、有効になった残り枚数を返す（未所持なら None）。"""
@@ -122,7 +133,7 @@ class ShopService:
             else 0
         )
         stocks = self.stocks_for_items(guild_id, user_id, items) if tab != "home" else {}
-        return {"inv": inv, "balance": balance, "waiting": waiting, "stocks": stocks}
+        return {"inv": inv, "balance": balance, "waiting": waiting, "stocks": stocks, "sales": self.sales(guild_id)}
 
     def auction_snapshot(
         self,
@@ -211,9 +222,10 @@ class ShopService:
     def profile(self, guild_id: int, user_id: int) -> ProfileView:
         return self._shop.for_guild(guild_id).get_profile(user_id)
 
-    def purchase(self, guild_id: int, user_id: int, item: shop.Item, qty: int) -> PurchaseResult:
+    def purchase(self, guild_id: int, user_id: int, item: shop.Item, qty: int, price: int) -> PurchaseResult:
+        """買う。price は precheck_buy が返した 1 個の値段（確認している間に特価が終わっても、見せた値段で売る）。"""
         return self._shop.for_guild(guild_id).purchase(
-            user_id, item.id, shop.label(item), item.price, item.unique, qty=qty, now=self._clock.now_ts()
+            user_id, item.id, shop.label(item), price, item.unique, qty=qty, now=self._clock.now_ts()
         )
 
     def equip(self, guild_id: int, user_id: int, slot: str, item_id: str | None) -> bool:
