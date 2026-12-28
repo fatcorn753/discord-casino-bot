@@ -34,6 +34,7 @@ from domain.ports.repos import IGuildRepo
 from domain.ports.session import ISessionGuard
 from services.admin import AdminService
 from services.consult import ConsultService
+from services.governor import GovernorService
 from services.karakuri import KarakuriService
 from services.labor import LaborService
 from services.quiz import QuizService
@@ -63,6 +64,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         consult_svc: ConsultService | None = None,
         sessions: ISessionGuard | None = None,
         karakuri_svc: KarakuriService | None = None,
+        governor_svc: GovernorService | None = None,
     ):
         self.bot = bot
         self._config = config
@@ -72,6 +74,7 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
         self._labor_svc = labor_svc
         self._consult = consult_svc
         self._karakuri = karakuri_svc
+        self._governor = governor_svc
         self._sessions: ISessionGuard | None = sessions if sessions is not None else getattr(bot, "sessions", None)
         self._clock = labor_svc.clock  # 管理操作の時刻（承認依頼の催促・集計の期間）も、共有の IClock から取る
         self._event_bridge = event_bridge
@@ -390,6 +393,23 @@ class ApprovalCog(commands.Cog, IApprovalBridge):
 
     feature_on.autocomplete("guild_id")(guild_autocomplete)
 
+    @feature_group.command(
+        name="調速機", description="[管理者] 利息・生活費・還元率の自動調整を、本番にする／お試しに戻す"
+    )
+    @app_commands.rename(guild_id="サーバー", mode="動かし方")
+    @app_commands.describe(guild_id="切り替えるサーバー（候補から選ぶ）", mode="お試しは、案を持ち主へ見せるだけ")
+    @app_commands.choices(
+        mode=[
+            app_commands.Choice(name="本番（予告してから本当に動かす）", value="live"),
+            app_commands.Choice(name="お試し（ふだんの設定に戻し、案だけ見せる）", value="trial"),
+        ]
+    )
+    async def governor_mode(self, interaction: discord.Interaction, guild_id: str, mode: app_commands.Choice[str]):
+        if await approval_ops.owner_only(self, interaction):
+            await feature_ops.governor_mode(self, interaction, guild_id, live=mode.value == "live")
+
+    governor_mode.autocomplete("guild_id")(guild_autocomplete)
+
     @feature_group.command(name="一覧", description="[管理者] 機能ごとの稼働・停止を見る")
     @app_commands.rename(guild_id="サーバー")
     @app_commands.describe(guild_id="見るサーバー（候補から選ぶ。空なら全サーバー）")
@@ -603,6 +623,7 @@ async def setup(bot: "CasinoBot"):
         consult_svc=bot.services.consult,
         sessions=bot.sessions,
         karakuri_svc=bot.services.karakuri,
+        governor_svc=bot.services.governor,
     )
     bot.bridges.register(IApprovalBridge, cog)
     await bot.add_cog(cog)

@@ -5,6 +5,7 @@
 ページは、画面下の選択肢（label と summary が出る）から開く。
 """
 
+import datetime
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -14,6 +15,8 @@ from domain.games.chinchiro import TABLE_RAKE
 from domain.missions import COMPLETE_BONUS as MISSION_COMPLETE_BONUS
 from domain.p2p import PAIR_DAILY_LIMIT_FLOOR, PAIR_DAILY_LIMIT_RATE
 from domain.poll import RIG_COST as POLL_RIG_COST
+from domain.ports.catalog_types.economy import GovernorLevelContract
+from services.governor import GovernorView
 
 HOME_TITLE = "📖 ペリカカジノ ガイド"
 HOME_DESCRIPTION = """仮想通貨「**ペリカ**」で遊ぶカジノ＆経済ゲームです。
@@ -94,6 +97,25 @@ def odds_sections(levels: Mapping[str, int]) -> tuple[tuple[str, tuple[str, ...]
             ),
         ),
     )
+
+
+def _level_text(level: GovernorLevelContract) -> str:
+    rtp = "標準" if level.rtp == 0 else f"{-level.rtp}段階下げ"
+    return f"信託の利息 {level.interest:.0%}・生活費 {level.living:.0%}・還元率 {rtp}"
+
+
+def adjust_section(view: GovernorView) -> tuple[str, tuple[str, ...]]:
+    """からくりの調整の決まりと、いまの数字（還元率のページに足す。本番にしたサーバーだけ）。"""
+    lines = [
+        "お金が増えすぎたら引き締め、増え方が落ちたらゆるめる。毎週月曜に判断し、全員同じ",
+        "動かす順は、帝愛信託の利息と生活費が先。ゲームの還元率は最後",
+        "変えるときは、前の週に告知チャンネルで知らせる。遊ぶ人が減ったときは、早めに戻す",
+        f"いま（ふだんを100%として）: {_level_text(view.level)}",
+    ]
+    if view.next_week is not None and view.next_level is not None:
+        day = datetime.date.fromisoformat(view.next_week)
+        lines.append(f"{day.month}/{day.day}（月）から: {_level_text(view.next_level)}")
+    return "🎚️ 毎週の調整", tuple(lines)
 
 
 PAGES: dict[str, Page] = {

@@ -8,6 +8,7 @@ import math
 from domain import rates, teiai, yield_curve
 from domain.errors import Outcome, fail
 from domain.ports.contracts import TrustAccountStatus, TrustWithdrawPreview
+from infra.db.governor import effective_level
 from infra.db.sql_loader import sql
 
 from .thermostat import BankRepo as Base
@@ -50,8 +51,16 @@ class BankRepo(Base):
                 totals[uid] = totals.get(uid, 0) + amt
 
     def trust_rate_per_day_for(self, guild_id: int, now: float) -> float:
-        """帝愛信託の利率 r_trust = 外生短期金利 r_t + 上乗せ（1日あたり。連続複利）。"""
-        return self.risk_free_per_day_for(guild_id, now) + self.trust_premium_for(guild_id)
+        """帝愛信託の利率 r_trust =（外生短期金利 r_t + 上乗せ）× からくりの倍率（1日あたり。連続複利）。
+
+        上乗せは共済の動議でプレイヤーが決める値なので、からくりは書き換えず、合計の外側に掛ける。
+        """
+        base = self.risk_free_per_day_for(guild_id, now) + self.trust_premium_for(guild_id)
+        return base * self.trust_multiplier_for(guild_id, now)
+
+    def trust_multiplier_for(self, guild_id: int, now: float) -> float:
+        """からくりの調速機が、信託の利息に掛けている倍率（ふだんは 1）。"""
+        return effective_level(self._conn, guild_id, now).interest
 
     def trust_premium_for(self, guild_id: int) -> float:
         """信託の上乗せ金利。共済の動議で決まっていればその値、なければ設定の既定値（#34）。"""

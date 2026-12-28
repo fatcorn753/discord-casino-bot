@@ -2,8 +2,9 @@
 
 from collections.abc import Mapping
 from functools import lru_cache
+from typing import Self
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic.dataclasses import dataclass as pydantic_dataclass
 
 from domain.ports.catalog_types.economy import (
@@ -13,6 +14,8 @@ from domain.ports.catalog_types.economy import (
     CdxSectionContract,
     DailyLotteryTierContract,
     EconomyCatalogContract,
+    GovernorLevelContract,
+    GovernorSectionContract,
     KarakuriSectionContract,
     KyosaiSectionContract,
     LivingCostSectionContract,
@@ -297,6 +300,34 @@ class WeeklySection(WeeklySectionContract):
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class GovernorLevel(GovernorLevelContract):
+    interest: float = Field(gt=0, le=2)
+    living: float = Field(gt=0, le=2)
+    rtp: int = Field(ge=-1, le=0)  # 上げる側には動かさない（標準より上げると、期待値が 100% を超えるゲームが出る）
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
+class GovernorSection(GovernorSectionContract):
+    weeks: int = Field(gt=1)
+    trial_weeks: int = Field(ge=0)
+    min_notice_days: int = Field(ge=1, le=7)
+    cooldown_weeks: int = Field(ge=0)
+    shrink_ratio: float = Field(gt=0, lt=1)
+    max_growth: float = Field(gt=0)
+    levels: dict[int, GovernorLevel]
+
+    @model_validator(mode="after")
+    def _check_levels(self) -> Self:
+        steps = sorted(self.levels)
+        if steps != list(range(steps[0], steps[-1] + 1)) or not steps[0] <= 0 <= steps[-1]:
+            raise ValueError("levels の段は、0 を含む連番にしてください")
+        base = self.levels[0]
+        if (base.interest, base.living, base.rtp) != (1.0, 1.0, 0):
+            raise ValueError("段 0 は、ふだんの設定（倍率 1・増減 0）にしてください")
+        return self
+
+
+@pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)
 class KarakuriSection(KarakuriSectionContract):
     check_minutes: int = Field(gt=0)
     target_growth: float = Field(ge=0, lt=1)
@@ -310,6 +341,7 @@ class KarakuriSection(KarakuriSectionContract):
     spike_ratio: float = Field(gt=1)
     spike_min_share: float = Field(gt=0)
     spike_weeks: int = Field(gt=0)
+    governor: GovernorSection
 
 
 @pydantic_dataclass(frozen=True, config=STRICT_CONFIG, kw_only=True)

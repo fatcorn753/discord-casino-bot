@@ -14,6 +14,7 @@ from cogs.admin.embeds import (
 )
 from cogs.admin.targets import event_targets, pick_channel, pick_guild, pick_member
 from cogs.karakuri.embeds import alerts_embed, owner_embed
+from cogs.karakuri.governor_embeds import status_embed
 from cogs.shared import ui
 from cogs.shared.bridges import DeferredShopTitleBridge, IEventAdminBridge, require_bridge
 from cogs.shared.tasks import allowed_guilds
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
     from cogs.admin.cog import ApprovalCog
 
 MAX_KARAKURI = 5  # 一度に見るサーバーの数
+GOVERNOR_ROWS = 6  # 調速機の最近の判断を並べる数
 
 
 async def adjust(
@@ -125,6 +127,9 @@ async def karakuri_stats(cog: "ApprovalCog", interaction: discord.Interaction, g
         embeds.append(owner_embed(g.name, svc.last_seven_days(g.id), "からくり 直近7日", svc.history(g.id, 6)))
         if found := svc.alerts(g.id):
             embeds.append(alerts_embed(g.name, found))
+        if cog._governor is not None:
+            status = cog._governor.status(g.id, GOVERNOR_ROWS)
+            embeds.append(status_embed(g.name, status, svc.clock.offset_hours()))
     for embed in embeds:  # 1 通の埋め込みの合計 6,000 字を超えないように、分けて送る
         await interaction.followup.send(embed=embed, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
@@ -236,6 +241,12 @@ async def event_stop(cog: "ApprovalCog", interaction: discord.Interaction, guild
     )
 
 
+def _rtp_embed(cog: "ApprovalCog", guild: discord.Guild) -> discord.Embed:
+    view = cog._governor.view(guild.id) if cog._governor is not None else None
+    shift = view.level.rtp if view is not None else 0
+    return rtp_table_embed(cog._admin.rtp_levels(guild.id), f"🎚️ {guild.name} の還元率", shift)
+
+
 async def rtp_set(cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str, game: str, level: int) -> None:
     guild = await pick_guild(cog.bot, interaction, guild_id)
     if guild is None:
@@ -247,7 +258,7 @@ async def rtp_set(cog: "ApprovalCog", interaction: discord.Interaction, guild_id
                 "還元率のレベルを変えました",
                 f"{guild.name}: {'、'.join(changed)} → レベル {level}（{LEVEL_NAME[level]}）",
             ),
-            rtp_table_embed(cog._admin.rtp_levels(guild.id), f"🎚️ {guild.name} の還元率"),
+            _rtp_embed(cog, guild),
         ],
         ephemeral=True,
     )
@@ -258,7 +269,7 @@ async def rtp_list(cog: "ApprovalCog", interaction: discord.Interaction, guild_i
     if guild_id and guild is None:
         return
     targets = [guild] if guild else allowed_guilds(cog.bot, cog._guild_repo, cog._config)
-    embeds = [rtp_table_embed(cog._admin.rtp_levels(g.id), f"🎚️ {g.name} の還元率") for g in targets[:10]]
+    embeds = [_rtp_embed(cog, g) for g in targets[:10]]
     if embeds:
         await interaction.response.send_message(embeds=embeds, ephemeral=True)
     else:

@@ -53,7 +53,7 @@ def owner_embed(guild_name: str, report: WeekReport, title: str, history: list[W
     if history:
         rows = [f"{weekly.week_label(h.week)}　地力 {_rate(h.growth)}　{h.players}人　{h.plays:,}回" for h in history]
         e.add_field(name="これまでの週", value="\n".join(rows), inline=False)
-    e.set_footer(text="いまは測るだけで、還元率・利息・生活費は動かしません ｜ 止める: /運営 機能 停止")
+    e.set_footer(text="止める: /運営 機能 停止（からくり）")
     return e
 
 

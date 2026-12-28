@@ -46,11 +46,12 @@ def bank_lines(bank: BankStatus) -> str:
         ratio_text = "帝愛信託はまだありません"
     else:
         ratio_text = f"準備率 **{bank['ratio']:.0%}**　`{meter(bank['ratio'])}`"
+    adjusted = "" if bank["trust_multiplier"] == 1 else f"。いまは全員、合計の{bank['trust_multiplier']:.0%}"
     lines = [
         f"{mark} **{LEVEL_TEXT[bank['level']]}**　{ratio_text}",
         f"信託総額 {ui.pelica(bank['deposits'])}　手元の現金 {ui.pelica(int(bank['cash']))}　地下融資 {ui.pelica(int(bank['loaned']))}",
         f"引当金のロック {ui.pelica(int(bank['locks']))}　**引き出せる現金 {ui.pelica(max(0, int(bank['available'])))}**",
-        f"信託の利率 **1日 {bank['trust_rate']:.2%}**（基準金利 {bank['risk_free']:.2%} + 上乗せ。基準の平均は {bank['rf_target']:.2%}）　これまでの利息 {ui.pelica(int(bank['trust_paid']))}",
+        f"信託の利率 **1日 {bank['trust_rate']:.2%}**（基準金利 {bank['risk_free']:.2%} + 上乗せ。基準の平均は {bank['rf_target']:.2%}{adjusted}）　これまでの利息 {ui.pelica(int(bank['trust_paid']))}",
     ]
     if bank["unseasoned_deposits"] >= 1:
         lines.append(

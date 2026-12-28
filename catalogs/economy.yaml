@@ -152,3 +152,17 @@ karakuri:
   spike_ratio: 3.0          # ゲーム以外の収入が、直近7日でいつもの週の何倍を超えたら知らせるか
   spike_min_share: 0.03     # ただし、総量のこの割合より小さい増え方は見ない
   spike_weeks: 4            # 「いつもの週」に使う週の数（これだけ記録がたまるまで見ない）
+  governor:                 # 調速機（domain/governor.py）。目標の範囲から外れたときだけ、週に1段階動かす
+    weeks: 3                # 地力の増加率は、直近この週数の中央値で見る
+    trial_weeks: 2          # 本番にする前に、案だけを持ち主へ見せる回数
+    min_notice_days: 4      # 次の月曜までこの日数より短ければ、予告が間に合わないので動かさない
+    cooldown_weeks: 4       # 人が減って戻したあと、この週数は引き締めない
+    shrink_ratio: 0.7       # 遊んだ人か回数が、その前の週の中央値のこの割合を下回ったら「減った」とみなす
+    max_growth: 0.5         # 増加率の大きさがこれを超えたら、異常値とみなして動かさない
+    levels:                 # 段ごとの、信託の利息の倍率・生活費の倍率・還元率レベルの増減（0 がふだん）
+      -2: {interest: 1.4, living: 0.6, rtp: 0}
+      -1: {interest: 1.2, living: 0.8, rtp: 0}
+      0: {interest: 1.0, living: 1.0, rtp: 0}
+      1: {interest: 0.8, living: 1.2, rtp: 0}
+      2: {interest: 0.6, living: 1.4, rtp: 0}
+      3: {interest: 0.6, living: 1.4, rtp: -1}

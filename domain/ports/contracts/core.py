@@ -89,7 +89,8 @@ class BankStatus(TypedDict):
     net_worth: float  # 純資産 NW
     level: str  # safe / warn / danger / frozen
     thermostat: BankThermostat
-    trust_rate: float  # 帝愛信託の利率（1日あたり。r_t + 上乗せ）
+    trust_rate: float  # 帝愛信託の利率（1日あたり。（r_t + 上乗せ）× trust_multiplier）
+    trust_multiplier: float  # からくりが信託の利息に掛けている倍率（ふだんは 1）
     risk_free: float  # 短期基準金利 r_t（1日あたり）
     effective_short_rate: float  # 実効短期金利 r_eff(r_t, S)（1日あたり）
     rf_target: float  # 基準平均金利（1日あたり）

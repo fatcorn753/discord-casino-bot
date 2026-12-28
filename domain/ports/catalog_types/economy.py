@@ -256,6 +256,24 @@ class WeeklySectionContract:
 
 
 @dataclass(frozen=True)
+class GovernorLevelContract:
+    interest: float
+    living: float
+    rtp: int
+
+
+@dataclass(frozen=True)
+class GovernorSectionContract:
+    weeks: int
+    trial_weeks: int
+    min_notice_days: int
+    cooldown_weeks: int
+    shrink_ratio: float
+    max_growth: float
+    levels: Mapping[int, GovernorLevelContract]
+
+
+@dataclass(frozen=True)
 class KarakuriSectionContract:
     check_minutes: int
     target_growth: float
@@ -269,6 +287,7 @@ class KarakuriSectionContract:
     spike_ratio: float
     spike_min_share: float
     spike_weeks: int
+    governor: GovernorSectionContract
 
 
 @dataclass(frozen=True)

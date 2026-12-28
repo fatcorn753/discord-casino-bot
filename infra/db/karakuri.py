@@ -1,9 +1,12 @@
 """からくり（自動運営）の読み取りと、週ごとの記録。計算は domain/karakuri.py。"""
 
 from domain.flows import FlowRow, MoneySupply
+from domain.governor import Decision
 from domain.karakuri import BET_KIND, WeekRecord
+from domain.ports.catalog_types.economy import GovernorLevelContract
 from domain.ports.repos import IKarakuriRepo
 from infra.db import flows_reader
+from infra.db import governor as governor_reader
 from infra.db.base import EcoDb, ScopedRepo
 
 _COLUMNS = "week, supply_start, supply_end, net, structural, luck, other, players, plays"
@@ -11,7 +14,7 @@ _EDGE = 1e-6  # flows_reader は両端を含むので、終わりの時刻ちょ
 
 
 class KarakuriRepo(ScopedRepo, IKarakuriRepo):
-    """お金の流れの集計（読むだけ）と、karakuri_weeks・karakuri_alerts の読み書き。"""
+    """お金の流れの集計（読むだけ）と、karakuri_ で始まる表の読み書き。"""
 
     def __init__(self, db: EcoDb, guild_id: int = 0, strict: bool = False) -> None:
         super().__init__(db, guild_id, strict)
@@ -88,6 +91,54 @@ class KarakuriRepo(ScopedRepo, IKarakuriRepo):
                 ),
             )
             return cur.rowcount > 0
+
+    def recorded_step(self, ts: float) -> int:
+        with self._lock:
+            return governor_reader.recorded_step(self._conn, self._g(), ts)
+
+    def effective_level(self, now: float) -> GovernorLevelContract:
+        with self._lock:
+            return governor_reader.effective_level(self._conn, self._g(), now)
+
+    def decisions(self, limit: int) -> list[Decision]:
+        with self._lock:
+            rows = self._all(
+                "SELECT starts_at, step, proposed, live, reason, growth FROM karakuri_steps "
+                "WHERE guild_id=? ORDER BY starts_at DESC LIMIT ?",
+                (self._g(), limit),
+            )
+        return [Decision(**{**r, "live": bool(r["live"])}) for r in rows]
+
+    def add_decision(self, decision: Decision) -> None:
+        with self._db.tx() as conn:
+            conn.execute(
+                "INSERT INTO karakuri_steps (guild_id, starts_at, step, proposed, live, reason, growth) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    self._g(),
+                    decision.starts_at,
+                    decision.step,
+                    decision.proposed,
+                    int(decision.live),
+                    decision.reason,
+                    decision.growth,
+                ),
+            )
+
+    def governor_live(self) -> bool:
+        with self._lock:
+            return self._scalar("SELECT 1 FROM karakuri_live WHERE guild_id=?", (self._g(),)) is not None
+
+    def set_governor_live(self, live: bool) -> None:
+        with self._db.tx() as conn:
+            if live:
+                conn.execute("INSERT OR IGNORE INTO karakuri_live (guild_id) VALUES (?)", (self._g(),))
+            else:
+                conn.execute("DELETE FROM karakuri_live WHERE guild_id=?", (self._g(),))
+
+    def drop_decisions_after(self, now: float) -> None:
+        with self._db.tx() as conn:
+            conn.execute("DELETE FROM karakuri_steps WHERE guild_id=? AND starts_at>?", (self._g(), now))
 
     def alerted(self, week: str) -> set[str]:
         with self._lock:
