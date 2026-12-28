@@ -7,5 +7,5 @@ from infra.db.schema.ddl import karakuri
 
 def migrate_v39_to_v40(conn: sqlite3.Connection) -> None:
     """表を 2 つ足すだけで、既存のデータには触らない。"""
-    for stmt in karakuri.STATEMENTS:
+    for stmt in karakuri.WEEK_STATEMENTS:
         conn.execute(stmt)

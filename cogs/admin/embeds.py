@@ -93,7 +93,7 @@ def pachinko_stats_embed(data: PachinkoStats, scope: str) -> discord.Embed:
     return e
 
 
-def rtp_table_embed(levels: dict, title: str) -> discord.Embed:
+def rtp_table_embed(levels: dict, title: str, shift: int = 0) -> discord.Embed:
     """ゲームごとの、いまのレベルと、還元率の目安。"""
     lines = []
     for game in rtplevel.GAMES:
@@ -106,6 +106,8 @@ def rtp_table_embed(levels: dict, title: str) -> discord.Embed:
             else ("（目安）" if game in ("チンチロ", "ブラックジャック") else "")
         )
         lines.append(f"**{game}**　レベル **{level}**（{LEVEL_NAME[level]}）　還元率 約{shown:.1%}{extra}{mark}")
+    if shift:
+        lines += ["", f"🎚️ からくりの調速機が、全ゲームを {shift:+d} 段階動かしています（上は、動かしたあとの値）"]
     e = ui.embed(title, "\n".join(lines), ui.INFO)
     e.set_footer(
         text="レベル1〜6。3が標準。1段階で還元率が約4ポイント動きます。勝ち分だけが増減します（/help の還元率のページにも反映されます）"

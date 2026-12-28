@@ -17,6 +17,7 @@ from services.economy import EconomyService
 from services.event import EventService
 from services.financials import FinancialsService
 from services.fund import FundService
+from services.governor import GovernorService
 from services.horse import HorseService
 from services.karakuri import KarakuriService
 from services.kyosai import KyosaiService
@@ -61,6 +62,7 @@ class ServiceRegistry:
     admin: AdminService
     financials: FinancialsService
     karakuri: KarakuriService
+    governor: GovernorService
 
 
 def _issue_tracker(config: dict[str, Any]) -> IIssueTracker:
@@ -75,6 +77,7 @@ def build_services(
 ) -> ServiceRegistry:
     """clock を省略すると config の utc_offset_hours から作る。リポジトリと同じ時計を渡すと、時刻の出どころが1つになる。"""
     clock = clock if clock is not None else ConfigClock(config)
+    karakuri = KarakuriService(repo=repos.karakuri, rtp=repos.rtp, clock=clock)
     return ServiceRegistry(
         clock=clock,
         sessions=sessions,
@@ -114,6 +117,7 @@ def build_services(
             bonds=repos.bonds,
             assets=repos.assets,
             company=repos.company,
+            karakuri=repos.karakuri,
         ),
         labor=LaborService(labor=repos.labor, clock=clock, relics=repos.relics),
         company=CompanyService(company=repos.company, clock=clock),
@@ -163,5 +167,8 @@ def build_services(
         ),
         ranking=RankingService(wallet=repos.wallet, assets=repos.assets, company=repos.company, shop=repos.shop),
         financials=FinancialsService(wallet=repos.wallet, clock=clock),
-        karakuri=KarakuriService(repo=repos.karakuri, rtp=repos.rtp, clock=clock),
+        karakuri=karakuri,
+        governor=GovernorService(
+            repo=repos.karakuri, rtp=repos.rtp, guilds=repos.guild, karakuri_svc=karakuri, clock=clock
+        ),
     )

@@ -1,11 +1,12 @@
 """からくり（自動運営）のサービス。週を締めて記録し、気になる動きを挙げる。計算は domain/karakuri.py。
 
-いまは測るだけで、還元率・利息・生活費などの設定は変えない。
+ここは測るだけで、設定は変えない。動かすのは services/governor.py。
 """
 
+import datetime
 from dataclasses import dataclass
 
-from domain import karakuri, weekly
+from domain import governor, karakuri, weekly
 from domain.ports.clock import IClock
 from domain.ports.repos import IKarakuriRepo, IRtpRepo
 
@@ -32,7 +33,8 @@ class KarakuriService:
         return karakuri.measure(
             repo.flow_rows(since, until),
             repo.house_grants(since, until, self.clock.offset_hours()),
-            self._rtp.for_guild(guild_id).rtp_levels(),
+            # 月曜 0 時に段が変わったあとで先週を締めるので、いまのレベルでなく、その期間のレベルで測る
+            governor.shifted(self._rtp.for_guild(guild_id).rtp_base_levels(), repo.recorded_step(since)),
         )
 
     def _report(self, guild_id: int, week: str, since: float, until: float, now: float) -> WeekReport:
@@ -70,6 +72,27 @@ class KarakuriService:
             if repo.add_week(report.record):
                 reports.append(report)
         return not last, reports
+
+    def recent_weeks(self, guild_id: int, count: int) -> list[karakuri.WeekRecord]:
+        """終わった週の記録を、新しい順に count 個まで。台帳が途中からの週で止める。
+
+        からくりを入れる前の週は記録が無いので、台帳から計算して足す。
+        """
+        repo, now = self._repo.for_guild(guild_id), self.clock.now_ts()
+        first, saved = repo.first_ts(), {r.week: r for r in repo.weeks(count)}
+        records: list[karakuri.WeekRecord] = []
+        week = weekly.previous_week_id(self.clock.today())
+        while len(records) < count:
+            record = saved.get(week)
+            if record is None:
+                since, until = weekly.week_range(week, self.clock.offset_hours())
+                if first is None or first > since:
+                    break
+                record = self._report(guild_id, week, since, until, now).record
+                repo.add_week(record)
+            records.append(record)
+            week = weekly.previous_week_id(datetime.date.fromisoformat(week))
+        return records
 
     def last_seven_days(self, guild_id: int) -> WeekReport:
         """いままでの 7 日間の内訳（記録はしない）。"""

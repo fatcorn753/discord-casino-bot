@@ -14,6 +14,7 @@ from domain.flows import FlowRow
 from domain.games import jackpot, rtplevel
 from domain.ports.clock import IClock
 from infra.db.repositories import open_repositories
+from services.governor import GovernorService
 from services.karakuri import KarakuriService, WeekReport
 from tests.fakes import must
 
@@ -221,7 +222,8 @@ def make_cog(eco, clock_at=MON):
     bot = SimpleNamespace(guilds=[guild], get_user=lambda _i: SimpleNamespace(send=dm))
     config: dict[str, Any] = {"owner_ids": [OWNER], "allowed_guild_ids": [G]}
     bot_any: Any = bot
-    return KarakuriCog(bot_any, config, svc, eco.guild), clock, dms, posts
+    gov = GovernorService(eco.karakuri, eco.rtp, eco.guild, svc, clock)
+    return KarakuriCog(bot_any, config, svc, gov, eco.guild), clock, dms, posts
 
 
 def test_first_run_reports_to_owner_only_then_posts_every_monday(eco):

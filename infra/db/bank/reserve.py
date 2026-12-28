@@ -109,6 +109,7 @@ class BankRepo(Base):
                     "bailed": bailed,
                 },
                 "trust_rate": self.trust_rate_per_day_for(gid, now),
+                "trust_multiplier": self.trust_multiplier_for(gid, now),
                 "risk_free": r_t,
                 "effective_short_rate": r_eff,
                 "rf_target": rates.CIR_PARAMS.mu,

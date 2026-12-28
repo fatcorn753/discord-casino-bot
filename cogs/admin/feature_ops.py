@@ -5,9 +5,10 @@ from typing import TYPE_CHECKING
 import discord
 
 from cogs.admin.targets import parse_user_id, pick_guild
+from cogs.karakuri.governor_embeds import status_embed
 from cogs.shared import ui
 from cogs.shared.tasks import allowed_guilds
-from domain import features
+from domain import features, karakuri
 
 if TYPE_CHECKING:
     from cogs.admin.cog import ApprovalCog
@@ -27,6 +28,8 @@ async def feature_set(
     keys = list(features.FEATURES) if feature == "*" else [feature]
     for key in keys:
         cog._guild_repo.set_feature(guild.id, key, on)
+    # 再開した瞬間に、前の調整が予告なしで戻ってこないように、記録もふだんの設定へ戻す
+    restored = not on and karakuri.FEATURE in keys and cog._governor is not None and cog._governor.reset(guild.id)
     names = "すべての機能" if feature == "*" else features.label(feature)
     text = (
         f"{guild.name}: **{names}** を再開しました。"
@@ -34,10 +37,37 @@ async def feature_set(
         else f"{guild.name}: **{names}** を止めました。新しく始めることだけを止めます。"
         "止める前に始めたもの（賭け金を預かった大会・レース・建玉など）は、いつもどおり精算します。"
     )
+    if restored:
+        text += "\n🎚️ 調速機が動かしていた（または予告していた）利息・生活費・還元率は、ふだんの設定に戻しました。みんなへの告知は出していません。"
     await interaction.response.send_message(
         embeds=[
             ui.ok_embed("▶️ 再開しました" if on else "⏸️ 止めました", text),
             features_embed(guild.name, cog._guild_repo.features_off(guild.id)),
+        ],
+        ephemeral=True,
+    )
+
+
+async def governor_mode(cog: "ApprovalCog", interaction: discord.Interaction, guild_id: str, live: bool) -> None:
+    svc = cog._governor
+    if svc is None:
+        return await ui.reply_error(interaction, "調速機が接続されていません。")
+    guild = await pick_guild(cog.bot, interaction, guild_id)
+    if guild is None:
+        return
+    if left := svc.set_live(guild.id, live):
+        return await ui.reply_error(
+            interaction, f"お試しの案が、あと {left} 回たりません。毎週の案を見てから、本番にしてください。"
+        )
+    text = (
+        "次の判断から、告知チャンネルで予告して、次の月曜 0:00 に動かします。"
+        if live
+        else "利息・生活費・還元率を、ふだんの設定に戻しました。これからは案だけを知らせます。"
+    )
+    await interaction.response.send_message(
+        embeds=[
+            ui.ok_embed("▶️ 調速機を本番にしました" if live else "🧪 調速機をお試しにしました", text),
+            status_embed(guild.name, svc.status(guild.id, 3), svc.clock.offset_hours()),
         ],
         ephemeral=True,
     )

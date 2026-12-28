@@ -23,4 +23,23 @@ KARAKURI_ALERTS_DDL = """
         PRIMARY KEY (guild_id, week, key)
     )"""
 
-STATEMENTS: tuple[str, ...] = (KARAKURI_WEEKS_DDL, KARAKURI_ALERTS_DDL)
+KARAKURI_STEPS_DDL = """
+    CREATE TABLE IF NOT EXISTS karakuri_steps (    -- 調速機の判断（domain/governor.py）。starts_at から step が効く。未来の行は予告した分
+        guild_id  INTEGER NOT NULL,
+        starts_at REAL    NOT NULL,
+        step      INTEGER NOT NULL,                -- 実際に効く段（0 がふだん）
+        proposed  INTEGER NOT NULL,                -- 計算が出した段。お試し中は step に入れない
+        live      INTEGER NOT NULL CHECK (live IN (0, 1)),
+        reason    TEXT    NOT NULL,
+        growth    REAL,                            -- 判断に使った、地力の増加率の中央値
+        PRIMARY KEY (guild_id, starts_at)
+    )"""
+
+KARAKURI_LIVE_DDL = """
+    CREATE TABLE IF NOT EXISTS karakuri_live (     -- 調速機を本番にしたサーバー。行が無ければ、案を持ち主に見せるだけ
+        guild_id INTEGER PRIMARY KEY
+    )"""
+
+WEEK_STATEMENTS: tuple[str, ...] = (KARAKURI_WEEKS_DDL, KARAKURI_ALERTS_DDL)
+GOVERNOR_STATEMENTS: tuple[str, ...] = (KARAKURI_STEPS_DDL, KARAKURI_LIVE_DDL)
+STATEMENTS: tuple[str, ...] = (*WEEK_STATEMENTS, *GOVERNOR_STATEMENTS)

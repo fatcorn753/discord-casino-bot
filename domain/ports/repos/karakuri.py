@@ -6,7 +6,9 @@ from domain.flows import FlowRow, MoneySupply
 from domain.ports.repos.base import IGuildScopedRepo
 
 if TYPE_CHECKING:
+    from domain.governor import Decision
     from domain.karakuri import WeekRecord
+    from domain.ports.catalog_types.economy import GovernorLevelContract
 
 
 class IKarakuriRepo(IGuildScopedRepo):
@@ -44,6 +46,31 @@ class IKarakuriRepo(IGuildScopedRepo):
 
     def add_week(self, record: "WeekRecord") -> bool:
         """記録する。すでにある週なら何もせず False（同じ週の日誌を 2 度出さない）。"""
+        raise NotImplementedError
+
+    def recorded_step(self, ts: float) -> int:
+        """その時刻に効いていた、調速機の段の記録。"""
+        raise NotImplementedError
+
+    def effective_level(self, now: float) -> "GovernorLevelContract":
+        """いま効かせる倍率（からくりを止めているあいだは、ふだんの値）。"""
+        raise NotImplementedError
+
+    def decisions(self, limit: int) -> list["Decision"]:
+        """調速機の判断（新しい順。これから効くものを含む）。"""
+        raise NotImplementedError
+
+    def add_decision(self, decision: "Decision") -> None:
+        raise NotImplementedError
+
+    def governor_live(self) -> bool:
+        raise NotImplementedError
+
+    def set_governor_live(self, live: bool) -> None:
+        raise NotImplementedError
+
+    def drop_decisions_after(self, now: float) -> None:
+        """まだ効いていない判断を取り消す。"""
         raise NotImplementedError
 
     def alerted(self, week: str) -> set[str]:

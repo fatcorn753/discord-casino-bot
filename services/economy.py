@@ -22,6 +22,7 @@ from domain.ports.repos import (
     ICompanyRepo,
     ICryptoRepo,
     IEarningsRepo,
+    IKarakuriRepo,
     INoticeRepo,
     IRecordRepo,
     IShopRepo,
@@ -86,6 +87,7 @@ class EconomyService:
         bonds: IBondRepo,
         assets: IAssetRepo,
         company: ICompanyRepo | None = None,
+        karakuri: IKarakuriRepo | None = None,
     ) -> None:
         self._wallet = wallet
         self._notices = notices
@@ -97,6 +99,7 @@ class EconomyService:
         self._bonds = bonds
         self._assets = assets
         self._company = company
+        self._karakuri = karakuri
 
     # ------------------------------ 残高・履歴（読み取り） ------------------------------ #
     def balance_of(self, guild_id: int, user_id: int) -> int:
@@ -180,6 +183,8 @@ class EconomyService:
         since = today - datetime.timedelta(days=7)
         active = wallet.active_daily_users(since, today)
         now_ts = self.clock.now_ts()
+        if self._karakuri is not None:  # からくりの調速機が、全員同じ倍率で動かす
+            max_rate *= self._karakuri.for_guild(guild_id).effective_level(now_ts).living
         parts = self._assets.for_guild(guild_id).asset_parts(now_ts)
         charges: dict[int, int] = {}
         for user_id in active:

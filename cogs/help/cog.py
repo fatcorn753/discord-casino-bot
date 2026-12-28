@@ -7,9 +7,10 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from cogs.help.texts import HOME_DESCRIPTION, HOME_TITLE, ODDS, PAGES, home_footer, odds_sections
+from cogs.help.texts import HOME_DESCRIPTION, HOME_TITLE, ODDS, PAGES, adjust_section, home_footer, odds_sections
 from cogs.shared import ui
 from domain.games.rtplevel import MIN_BET
+from services.governor import GovernorView
 
 if TYPE_CHECKING:
     from cogs.shared.bot import CasinoBot
@@ -18,7 +19,9 @@ HOME = "home"
 HOME_LABEL = "🏠 はじめに"
 
 
-def page_embed(key: str, version: str = "", levels: Mapping[str, int] | None = None) -> discord.Embed:
+def page_embed(
+    key: str, version: str = "", levels: Mapping[str, int] | None = None, adjust: GovernorView | None = None
+) -> discord.Embed:
     if key == HOME:
         e = ui.embed(HOME_TITLE, HOME_DESCRIPTION, ui.GOLD)
         e.set_footer(text=home_footer(MIN_BET, version))
@@ -27,6 +30,8 @@ def page_embed(key: str, version: str = "", levels: Mapping[str, int] | None = N
     e = ui.embed(page.title, page.intro, ui.GOLD)
     # 見出しごとの欄にして、行頭に「・」を付ける（詰まった一文の羅列にしない）
     sections = odds_sections(levels) if key == ODDS and levels else page.sections
+    if key == ODDS and adjust is not None:
+        sections = (*sections, adjust_section(adjust))
     for heading, lines in sections:
         e.add_field(name=heading, value="\n".join(f"・{line}" for line in lines), inline=False)
     e.set_footer(text="下の選択肢で、ほかの項目に切り替えられます")
@@ -48,10 +53,12 @@ class HelpView(discord.ui.View):
         timeout: float = 180,
         version: str = "",
         levels_of: Callable[[int], Mapping[str, int]] | None = None,
+        adjust_of: Callable[[int], GovernorView | None] | None = None,
     ):
         super().__init__(timeout=timeout)
         self.version = version
         self.levels_of = levels_of
+        self.adjust_of = adjust_of
         options = []
         for key, page in PAGES.items():
             emoji, name = _split_label(page.label)
@@ -77,31 +84,40 @@ class HelpView(discord.ui.View):
         levels = None
         if key == ODDS and self.levels_of is not None and interaction.guild_id is not None:
             levels = self.levels_of(interaction.guild_id)
+        adjust = None
+        if key == ODDS and self.adjust_of is not None and interaction.guild_id is not None:
+            adjust = self.adjust_of(interaction.guild_id)
         await interaction.response.edit_message(
-            embed=page_embed(key, self.version, levels),
-            view=HelpView(key, version=self.version, levels_of=self.levels_of),
+            embed=page_embed(key, self.version, levels, adjust),
+            view=HelpView(key, version=self.version, levels_of=self.levels_of, adjust_of=self.adjust_of),
         )
 
     async def _home(self, interaction: discord.Interaction) -> None:
         await interaction.response.edit_message(
             embed=page_embed(HOME, self.version),
-            view=HelpView(HOME, version=self.version, levels_of=self.levels_of),
+            view=HelpView(HOME, version=self.version, levels_of=self.levels_of, adjust_of=self.adjust_of),
         )
 
 
 class Help(commands.Cog):
-    def __init__(self, version: str = "", levels_of: Callable[[int], Mapping[str, int]] | None = None) -> None:
+    def __init__(
+        self,
+        version: str = "",
+        levels_of: Callable[[int], Mapping[str, int]] | None = None,
+        adjust_of: Callable[[int], GovernorView | None] | None = None,
+    ) -> None:
         self.version = version
         self.levels_of = levels_of  # サーバーの、ゲームごとの還元率レベル
+        self.adjust_of = adjust_of  # からくりの、いまの調整
 
     @app_commands.command(name="help", description="📖 はじめての人向けの案内（項目を選ぶと、くわしい説明）")
     async def help(self, interaction: discord.Interaction):
         await interaction.response.send_message(
             embed=page_embed(HOME, self.version),
-            view=HelpView(version=self.version, levels_of=self.levels_of),
+            view=HelpView(version=self.version, levels_of=self.levels_of, adjust_of=self.adjust_of),
             ephemeral=True,
         )
 
 
 async def setup(bot: "CasinoBot") -> None:
-    await bot.add_cog(Help(bot.version, bot.services.casino.rtp_levels))
+    await bot.add_cog(Help(bot.version, bot.services.casino.rtp_levels, bot.services.governor.view))

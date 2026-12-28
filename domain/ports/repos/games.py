@@ -28,9 +28,15 @@ if TYPE_CHECKING:
 
 class IRtpRepo(IGuildScopedRepo):
     def rtp_level_get(self, game: str) -> int:
+        """いま効いているレベル（持ち主が決めた値 ＋ からくりの調整）。"""
         raise NotImplementedError
 
     def rtp_levels(self) -> dict[str, int]:
+        """{ゲーム: いま効いているレベル}。"""
+        raise NotImplementedError
+
+    def rtp_base_levels(self) -> dict[str, int]:
+        """{ゲーム: 持ち主が決めたレベル}（からくりの調整を入れない）。"""
         raise NotImplementedError
 
     def rtp_level_set(self, game: str | None, level: int) -> list[str]:
