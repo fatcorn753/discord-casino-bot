@@ -20,7 +20,7 @@ from cogs.shop.embeds import (
     market_label,
     tab_items,
 )
-from domain import shop
+from domain import promo, shop
 from domain.ports.contracts import ListingRow
 
 if TYPE_CHECKING:
@@ -79,6 +79,7 @@ class ShopView(ui.OwnerView):
             tab=self.tab,
             waiting=self._screen_data["waiting"],
             stocks=self._screen_data["stocks"],
+            sales=self._screen_data["sales"],
         )
 
     def _build(self) -> None:
@@ -118,7 +119,7 @@ class ShopView(ui.OwnerView):
         self._screen_data = snap
         if items:
             inv = snap["inv"]
-            stocks = snap["stocks"]
+            stocks, sales = snap["stocks"], snap["sales"]
             mixed = len(TABS[self.tab][1]) > 1
             buy = discord.ui.Select(
                 placeholder="買う景品を選ぶ（安い順）",
@@ -130,7 +131,8 @@ class ShopView(ui.OwnerView):
                         value=i.id,
                         default=self.picked == ("shop", i.id),
                         description=("目安 " if i.kind == shop.MARKET else "")
-                        + f"{i.price:,}ペリカ"
+                        + f"{promo.sale_price(i.price, sales.get(i.id, 0)):,}ペリカ"
+                        + (f"（特価 {sales[i.id]}%引き）" if i.id in sales else "")
                         + (f"　在庫 {st['stock']}/{st['max']}" if (st := stocks.get(i.id)) else "")
                         + (f"　{i.desc}" if i.desc else "")[:60],
                         emoji=i.mark or None,
@@ -490,7 +492,9 @@ class ShopView(ui.OwnerView):
             case "auction":
                 await actions.buy_auction(self.cog, interaction, value, self.qty)
             case _:
-                await actions.buy_item(self.cog, interaction, value, self.qty if self.tab in ("item", "horse") else 1)
+                qty = self.qty if self.tab in ("item", "horse") else 1
+                shown = promo.sale_price(shop.BY_ID[value].price, self._screen_data["sales"].get(value, 0))
+                await actions.buy_item(self.cog, interaction, value, qty, shown_price=shown)
 
     async def _to_auction(self, interaction: discord.Interaction):
         self.screen, self.qty, self.picked, self.auction_tab = "auction", 1, None, None  # タブは、開くたびに決め直す

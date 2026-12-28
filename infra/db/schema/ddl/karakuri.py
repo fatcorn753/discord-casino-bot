@@ -40,6 +40,20 @@ KARAKURI_LIVE_DDL = """
         guild_id INTEGER PRIMARY KEY
     )"""
 
+KARAKURI_PROMOS_DDL = """
+    CREATE TABLE IF NOT EXISTS karakuri_promos (   -- 呼び込み・お題・店番の、週ごとの計画（domain/promo.py）。[starts, ends) のあいだ効く
+        guild_id INTEGER NOT NULL,
+        week     TEXT    NOT NULL,                 -- 決めた週の月曜日
+        kind     TEXT    NOT NULL,                 -- week（決めた印）/ event / mission / sale
+        target   TEXT    NOT NULL,                 -- ゲームの名前か、品の ID
+        value    INTEGER NOT NULL,                 -- event: 定例の何%か、mission: 出やすさ（100 がふつう）、sale: 値引き（%）
+        starts   REAL    NOT NULL,
+        ends     REAL    NOT NULL,
+        opened   INTEGER NOT NULL DEFAULT 0 CHECK (opened IN (0, 1)),  -- event を開いたか
+        PRIMARY KEY (guild_id, week, kind, target)
+    )"""
+
 WEEK_STATEMENTS: tuple[str, ...] = (KARAKURI_WEEKS_DDL, KARAKURI_ALERTS_DDL)
 GOVERNOR_STATEMENTS: tuple[str, ...] = (KARAKURI_STEPS_DDL, KARAKURI_LIVE_DDL)
-STATEMENTS: tuple[str, ...] = (*WEEK_STATEMENTS, *GOVERNOR_STATEMENTS)
+PROMO_STATEMENTS: tuple[str, ...] = (KARAKURI_PROMOS_DDL,)
+STATEMENTS: tuple[str, ...] = (*WEEK_STATEMENTS, *GOVERNOR_STATEMENTS, *PROMO_STATEMENTS)

@@ -13,8 +13,9 @@ from infra.db.schema.migrations_v38 import migrate_v37_to_v38
 from infra.db.schema.migrations_v39 import migrate_v38_to_v39
 from infra.db.schema.migrations_v40 import migrate_v39_to_v40
 from infra.db.schema.migrations_v41 import migrate_v40_to_v41
+from infra.db.schema.migrations_v42 import migrate_v41_to_v42
 
-CURRENT_SCHEMA_VERSION = 41
+CURRENT_SCHEMA_VERSION = 42
 MIN_SUPPORTED_SCHEMA_VERSION = 35
 
 
@@ -75,6 +76,11 @@ MIGRATIONS: tuple[MigrationStep, ...] = (
         version=41,
         name="v40_to_v41_karakuri_governor",
         fn=migrate_v40_to_v41,
+    ),
+    MigrationStep(
+        version=42,
+        name="v41_to_v42_karakuri_promos",
+        fn=migrate_v41_to_v42,
     ),
 )
 

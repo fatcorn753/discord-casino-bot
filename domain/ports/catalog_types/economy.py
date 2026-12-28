@@ -274,6 +274,19 @@ class GovernorSectionContract:
 
 
 @dataclass(frozen=True)
+class PromoSectionContract:
+    event_weekday: int
+    event_hours: tuple[int, ...]
+    event_minutes: int
+    event_min_minutes: int
+    event_boost: int
+    hour_days: int
+    mission_max_weight: int
+    sale_items: int
+    sale_steps: Mapping[int, int]
+
+
+@dataclass(frozen=True)
 class KarakuriSectionContract:
     check_minutes: int
     target_growth: float
@@ -288,6 +301,7 @@ class KarakuriSectionContract:
     spike_min_share: float
     spike_weeks: int
     governor: GovernorSectionContract
+    promo: PromoSectionContract
 
 
 @dataclass(frozen=True)

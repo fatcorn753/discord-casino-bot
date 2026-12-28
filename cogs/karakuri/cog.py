@@ -1,5 +1,6 @@
 """からくり（自動運営）の定期処理。週を締めて日誌を出し、気になる動きを持ち主へ知らせる。
 
+月曜に、呼び込み・お題・店番のその週の計画を決めて知らせる（イベントを開くのは cogs/event）。
 週に 1 度、調速機が利息・生活費・還元率の案を出す。本番にしたサーバーでは、告知チャンネルで予告してから動かす。
 `/運営 機能` で「からくり」を止めると、何もしなくなり、動かしていた分もふだんの設定に戻る。
 """
@@ -12,6 +13,7 @@ from discord.ext import commands, tasks
 
 from cogs.karakuri.embeds import alerts_embed, owner_embed, public_embed
 from cogs.karakuri.governor_embeds import decision_embed, notice_embed
+from cogs.karakuri.promo_embeds import week_embed
 from cogs.shared import logthrottle, ui
 from cogs.shared.announce import announce_channel
 from cogs.shared.tasks import run_for_allowed_guilds
@@ -19,6 +21,7 @@ from domain import approval, governor, karakuri, weekly
 from domain.ports.repos import IGuildRepo
 from services.governor import GovernorService
 from services.karakuri import KarakuriService, WeekReport
+from services.promo import PromoService
 
 if TYPE_CHECKING:
     from cogs.shared.bot import CasinoBot
@@ -34,12 +37,14 @@ class KarakuriCog(commands.Cog):
         config: dict[str, Any],
         karakuri_svc: KarakuriService,
         governor_svc: GovernorService,
+        promo_svc: PromoService,
         guild_repo: IGuildRepo,
     ) -> None:
         self.bot = bot
         self._config = config
         self._karakuri = karakuri_svc
         self._governor = governor_svc
+        self._promo = promo_svc
         self._guild_repo = guild_repo
 
     async def cog_load(self) -> None:
@@ -76,6 +81,9 @@ class KarakuriCog(commands.Cog):
         if alerts and await self._send_to_owners(alerts_embed(guild.name, alerts)):
             self._karakuri.mark_alerted(guild.id, alerts)
         await self._govern(guild)
+        plan = self._promo.plan_week(guild.id)
+        if plan is not None and not plan.empty:
+            await self._publish(guild, week_embed(plan, self._promo.clock.offset_hours()), silent=True)
 
     async def _diary(self, guild: discord.Guild, report: WeekReport) -> None:
         history = self._karakuri.history(guild.id, HISTORY_WEEKS)
@@ -118,4 +126,5 @@ class KarakuriCog(commands.Cog):
 
 
 async def setup(bot: "CasinoBot") -> None:
-    await bot.add_cog(KarakuriCog(bot, bot.config, bot.services.karakuri, bot.services.governor, bot.repos.guild))
+    svc = bot.services
+    await bot.add_cog(KarakuriCog(bot, bot.config, svc.karakuri, svc.governor, svc.promo, bot.repos.guild))

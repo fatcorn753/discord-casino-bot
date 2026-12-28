@@ -201,7 +201,7 @@ def check_title_name(raw: str) -> Outcome[str]:
 
 
 def collection_value(inventory: dict[str, int]) -> tuple[list[Item], int]:
-    """持っているコレクションの (商品の並び, 資産価値)。資産価値は、買った値段の合計。"""
+    """持っているコレクションの (商品の並び, 資産価値)。資産価値は、定価の合計。"""
     owned = [i for i in of_kind(COLLECTION) if inventory.get(i.id, 0) > 0]
     return owned, sum(i.price for i in owned)
 

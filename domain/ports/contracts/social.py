@@ -362,6 +362,7 @@ class CatalogSnapshot(TypedDict):
     balance: int
     waiting: int  # 競売に出ている品と馬の合計（ホームタブ用）
     stocks: dict[str, ShopStockInfo]  # {品のID: 在庫}（在庫のある品だけ）
+    sales: dict[str, int]  # 今週の特価 {品のID: 値引き（%）}
 
 
 class AuctionSnapshot(TypedDict):

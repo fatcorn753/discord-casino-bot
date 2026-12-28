@@ -166,3 +166,13 @@ karakuri:
       1: {interest: 0.8, living: 1.2, rtp: 0}
       2: {interest: 0.6, living: 1.4, rtp: 0}
       3: {interest: 0.6, living: 1.4, rtp: -1}
+  promo:                    # 呼び込み・お題・店番（domain/promo.py）。月曜に、その週の計画を決める
+    event_weekday: 5        # 特別イベントの曜日（0 が月曜。5 は土曜）
+    event_hours: [18, 19, 20, 21, 22]  # 始める時の候補。この中で、人がいちばん多い時間を選ぶ
+    event_minutes: 60
+    event_min_minutes: 15   # 始まりに遅れたとき、残りがこの分より短ければ開かない
+    event_boost: 100        # 定例の突発イベントの何%の強さか
+    hour_days: 28           # 人が多い時間を、直近この日数で数える
+    mission_max_weight: 300 # いちばん遊ばれていないゲームの、ミッションの出やすさ（100 がふつう）
+    sale_items: 3           # 1週間に特価にする品の数（種類は重ならない）
+    sale_steps: {4: 10, 6: 20, 8: 30}  # 売れていない週の数: 値引き（%）

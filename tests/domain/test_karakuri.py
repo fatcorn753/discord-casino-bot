@@ -223,7 +223,8 @@ def make_cog(eco, clock_at=MON):
     config: dict[str, Any] = {"owner_ids": [OWNER], "allowed_guild_ids": [G]}
     bot_any: Any = bot
     gov = GovernorService(eco.karakuri, eco.rtp, eco.guild, svc, clock)
-    return KarakuriCog(bot_any, config, svc, gov, eco.guild), clock, dms, posts
+    promo: Any = SimpleNamespace(plan_week=lambda _g: None)  # tests/domain/test_promo.py で確かめる
+    return KarakuriCog(bot_any, config, svc, gov, promo, eco.guild), clock, dms, posts
 
 
 def test_first_run_reports_to_owner_only_then_posts_every_monday(eco):

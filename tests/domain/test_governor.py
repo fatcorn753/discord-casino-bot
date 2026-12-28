@@ -86,6 +86,9 @@ def test_every_game_moves_by_the_same_width_and_never_above_the_owner():
 
 
 # ----------------------------- 予告・適用・停止 ----------------------------- #
+NO_PROMO: Any = SimpleNamespace(plan_week=lambda _g: None)  # 呼び込みなどは tests/domain/test_promo.py で確かめる
+
+
 @pytest.fixture
 def world(tmp_path):
     clock = Clock(MON)
@@ -107,7 +110,7 @@ def world(tmp_path):
     channel.send = send
     guild = SimpleNamespace(id=G, name="友達鯖", me=None, system_channel=channel, get_channel=lambda _i: None)
     bot: Any = SimpleNamespace(guilds=[guild], get_user=lambda _i: SimpleNamespace(send=dm))
-    cog = KarakuriCog(bot, {"owner_ids": [OWNER], "allowed_guild_ids": [G]}, svc, gov, eco.guild)
+    cog = KarakuriCog(bot, {"owner_ids": [OWNER], "allowed_guild_ids": [G]}, svc, gov, NO_PROMO, eco.guild)
     yield SimpleNamespace(eco=eco, clock=clock, svc=svc, gov=gov, cog=cog, dms=dms, posts=posts, guild=guild)
     eco.close()
 
