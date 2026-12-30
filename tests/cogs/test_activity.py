@@ -109,6 +109,12 @@ def test_auth_security_and_proxy_prefix(tmp_path: Path):
         async with TestClient(TestServer(cog.server.app)) as client:
             assert (await client.get("/api/health")).status == 200
             assert (await client.get("/.proxy/api/health")).status == 200
+            idx = await client.get("/")
+            assert idx.status == 200
+            assert idx.headers.get("Cache-Control") == "no-cache"
+            js_resp = await client.get("/static/js/views/blackjack.js")
+            assert js_resp.status == 200
+            assert js_resp.headers.get("Cache-Control") == "no-cache"
             assert (await client.post("/api/auth/dev", json={"user_id": 1, "guild_id": 1})).status == 403
             assert (await client.get("/api/me")).status == 401
             assert (await client.get("/api/me", headers={"Authorization": "Bearer bad.sig"})).status == 401

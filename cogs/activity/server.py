@@ -55,6 +55,8 @@ def _cache_control_middleware() -> Any:
         resp = await handler(request)
         if "/api/" in request.path:
             resp.headers.setdefault("Cache-Control", "no-store")
+        elif "/static/" in request.path or request.path in ("/", "/index.html", "/.proxy/", "/.proxy/index.html"):
+            resp.headers.setdefault("Cache-Control", "no-cache")
         return resp
 
     return middleware
