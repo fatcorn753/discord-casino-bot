@@ -33,9 +33,13 @@ _ART_DIR = Path(__file__).resolve().parents[3] / "assets" / "visual" / "kurofuda
 
 
 @lru_cache(maxsize=64)
-def _load_kurofuda_art(rank: int, size: tuple[int, int]) -> Image.Image | None:
+def _load_kurofuda_art(rank: int, size: tuple[int, int], *, awakened: bool = False) -> Image.Image | None:
     """`assets/visual/kurofuda/card_{rank}.jpg` をアスペクト比維持でクロップして返す（欠損時は None）。"""
-    path = _ART_DIR / f"card_{rank}.jpg"
+    path = (
+        _ART_DIR / "card_1_awakened.jpg" if (rank == rules.RANK_DEBTOR and awakened) else _ART_DIR / f"card_{rank}.jpg"
+    )
+    if not path.exists():
+        path = _ART_DIR / f"card_{rank}.jpg"
     if not path.exists():
         return None
     with Image.open(path) as raw:
@@ -89,10 +93,22 @@ def _tier_colors(rank: int) -> tuple[tuple[int, int, int], tuple[int, int, int],
     return (30, 22, 24), (11, 9, 11), (156, 134, 126, 210)
 
 
-def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, locked: bool = False) -> Image.Image:
+def _awakened_debtor_colors() -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int, int]]:
+    return (96, 16, 24), (22, 6, 10), (248, 86, 98, 255)
+
+
+def _render_kurofuda_card(
+    rank: int,
+    *,
+    width: int = 216,
+    height: int = 278,
+    locked: bool = False,
+    awakened: bool = False,
+) -> Image.Image:
     """黒札オリジナルの大判カードを描画する（イラスト同梱時は全面アート優先）。"""
     cdef = rules.CARD_DEFS[rank]
-    top_rgb, bot_rgb, border = _tier_colors(rank)
+    is_gekokujo = rank == rules.RANK_DEBTOR and awakened
+    top_rgb, bot_rgb, border = _awakened_debtor_colors() if is_gekokujo else _tier_colors(rank)
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
     r = max(10, width // 14)
@@ -105,7 +121,7 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
 
     inner_x0, inner_y0, inner_x1, inner_y1 = 3, 3, width - 3, height - 7
     inner_size = (inner_x1 - inner_x0, inner_y1 - inner_y0)
-    art = _load_kurofuda_art(rank, inner_size)
+    art = _load_kurofuda_art(rank, inner_size, awakened=is_gekokujo)
     if art is not None:
         draw.rounded_rectangle((0, 0, width - 1, height - 4), radius=r, fill=(*bot_rgb, 255))
         composed = art.copy()
@@ -134,6 +150,22 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
     draw.ellipse((rx - rk_r, ry - rk_r, rx + rk_r, ry + rk_r), fill=(12, 10, 12, 235), outline=border, width=2)
     draw.text((rx, ry), str(cdef.rank), font=mincho(max(16, int(width * 0.13))), fill=(252, 234, 178, 255), anchor="mm")
 
+    if is_gekokujo:
+        f_badge = sans(max(10, int(width * 0.055)), bold=True)
+        bw = int(draw.textlength("下剋上", font=f_badge)) + 18
+        draw_pill(
+            draw,
+            width - 14 - bw,
+            16,
+            "下剋上",
+            f_badge,
+            bg=(158, 22, 38, 245),
+            fg=(255, 236, 184, 255),
+            outline=(252, 198, 96, 255),
+            pad_x=9,
+            pad_y=3,
+        )
+
     # 役名（明朝）
     name_y = int(height * 0.65)
     draw_divider(draw, 22, width - 22, name_y - 10, (*border[:3], 145))
@@ -142,16 +174,18 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
         (width // 2, name_y + 10),
         cdef.name,
         mincho(max(16, int(width * 0.135))),
-        top_rgb=(255, 244, 206),
-        mid_rgb=border[:3],
-        bot_rgb=(max(0, border[0] - 60), max(0, border[1] - 60), max(0, border[2] - 50)),
+        top_rgb=(255, 224, 152) if is_gekokujo else (255, 244, 206),
+        mid_rgb=(248, 102, 96) if is_gekokujo else border[:3],
+        bot_rgb=(172, 24, 34)
+        if is_gekokujo
+        else (max(0, border[0] - 60), max(0, border[1] - 60), max(0, border[2] - 50)),
         anchor="mm",
     )
 
     # 効果要約（最大3行まで丁寧に折り返し、途中で切れにくくする）
     if width >= 170:
         f_eff = sans(11)
-        eff = cdef.short_effect
+        eff = "下剋上覚醒！対象に1枚引かせ2枚公開、1枚を破棄（公開粛清）" if is_gekokujo else cdef.short_effect
         max_chars = max(12, (width - 28) // 12)
         lines = [eff[i : i + max_chars] for i in range(0, len(eff), max_chars)][:3]
         if len(eff) > max_chars * 3:
@@ -165,12 +199,13 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
     return img
 
 
-def _render_mini_discard(rank: int, *, w: int = 44, h: int = 62) -> Image.Image:
-    top_rgb, bot_rgb, border = _tier_colors(rank)
+def _render_mini_discard(rank: int, *, w: int = 44, h: int = 62, awakened: bool = False) -> Image.Image:
+    is_gekokujo = rank == rules.RANK_DEBTOR and awakened
+    top_rgb, bot_rgb, border = _awakened_debtor_colors() if is_gekokujo else _tier_colors(rank)
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
     inner_size = (w - 4, h - 4)
-    art = _load_kurofuda_art(rank, inner_size)
+    art = _load_kurofuda_art(rank, inner_size, awakened=is_gekokujo)
     if art is not None:
         draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(*bot_rgb, 255))
         composed = art.copy()
@@ -189,9 +224,8 @@ def _render_mini_discard(rank: int, *, w: int = 44, h: int = 62) -> Image.Image:
         draw.text((w // 2, 13), str(rank), font=mincho(16), fill=(252, 232, 174, 255), anchor="mm")
         emb = load_sprite(f"kurofuda_emblem_{rank}.png", (28, 28))
         img.alpha_composite(emb, ((w - 28) // 2, 22))
-    draw.text(
-        (w // 2, h - 8), rules.CARD_DEFS[rank].name[:2], font=sans(9, bold=True), fill=(238, 232, 220, 235), anchor="mm"
-    )
+    label = "下剋" if is_gekokujo else rules.CARD_DEFS[rank].name[:2]
+    draw.text((w // 2, h - 8), label, font=sans(9, bold=True), fill=(238, 232, 220, 235), anchor="mm")
     return img
 
 
@@ -202,8 +236,14 @@ def _draw_hud(img: Image.Image, draw: ImageDraw.ImageDraw, game: rules.KurofudaG
 
     x = w - 42
     debtors = game.total_debtor_discards()
+    if debtors >= 2:
+        debtor_badge = ("債務者 2/2 下剋上", (178, 34, 42, 248))
+    elif debtors == 1:
+        debtor_badge = ("債務者 1/2 下剋上待機", (156, 24, 40, 245))
+    else:
+        debtor_badge = (f"債務者 {debtors}/2", (36, 20, 24, 220))
     badges = [
-        (f"債務者 {debtors}/2", (132, 26, 40, 232) if debtors >= 1 else (36, 20, 24, 220)),
+        debtor_badge,
         (
             f"再起札 {'残あり' if game.comeback is not None else '使用済'}",
             (64, 48, 20, 228) if game.comeback is not None else (34, 30, 34, 210),
@@ -233,6 +273,7 @@ def _draw_player_lane(
     hand_count: int,
     discards: Sequence[int],
     reveal_cards: Sequence[int] = (),
+    awakened_debtor_discard: bool = False,
 ) -> None:
     p = VELVET_CRIMSON
     x0, y0, x1, y1 = box
@@ -274,8 +315,14 @@ def _draw_player_lane(
         mini_h = 54 if (y1 - y0) >= 98 else 42
         mini_w = 38 if mini_h == 54 else 32
         mini_y = y0 + (46 if mini_h == 54 else 42)
-        for rank in discards[-10:]:
-            img.alpha_composite(_render_mini_discard(rank, w=mini_w, h=mini_h), (dx, mini_y))
+        shown_discards = list(discards[-10:])
+        awk_idx = -1
+        if awakened_debtor_discard:
+            for di, dr in enumerate(shown_discards):
+                if dr == rules.RANK_DEBTOR:
+                    awk_idx = di
+        for di, rank in enumerate(shown_discards):
+            img.alpha_composite(_render_mini_discard(rank, w=mini_w, h=mini_h, awakened=(di == awk_idx)), (dx, mini_y))
             dx += mini_w + 6
     else:
         draw.text((x0 + 18, y0 + 58), "捨て札なし", font=sans(13), fill=(170, 148, 150, 200))
@@ -313,6 +360,17 @@ def render_kurofuda_board(
     y = 88 if n <= 3 else 84
     win_set = set(game.winner_uids)
     finished = game.is_finished()
+    gekokujo_uid: int | None = None
+    if game.total_debtor_discards() >= 2:
+        for line in reversed(game.logs):
+            if "下剋上" in line or "債務者（2枚目）" in line:
+                for cand in game.players:
+                    cname = names.get(cand, str(cand))
+                    if f"{cname} が" in line or f"{cname} →" in line:
+                        gekokujo_uid = cand
+                        break
+                if gekokujo_uid is not None:
+                    break
     for uid in game.players:
         alive = bool(game.alive.get(uid, False))
         # 公開条件: god_view または 本人 または (終了時に敗北生存者) のみ
@@ -330,6 +388,7 @@ def render_kurofuda_board(
             hand_count=len(game.hands.get(uid, ())),
             discards=game.discards.get(uid, ()),
             reveal_cards=reveal,
+            awakened_debtor_discard=(uid == gekokujo_uid),
         )
         y += lane_h + gap
 
@@ -396,9 +455,13 @@ def render_kurofuda_hand(
     total_w = n * cw + (n - 1) * gap
     sx = (_HW - total_w) // 2
     sy = 126
+    debtor_awakened = game.total_debtor_discards() >= 1
     for idx, rank in enumerate(cards_to_show):
-        card_img = _render_kurofuda_card(rank, width=cw, height=ch, locked=(rank == rules.RANK_REBEL))
-        glow = (248, 214, 108, 145) if active else None
+        is_awakened = rank == rules.RANK_DEBTOR and debtor_awakened
+        card_img = _render_kurofuda_card(
+            rank, width=cw, height=ch, locked=(rank == rules.RANK_REBEL), awakened=is_awakened
+        )
+        glow = (244, 63, 94, 195) if is_awakened else ((248, 214, 108, 145) if active else None)
         paste_card_with_shadow(img, card_img, (sx + idx * (cw + gap), sy), glow=glow)
 
     return encode_webp(img)

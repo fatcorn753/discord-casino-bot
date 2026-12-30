@@ -224,7 +224,15 @@
     "slave": { "name": "奴隷", "img": "assets/visual/ecard_slave.png" }
   },
   "kurofudaCatalog": [
-    { "rank": 1, "name": "債務者", "count": 2, "tier": "low", "effect": "1枚目は効果なし。2枚目で下剋上（公開粛清・反逆者は再起可）" },
+    {
+      "rank": 1,
+      "name": "債務者",
+      "count": 2,
+      "tier": "low",
+      "effect": "1枚目は効果なし。2枚目で下剋上（公開粛清・反逆者は再起可）",
+      "awakenedArt": "assets/visual/kurofuda/card_1_awakened.jpg",
+      "awakenedEffect": "2枚目覚醒【下剋上】：対象に1枚引かせ2枚公開、1枚破棄（公開粛清・反逆者は再起可）"
+    },
     { "rank": 2, "name": "黒服", "count": 2, "tier": "low", "effect": "尋問：1〜10を指名し、的中したら相手を脱落（反逆者は再起）" },
     { "rank": 3, "name": "密偵", "count": 2, "tier": "low", "effect": "覗き見：相手の手札をこっそり確認" },
     { "rank": 4, "name": "用心棒", "count": 2, "tier": "mid", "effect": "鉄壁：次の自分の手番まで相手の効果を無効化" },

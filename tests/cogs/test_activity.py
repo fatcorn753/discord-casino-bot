@@ -322,6 +322,9 @@ def test_multiplayer_ws_secrecy_and_full_flows(tmp_path: Path):
                 k3 = (await (await client.get(f"/api/rooms/{kid}", headers=h3)).json())["room"]["state"]
                 k3_other = next(s for s in k3["seats"] if s["uid"] == "14")
                 assert k3_other["hand"] is None
+                assert k3["debtor_discards"] == 0
+                assert k3["purge_cause"] == ""
+                assert k3["comeback_available"] is True
                 await client.post(f"/api/rooms/{kid}/action", headers=h3, json={"action": "forfeit"})
                 await asyncio.sleep(0.55)
 

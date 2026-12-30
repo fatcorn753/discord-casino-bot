@@ -441,6 +441,7 @@
       <figure class="kurofuda-art-wrap">
         <img class="kurofuda-art" alt="" />
         <span class="kurofuda-rank-badge"></span>
+        <span class="kurofuda-awaken-badge" hidden>下剋上</span>
         <img class="kurofuda-lock-badge" src="assets/visual/lock_crimson.png" alt="出せない切り札" hidden />
       </figure>
       <section class="kurofuda-meta">
@@ -456,12 +457,29 @@
         <img class="kurofuda-art" alt="" />
         <span class="kurofuda-rank-badge"></span>
         <span class="kurofuda-count-badge"></span>
+        <span class="kurofuda-awaken-badge" hidden>下剋上</span>
       </figure>
       <section class="kurofuda-meta">
         <strong class="kurofuda-name"></strong>
         <small class="kurofuda-effect"></small>
+        <button type="button" class="kurofuda-codex-toggle" hidden></button>
       </section>
     </article>
+  </template>
+
+  <template class="tpl-kurofuda-gekokujo-cutin">
+    <aside class="kurofuda-gekokujo-cutin" aria-live="assertive">
+      <span class="gekokujo-slash" data-line="1" aria-hidden="true"></span>
+      <span class="gekokujo-slash" data-line="2" aria-hidden="true"></span>
+      <figure class="gekokujo-banner">
+        <img class="gekokujo-portrait" src="assets/visual/kurofuda/card_1_awakened.jpg" alt="債務者・下剋上覚醒" />
+        <figcaption class="gekokujo-copy">
+          <small>DEBTOR AWAKENED • 2ND LAP</small>
+          <strong>下 剋 上</strong>
+          <span>鎖を断ち切る公開粛清 ── 債務者・二枚目発動</span>
+        </figcaption>
+      </figure>
+    </aside>
   </template>
 
   <template class="tpl-manhunt-room">

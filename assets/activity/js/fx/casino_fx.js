@@ -344,6 +344,21 @@ export class CasinoAudio {
     this._tone(103.83, 0.58, { type: "sawtooth", gain: 0.066, endFreq: 73.42, filterFreq: 500, detune: 6, attack: 0.025, delay: 0.14, sendWet: 0.62 });
     this._noise(0.28, { filterType: "bandpass", filterFreq: 860, q: 3.0, gain: 0.042, delay: 0.02, sendWet: 0.52 });
   }
+
+  playGekokujo() {
+    // 鎖引きちぎり＋地下金庫衝撃波＋冷徹なフリジアン反逆ブラス（債務者2周目・下剋上）
+    this._noise(0.09, { filterType: "bandpass", filterFreq: 3400, q: 4.5, gain: 0.09, sendWet: 0.45 });
+    this._tone(1480, 0.09, { type: "square", gain: 0.036, endFreq: 620, filterFreq: 3200, attack: 0.002, sendWet: 0.44 });
+    this._tone(2110, 0.075, { type: "triangle", gain: 0.042, endFreq: 980, filterFreq: 3200, attack: 0.002, delay: 0.025, sendWet: 0.42 });
+
+    this._tone(68, 0.55, { type: "sawtooth", gain: 0.15, endFreq: 24, filterFreq: 260, attack: 0.005, delay: 0.065, sendWet: 0.6 });
+    this._noise(0.26, { filterType: "lowpass", filterFreq: 580, q: 1.0, gain: 0.095, delay: 0.065, sendWet: 0.52 });
+
+    this._tone(155.56, 0.24, { type: "sawtooth", gain: 0.072, endFreq: 146.83, filterFreq: 1050, detune: -6, attack: 0.015, delay: 0.09, sendWet: 0.62 });
+    this._tone(220.0, 0.52, { type: "sawtooth", gain: 0.06, filterFreq: 1050, detune: 5, attack: 0.018, delay: 0.11, sendWet: 0.62 });
+    this._tone(293.66, 0.58, { type: "sawtooth", gain: 0.058, filterFreq: 1080, detune: -5, attack: 0.018, delay: 0.13, sendWet: 0.62 });
+    this._tone(349.23, 0.46, { type: "sawtooth", gain: 0.052, filterFreq: 1180, detune: 6, attack: 0.02, delay: 0.24, sendWet: 0.62 });
+  }
 }
 
 export class CasinoFxCanvas {

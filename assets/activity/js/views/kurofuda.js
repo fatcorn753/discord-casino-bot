@@ -12,6 +12,10 @@ export class KurofudaView extends BaseRoomView {
       ...opts,
     });
     this.targetPlayers = 2;
+    this._lastDebtorCount = 0;
+    this._lastRoomId = null;
+    this._cutinTimer = null;
+    this._codexAwakened = false;
   }
 
   buildCreateControls(container) {
@@ -53,19 +57,89 @@ export class KurofudaView extends BaseRoomView {
       const tpl = document.querySelector("template.tpl-kurofuda-codex-card");
       for (const item of catalog) {
         const card = tpl.content.firstElementChild.cloneNode(true);
-        card.dataset.tier = item.tier || this._tierOf(item.rank);
+        const baseTier = item.tier || this._tierOf(item.rank);
+        card.dataset.tier = baseTier;
         const img = card.querySelector(".kurofuda-art");
-        img.src = this._artPath(item.rank);
+        img.src = this._artPath(item.rank, false);
         img.alt = item.name;
         card.querySelector(".kurofuda-rank-badge").textContent = String(item.rank);
         card.querySelector(".kurofuda-count-badge").textContent = `×${item.count}`;
-        card.querySelector(".kurofuda-name").textContent = item.name;
-        card.querySelector(".kurofuda-effect").textContent = item.effect;
+        const nameEl = card.querySelector(".kurofuda-name");
+        const effEl = card.querySelector(".kurofuda-effect");
+        const awakenBadge = card.querySelector(".kurofuda-awaken-badge");
+        nameEl.textContent = item.name;
+        effEl.textContent = item.effect;
+
+        if (item.rank === 1 && item.awakenedArt) {
+          const toggleBtn = card.querySelector(".kurofuda-codex-toggle");
+          const applyCodexState = (awakened, { withCutin = false } = {}) => {
+            this._codexAwakened = awakened;
+            if (awakened) {
+              card.dataset.tier = "gekokujo";
+              card.dataset.awakened = "true";
+              img.src = item.awakenedArt;
+              awakenBadge.hidden = false;
+              nameEl.textContent = "債務者【下剋上】";
+              effEl.textContent = item.awakenedEffect || item.effect;
+              toggleBtn.textContent = "通常（1枚目）へ戻す";
+              toggleBtn.dataset.active = "true";
+              if (withCutin) {
+                this._triggerGekokujoCutin(this.shell.contentEl);
+              }
+            } else {
+              card.dataset.tier = baseTier;
+              delete card.dataset.awakened;
+              img.src = this._artPath(1, false);
+              awakenBadge.hidden = true;
+              nameEl.textContent = item.name;
+              effEl.textContent = item.effect;
+              toggleBtn.textContent = "⚡ 2周目（下剋上）を見る";
+              toggleBtn.dataset.active = "false";
+            }
+          };
+          toggleBtn.hidden = false;
+          applyCodexState(this._codexAwakened, { withCutin: false });
+          toggleBtn.addEventListener("click", () => {
+            const next = !this._codexAwakened;
+            if (!next) {
+              this.shell.audio.playClick();
+            }
+            applyCodexState(next, { withCutin: next });
+          });
+        }
         grid.appendChild(card);
       }
       details.append(summary, grid);
       container.appendChild(details);
     }
+  }
+
+  _triggerGekokujoCutin(hostEl) {
+    const host = hostEl || this.shell.contentEl;
+    if (!host) {
+      return;
+    }
+    const existing = document.querySelector(".kurofuda-gekokujo-cutin");
+    if (existing) {
+      existing.remove();
+    }
+    if (this._cutinTimer) {
+      window.clearTimeout(this._cutinTimer);
+      this._cutinTimer = null;
+    }
+    const tpl = document.querySelector("template.tpl-kurofuda-gekokujo-cutin");
+    if (!tpl) {
+      return;
+    }
+    const cutin = tpl.content.firstElementChild.cloneNode(true);
+    host.appendChild(cutin);
+    this.shell.audio.playGekokujo();
+    this.shell.triggerEffect("shake-lg", 540);
+    this.shell.fx.burstWin({ intensity: "big", colors: ["#ef4444", "#f97316", "#fde047", "#ffffff"] });
+    this._cutinTimer = window.setTimeout(() => {
+      cutin.remove();
+      this._cutinTimer = null;
+    }, 2200);
   }
 
   _tierOf(rank) {
@@ -84,7 +158,10 @@ export class KurofudaView extends BaseRoomView {
     return "low";
   }
 
-  _artPath(rank) {
+  _artPath(rank, awakened = false) {
+    if (rank === 1 && awakened) {
+      return "assets/visual/kurofuda/card_1_awakened.jpg";
+    }
     return `assets/visual/kurofuda/card_${rank}.jpg`;
   }
 
@@ -92,18 +169,25 @@ export class KurofudaView extends BaseRoomView {
     return (s.card_defs || []).find((c) => c.rank === rank) || { rank, name: String(rank), short_effect: "" };
   }
 
-  _renderCardButton(s, rank, subText, onClick, disabled) {
+  _renderCardButton(s, rank, subText, onClick, disabled, { awakened = false } = {}) {
     const tpl = document.querySelector("template.tpl-kurofuda-card");
     const el = tpl.content.firstElementChild.cloneNode(true);
     const def = this._cardDef(s, rank);
-    el.dataset.tier = this._tierOf(rank);
+    const isGekokujo = rank === 1 && awakened;
+    el.dataset.tier = isGekokujo ? "gekokujo" : this._tierOf(rank);
+    if (isGekokujo) {
+      el.dataset.awakened = "true";
+    }
     const img = el.querySelector(".kurofuda-art");
-    img.src = this._artPath(rank);
-    img.alt = def.name;
+    img.src = this._artPath(rank, isGekokujo);
+    img.alt = isGekokujo ? "債務者【下剋上】" : def.name;
     el.querySelector(".kurofuda-rank-badge").textContent = String(rank);
+    el.querySelector(".kurofuda-awaken-badge").hidden = !isGekokujo;
     el.querySelector(".kurofuda-lock-badge").hidden = rank !== 10;
-    el.querySelector(".kurofuda-name").textContent = def.name;
-    el.querySelector(".kurofuda-effect").textContent = subText || def.short_effect;
+    el.querySelector(".kurofuda-name").textContent = isGekokujo ? "債務者【下剋上】" : def.name;
+    el.querySelector(".kurofuda-effect").textContent = isGekokujo
+      ? "2枚目覚醒：相手に1枚引かせ2枚公開、1枚破棄（公開粛清）"
+      : (subText || def.short_effect);
     el.disabled = disabled;
     if (onClick) {
       el.addEventListener("click", () => {
@@ -116,17 +200,72 @@ export class KurofudaView extends BaseRoomView {
 
   paintRoom(container, room) {
     const s = room.state;
+    const countedDebtors = (s.seats || []).reduce(
+      (sum, seat) => sum + (seat.discards || []).filter((r) => r === 1).length,
+      0,
+    );
+    const debtorDiscards = Number(s.debtor_discards ?? countedDebtors);
+    if (room.room_id !== this._lastRoomId) {
+      this._lastDebtorCount = debtorDiscards;
+      this._lastRoomId = room.room_id;
+    }
+
     const stage = document.createElement("section");
     stage.setAttribute("class", "game-stage");
     stage.dataset.stage = "kurofuda";
+    stage.dataset.gekokujo =
+      debtorDiscards >= 2 && (s.purge_cause === "debtor" || s.pending_rank === 1)
+        ? "active"
+        : debtorDiscards === 1
+          ? "primed"
+          : "idle";
 
+    const cleanStatus = String(s.status_line || this.config.stageLabels[s.stage] || "").replaceAll("**", "");
     const head = document.createElement("span");
     head.setAttribute("class", "hand-label");
-    head.textContent = `T${s.turn} ｜ 山札残り ${s.deck_count} 枚 ｜ ${s.status_line || this.config.stageLabels[s.stage]}`;
+    head.textContent = `T${s.turn} ｜ 山札残り ${s.deck_count} 枚 ｜ ${cleanStatus}`;
     stage.appendChild(head);
+
+    const hudRow = document.createElement("section");
+    hudRow.setAttribute("class", "kurofuda-hud-row");
+    const comebackPill = document.createElement("span");
+    comebackPill.setAttribute("class", "kurofuda-status-pill");
+    const comebackAvail = s.comeback_available !== undefined ? Boolean(s.comeback_available) : true;
+    comebackPill.dataset.comeback = comebackAvail ? "available" : "used";
+    comebackPill.textContent = comebackAvail ? "再起札: 封印中" : "再起札: 使用済";
+    const debtorPill = document.createElement("span");
+    debtorPill.setAttribute("class", "kurofuda-status-pill");
+    const dState = debtorDiscards >= 2 ? "2" : debtorDiscards === 1 ? "1" : "0";
+    debtorPill.dataset.debtorState = dState;
+    debtorPill.textContent =
+      dState === "2"
+        ? "債務者 2/2 🔥 下剋上発動済"
+        : dState === "1"
+          ? "債務者 1/2 ⚡ 次で下剋上発動"
+          : "債務者 0/2";
+    hudRow.append(comebackPill, debtorPill);
+    stage.appendChild(hudRow);
+
+    let gekokujoUid = null;
+    if (debtorDiscards >= 2) {
+      const pubLog = s.public_log || [];
+      for (let li = pubLog.length - 1; li >= 0; li -= 1) {
+        const line = pubLog[li];
+        if (line.includes("下剋上") || line.includes("債務者（2枚目）")) {
+          const hit = (s.seats || []).find(
+            (seat) => line.includes(`${seat.name} が`) || line.includes(`${seat.name} →`),
+          );
+          if (hit) {
+            gekokujoUid = hit.uid;
+            break;
+          }
+        }
+      }
+    }
 
     const seatsGrid = document.createElement("section");
     seatsGrid.setAttribute("class", "poker-seats");
+    let markedFallback = false;
     for (const seat of s.seats || []) {
       const box = document.createElement("article");
       box.setAttribute("class", "seat-box");
@@ -146,19 +285,26 @@ export class KurofudaView extends BaseRoomView {
       if (discards.length) {
         const discWrap = document.createElement("section");
         discWrap.setAttribute("class", "kurofuda-mini-discards");
-        for (const r of discards) {
+        const isAwkSeat =
+          debtorDiscards >= 2 && (gekokujoUid ? seat.uid === gekokujoUid : !markedFallback && discards.includes(1));
+        const awkIdx = isAwkSeat ? discards.lastIndexOf(1) : -1;
+        if (awkIdx >= 0) {
+          markedFallback = true;
+        }
+        discards.forEach((r, di) => {
+          const isAwkChip = di === awkIdx;
           const def = this._cardDef(s, r);
           const chip = document.createElement("span");
           chip.setAttribute("class", "kurofuda-mini-chip");
-          chip.dataset.tier = this._tierOf(r);
+          chip.dataset.tier = isAwkChip ? "gekokujo" : this._tierOf(r);
           const thumb = document.createElement("img");
-          thumb.src = this._artPath(r);
-          thumb.alt = def.name;
+          thumb.src = this._artPath(r, isAwkChip);
+          thumb.alt = isAwkChip ? "下剋上" : def.name;
           const label = document.createElement("strong");
-          label.textContent = `${r}:${def.name}`;
+          label.textContent = isAwkChip ? "1:下剋上" : `${r}:${def.name}`;
           chip.append(thumb, label);
           discWrap.appendChild(chip);
-        }
+        });
         box.append(nm, discWrap);
       } else {
         const disc = document.createElement("small");
@@ -183,11 +329,41 @@ export class KurofudaView extends BaseRoomView {
             "",
             () => this.sendAction({ action: "play_card", hand_index: idx }),
             !isMyTurn || s.phase !== "turn" || rank === 10,
+            { awakened: rank === 1 && debtorDiscards >= 1 },
           ),
         );
       });
       stage.appendChild(handBox);
     }
+
+    if (isMyTurn && s.phase === "purge_pick") {
+      const purgePanel = document.createElement("section");
+      purgePanel.setAttribute("class", "kurofuda-purge-panel");
+      purgePanel.dataset.cause = s.purge_cause || "chairman";
+      const heading = document.createElement("strong");
+      heading.setAttribute("class", "kurofuda-purge-heading");
+      heading.textContent =
+        s.purge_cause === "debtor"
+          ? "🔥 下剋上・公開粛清 — 破棄させる1枚を選択"
+          : "👑 会長の公開粛清 — 破棄させる1枚を選択";
+      const purgeCards = document.createElement("section");
+      purgeCards.setAttribute("class", "kurofuda-hand");
+      (s.pending_target_cards || []).forEach((rank, idx) => {
+        purgeCards.appendChild(
+          this._renderCardButton(
+            s,
+            rank,
+            "クリックで破棄させる",
+            () => this.sendAction({ action: "pick_purge_target", choice_index: idx }),
+            false,
+            { awakened: rank === 1 && debtorDiscards >= 1 },
+          ),
+        );
+      });
+      purgePanel.append(heading, purgeCards);
+      stage.appendChild(purgePanel);
+    }
+
     container.appendChild(stage);
 
     if (isMyTurn && s.phase === "target_pick") {
@@ -214,13 +390,12 @@ export class KurofudaView extends BaseRoomView {
         );
       }
       container.appendChild(nav);
-    } else if (isMyTurn && (s.phase === "collect_pick" || s.phase === "purge_pick")) {
-      const action = s.phase === "collect_pick" ? "pick_collector_target" : "pick_purge_target";
+    } else if (isMyTurn && s.phase === "collect_pick") {
       const nav = this.makeNavBar();
       (s.pending_target_cards || []).forEach((rank, idx) => {
         nav.appendChild(
           this.makeButton(`#${idx + 1} ${this._cardDef(s, rank).name}`, "danger", () =>
-            this.sendAction({ action, choice_index: idx }),
+            this.sendAction({ action: "pick_collector_target", choice_index: idx }),
           ),
         );
       });
@@ -270,5 +445,23 @@ export class KurofudaView extends BaseRoomView {
       pubLog.appendChild(li);
     }
     container.appendChild(pubLog);
+
+    if (this._lastDebtorCount < 2 && debtorDiscards >= 2) {
+      this._triggerGekokujoCutin(this.shell.contentEl);
+    }
+    this._lastDebtorCount = debtorDiscards;
+    this._lastRoomId = room.room_id;
+  }
+
+  destroy() {
+    if (this._cutinTimer) {
+      window.clearTimeout(this._cutinTimer);
+      this._cutinTimer = null;
+    }
+    const existing = document.querySelector(".kurofuda-gekokujo-cutin");
+    if (existing) {
+      existing.remove();
+    }
+    super.destroy();
   }
 }
