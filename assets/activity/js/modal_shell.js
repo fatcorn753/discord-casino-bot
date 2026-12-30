@@ -48,15 +48,41 @@ export class CasinoModalShell {
         this._syncSoundButtons();
       });
     }
+    for (const slider of document.querySelectorAll('[data-action="volume"]')) {
+      slider.addEventListener("input", () => {
+        const vol = Number(slider.value) / 100;
+        this.audio.setVolume(vol);
+        this._syncSoundButtons();
+      });
+    }
+    for (const btn of document.querySelectorAll('[data-action="toggle-ambient"]')) {
+      btn.addEventListener("click", () => {
+        this.audio.toggleAmbient();
+        this._syncSoundButtons();
+      });
+    }
     this._syncSoundButtons();
   }
 
   _syncSoundButtons() {
     const muted = this.audio.isMuted();
+    const volPct = Math.round(this.audio.getVolume() * 100);
+    const ambOn = this.audio.isAmbientEnabled();
     for (const btn of document.querySelectorAll('[data-action="toggle-sound"]')) {
       btn.dataset.muted = String(muted);
       btn.textContent = muted ? "消音" : "SE ON";
       btn.setAttribute("aria-pressed", String(!muted));
+    }
+    for (const slider of document.querySelectorAll('[data-action="volume"]')) {
+      if (Number(slider.value) !== volPct) {
+        slider.value = String(volPct);
+      }
+      slider.disabled = muted;
+    }
+    for (const btn of document.querySelectorAll('[data-action="toggle-ambient"]')) {
+      btn.dataset.active = String(ambOn && !muted);
+      btn.textContent = ambOn ? "環境音 ON" : "環境音";
+      btn.setAttribute("aria-pressed", String(ambOn));
     }
   }
 

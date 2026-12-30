@@ -3,23 +3,67 @@
  */
 
 const MUTE_KEY = "teiai_casino_muted";
+const VOLUME_KEY = "teiai_casino_volume";
+const AMBIENT_KEY = "teiai_casino_ambient";
 
 export class CasinoAudio {
   constructor() {
     this._ctx = null;
     this._master = null;
+    this._masterGain = null;
     this._reverb = null;
     this._driveCurves = new Map();
     this._muted = false;
+    this._volume = 0.85;
+    this._ambientEnabled = false;
+    this._ambientNodes = null;
     try {
       this._muted = window.localStorage.getItem(MUTE_KEY) === "1";
+      const rawVol = window.localStorage.getItem(VOLUME_KEY);
+      if (rawVol !== null) {
+        const parsed = Number(rawVol);
+        if (Number.isFinite(parsed)) {
+          this._volume = Math.max(0, Math.min(1, parsed));
+        }
+      }
+      this._ambientEnabled = window.localStorage.getItem(AMBIENT_KEY) === "1";
     } catch {
       this._muted = false;
+      this._volume = 0.85;
+      this._ambientEnabled = false;
     }
   }
 
   isMuted() {
     return this._muted;
+  }
+
+  getVolume() {
+    return this._volume;
+  }
+
+  setVolume(value) {
+    const next = Math.max(0, Math.min(1, Number(value)));
+    this._volume = Number.isFinite(next) ? next : 0.85;
+    try {
+      window.localStorage.setItem(VOLUME_KEY, this._volume.toFixed(2));
+    } catch {
+      // localStorage 非対応時は無視
+    }
+    this._applyMasterGain();
+    return this._volume;
+  }
+
+  _applyMasterGain() {
+    if (!this._ctx || !this._masterGain) {
+      return;
+    }
+    const target = this._muted ? 0 : 0.9 * this._volume;
+    try {
+      this._masterGain.gain.setTargetAtTime(target, this._ctx.currentTime, 0.025);
+    } catch {
+      this._masterGain.gain.value = target;
+    }
   }
 
   setMuted(muted) {
@@ -29,14 +73,159 @@ export class CasinoAudio {
     } catch {
       // localStorage 非対応時は無視
     }
+    this._applyMasterGain();
+    this._syncAmbientGain();
   }
 
   toggleMute() {
     this.setMuted(!this._muted);
     if (!this._muted) {
       this.playClick();
+      if (this._ambientEnabled) {
+        this._startAmbient();
+      }
     }
     return this._muted;
+  }
+
+  isAmbientEnabled() {
+    return this._ambientEnabled;
+  }
+
+  setAmbient(enabled) {
+    this._ambientEnabled = Boolean(enabled);
+    try {
+      window.localStorage.setItem(AMBIENT_KEY, this._ambientEnabled ? "1" : "0");
+    } catch {
+      // localStorage 非対応時は無視
+    }
+    if (this._ambientEnabled && !this._muted) {
+      this._startAmbient();
+    } else {
+      this._syncAmbientGain();
+    }
+    return this._ambientEnabled;
+  }
+
+  toggleAmbient() {
+    const next = this.setAmbient(!this._ambientEnabled);
+    if (next && !this._muted) {
+      this.playClick();
+    }
+    return next;
+  }
+
+  _syncAmbientGain() {
+    if (!this._ctx || !this._ambientNodes) {
+      return;
+    }
+    const target = this._ambientEnabled && !this._muted ? 1 : 0;
+    try {
+      this._ambientNodes.gain.gain.setTargetAtTime(target, this._ctx.currentTime, 0.25);
+    } catch {
+      this._ambientNodes.gain.gain.value = target;
+    }
+  }
+
+  _startAmbient() {
+    const ctx = this._ensureContext();
+    if (!ctx) {
+      return;
+    }
+    if (this._ambientNodes) {
+      this._syncAmbientGain();
+      return;
+    }
+    try {
+      const bus = ctx.createGain();
+      bus.gain.setValueAtTime(0.0001, ctx.currentTime);
+      bus.connect(this._master || ctx.destination);
+
+      // 低域ブラウン調ノイズ（地下室の空調・遠方のコンクリート鳴り）
+      const noiseLen = Math.max(1024, Math.floor(ctx.sampleRate * 3));
+      const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate);
+      const nd = noiseBuf.getChannelData(0);
+      let brown = 0;
+      for (let i = 0; i < noiseLen; i += 1) {
+        const white = Math.random() * 2 - 1;
+        brown = (brown + 0.024 * white) / 1.024;
+        nd[i] = Math.max(-1, Math.min(1, brown * 3.1));
+      }
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = noiseBuf;
+      noiseSrc.loop = true;
+
+      const noiseLp = ctx.createBiquadFilter();
+      noiseLp.type = "lowpass";
+      noiseLp.frequency.value = 170;
+      noiseLp.Q.value = 0.8;
+
+      const lfo = ctx.createOscillator();
+      const lfoDepth = ctx.createGain();
+      lfo.type = "sine";
+      lfo.frequency.value = 0.09;
+      lfoDepth.gain.value = 38;
+      lfo.connect(lfoDepth);
+      lfoDepth.connect(noiseLp.frequency);
+
+      const noiseGain = ctx.createGain();
+      noiseGain.gain.value = 0.065;
+      noiseSrc.connect(noiseLp);
+      noiseLp.connect(noiseGain);
+      noiseGain.connect(bus);
+
+      // 極薄 D1 / A1 地下サブドローン
+      const droneLp = ctx.createBiquadFilter();
+      droneLp.type = "lowpass";
+      droneLp.frequency.value = 110;
+      const droneGain = ctx.createGain();
+      droneGain.gain.value = 0.02;
+      droneLp.connect(droneGain);
+      droneGain.connect(bus);
+
+      const osc1 = ctx.createOscillator();
+      osc1.type = "sine";
+      osc1.frequency.value = 36.71;
+      osc1.connect(droneLp);
+
+      const osc2 = ctx.createOscillator();
+      osc2.type = "triangle";
+      osc2.frequency.value = 55.0;
+      const osc2Amp = ctx.createGain();
+      osc2Amp.gain.value = 0.36;
+      osc2.connect(osc2Amp);
+      osc2Amp.connect(droneLp);
+
+      noiseSrc.start();
+      lfo.start();
+      osc1.start();
+      osc2.start();
+
+      this._ambientNodes = { gain: bus, sources: [noiseSrc, lfo, osc1, osc2] };
+      this._syncAmbientGain();
+    } catch {
+      this._ambientNodes = null;
+    }
+  }
+
+  stopAmbient() {
+    if (!this._ambientNodes) {
+      return;
+    }
+    const nodes = this._ambientNodes;
+    this._ambientNodes = null;
+    for (const src of nodes.sources) {
+      try {
+        src.stop();
+      } catch {
+        // 停止済みソースは無視
+      }
+    }
+    try {
+      nodes.gain.disconnect();
+    } catch {
+      // 切断済みは無視
+    }
   }
 
   _buildImpulseResponse(ctx, seconds = 1.15, decay = 2.8) {
@@ -98,10 +287,11 @@ export class CasinoAudio {
           comp.attack.value = 0.003;
           comp.release.value = 0.22;
           const masterGain = ctx.createGain();
-          masterGain.gain.value = 0.9;
+          masterGain.gain.value = this._muted ? 0 : 0.9 * this._volume;
           comp.connect(masterGain);
           masterGain.connect(ctx.destination);
           this._master = comp;
+          this._masterGain = masterGain;
 
           const convolver = ctx.createConvolver();
           convolver.buffer = this._buildImpulseResponse(ctx, 1.15, 2.8);
@@ -580,6 +770,158 @@ export class CasinoAudio {
       sendWet: 0.72,
     });
     this._fmMetal(293.66, 2.756, 2.8, 0.95, { gain: 0.075, delay: 0.26, filterFreq: 2200, filterEndFreq: 400, sendWet: 0.72 });
+  }
+
+  playGunshot({ hit = false } = {}) {
+    // 乾いたリボルバー撃発＋地下反響＋真鍮薬莢のコンクリート落下音
+    this._noise(0.085, { filterType: "bandpass", filterFreq: 1850, filterEndFreq: 520, q: 1.0, gain: 0.34, sendWet: 0.56 });
+    this._noise(0.24, { filterType: "lowpass", filterFreq: 680, filterEndFreq: 150, q: 0.8, gain: 0.26, sendWet: 0.64 });
+    this._subDrop(142, 28, 0.22, { gain: 0.22, sendWet: 0.45 });
+    // 遅延薬莢リング
+    this._modalPing(
+      [
+        { freq: 4120, decay: 0.028, gain: 0.048 },
+        { freq: 6380, decay: 0.02, gain: 0.03 },
+      ],
+      { delay: 0.29, sendWet: 0.28 },
+    );
+    this._modalPing(
+      [
+        { freq: 4160, decay: 0.018, gain: 0.026 },
+        { freq: 6420, decay: 0.014, gain: 0.016 },
+      ],
+      { delay: 0.39, sendWet: 0.22 },
+    );
+    if (hit) {
+      // 命中時の重い衝撃＋冷徹な鉄鐘
+      this._subDrop(90, 22, 0.55, { gain: 0.22, delay: 0.03, sendWet: 0.62 });
+      this._fmMetal(98.0, 1.414, 2.5, 0.92, { gain: 0.095, delay: 0.05, filterFreq: 1120, filterEndFreq: 210, sendWet: 0.72 });
+    }
+  }
+
+  playWatchTick() {
+    // 利根川のアンティーク懐中時計：脱進機チクタク＋真鍮ケースのスナップ
+    this._noise(0.012, { filterType: "bandpass", filterFreq: 3800, q: 5.5, gain: 0.14, sendWet: 0.16 });
+    this._modalPing(
+      [
+        { freq: 3120, decay: 0.016, gain: 0.068 },
+        { freq: 5280, decay: 0.012, gain: 0.036 },
+      ],
+      { sendWet: 0.18 },
+    );
+    this._noise(0.01, { filterType: "bandpass", filterFreq: 2950, q: 6.0, gain: 0.11, delay: 0.18, sendWet: 0.14 });
+    this._modalPing(
+      [
+        { freq: 2680, decay: 0.014, gain: 0.055 },
+        { freq: 4720, decay: 0.011, gain: 0.028 },
+      ],
+      { delay: 0.18, sendWet: 0.16 },
+    );
+  }
+
+  playCardClash({ outcome = "draw" } = {}) {
+    // 2枚の札が同時に卓を叩く衝撃＋勝敗に応じた重厚アクセント
+    this._noise(0.04, { filterType: "lowpass", filterFreq: 480, q: 0.9, gain: 0.3, sendWet: 0.28 });
+    this._noise(0.022, { filterType: "bandpass", filterFreq: 2800, q: 2.2, gain: 0.22, sendWet: 0.22 });
+    if (outcome === "slave") {
+      this._fmMetal(1640, 2.756, 3.8, 0.16, { gain: 0.088, delay: 0.03, filterFreq: 3900, filterEndFreq: 950, sendWet: 0.5 });
+      this._subDrop(78, 22, 0.58, { gain: 0.2, delay: 0.06, sendWet: 0.6 });
+      this._braam([73.42, 77.78, 146.83], 0.82, {
+        gain: 0.135,
+        delay: 0.08,
+        filterStart: 2200,
+        filterEnd: 280,
+        drive: 3.1,
+        attack: 0.016,
+        sendWet: 0.68,
+      });
+      return;
+    }
+    if (outcome === "emperor") {
+      this._subDrop(72, 30, 0.38, { gain: 0.16, delay: 0.04, sendWet: 0.5 });
+      this._fmMetal(146.83, 2.756, 2.2, 0.95, { gain: 0.095, delay: 0.05, filterFreq: 1600, filterEndFreq: 320, sendWet: 0.65 });
+      this._fmMetal(220.0, 2.01, 1.5, 0.82, { gain: 0.072, delay: 0.08, filterFreq: 1750, filterEndFreq: 360, sendWet: 0.62 });
+      return;
+    }
+    this._modalPing([{ freq: 210, decay: 0.045, gain: 0.075 }], { delay: 0.04, sendWet: 0.2 });
+  }
+
+  playShieldClang() {
+    // 鍛造鉄板の防御響き（黒札・用心棒）
+    this._noise(0.025, { filterType: "bandpass", filterFreq: 2400, q: 3.8, gain: 0.16, sendWet: 0.36 });
+    this._fmMetal(420, 2.756, 3.0, 0.42, { gain: 0.095, filterFreq: 2800, filterEndFreq: 680, sendWet: 0.54 });
+    this._fmMetal(612, 1.58, 2.0, 0.34, { gain: 0.068, delay: 0.01, filterFreq: 3100, filterEndFreq: 740, sendWet: 0.52 });
+    this._subDrop(118, 48, 0.18, { gain: 0.12, sendWet: 0.34 });
+  }
+
+  playElimination() {
+    // 鉄門閉鎖＋冷徹な不協和弔鐘（脱落）
+    this._subDrop(68, 22, 0.48, { gain: 0.19, sendWet: 0.58 });
+    this._noise(0.18, { filterType: "lowpass", filterFreq: 320, q: 1.0, gain: 0.14, sendWet: 0.48 });
+    this._fmMetal(82.41, 1.414, 2.3, 0.85, { gain: 0.085, delay: 0.02, filterFreq: 960, filterEndFreq: 210, sendWet: 0.68 });
+  }
+
+  playRebelRevive() {
+    // 火花着火＋金属膨張＋地下金庫鼓動（反逆者・再起札復活）
+    this._noise(0.11, { filterType: "bandpass", filterFreq: 3200, filterEndFreq: 1400, q: 2.6, gain: 0.14, sendWet: 0.42 });
+    this._subDrop(62, 26, 0.46, { gain: 0.18, delay: 0.06, sendWet: 0.56 });
+    this._braam([73.42, 110.0, 146.83], 0.85, {
+      gain: 0.12,
+      delay: 0.1,
+      filterStart: 1950,
+      filterEnd: 340,
+      drive: 2.6,
+      attack: 0.04,
+      sendWet: 0.66,
+    });
+    this._fmMetal(329.63, 2.756, 2.1, 0.72, { gain: 0.072, delay: 0.12, filterFreq: 2400, filterEndFreq: 480, sendWet: 0.68 });
+  }
+
+  playAllIn() {
+    // 5連セラミックチップ崩れ＋フェルト滑走＋重低音
+    this._noise(0.16, { filterType: "bandpass", filterFreq: 860, filterEndFreq: 1900, q: 1.8, gain: 0.2, sendWet: 0.24 });
+    const offsets = [0, 0.032, 0.068, 0.105, 0.15];
+    offsets.forEach((d, idx) => {
+      const jit = 0.96 + idx * 0.025;
+      this._noise(0.014, { filterType: "highpass", filterFreq: 4400, q: 1.0, gain: 0.075, delay: d, sendWet: 0.2 });
+      this._modalPing(
+        [
+          { freq: 2380 * jit, decay: 0.036, gain: 0.068 },
+          { freq: 3740 * jit, decay: 0.026, gain: 0.042 },
+          { freq: 5260 * jit, decay: 0.018, gain: 0.024 },
+        ],
+        { delay: d, sendWet: 0.22 },
+      );
+    });
+    this._subDrop(86, 32, 0.28, { gain: 0.16, delay: 0.11, sendWet: 0.42 });
+  }
+
+  playFold() {
+    // 抑えた下降フェルト滑走（フォールド）
+    this._noise(0.09, { filterType: "bandpass", filterFreq: 1850, filterEndFreq: 680, q: 1.9, gain: 0.18, sendWet: 0.18 });
+    this._noise(0.045, { filterType: "lowpass", filterFreq: 340, q: 0.9, gain: 0.16, delay: 0.045, sendWet: 0.18 });
+  }
+
+  playDangerAlert() {
+    // 緊張の二重鼓動＋遠方でくぐもる鉄製警鐘（倍プッシュ）
+    this._subDrop(56, 28, 0.19, { gain: 0.18, delay: 0, sendWet: 0.46 });
+    this._subDrop(56, 28, 0.21, { gain: 0.16, delay: 0.25, sendWet: 0.5 });
+    this._fmMetal(233.08, 1.414, 2.0, 0.62, {
+      gain: 0.062,
+      delay: 0.04,
+      filterFreq: 1200,
+      filterEndFreq: 360,
+      attack: 0.08,
+      sendWet: 0.62,
+    });
+    this._fmMetal(220.0, 1.414, 1.8, 0.58, {
+      gain: 0.056,
+      delay: 0.29,
+      filterFreq: 1080,
+      filterEndFreq: 300,
+      attack: 0.08,
+      sendWet: 0.62,
+    });
   }
 }
 

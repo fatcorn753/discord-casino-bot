@@ -43,6 +43,8 @@
         </span>
         <button type="button" class="hud-chip" data-action="dev-switch-user" hidden>視点切替</button>
         <button type="button" class="hud-chip sound-toggle" data-action="toggle-sound" data-muted="false" aria-label="効果音切替">SE ON</button>
+        <input type="range" class="volume-slider" data-action="volume" min="0" max="100" step="5" value="85" aria-label="音量" />
+        <button type="button" class="hud-chip ambient-toggle" data-action="toggle-ambient" data-active="false" aria-label="地下環境音切替">環境音</button>
       </nav>
     </header>
 
@@ -100,6 +102,8 @@
           <output class="modal-balance">0 P</output>
         </span>
         <button type="button" class="hud-chip sound-toggle" data-action="toggle-sound" data-muted="false" aria-label="効果音切替">SE ON</button>
+        <input type="range" class="volume-slider" data-action="volume" min="0" max="100" step="5" value="85" aria-label="音量" />
+        <button type="button" class="hud-chip ambient-toggle" data-action="toggle-ambient" data-active="false" aria-label="地下環境音切替">環境音</button>
         <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="close-modal" aria-label="閉じる">✕ 閉じる</button>
       </section>
     </header>
