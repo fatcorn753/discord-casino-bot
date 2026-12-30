@@ -12,6 +12,7 @@ from cogs.casino.chinchiro import roll_comment
 from cogs.casino.chinchiro_engine import ChinchiroTable
 from cogs.casino.common import BeginFailure, CasinoDeps, jackpot_line, signed, start_game
 from cogs.casino.texts import CHINCHIRO_TITLE, skin_dice_text
+from cogs.casino.visuals import render_chinchiro_table
 from cogs.shared import ui
 from domain.games import chinchiro as rules
 
@@ -192,6 +193,60 @@ async def _say(interaction: discord.Interaction, text: str) -> None:
     await ui.reply_text(interaction, text, ephemeral=True)
 
 
+def _table_file(table: ChinchiroTable, emb: discord.Embed) -> discord.File | None:
+    if table.phase == engine.ROLLING:
+        leaders = set(table.leaders)
+        seats_payload = [
+            {
+                "name": table.name_of(uid),
+                "dice": table.rolls[uid][-1][0] if table.rolls.get(uid) else None,
+                "hand_name": table.rolls[uid][-1][1].name if table.rolls.get(uid) else "順番待ち",
+                "best": uid in leaders,
+                "net": None,
+            }
+            for uid in table.order
+        ]
+        last_dice = None
+        if table.last_thrown is not None:
+            l_uid = table.last_thrown[0]
+            if table.rolls.get(l_uid):
+                last_dice = table.rolls[l_uid][-1][0]
+        png = render_chinchiro_table(
+            table.bet,
+            seats_payload,
+            last_dice=last_dice,
+            headline="サイコロ勝負中",
+            skin=table.skin,
+        )
+        return ui.attach_embed_image(emb, png, "chinchiro_table.jpg")
+    if table.phase == engine.DONE and table.results:
+        seats_payload = [
+            {
+                "name": r.name,
+                "dice": r.rolls[-1][0] if r.rolls else None,
+                "hand_name": r.rolls[-1][1].name if r.rolls else "目なし",
+                "best": r.best,
+                "net": r.net,
+            }
+            for r in table.results
+        ]
+        winners = [r.name for r in table.results if r.best]
+        head = "引き分け" if len(winners) == len(table.results) else f"{'・'.join(winners)} 勝利"
+        jp_winner = next((c for c in table.seats.values() if c.jackpot_won), None)
+        jp_line = f"JACKPOT! {jp_winner.name} +{jp_winner.jackpot_won:,} ペリカ" if jp_winner else ""
+        last_dice = table.results[0].rolls[-1][0] if table.results[0].rolls else None
+        png = render_chinchiro_table(
+            table.bet,
+            seats_payload,
+            last_dice=last_dice,
+            headline=head,
+            jackpot_line=jp_line,
+            skin=table.skin,
+        )
+        return ui.attach_embed_image(emb, png, "chinchiro_table.jpg")
+    return None
+
+
 class TablePost:
     """卓の Discord の投稿。卓が変わるたびに、いまの段階の投稿とボタンに書き換える。"""
 
@@ -218,7 +273,9 @@ class TablePost:
         if self.message is None:
             return
         try:
-            await self.message.edit(embed=table_embed(table), view=self.view())
+            emb = table_embed(table)
+            tfile = _table_file(table, emb)
+            await ui.edit_message_with_file(self.message, embed=emb, view=self.view(), file=tfile)
         except discord.HTTPException as exc:  # 投稿を消されていても、精算はそのまま進める
             _log.warning("チンチロの卓の表示に失敗: %r", exc)
 

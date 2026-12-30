@@ -1,0 +1,327 @@
+"""黒札（公開盤面 960×560・本人専用大判手札 860×440）の描画。
+
+公開盤面では生存者／勝者の非公開手札および未使用の再起札を絶対に描画しない。
+"""
+
+from collections.abc import Sequence
+
+from PIL import Image, ImageDraw
+
+from cogs.shared.visual import (
+    VELVET_CRIMSON,
+    draw_divider,
+    draw_gold_text,
+    draw_luxury_frame,
+    draw_panel,
+    draw_pill,
+    encode_jpeg,
+    load_sprite,
+    luxury_backdrop,
+    mincho,
+    paste_card_with_shadow,
+    render_card_back,
+    sans,
+    truncate_text,
+)
+from domain.games import kurofuda as rules
+
+_BW, _BH = 960, 560
+_HW, _HH = 860, 440
+
+
+def _tier_colors(rank: int) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int, int]]:
+    # (bg_top, bg_bot, border_rgba)
+    if rank >= 9:
+        return (72, 20, 26), (20, 7, 10), (248, 208, 104, 255)
+    if rank >= 7:
+        return (44, 34, 16), (14, 11, 8), (226, 184, 92, 240)
+    if rank >= 4:
+        return (32, 28, 38), (12, 11, 16), (190, 168, 118, 225)
+    return (30, 22, 24), (11, 9, 11), (156, 134, 126, 210)
+
+
+def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, locked: bool = False) -> Image.Image:
+    """黒札オリジナルの大判カードを描画する。"""
+    cdef = rules.CARD_DEFS[rank]
+    top_rgb, _bot_rgb, border = _tier_colors(rank)
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+    r = max(10, width // 14)
+    # 物理カード厚エッジ（下端 3px）
+    draw.rounded_rectangle(
+        (0, 3, width - 1, height - 1),
+        radius=r,
+        fill=(max(0, border[0] - 85), max(0, border[1] - 85), max(0, border[2] - 65), 255),
+    )
+    draw.rounded_rectangle((0, 0, width - 1, height - 4), radius=r, fill=(*top_rgb, 255), outline=border, width=3)
+    draw.rounded_rectangle((7, 7, width - 8, height - 11), radius=max(6, r - 4), outline=(*border[:3], 130), width=1)
+    gloss = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(gloss).polygon(
+        [(r, 3), (int(width * 0.72), 3), (int(width * 0.30), int(height * 0.38)), (3, int(height * 0.38)), (3, r)],
+        fill=(255, 255, 255, 24),
+    )
+    img.alpha_composite(gloss)
+
+    # ランク紋章（左上）
+    rk_r = max(14, int(width * 0.115))
+    rx, ry = 18 + rk_r, 18 + rk_r
+    draw.ellipse((rx - rk_r, ry - rk_r, rx + rk_r, ry + rk_r), fill=(12, 10, 12, 235), outline=border, width=2)
+    draw.text((rx, ry), str(cdef.rank), font=mincho(max(16, int(width * 0.13))), fill=(252, 234, 178, 255), anchor="mm")
+
+    # 焼き込み紋章スプライト
+    es = int(width * 0.48)
+    emblem = load_sprite(f"kurofuda_emblem_{rank}.png", (es, es))
+    img.alpha_composite(emblem, ((width - es) // 2, int(height * 0.16)))
+
+    # 役名（明朝）
+    name_y = int(height * 0.65)
+    draw_divider(draw, 22, width - 22, name_y - 10, (*border[:3], 145))
+    draw_gold_text(
+        img,
+        (width // 2, name_y + 10),
+        cdef.name,
+        mincho(max(16, int(width * 0.135))),
+        top_rgb=(255, 244, 206),
+        mid_rgb=border[:3],
+        bot_rgb=(max(0, border[0] - 60), max(0, border[1] - 60), max(0, border[2] - 50)),
+        anchor="mm",
+    )
+
+    # 効果要約（最大3行まで丁寧に折り返し、途中で切れにくくする）
+    if width >= 170:
+        f_eff = sans(11)
+        eff = cdef.short_effect
+        max_chars = max(12, (width - 28) // 12)
+        lines = [eff[i : i + max_chars] for i in range(0, len(eff), max_chars)][:3]
+        if len(eff) > max_chars * 3:
+            lines[-1] = lines[-1][:-1] + "…"
+        start_y = int(height * 0.77)
+        for li, line in enumerate(lines):
+            draw.text((width // 2, start_y + li * 16), line, font=f_eff, fill=(230, 222, 210, 240), anchor="mm")
+
+    if locked:
+        img.alpha_composite(load_sprite("lock_crimson.png", (24, 24)), (width - 36, 12))
+    return img
+
+
+def _render_mini_discard(rank: int, *, w: int = 44, h: int = 62) -> Image.Image:
+    top_rgb, _, border = _tier_colors(rank)
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(*top_rgb, 245), outline=border, width=2)
+    draw.text((w // 2, 13), str(rank), font=mincho(16), fill=(252, 232, 174, 255), anchor="mm")
+    emb = load_sprite(f"kurofuda_emblem_{rank}.png", (28, 28))
+    img.alpha_composite(emb, ((w - 28) // 2, 22))
+    draw.text(
+        (w // 2, h - 8), rules.CARD_DEFS[rank].name[:2], font=sans(9, bold=True), fill=(238, 232, 220, 235), anchor="mm"
+    )
+    return img
+
+
+def _draw_hud(img: Image.Image, draw: ImageDraw.ImageDraw, game: rules.KurofudaGame, bet: int, w: int) -> None:
+    p = VELVET_CRIMSON
+    draw_gold_text(img, (42, 28), "黒札", mincho(30), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark)
+    draw.text((112, 39), f"KUROFUDA  •  BET {bet:,}", font=sans(13, bold=True), fill=(*p.muted, 255))
+
+    x = w - 42
+    debtors = game.total_debtor_discards()
+    badges = [
+        (f"債務者 {debtors}/2", (132, 26, 40, 232) if debtors >= 1 else (36, 20, 24, 220)),
+        (
+            f"再起札 {'残あり' if game.comeback is not None else '使用済'}",
+            (64, 48, 20, 228) if game.comeback is not None else (34, 30, 34, 210),
+        ),
+        (f"山札 {len(game.deck)}枚", p.panel_fill),
+        (f"T{game.turn}", p.panel_fill),
+    ]
+    f_b = sans(13, bold=True)
+    for txt, bg in badges:
+        bw = int(draw.textlength(txt, font=f_b)) + 24
+        x -= bw
+        draw_pill(draw, x, 30, txt, f_b, bg=bg, fg=p.gold_light, outline=(*p.gold, 175), pad_x=12, pad_y=4)
+        x -= 10
+    draw_divider(draw, 40, w - 40, 74, (*p.gold, 120))
+
+
+def _draw_player_lane(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    *,
+    name: str,
+    alive: bool,
+    protected: bool,
+    active: bool,
+    winner: bool,
+    hand_count: int,
+    discards: Sequence[int],
+    reveal_cards: Sequence[int] = (),
+) -> None:
+    p = VELVET_CRIMSON
+    x0, y0, x1, y1 = box
+    if winner:
+        outline, fill, bw = (255, 224, 114, 255), (54, 34, 14, 238), 3
+    elif active and alive:
+        outline, fill, bw = (*p.gold_light, 255), (48, 18, 26, 240), 3
+    elif not alive:
+        outline, fill, bw = (118, 72, 78, 150), (20, 12, 15, 195), 1
+    else:
+        outline, fill, bw = (*p.gold, 140), p.panel_fill, 1
+
+    draw_panel(draw, box, fill=fill, outline=outline, radius=12, width=bw)
+    name_col = (156, 138, 140, 220) if not alive else (248, 242, 232, 255)
+    draw.text((x0 + 18, y0 + 14), truncate_text(draw, name, mincho(20), 220), font=mincho(20), fill=name_col)
+
+    bx = x0 + 250
+    if winner:
+        img.alpha_composite(load_sprite("crown_gold.png", (24, 24)), (bx, y0 + 13))
+        bx += 30
+        bx = draw_pill(draw, bx, y0 + 14, "勝利", sans(12, bold=True), bg=(108, 76, 18, 232), fg=p.gold_light) + 8
+    if not alive:
+        bx = (
+            draw_pill(draw, bx, y0 + 14, "脱落", sans(12, bold=True), bg=(122, 24, 36, 225), fg=(255, 210, 216, 255))
+            + 8
+        )
+    elif protected:
+        img.alpha_composite(load_sprite("shield_iron.png", (22, 22)), (bx, y0 + 14))
+        bx += 26
+        bx = (
+            draw_pill(draw, bx, y0 + 14, "鉄壁", sans(12, bold=True), bg=(30, 48, 74, 225), fg=(214, 232, 252, 255)) + 8
+        )
+    if active and alive and not winner:
+        draw_pill(draw, bx, y0 + 14, "手番", sans(12, bold=True), bg=(136, 94, 20, 235), fg=p.gold_light)
+
+    # 捨て札ミニカード列
+    if discards:
+        dx = x0 + 18
+        mini_h = 54 if (y1 - y0) >= 98 else 42
+        mini_w = 38 if mini_h == 54 else 32
+        mini_y = y0 + (46 if mini_h == 54 else 42)
+        for rank in discards[-10:]:
+            img.alpha_composite(_render_mini_discard(rank, w=mini_w, h=mini_h), (dx, mini_y))
+            dx += mini_w + 6
+    else:
+        draw.text((x0 + 18, y0 + 58), "捨て札なし", font=sans(13), fill=(170, 148, 150, 200))
+
+    # 右端: 公開OKな手札のみ描画（秘匿時は必ず裏面カード）
+    if reveal_cards:
+        rx = x1 - 18 - len(reveal_cards[:2]) * 48
+        for rank in reveal_cards[:2]:
+            img.alpha_composite(_render_mini_discard(rank, w=42, h=60), (rx, y0 + 24))
+            rx += 48
+    elif alive:
+        back = render_card_back(42, 60)
+        for i in range(min(2, hand_count)):
+            paste_card_with_shadow(img, back, (x1 - 66 - i * 16, y0 + 24))
+
+
+def render_kurofuda_board(
+    game: rules.KurofudaGame,
+    names: dict[int, str],
+    bet: int,
+    *,
+    viewer_uid: int | None = None,
+    god_view: bool = False,
+) -> bytes:
+    """黒札の公開／神視点盤面（960×560）。非公開手札と未使用再起札は絶対に描画しない。"""
+    p = VELVET_CRIMSON
+    img = luxury_backdrop(_BW, _BH, p.bg_center, p.bg_edge, grain=7).copy()
+    draw_luxury_frame(img, p, margin=14, watermark_opacity=0.06, corner_size=52)
+    draw = ImageDraw.Draw(img, "RGBA")
+    _draw_hud(img, draw, game, bet, _BW)
+
+    n = len(game.players)
+    lane_h = 104 if n <= 3 else 90
+    gap = 12 if n <= 3 else 8
+    y = 88 if n <= 3 else 84
+    win_set = set(game.winner_uids)
+    finished = game.is_finished()
+    for uid in game.players:
+        alive = bool(game.alive.get(uid, False))
+        # 公開条件: god_view または 本人 または (終了時に敗北生存者) のみ
+        show_hand = god_view or uid == viewer_uid or (finished and alive and uid not in win_set)
+        reveal = game.hands[uid] if (show_hand and alive) else ()
+        _draw_player_lane(
+            img,
+            draw,
+            (42, y, _BW - 42, y + lane_h),
+            name=names.get(uid, str(uid)),
+            alive=alive,
+            protected=bool(game.protected.get(uid, False)),
+            active=uid == game.active_uid and not finished,
+            winner=uid in win_set,
+            hand_count=len(game.hands.get(uid, ())),
+            discards=game.discards.get(uid, ()),
+            reveal_cards=reveal,
+        )
+        y += lane_h + gap
+
+    # 再起札封印表示（左下）
+    fy = _BH - 58
+    if game.comeback is not None and god_view:
+        img.alpha_composite(_render_mini_discard(game.comeback, w=32, h=44), (48, fy - 4))
+        draw.text(
+            (92, fy + 16),
+            f"再起札（神視点）: {rules.card_short(game.comeback)}",
+            font=sans(14, bold=True),
+            fill=p.gold_light,
+            anchor="lm",
+        )
+    elif game.comeback is not None:
+        img.alpha_composite(render_card_back(30, 42), (48, fy - 2))
+        draw.text(
+            (88, fy + 16), "再起札：裏向き封印中", font=sans(14, bold=True), fill=(214, 198, 190, 235), anchor="lm"
+        )
+    else:
+        draw.text((48, fy + 16), "再起札：使用済み", font=sans(14, bold=True), fill=(176, 152, 152, 220), anchor="lm")
+
+    return encode_jpeg(img)
+
+
+def render_kurofuda_hand(
+    game: rules.KurofudaGame,
+    names: dict[int, str],
+    uid: int,
+    bet: int,
+) -> bytes:
+    """参加者専用の統合手札パネル（860×440）。本人の札を大判オリジナル黒札として描く。"""
+    p = VELVET_CRIMSON
+    img = luxury_backdrop(_HW, _HH, p.bg_center, p.bg_edge, grain=6).copy()
+    draw_luxury_frame(img, p, margin=12, watermark_opacity=0.045, corner_size=44)
+    draw = ImageDraw.Draw(img, "RGBA")
+    _draw_hud(img, draw, game, bet, _HW)
+
+    # 誰の手番か＆策士/公開粛清の提示
+    alive = bool(game.alive.get(uid, False))
+    active = uid == game.active_uid and not game.is_finished()
+    if not alive:
+        draw.text((_HW // 2, 250), "脱落しました — 観戦モード", font=mincho(30), fill=(238, 182, 188, 240), anchor="mm")
+        return encode_jpeg(img)
+
+    if game.phase == rules.PHASE_STRATEGIST_PICK and active and game.strategist_choices:
+        cards_to_show = list(game.strategist_choices[:3])
+        heading = "策士の先読み — 残す1枚を選択"
+    elif game.phase == rules.PHASE_PURGE_PICK and active and game.pending_target_cards:
+        cards_to_show = list(game.pending_target_cards[:2])
+        heading = "公開粛清 — 破棄する1枚を選択"
+    else:
+        cards_to_show = list(game.hands.get(uid, ()))
+        heading = f"あなたの手番 — {names.get(uid, '')}" if active else f"あなたの手札 — {names.get(uid, '')}"
+
+    draw.text(
+        (_HW // 2, 96), truncate_text(draw, heading, mincho(20), 760), font=mincho(20), fill=p.gold_light, anchor="ma"
+    )
+    n = len(cards_to_show)
+    if n == 0:
+        return encode_jpeg(img)
+    cw, ch = (252, 286) if n <= 2 else (206, 260)
+    gap = 44 if n <= 2 else 28
+    total_w = n * cw + (n - 1) * gap
+    sx = (_HW - total_w) // 2
+    sy = 126
+    for idx, rank in enumerate(cards_to_show):
+        card_img = _render_kurofuda_card(rank, width=cw, height=ch, locked=(rank == rules.RANK_REBEL))
+        glow = (248, 214, 108, 145) if active else None
+        paste_card_with_shadow(img, card_img, (sx + idx * (cw + gap), sy), glow=glow)
+
+    return encode_jpeg(img)

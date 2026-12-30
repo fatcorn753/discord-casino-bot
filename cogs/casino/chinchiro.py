@@ -42,6 +42,7 @@ from cogs.casino.texts import (
 from cogs.casino.texts import (
     skin_dice_text,
 )
+from cogs.casino.visuals import render_chinchiro_solo
 from cogs.shared import ui
 from domain.games import chinchiro as rules
 
@@ -116,7 +117,8 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
             )
         view = ChinchiroView(ctx, interaction, dealer_rolls)
         await asyncio.sleep(STEP)
-        await interaction.edit_original_response(embed=view.embed(), view=view)
+        emb, cfile = view.play_payload()
+        await ui.edit_original_with_file(interaction, embed=emb, view=view, file=cfile)
     except discord.HTTPException as exc:
         if not is_display_lost(exc):
             ctx.abort()
@@ -141,8 +143,23 @@ class ChinchiroView(GameOwnerView):
         self._roll_finished.set()
         self._timed_out = False
         self._final = None  # 精算した結果の表示。精算は一度きりなので、2回目以降はこれを返す
+        self._final_png: bytes | None = None
 
     # --------------------------- 表示 --------------------------- #
+    def play_payload(self, rolling: bool = False) -> tuple[discord.Embed, discord.File | None]:
+        emb = self.embed(rolling=rolling)
+        png = render_chinchiro_solo(
+            self.dealer_rolls,
+            self.player_rolls,
+            self.ctx.bet,
+            skin=self.ctx.skin,
+        )
+        return emb, ui.attach_embed_image(emb, png, "chinchiro.jpg")
+
+    def final_payload(self) -> tuple[discord.Embed, discord.File | None]:
+        emb = self.final_embed()
+        return emb, ui.attach_embed_image(emb, self._final_png, "chinchiro.jpg")
+
     def embed(self, rolling: bool = False) -> discord.Embed:
         parts = [f"賭け金: **{ui.pelica(self.ctx.bet)}**", _rolls_text(self.dealer_rolls, "親", self.ctx.skin)]
         if self.player_rolls:
@@ -222,6 +239,15 @@ class ChinchiroView(GameOwnerView):
         )
         color = result_color(self.ctx, net, color)
         self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {title_net(self.ctx, net)}", body, color)
+        self._final_png = render_chinchiro_solo(
+            self.dealer_rolls,
+            self.player_rolls,
+            self.ctx.bet,
+            outcome=outcome.result,
+            net=net + self.ctx.jackpot_won,
+            headline=line,
+            skin=skin,
+        )
         return self._final
 
     def settle_abandoned(self) -> None:
@@ -247,16 +273,37 @@ class ChinchiroView(GameOwnerView):
         try:
             dice = rules.roll_dice(RNG)
             hand = rules.classify(dice)
-            await ui.safe_edit_message(interaction, embed=self.embed(rolling=True), view=None)
+            emb, cfile = self.play_payload(rolling=True)
+            await ui.safe_edit_message(
+                interaction, embed=emb, view=None, attachments=[cfile] if cfile is not None else []
+            )
             await asyncio.sleep(STEP)
             if self.ctx.done:  # 振っている間に時間切れで精算された
-                return await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
+                emb, cfile = self.final_payload()
+                return await ui.safe_edit_message(
+                    interaction,
+                    embed=emb,
+                    view=self.replay_view(),
+                    attachments=[cfile] if cfile is not None else [],
+                )
             self.player_rolls.append((dice, hand))
             if hand.kind == rules.MENASHI and len(self.player_rolls) < rules.MAX_ROLLS:
-                await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
+                emb, cfile = self.play_payload()
+                await ui.safe_edit_message(
+                    interaction,
+                    embed=emb,
+                    view=self,
+                    attachments=[cfile] if cfile is not None else [],
+                )
             else:
                 self.stop()
-                await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
+                emb, cfile = self.final_payload()
+                await ui.safe_edit_message(
+                    interaction,
+                    embed=emb,
+                    view=self.replay_view(),
+                    attachments=[cfile] if cfile is not None else [],
+                )
         finally:
             self._roll_finished.set()
 
@@ -274,7 +321,8 @@ class ChinchiroView(GameOwnerView):
             dice = rules.roll_dice(RNG)
             self.player_rolls.append((dice, rules.classify(dice)))
         try:
-            await self.origin.edit_original_response(embed=self.final_embed(), view=self.replay_view())
+            emb, cfile = self.final_payload()
+            await ui.edit_original_with_file(self.origin, embed=emb, view=self.replay_view(), file=cfile)
         except discord.HTTPException as exc:
             log_display_failure(
                 "チンチロ", "時間切れの表示", exc

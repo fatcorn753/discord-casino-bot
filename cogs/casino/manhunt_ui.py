@@ -33,6 +33,7 @@ from cogs.casino.manhunt_embeds import (
     short_room as _short_room,
 )
 from cogs.casino.manhunt_engine import ManhuntMatch
+from cogs.casino.visuals import render_manhunt_board
 from cogs.shared import ui
 from domain.games import manhunt as rules
 
@@ -271,9 +272,12 @@ class LobbyView(discord.ui.View):
             await self.match.mark_hider_ready(interaction.user.id)
             hview = self.post.ensure_hider_view()
             hembed = hider_embed(self.match)
-            msg = await interaction.followup.send(
+            hfile = _attach_manhunt_png(hembed, self.match, for_hider=True)
+            msg = await ui.followup_with_file(
+                interaction,
                 embed=hembed,
                 view=hview,
+                file=hfile,
                 ephemeral=True,
                 wait=True,
             )
@@ -428,9 +432,12 @@ class PublicMatchView(discord.ui.View):
         await self.match.mark_hider_ready(interaction.user.id)
         hview = self.post.ensure_hider_view()
         hembed = hider_embed(self.match)
-        msg = await interaction.followup.send(
+        hfile = _attach_manhunt_png(hembed, self.match, for_hider=True)
+        msg = await ui.followup_with_file(
+            interaction,
             embed=hembed,
             view=hview,
+            file=hfile,
             ephemeral=True,
             wait=True,
         )
@@ -442,6 +449,15 @@ class PublicMatchView(discord.ui.View):
 
     async def _show_guide(self, interaction: discord.Interaction) -> None:
         await interaction.response.send_message(embed=guide_embed(), ephemeral=True)
+
+
+def _attach_manhunt_png(emb: discord.Embed, match: ManhuntMatch, *, for_hider: bool = False) -> discord.File | None:
+    if match.game is None or match.stage not in (engine.STAGE_AWAITING_HIDER, engine.STAGE_PLAYING, engine.STAGE_DONE):
+        return None
+    hider_unit = match.game.hider_unit if for_hider else None
+    png = render_manhunt_board(match.game, bet=match.base_bet, hider_unit=hider_unit, headline=match.status_line)
+    fname = "manhunt_hider.jpg" if for_hider else "manhunt_board.jpg"
+    return ui.attach_embed_image(emb, png, fname)
 
 
 # --------------------------- 投稿管理 --------------------------- #
@@ -465,7 +481,9 @@ class MatchPost:
         self.host_message = None
         try:
             await self.match.mark_hider_ready(self.match.host_id)
-            await self.hider_message.edit(embed=hider_embed(self.match), view=self.ensure_hider_view())
+            hembed = hider_embed(self.match)
+            hfile = _attach_manhunt_png(hembed, self.match, for_hider=True)
+            await ui.edit_message_with_file(self.hider_message, embed=hembed, view=self.ensure_hider_view(), file=hfile)
             return True
         except discord.HTTPException as exc:
             _log.warning("募集主の潜伏者パネル自動オープンに失敗（フォールバックへ）: %r", exc)
@@ -522,7 +540,9 @@ class MatchPost:
     async def __call__(self, match: ManhuntMatch) -> None:
         if self.message is not None:
             try:
-                await self.message.edit(embed=public_embed(match), view=self.view())
+                pemb = public_embed(match)
+                pfile = _attach_manhunt_png(pemb, match, for_hider=False)
+                await ui.edit_message_with_file(self.message, embed=pemb, view=self.view(), file=pfile)
             except discord.HTTPException as exc:
                 _log.warning("黒服狙撃の公開パネル更新に失敗: %r", exc)
         if self.hider_message is not None:
@@ -530,7 +550,9 @@ class MatchPost:
                 hv = self.ensure_hider_view() if not match.finished else None
                 if hv is None and self.hider_view is not None:
                     self.hider_view.stop()
-                await self.hider_message.edit(embed=hider_embed(match), view=hv)
+                hemb = hider_embed(match)
+                hfile = _attach_manhunt_png(hemb, match, for_hider=True)
+                await ui.edit_message_with_file(self.hider_message, embed=hemb, view=hv, file=hfile)
             except discord.HTTPException as exc:
                 _log.warning("黒服狙撃の潜伏者パネル更新に失敗: %r", exc)
         if match.finished and self.host_message is not None and self.host_message is not self.hider_message:

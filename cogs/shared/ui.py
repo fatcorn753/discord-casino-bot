@@ -1,6 +1,7 @@
 """画面の部品: 埋め込みの生成とペリカの表記。"""
 
 import datetime
+import io
 from collections.abc import Hashable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
@@ -180,11 +181,91 @@ async def post_public(
     return await interaction.followup.send(*args, **kw)
 
 
+def attach_embed_image(embed: discord.Embed, png: bytes | None, filename: str) -> discord.File | None:
+    """PNG バイト列があれば Embed に attachment:// 画像として紐付け、送信用の discord.File を返す。"""
+    if not png:
+        return None
+    embed.set_image(url=f"attachment://{filename}")
+    return discord.File(io.BytesIO(png), filename=filename)
+
+
+async def send_response_with_file(
+    interaction: discord.Interaction,
+    *,
+    embed: discord.Embed,
+    view: discord.ui.View | None | Any = discord.utils.MISSING,
+    file: discord.File | None = None,
+    ephemeral: bool = False,
+) -> None:
+    """interaction.response.send_message へ、画像がある場合のみ file を付けて送信する。"""
+    kw: dict[str, Any] = {"embed": embed}
+    if view is not discord.utils.MISSING:
+        kw["view"] = view
+    if ephemeral:
+        kw["ephemeral"] = True
+    if file is not None:
+        kw["file"] = file
+    await interaction.response.send_message(**kw)
+
+
+async def followup_with_file(
+    interaction: discord.Interaction,
+    *,
+    embed: discord.Embed,
+    view: discord.ui.View | None | Any = discord.utils.MISSING,
+    file: discord.File | None = None,
+    ephemeral: bool = False,
+    wait: bool = False,
+) -> Any:
+    """interaction.followup.send へ、画像がある場合のみ file を付けて送信する。"""
+    kw: dict[str, Any] = {"embed": embed}
+    if view is not discord.utils.MISSING:
+        kw["view"] = view
+    if ephemeral:
+        kw["ephemeral"] = True
+    if wait:
+        kw["wait"] = True
+    if file is not None:
+        kw["file"] = file
+    return await interaction.followup.send(**kw)
+
+
+async def edit_original_with_file(
+    interaction: discord.Interaction,
+    *,
+    embed: discord.Embed,
+    view: discord.ui.View | None | Any = discord.utils.MISSING,
+    file: discord.File | None = None,
+) -> None:
+    """interaction.edit_original_response で更新する。画像がなければ、前の画像を消す（残すと埋め込みの外に出る）。"""
+    kw: dict[str, Any] = {"embed": embed}
+    if view is not discord.utils.MISSING:
+        kw["view"] = view
+    kw["attachments"] = [file] if file is not None else []
+    await interaction.edit_original_response(**kw)
+
+
+async def edit_message_with_file(
+    message: Any,
+    *,
+    embed: discord.Embed,
+    view: discord.ui.View | None | Any = discord.utils.MISSING,
+    file: discord.File | None = None,
+) -> None:
+    """メッセージオブジェクトを更新する。画像がなければ、前の画像を消す（残すと埋め込みの外に出る）。"""
+    kw: dict[str, Any] = {"embed": embed}
+    if view is not discord.utils.MISSING:
+        kw["view"] = view
+    kw["attachments"] = [file] if file is not None else []
+    await message.edit(**kw)
+
+
 async def safe_edit_message(
     interaction: discord.Interaction,
     *,
     embed: discord.Embed | Any = discord.utils.MISSING,
     view: discord.ui.View | None | Any = discord.utils.MISSING,
+    attachments: Sequence[discord.Attachment | discord.File] | Any = discord.utils.MISSING,
 ) -> None:
     """ボタン押下後のメッセージ更新。3秒超過（10062 Unknown interaction）時は message.edit へフォールバックする。"""
     kw: dict[str, Any] = {}
@@ -192,6 +273,8 @@ async def safe_edit_message(
         kw["embed"] = embed
     if view is not discord.utils.MISSING:
         kw["view"] = view
+    if attachments is not discord.utils.MISSING:
+        kw["attachments"] = attachments
     is_done = getattr(interaction.response, "is_done", None)  # テストの偽 response は持たない（未応答として扱う）
     try:
         if not (callable(is_done) and is_done()):

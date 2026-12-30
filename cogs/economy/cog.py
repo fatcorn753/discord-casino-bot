@@ -1,15 +1,18 @@
 """/ペリカ — 残高・デイリー・ランキング・送金・履歴。"""
 
+import asyncio
 import datetime
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from collections import OrderedDict
+from typing import TYPE_CHECKING, Any, cast
 
 import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
 from cogs.economy import boards, embeds
+from cogs.economy.balance_card import render_balance_card
 from cogs.economy.boards import RankingView as RankingView
 from cogs.economy.financials import BalanceMenuView, FinancialStatementsView
 from cogs.shared import ui
@@ -90,6 +93,35 @@ def manage_guild_or_owner():
     return app_commands.check(predicate)
 
 
+_AVATAR_CACHE: OrderedDict[str, bytes] = OrderedDict()
+_AVATAR_CACHE_LIMIT = 64
+
+
+async def _fetch_avatar_bytes(target: discord.User | discord.Member) -> bytes | None:
+    """表示アバターのバイト列を小容量 LRU キャッシュ付きで取得する（テスト偽物や失敗時は None）。"""
+    avatar = getattr(target, "display_avatar", None)
+    url = str(getattr(avatar, "url", "") or "")
+    if not url:
+        return None
+    if url in _AVATAR_CACHE:
+        _AVATAR_CACHE.move_to_end(url)
+        return _AVATAR_CACHE[url]
+    reader = getattr(avatar, "read", None)
+    if not callable(reader):
+        return None
+    try:
+        data = await asyncio.wait_for(cast(Any, reader)(), timeout=0.8)
+    except Exception:
+        return None
+    if not isinstance(data, (bytes, bytearray)):
+        return None
+    raw = bytes(data)
+    _AVATAR_CACHE[url] = raw
+    if len(_AVATAR_CACHE) > _AVATAR_CACHE_LIMIT:
+        _AVATAR_CACHE.popitem(last=False)
+    return raw
+
+
 class EconomyCog(commands.Cog):
     def __init__(
         self,
@@ -135,9 +167,22 @@ class EconomyCog(commands.Cog):
         embed = embeds.balance_embed(
             card, target.display_name, target.display_avatar.url, trust_exit_fee=quote["exit_fee"]
         )
+        avatar_bytes = await _fetch_avatar_bytes(target)
+        png = await asyncio.to_thread(
+            render_balance_card,
+            card,
+            target.display_name,
+            avatar_bytes=avatar_bytes,
+            trust_exit_fee=quote["exit_fee"],
+        )
+        file = ui.attach_embed_image(embed, png, "balance_card.jpg")
         if target.id == interaction.user.id:
             menu = BalanceMenuView(self._financials, self._ranking, target.id, gid, target.display_name)
+            if file is not None:
+                return await ui.send_pre_edited(interaction, embed=embed, view=menu, file=file)
             return await ui.send_pre_edited(interaction, embed=embed, view=menu)
+        if file is not None:
+            return await interaction.response.send_message(embed=embed, file=file)
         await interaction.response.send_message(embed=embed)
 
     @group.command(

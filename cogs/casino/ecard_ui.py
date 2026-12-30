@@ -22,6 +22,7 @@ from cogs.casino.common import (
     signed,
     start_game,
 )
+from cogs.casino.visuals import render_ecard_table
 from cogs.shared import approval_guard, ui
 from domain.games.ecard import (
     AI_MAX_BET,
@@ -119,6 +120,45 @@ def _player_status(rnd: ECardRound, uid: int) -> str:
     if uid == rnd.expected_uid:
         return f"⏳ **伏せる番（{order}）**"
     return f"🕒 待機中（{order}）"
+
+
+def _ecard_image(
+    host_ctx: GameContext,
+    guest_ctx: GameContext | None,
+    match: ECardMatch,
+    *,
+    reveal_last: bool = False,
+    both_locked: bool = False,
+    banner: str = "",
+) -> bytes:
+    rnd = match.current
+    header = "利根川AI戦" if match.vs_ai else f"第{match.round_num}戦 / 全2戦"
+    emp_card: str | None = None
+    slv_card: str | None = None
+    if reveal_last and rnd.history:
+        _, emp_card, slv_card, _ = rnd.history[-1]
+    emp_locked = both_locked or (rnd.emperor_uid in rnd.picks and not reveal_last)
+    slv_locked = both_locked or (rnd.slave_uid in rnd.picks and not reveal_last)
+    return render_ecard_table(
+        header=header,
+        turn=rnd.turn,
+        emperor_name=_name_of(rnd.emperor_uid, host_ctx, guest_ctx),
+        slave_name=_name_of(rnd.slave_uid, host_ctx, guest_ctx),
+        emp_has_trump=rnd.has_trump(rnd.emperor_uid),
+        emp_citizens=rnd.citizens_left(rnd.emperor_uid),
+        slv_has_trump=rnd.has_trump(rnd.slave_uid),
+        slv_citizens=rnd.citizens_left(rnd.slave_uid),
+        emp_status="公開" if reveal_last else ("伏せ済み" if emp_locked else "選択待ち"),
+        slv_status="公開" if reveal_last else ("伏せ済み" if slv_locked else "選択待ち"),
+        history=rnd.history,
+        emp_card=emp_card,
+        slv_card=slv_card,
+        emp_locked=emp_locked,
+        slv_locked=slv_locked,
+        show_watch=(rnd.slave_uid != TONEGAWA_UID),
+        watch_used=rnd.watch_used,
+        banner=banner,
+    )
 
 
 def _board_embed(
@@ -350,7 +390,15 @@ class ECardGameView(discord.ui.View):
             embed, view = self._settle_ai()
         else:
             embed, view = self._settle_pvp(), None
-        await self.message.edit(embed=embed, view=view)
+        png = _ecard_image(
+            self.host_ctx,
+            self.guest_ctx,
+            self.match,
+            reveal_last=True,
+            banner="決着",
+        )
+        efile = ui.attach_embed_image(embed, png, "ecard_table.jpg")
+        await ui.edit_message_with_file(self.message, embed=embed, view=view, file=efile)
         if isinstance(view, ReplayView):
             view.origin = interaction
 
@@ -362,39 +410,56 @@ class ECardGameView(discord.ui.View):
         """両者のカードが揃う瞬間〜オープンまでの「ざわ…ざわ…」タメ演出。"""
         self._sync_buttons(disabled=True)
         if ai_responded_second:
+            emb = _tension_embed(
+                self.host_ctx,
+                self.guest_ctx,
+                self.match,
+                "ざわ…ざわ… 利根川がじっとこちらを見つめている……",
+                both_locked=False,
+            )
+            ef1 = ui.attach_embed_image(
+                emb,
+                _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=False, banner="ざわ…ざわ…"),
+                "ecard_table.jpg",
+            )
             await ui.safe_edit_message(
                 interaction,
-                embed=_tension_embed(
-                    self.host_ctx,
-                    self.guest_ctx,
-                    self.match,
-                    "ざわ…ざわ… 利根川がじっとこちらを見つめている……",
-                    both_locked=False,
-                ),
+                embed=emb,
                 view=self,
+                attachments=[ef1] if ef1 is not None else [],
             )
             await asyncio.sleep(AI_THINK_DELAY)
-            await self.message.edit(
-                embed=_tension_embed(
-                    self.host_ctx,
-                    self.guest_ctx,
-                    self.match,
-                    "🃏 両者セット完了……！ オープンっ……！！",
-                    both_locked=True,
-                ),
-                view=self,
+            emb2 = _tension_embed(
+                self.host_ctx,
+                self.guest_ctx,
+                self.match,
+                "🃏 両者セット完了……！ オープンっ……！！",
+                both_locked=True,
             )
+            ef2 = ui.attach_embed_image(
+                emb2,
+                _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=True, banner="オープンっ……！！"),
+                "ecard_table.jpg",
+            )
+            await ui.edit_message_with_file(self.message, embed=emb2, view=self, file=ef2)
         else:
+            emb = _tension_embed(
+                self.host_ctx,
+                self.guest_ctx,
+                self.match,
+                "🃏 両者セット完了……！ ざわ…ざわ… オープンっ……！！",
+                both_locked=True,
+            )
+            ef = ui.attach_embed_image(
+                emb,
+                _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=True, banner="オープンっ……！！"),
+                "ecard_table.jpg",
+            )
             await ui.safe_edit_message(
                 interaction,
-                embed=_tension_embed(
-                    self.host_ctx,
-                    self.guest_ctx,
-                    self.match,
-                    "🃏 両者セット完了……！ ざわ…ざわ… オープンっ……！！",
-                    both_locked=True,
-                ),
+                embed=emb,
                 view=self,
+                attachments=[ef] if ef is not None else [],
             )
         await asyncio.sleep(REVEAL_DELAY)
 
@@ -432,10 +497,11 @@ class ECardGameView(discord.ui.View):
                     f"✅ 先攻として **{CARD_LABEL[card]}** を伏せました。後攻の選択を待っています…",
                     ephemeral=True,
                 )
-                await self.message.edit(
-                    embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote),
-                    view=self,
+                emb_b = _board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote)
+                efb = ui.attach_embed_image(
+                    emb_b, _ecard_image(self.host_ctx, self.guest_ctx, self.match), "ecard_table.jpg"
                 )
+                await ui.edit_message_with_file(self.message, embed=emb_b, view=self, file=efb)
                 return
 
             ai_responded_second = self.match.vs_ai and uid == rnd.first_uid
@@ -459,10 +525,13 @@ class ECardGameView(discord.ui.View):
             if rnd.winner_side is None:
                 self._prepare_ai_turn(after_draw=True)
                 self._sync_buttons()
-                await self.message.edit(
-                    embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote),
-                    view=self,
+                emb_d = _board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote)
+                efd = ui.attach_embed_image(
+                    emb_d,
+                    _ecard_image(self.host_ctx, self.guest_ctx, self.match, reveal_last=True, banner="引き分け"),
+                    "ecard_table.jpg",
                 )
+                await ui.edit_message_with_file(self.message, embed=emb_d, view=self, file=efd)
                 return
 
             banner = self._round_summary(rnd, self.match.round_num)
@@ -471,20 +540,26 @@ class ECardGameView(discord.ui.View):
                 await self._finish(interaction)
                 return
 
-            await self.message.edit(
-                embed=ui.embed(
-                    game_title("🃏 Eカード（第1戦 決着）", self.host_ctx),
-                    f"### {banner}\n\n**第1戦 盤面**\n{_history_lines(rnd)}\n\n*陣営を交代して第2戦を開始します……*",
-                    ui.GOLD,
-                ),
-                view=self,
+            emb_r1 = ui.embed(
+                game_title("🃏 Eカード（第1戦 決着）", self.host_ctx),
+                f"### {banner}\n\n**第1戦 盤面**\n{_history_lines(rnd)}\n\n*陣営を交代して第2戦を開始します……*",
+                ui.GOLD,
             )
+            ef_r1 = ui.attach_embed_image(
+                emb_r1,
+                _ecard_image(self.host_ctx, self.guest_ctx, self.match, reveal_last=True, banner="第1戦 決着"),
+                "ecard_table.jpg",
+            )
+            await ui.edit_message_with_file(self.message, embed=emb_r1, view=self, file=ef_r1)
             await asyncio.sleep(ROUND_GAP_DELAY)
             self._sync_buttons()
-            await self.message.edit(
-                embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote, last_round_banner=banner),
-                view=self,
+            emb_r2 = _board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote, last_round_banner=banner)
+            ef_r2 = ui.attach_embed_image(
+                emb_r2,
+                _ecard_image(self.host_ctx, self.guest_ctx, self.match, banner="第2戦 開始"),
+                "ecard_table.jpg",
             )
+            await ui.edit_message_with_file(self.message, embed=emb_r2, view=self, file=ef_r2)
 
     @discord.ui.button(label="🃏 切り札を伏せる", style=discord.ButtonStyle.danger)
     async def play_trump(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:
@@ -539,10 +614,13 @@ class ECardGameView(discord.ui.View):
                 f"皇帝側が伏せたカードは…… **{CARD_LABEL[peeked]}** だ！！\n{hint}{ai_note}",
                 ephemeral=True,
             )
-            await self.message.edit(
-                embed=_board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote),
-                view=self,
+            emb_w = _board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote)
+            ef_w = ui.attach_embed_image(
+                emb_w,
+                _ecard_image(self.host_ctx, self.guest_ctx, self.match),
+                "ecard_table.jpg",
             )
+            await ui.edit_message_with_file(self.message, embed=emb_w, view=self, file=ef_w)
 
     def _forfeit(self) -> discord.Embed:
         """手番の人の負けとして精算する。
@@ -579,7 +657,12 @@ class ECardGameView(discord.ui.View):
             self.closed = True
             embed = self._forfeit()
         try:
-            await self.message.edit(embed=embed, view=None)
+            efile = ui.attach_embed_image(
+                embed,
+                _ecard_image(self.host_ctx, self.guest_ctx, self.match, reveal_last=False, banner="時間切れ"),
+                "ecard_table.jpg",
+            )
+            await ui.edit_message_with_file(self.message, embed=embed, view=None, file=efile)
         except discord.HTTPException:
             pass
 
@@ -636,10 +719,16 @@ class ECardLobbyView(discord.ui.View):
         )
         view = ECardGameView(self.host_ctx, guest_ctx, match, self.message, self.host_side)
         embed = _board_embed(self.host_ctx, guest_ctx, match, view.quote)
+        efile = ui.attach_embed_image(embed, _ecard_image(self.host_ctx, guest_ctx, match), "ecard_table.jpg")
         if interaction is not None:
-            await ui.safe_edit_message(interaction, embed=embed, view=view)
+            await ui.safe_edit_message(
+                interaction,
+                embed=embed,
+                view=view,
+                attachments=[efile] if efile is not None else [],
+            )
         else:
-            await self.message.edit(embed=embed, view=view)
+            await ui.edit_message_with_file(self.message, embed=embed, view=view, file=efile)
 
     @discord.ui.button(label="⚔️ 対戦に参加", style=discord.ButtonStyle.primary)
     async def join_pvp(self, interaction: discord.Interaction, button: discord.ui.Button[Any]) -> None:

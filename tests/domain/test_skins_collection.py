@@ -670,7 +670,7 @@ def test_push_button_shows_the_pushed_frame_and_the_wait_ends_on_its_own(monkeyp
         it = SimpleNamespace(response=SimpleNamespace(edit_message=edit_message))
         await view.push.callback(as_interaction(it))
         assert await view.wait_press(0.01) is True
-        assert edits == [{"embed": pushed, "view": None}]
+        assert edits == [{"embed": pushed, "view": None, "attachments": []}]
         idle = play_pa.PushView(1, None)
         assert await idle.wait_press(0.01) is False
 

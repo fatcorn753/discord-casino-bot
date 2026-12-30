@@ -22,6 +22,7 @@ from cogs.casino.common import (
 )
 from cogs.casino.texts import SIMPLE_STEP_SECONDS as STEP
 from cogs.casino.texts import roulette_color_emoji
+from cogs.casino.visuals import render_roulette_wheel, render_slot_machine
 from cogs.shared import ui
 from domain.games import roulette, slot
 
@@ -35,22 +36,27 @@ async def show(
     final: discord.Embed,
     view: ReplayView | None = None,
     game: str = "",
+    *,
+    first_file: discord.File | None = None,
+    frame_files: Sequence[discord.File | None] = (),
+    final_file: discord.File | None = None,
 ) -> None:
     """演出を見せる。表示の失敗（メッセージ削除・通信エラー）は結果に影響しない（精算は済んでいる）ので続行するが、記録は残す。"""
     step = "最初の表示"
     try:
-        await interaction.response.send_message(embed=first)
+        await ui.send_response_with_file(interaction, embed=first, file=first_file)
         for i, frame in enumerate(frames, start=1):
             await asyncio.sleep(STEP)
             step = f"途中のコマ {i}/{len(frames)}"
-            await interaction.edit_original_response(embed=frame)
+            ff = frame_files[i - 1] if i - 1 < len(frame_files) else None
+            await ui.edit_original_with_file(interaction, embed=frame, file=ff)
         await asyncio.sleep(STEP)
         step = "結果の表示"
         if view is not None:
             view.origin = interaction
-            await interaction.edit_original_response(embed=final, view=view)
+            await ui.edit_original_with_file(interaction, embed=final, view=view, file=final_file)
         else:
-            await interaction.edit_original_response(embed=final)
+            await ui.edit_original_with_file(interaction, embed=final, file=final_file)
     except discord.HTTPException as exc:
         log_display_failure(game or "?", step, exc)
 
@@ -128,16 +134,51 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
             result_lines(ctx, payout, net, body),
             result_color(ctx, net, ui.OK if net > 0 else (ui.INFO if net == 0 else ui.ERROR)),
         )
+        first_emb = _with_legend(ui.embed(title, _slot_board(grid, 0, table) + _start(ctx), ui.GOLD), legend)
+        first_file = ui.attach_embed_image(
+            first_emb,
+            render_slot_machine(grid, stopped_cols=0, skin=ctx.skin, bet=bet),
+            "slot.jpg",
+        )
+        mid_embeds: list[discord.Embed] = []
+        mid_files: list[discord.File | None] = []
+        for stopped in range(1, slot.SIZE):
+            m_emb = _with_legend(ui.embed(title, _slot_board(grid, stopped, table), ui.GOLD), legend)
+            mid_embeds.append(m_emb)
+            mid_files.append(
+                ui.attach_embed_image(
+                    m_emb,
+                    render_slot_machine(grid, stopped_cols=stopped, skin=ctx.skin, bet=bet),
+                    "slot.jpg",
+                )
+            )
+        hit_names = {h.name for h in slot.hits(grid)}
+        win_idxs = [idxs for line_name, idxs in slot.LINES if line_name in hit_names]
+        final_emb = _with_legend(final, legend)
+        final_file = ui.attach_embed_image(
+            final_emb,
+            render_slot_machine(
+                grid,
+                stopped_cols=slot.SIZE,
+                skin=ctx.skin,
+                bet=bet,
+                net=net + ctx.jackpot_won,
+                label=_swap_symbols(slot.label(grid), table),
+                winning_lines=win_idxs,
+                jackpot=slot.is_jackpot(grid),
+            ),
+            "slot.jpg",
+        )
         await show(
             interaction,
-            _with_legend(ui.embed(title, _slot_board(grid, 0, table) + _start(ctx), ui.GOLD), legend),
-            [
-                _with_legend(ui.embed(title, _slot_board(grid, stopped, table), ui.GOLD), legend)
-                for stopped in range(1, slot.SIZE)
-            ],
-            _with_legend(final, legend),
+            first_emb,
+            mid_embeds,
+            final_emb,
             ReplayView(deps, ctx.user_id, bet, lambda it, b: play_slot(it, deps, b), guild_id=ctx.guild_id),
             game="スロット",
+            first_file=first_file,
+            frame_files=mid_files,
+            final_file=final_file,
         )
     except Exception:
         ctx.abort()
@@ -180,18 +221,31 @@ async def play_roulette(
             result_lines(ctx, payout, net, head.rstrip()),
             result_color(ctx, net, ui.OK if payout else ui.ERROR),
         )
+        r_first = ui.embed(title, head + "ボールが回り出した…" + _start(ctx), ui.GOLD)
+        spinning = render_roulette_wheel(name, bet, skin=ctx.skin)  # 止まるまでの全コマで同じ画像を出す
+        r_first_file = ui.attach_embed_image(r_first, spinning, "roulette.jpg")
+        r_frames = [
+            ui.embed(title, head + f"ボールが跳ねている… `{RNG.randint(0, 36)}`", ui.GOLD),
+            ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD),
+        ]
+        r_frame_files = [ui.attach_embed_image(frame, spinning, "roulette.jpg") for frame in r_frames]
+        r_final_file = ui.attach_embed_image(
+            final,
+            render_roulette_wheel(name, bet, result=result, won=bool(payout), net=net + ctx.jackpot_won, skin=ctx.skin),
+            "roulette.jpg",
+        )
         await show(
             interaction,
-            ui.embed(title, head + "ボールが回り出した…" + _start(ctx), ui.GOLD),
-            [
-                ui.embed(title, head + f"ボールが跳ねている… `{RNG.randint(0, 36)}`", ui.GOLD),
-                ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD),
-            ],
+            r_first,
+            r_frames,
             final,
             ReplayView(
                 deps, ctx.user_id, bet, lambda it, b: play_roulette(it, deps, b, kind, number), guild_id=ctx.guild_id
             ),
             game="ルーレット",
+            first_file=r_first_file,
+            frame_files=r_frame_files,
+            final_file=r_final_file,
         )
     except Exception:
         ctx.abort()

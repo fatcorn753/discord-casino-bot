@@ -1,0 +1,478 @@
+"""帝愛・地下カジノ共通ビジュアル基盤・残高会員証・カジノ全9ゲーム描画のテスト。"""
+
+import asyncio
+import io
+import random
+from types import SimpleNamespace
+from typing import Any, cast
+
+import discord
+import pytest
+from PIL import Image, ImageStat
+
+from cogs.casino import blackjack, chinchiro, pachinko, poker_engine, poker_ui, simple
+from cogs.casino.common import BeginFailure, CasinoDeps, begin_context
+from cogs.casino.visuals import (
+    render_blackjack_table,
+    render_chinchiro_solo,
+    render_chinchiro_table,
+    render_ecard_table,
+    render_kurofuda_board,
+    render_kurofuda_hand,
+    render_manhunt_board,
+    render_pachinko_cabinet,
+    render_poker_hand,
+    render_poker_table,
+    render_roulette_wheel,
+    render_slot_machine,
+)
+from cogs.economy.balance_card import render_balance_card
+from cogs.economy.cog import EconomyCog
+from cogs.shared import ui
+from cogs.shared.visual import sanitize_text
+from domain import skins
+from domain.games import blackjack as bj_rules
+from domain.games import chinchiro as ch
+from domain.games import ecard, manhunt, slot
+from domain.games import kurofuda as kf
+from services.economy import BalanceCard
+from tests.fakes import as_interaction, invoke
+from tests.support import make_economy_cog, make_test_bot
+
+_JPEG_SIG = b"\xff\xd8\xff"
+
+
+def _assert_valid_jpeg(data: bytes, expected_size: tuple[int, int]) -> None:
+    assert data.startswith(_JPEG_SIG)
+    assert len(data) < 300_000, f"JPEG 容量が上限超過しています: {len(data)} bytes"
+    img = Image.open(io.BytesIO(data))
+    assert img.size == expected_size
+    stddev = ImageStat.Stat(img.convert("RGB")).stddev
+    assert sum(stddev) > 30.0, f"画像が単色崩壊しています: stddev={stddev}"
+
+
+def _sample_card(
+    status: str,
+    *,
+    balance: int = 50_000,
+    debt: int = 0,
+    color_id: str | None = None,
+    title: str = "常連",
+    frozen: bool = False,
+) -> BalanceCard:
+    return BalanceCard(
+        stats=cast(
+            Any,
+            {
+                "user_id": 42,
+                "balance": balance,
+                "debt": debt,
+                "games_played": 20,
+                "biggest_win": 12_000,
+                "daily_streak": 5,
+            },
+        ),
+        rank=(1, balance, 10),
+        groups={
+            "liquid": balance,
+            "fixed": 10_000,
+            "gross": balance + 10_000,
+            "liabilities": debt,
+            "net": balance + 10_000 - debt,
+        },
+        display_status=status,
+        profile=cast(Any, {"card_color": color_id, "card_icon": None, "title_name": title, "frozen": frozen}),
+        has_frozen_equipment=frozen,
+        inventory={"col_gold_watch": 1} if balance > 1000 else {},
+        crypto_held=0,
+        bonds_held=0,
+        play=cast(Any, {"plays": 20, "wins": 12, "net_total": 8_000, "best_streak": 4}),
+    )
+
+
+def _tiny_avatar_png() -> bytes:
+    buf = io.BytesIO()
+    Image.new("RGBA", (32, 32), (180, 120, 40, 255)).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_sanitize_text_strips_emojis_and_keeps_japanese_and_greek() -> None:
+    assert sanitize_text("🎰 カイジ α→β 🔥 2026") == "カイジ α→β 2026"
+    assert sanitize_text("🛡️ 破産太郎️") == "破産太郎"
+
+
+@pytest.mark.parametrize(
+    ("status", "color_id", "debt", "frozen", "name"),
+    [
+        ("wealthy", None, 0, False, "帝愛王"),
+        ("katagi", "cardcolor_red", 0, False, "長いユーザー名テスト🎰✨1234567890"),
+        ("underground", None, 30_000, False, "地下の男"),
+        ("bankrupt", None, 90_000, True, "破産太郎"),
+    ],
+)
+def test_render_balance_card_all_statuses(
+    status: str, color_id: str | None, debt: int, frozen: bool, name: str
+) -> None:
+    card = _sample_card(status, debt=debt, color_id=color_id, frozen=frozen)
+    _assert_valid_jpeg(render_balance_card(card, name), (960, 560))
+    _assert_valid_jpeg(
+        render_balance_card(card, name, avatar_bytes=_tiny_avatar_png(), trust_exit_fee=5_000), (960, 560)
+    )
+
+
+def test_balance_command_attaches_card_image(tmp_path) -> None:
+    bot = make_test_bot(db_path=str(tmp_path / "t.db"))
+    bot.repos.wallet.credit(1, 5_000, "テスト")
+    cog = make_economy_cog(bot)
+    sent: list[dict[str, Any]] = []
+
+    async def _send(*args: Any, **kw: Any) -> None:
+        sent.append(kw)
+
+    async def _noop(**kw: Any) -> None:
+        return None
+
+    it = SimpleNamespace(
+        user=SimpleNamespace(id=1, display_name="テスト", display_avatar=SimpleNamespace(url="https://x/y.png")),
+        guild_id=10,
+        response=SimpleNamespace(send_message=_send, defer=_noop),
+        followup=SimpleNamespace(send=_send),
+        edit_original_response=_noop,
+    )
+    asyncio.run(invoke(EconomyCog.balance, cog, as_interaction(it)))
+    assert sent[0]["embed"].image.url == "attachment://balance_card.jpg"
+    assert isinstance(sent[0]["file"], discord.File)
+    assert sent[0]["file"].filename == "balance_card.jpg"
+
+
+def test_ui_attach_embed_image_and_safe_edit_attachments() -> None:
+    emb = ui.embed("test")
+    assert ui.attach_embed_image(emb, None, "x.png") is None
+    f = ui.attach_embed_image(emb, _tiny_avatar_png(), "x.png")
+    assert f is not None and f.filename == "x.png"
+    assert emb.image.url == "attachment://x.png"
+
+    calls: list[dict[str, Any]] = []
+
+    async def _edit_message(**kw: Any) -> None:
+        calls.append(kw)
+
+    it = SimpleNamespace(
+        response=SimpleNamespace(is_done=lambda: False, edit_message=_edit_message),
+        message=None,
+    )
+    asyncio.run(ui.safe_edit_message(as_interaction(it), embed=emb, attachments=[f]))
+    assert calls[0]["attachments"] == [f]
+
+
+def test_all_casino_visual_renderers() -> None:
+    _assert_valid_jpeg(
+        render_blackjack_table([("A", "♠"), ("9", "♥")], [("10", "♦"), ("8", "♣")], 1_000, reveal_dealer=False),
+        (960, 540),
+    )
+    _assert_valid_jpeg(
+        render_blackjack_table(
+            [("K", "♣"), ("8", "♦")],
+            [("A", "♠"), ("Q", "♥")],
+            2_000,
+            reveal_dealer=True,
+            doubled=True,
+            outcome="blackjack",
+            net=3_000,
+        ),
+        (960, 540),
+    )
+
+    seats_poker = [
+        {"uid": 1, "name": "A", "stack": 1000, "total_bet": 200, "folded": False, "all_in": False, "active": True},
+        {
+            "uid": 2,
+            "name": "B",
+            "stack": 800,
+            "total_bet": 200,
+            "folded": False,
+            "all_in": True,
+            "active": False,
+            "hole": [(14, 0), (14, 1)],
+            "hand_label": "ワンペア",
+        },
+    ]
+    _assert_valid_jpeg(
+        render_poker_table([(14, 2), (10, 0), (2, 1)], 400, "フロップ", seats_poker, showdown=True, winners=[2]),
+        (960, 560),
+    )
+    _assert_valid_jpeg(
+        render_poker_hand(
+            [(14, 0), (13, 0)],
+            [(12, 0), (11, 0), (10, 0)],
+            stack=1000,
+            total_bet=200,
+            hand_name="ロイヤル",
+            hint="最強",
+            best_five=[(14, 0), (13, 0), (12, 0), (11, 0), (10, 0)],
+        ),
+        (760, 300),
+    )
+
+    names = {1: "アリス", 2: "ボブ", 3: "キャロル"}
+    kgame = kf.KurofudaGame([1, 2, 3], names=names, rng=random.Random(1))
+    _assert_valid_jpeg(render_kurofuda_board(kgame, names, 500), (960, 560))
+    _assert_valid_jpeg(render_kurofuda_hand(kgame, names, 1, 500), (860, 440))
+
+    _assert_valid_jpeg(
+        render_ecard_table(
+            header="利根川AI戦",
+            turn=1,
+            emperor_name="利根川",
+            slave_name="カイジ",
+            emp_has_trump=True,
+            emp_citizens=4,
+            slv_has_trump=True,
+            slv_citizens=4,
+            emp_status="伏せ済み",
+            slv_status="選択待ち",
+            history=[],
+            emp_locked=True,
+            show_watch=True,
+            watch_used=False,
+        ),
+        (960, 540),
+    )
+    _assert_valid_jpeg(
+        render_ecard_table(
+            header="対人戦",
+            turn=2,
+            emperor_name="A",
+            slave_name="B",
+            emp_has_trump=False,
+            emp_citizens=3,
+            slv_has_trump=False,
+            slv_citizens=3,
+            emp_status="公開",
+            slv_status="公開",
+            history=[(1, ecard.CITIZEN, ecard.CITIZEN, "draw"), (2, ecard.EMPEROR, ecard.SLAVE, ecard.SIDE_SLAVE)],
+            emp_card=ecard.EMPEROR,
+            slv_card=ecard.SLAVE,
+            banner="下剋上",
+        ),
+        (960, 540),
+    )
+
+    for skin_id in (None, "skin_gold_dice", "skin_glass_dice", "skin_kuro"):
+        sk = skins.SKINS[skin_id] if skin_id else None
+        _assert_valid_jpeg(
+            render_chinchiro_solo(
+                [((2, 2, 5), ch.classify((2, 2, 5)))],
+                [((1, 1, 1), ch.classify((1, 1, 1)))],
+                500,
+                outcome="win",
+                net=2500,
+                skin=sk,
+            ),
+            (960, 520),
+        )
+    _assert_valid_jpeg(
+        render_chinchiro_table(
+            1000,
+            [{"name": "A", "dice": (4, 5, 6), "hand_name": "シゴロ", "best": True, "net": 980}],
+            last_dice=(4, 5, 6),
+            jackpot_line="JACKPOT!",
+        ),
+        (960, 560),
+    )
+
+    grid = ("7️⃣", "7️⃣", "7️⃣", "🍒", "🍋", "🍇", "🔔", "💎", "🍒")
+    _assert_valid_jpeg(render_slot_machine(grid, stopped_cols=1, bet=100), (960, 540))
+    _assert_valid_jpeg(
+        render_slot_machine(
+            grid,
+            stopped_cols=3,
+            skin=skins.SKINS["skin_gaishutsu"],
+            bet=100,
+            net=10000,
+            winning_lines=[slot.LINES[0][1]],
+            jackpot=True,
+        ),
+        (960, 540),
+    )
+    _assert_valid_jpeg(render_roulette_wheel("赤", 100), (960, 540))
+    _assert_valid_jpeg(render_roulette_wheel("赤", 100, result=1, won=True, net=100), (960, 540))
+
+    for sk_id in (None, "skin_vip", "skin_numa", "skin_dopagaki", "skin_gaishutsu_pachinko"):
+        sk = skins.SKINS[sk_id] if sk_id else None
+        for stage in ("launch", "push", "result"):
+            _assert_valid_jpeg(
+                render_pachinko_cabinet(stage=stage, bet=500, top_mult=30, chains=3, net=15000, skin=sk),
+                (960, 540),
+            )
+
+    mgame = manhunt.ManhuntGame(random.Random(3))
+    mgame.resolve_moves(manhunt.MOVE_STAY, random.Random(4))
+    _assert_valid_jpeg(render_manhunt_board(mgame, bet=1000, hider_unit=None), (960, 540))
+    _assert_valid_jpeg(render_manhunt_board(mgame, bet=1000, hider_unit=mgame.hider_unit), (960, 540))
+
+
+def test_kurofuda_public_board_does_not_leak_private_hands() -> None:
+    """公開盤面（viewer_uid=None, god_view=False）は生存者の手札と未使用再起札の内容を漏らさない。"""
+    names = {1: "アリス", 2: "ボブ"}
+    g1 = kf.KurofudaGame([1, 2], names=names, rng=random.Random(7))
+    g2 = kf.KurofudaGame([1, 2], names=names, rng=random.Random(7))
+    g1.hands[1] = [1]
+    g2.hands[1] = [10]
+    g1.hands[2] = [2]
+    g2.hands[2] = [9]
+    g1.comeback = 3
+    g2.comeback = 8
+    assert render_kurofuda_board(g1, names, 500) == render_kurofuda_board(g2, names, 500)
+    assert render_kurofuda_board(g1, names, 500, god_view=True) != render_kurofuda_board(g2, names, 500, god_view=True)
+
+
+def test_manhunt_public_board_hides_hider_identity() -> None:
+    """黒服狙撃の公開盤面は潜伏者ユニットが変わっても同一の見た目になり、潜伏者専用盤面とのみ差が出る。"""
+    g1 = manhunt.ManhuntGame(random.Random(5))
+    g2 = manhunt.ManhuntGame(random.Random(5))
+    other = next(u for u in manhunt.UNIT_IDS if u != g1.hider_unit)
+    g2.hider_unit = other
+    assert render_manhunt_board(g1, bet=1000, hider_unit=None) == render_manhunt_board(g2, bet=1000, hider_unit=None)
+    assert render_manhunt_board(g1, bet=1000, hider_unit=None) != render_manhunt_board(
+        g1, bet=1000, hider_unit=g1.hider_unit
+    )
+
+
+def _file_bytes(file: discord.File | None) -> bytes:
+    assert isinstance(file, discord.File)
+    return cast(io.BytesIO, file.fp).getvalue()
+
+
+def test_blackjack_dealer_frame_payloads_do_not_leak_result() -> None:
+    """BJ のディーラー進行コマ画像は各段で異なり、決着バナーや損益を先に漏らさない。"""
+    bot = make_test_bot()
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
+    ctx = begin_context(deps, 10, 1, "P1", 1_000, "ブラックジャック")
+    assert not isinstance(ctx, BeginFailure)
+    game = bj_rules.Game(random.Random(1))
+    game.player = [("10", "♠"), ("9", "♠")]
+    game.dealer = [("2", "♥"), ("3", "♥"), ("10", "♦"), ("4", "♣")]
+    view = blackjack.BlackjackView(ctx, as_interaction(SimpleNamespace()), game)
+
+    payloads = view.dealer_frame_payloads()
+    assert len(payloads) == 3
+    frame_bytes: list[bytes] = []
+    for emb, file in payloads:
+        desc = emb.description or ""
+        assert all(word not in desc for word in ("損益", "勝ち", "負け"))
+        raw = _file_bytes(file)
+        _assert_valid_jpeg(raw, (960, 540))
+        frame_bytes.append(raw)
+
+    _, final_file = view.final_payload()
+    final_bytes = _file_bytes(final_file)
+    _assert_valid_jpeg(final_bytes, (960, 540))
+    assert len({*frame_bytes, final_bytes}) == 4
+
+
+def test_poker_runout_payloads_do_not_leak_river_or_winner() -> None:
+    """ポーカーのオールイン進行画像は5枚目の場札が変わっても同一で、勝者情報を先に漏らさない。"""
+
+    async def _run() -> None:
+        bot = make_test_bot()
+        deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+        table = poker_engine.PokerTable(deps, host_id=1, buyin=1_000, total_hands=1, rng=random.Random(5))
+        for uid in (1, 2):
+            bot.repos.for_guild(10).wallet.credit(uid, 5_000, "テスト")
+            ctx = begin_context(deps, 10, uid, f"P{uid}", 1_000, "ポーカー")
+            assert not isinstance(ctx, BeginFailure)
+            table.seats[uid], table.names[uid] = ctx, f"P{uid}"
+        await table.start()
+        assert table.hand is not None
+        for _ in range(2):
+            uid = table.hand.current_uid
+            assert uid is not None
+            assert await table.act(uid, "all_in" if table.hand.current_bet <= 100 else "check_call") is None
+        assert table.phase == poker_engine.FINISHED and table.hand.runout_from == 0
+
+        first_payloads = poker_ui.runout_payloads(table)
+        assert len(first_payloads) == 3
+        first_bytes = [_file_bytes(f) for _, f in first_payloads]
+        for raw in first_bytes:
+            _assert_valid_jpeg(raw, (960, 560))
+
+        orig = table.hand.board[4]
+        table.hand.board[4] = (2, 3) if orig != (2, 3) else (14, 0)
+        second_bytes = [_file_bytes(f) for _, f in poker_ui.runout_payloads(table)]
+        assert first_bytes == second_bytes
+
+    asyncio.run(_run())
+
+
+def _recording_interaction(log: list[tuple[discord.Embed, bool]]) -> Any:
+    """埋め込みと、「添付を指定したか」を順に記録する偽の interaction。"""
+
+    async def _record(**kw: Any) -> None:
+        if kw.get("embed") is not None:
+            log.append((kw["embed"], "file" in kw or "attachments" in kw))
+
+    return as_interaction(
+        SimpleNamespace(
+            user=SimpleNamespace(id=1, display_name="A", mention="<@1>"),
+            guild_id=10,
+            response=SimpleNamespace(send_message=_record, edit_message=_record, is_done=lambda: False),
+            edit_original_response=_record,
+            message=None,
+        )
+    )
+
+
+def test_edits_without_image_clear_the_previous_attachment() -> None:
+    """画像なしの表示へ書き換えるときは、前の画像を消す（残すと埋め込みの外に古い画像が出る）。"""
+    calls: list[dict[str, Any]] = []
+
+    async def _edit(**kw: Any) -> None:
+        calls.append(kw)
+
+    target = SimpleNamespace(edit=_edit, edit_original_response=_edit)
+    asyncio.run(ui.edit_message_with_file(target, embed=ui.embed("x")))
+    asyncio.run(ui.edit_original_with_file(as_interaction(target), embed=ui.embed("x")))
+    assert [c["attachments"] for c in calls] == [[], []]
+
+
+def test_game_frames_never_leave_a_stale_image(monkeypatch) -> None:
+    """ルーレットは全コマに画像があり、パチンコは画像のないコマで必ず前の画像を消す。"""
+    monkeypatch.setattr(simple, "STEP", 0)
+    monkeypatch.setattr(pachinko, "STEP", 0)
+    monkeypatch.setattr(pachinko, "PUSH_SECONDS", 0)
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+
+    wheel: list[tuple[discord.Embed, bool]] = []
+    asyncio.run(simple.play_roulette(_recording_interaction(wheel), deps, 100, "red"))
+    assert len(wheel) == 4
+    assert all(emb.image.url == "attachment://roulette.jpg" and touched for emb, touched in wheel)
+
+    for _ in range(5):
+        shots: list[tuple[discord.Embed, bool]] = []
+        asyncio.run(pachinko.play_pachinko(_recording_interaction(shots), deps, 100))
+        assert len(shots) >= 2
+        assert all(touched for _, touched in shots)
+
+
+def test_chinchiro_keeps_the_board_image_while_rolling(monkeypatch) -> None:
+    """チンチロは、振っている間のコマにも盤面の画像を付ける。"""
+    monkeypatch.setattr(chinchiro, "STEP", 0)
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    ctx = begin_context(deps, 10, 1, "A", 100, "チンチロ")
+    assert not isinstance(ctx, BeginFailure)
+    shots: list[tuple[discord.Embed, bool]] = []
+
+    async def _run() -> None:
+        it = _recording_interaction(shots)
+        view = chinchiro.ChinchiroView(ctx, it, [((2, 2, 5), ch.classify((2, 2, 5)))])
+        await invoke(view.roll, it)
+
+    asyncio.run(_run())
+    assert len(shots) == 2
+    assert all(emb.image.url == "attachment://chinchiro.jpg" and touched for emb, touched in shots)
