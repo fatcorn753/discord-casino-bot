@@ -196,6 +196,7 @@ class ChinchiroView(GameOwnerView):
             self.base_bet,
             lambda it, b: play_chinchiro(it, self.ctx.deps, b),
             guild_id=self.ctx.guild_id,
+            activity_game="chinchiro",
         )
         view.origin = self.origin
         return view

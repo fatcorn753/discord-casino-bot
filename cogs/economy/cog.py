@@ -177,7 +177,15 @@ class EconomyCog(commands.Cog):
         )
         file = ui.attach_embed_image(embed, png, "balance_card.webp")
         if target.id == interaction.user.id:
-            menu = BalanceMenuView(self._financials, self._ranking, target.id, gid, target.display_name)
+            activity_on = bool((self._config.get("activity") or {}).get("enabled"))
+            menu = BalanceMenuView(
+                self._financials,
+                self._ranking,
+                target.id,
+                gid,
+                target.display_name,
+                activity_enabled=activity_on,
+            )
             if file is not None:
                 return await ui.send_pre_edited(interaction, embed=embed, view=menu, file=file)
             return await ui.send_pre_edited(interaction, embed=embed, view=menu)

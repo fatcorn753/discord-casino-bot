@@ -18,6 +18,7 @@ from cogs.casino.pachinko import play_pachinko
 from cogs.casino.poker_ui import open_poker_table
 from cogs.casino.simple import play_roulette, play_slot
 from cogs.shared.amount import bet_choices
+from cogs.shared.bridges import IActivityBridge, NoOpActivityBridge, resolve_bridge
 from domain.games import ecard as ecard_game
 from domain.games import kurofuda as kurofuda_game
 from domain.games import manhunt as manhunt_game
@@ -62,6 +63,33 @@ class Casino(commands.Cog):
         manhunt_engine.cancel_all_matches()
 
     casino = app_commands.Group(name="カジノ", description="🎰 ペリカを賭けて遊ぶ（遊びのゲーム用の仮想通貨です）")
+
+    @casino.command(name="開く", description="🎰 帝愛カジノをポップアップ（Activity）で開く")
+    @app_commands.rename(game="画面")
+    @app_commands.describe(game="開く画面（省略時はグランドロビー）")
+    @app_commands.choices(
+        game=[
+            app_commands.Choice(name="🏛️ ロビー", value="lobby"),
+            app_commands.Choice(name="🃏 ブラックジャック", value="blackjack"),
+            app_commands.Choice(name="🎡 ルーレット", value="roulette"),
+            app_commands.Choice(name="🎰 スロット", value="slot"),
+            app_commands.Choice(name="🎲 チンチロ", value="chinchiro"),
+            app_commands.Choice(name="🔫 パチンコ", value="pachinko"),
+            app_commands.Choice(name="♠️ ポーカー", value="poker"),
+            app_commands.Choice(name="👑 Eカード", value="ecard"),
+            app_commands.Choice(name="🎴 黒札", value="kurofuda"),
+            app_commands.Choice(name="🍶 チンチロ卓", value="chinchiro_table"),
+            app_commands.Choice(name="🎯 黒服狙撃", value="manhunt"),
+            app_commands.Choice(name="💳 残高カード", value="balance"),
+        ]
+    )
+    async def open_activity(
+        self,
+        interaction: discord.Interaction,
+        game: app_commands.Choice[str] | None = None,
+    ):
+        bridge = resolve_bridge(interaction.client, IActivityBridge) or NoOpActivityBridge()
+        await bridge.launch(interaction, game=game.value if game is not None else "lobby")
 
     async def _bet_autocomplete(self, interaction: discord.Interaction, current: str):
         """賭け金の欄に、残高と、半額・全額を見せる。"""

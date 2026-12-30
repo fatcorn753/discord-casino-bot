@@ -14,6 +14,7 @@ COG_MODULES: tuple[str, ...] = (
     "cogs.p2p.cog",
     "cogs.shop.cog",
     "cogs.casino.cog",
+    "cogs.activity.cog",
     "cogs.company.cog",
     "cogs.economy.cog",
     "cogs.event.cog",

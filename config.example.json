@@ -9,5 +9,14 @@
         "github_repo": "",
         "github_token": "",
         "pseudonym_secret": ""
+    },
+    "activity": {
+        "enabled": false,
+        "client_id": "",
+        "client_secret": "",
+        "host": "127.0.0.1",
+        "port": 8765,
+        "public_url": "",
+        "dev_bypass": false
     }
 }

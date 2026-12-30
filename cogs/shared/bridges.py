@@ -258,6 +258,74 @@ class NoOpLoanButtonBridge(ILoanButtonBridge):
         return None
 
 
+class IActivityBridge:
+    """Discord Activity（ポップアップモーダル UI）起動・導線共有のブリッジ契約。"""
+
+    def is_enabled(self) -> bool:
+        raise NotImplementedError
+
+    def register_launch_intent(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        game: str | None = None,
+        bet: int | None = None,
+        room_id: str | None = None,
+    ) -> None:
+        raise NotImplementedError
+
+    def consume_launch_intent(self, guild_id: int, user_id: int) -> dict[str, Any] | None:
+        raise NotImplementedError
+
+    async def launch(
+        self,
+        interaction: discord.Interaction,
+        *,
+        game: str | None = None,
+        bet: int | None = None,
+        room_id: str | None = None,
+    ) -> None:
+        raise NotImplementedError
+
+
+class NoOpActivityBridge(IActivityBridge):
+    """ActivityCog 未ロード・無効時の既定実装（LSP 準拠）。"""
+
+    def is_enabled(self) -> bool:
+        return False
+
+    def register_launch_intent(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        game: str | None = None,
+        bet: int | None = None,
+        room_id: str | None = None,
+    ) -> None:
+        return None
+
+    def consume_launch_intent(self, guild_id: int, user_id: int) -> dict[str, Any] | None:
+        return None
+
+    async def launch(
+        self,
+        interaction: discord.Interaction,
+        *,
+        game: str | None = None,
+        bet: int | None = None,
+        room_id: str | None = None,
+    ) -> None:
+        from cogs.shared import ui
+
+        await ui.reply_error(
+            interaction,
+            "この環境では Activity が有効化されていません（`config.json` の `activity.enabled` を確認してください）。",
+            title="Activity は無効です",
+        )
+
+
 class BotBridges:
     """Bot 実行時にロードされた各 Cog のブリッジ実装を契約型で登録・解決するオープンレジストリ（OCP）。"""
 

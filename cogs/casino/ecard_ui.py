@@ -372,7 +372,12 @@ class ECardGameView(discord.ui.View):
             await open_ecard(inter, deps, bet, side)
 
         replay_view = ReplayView(
-            deps, self.host_ctx.user_id, self.host_ctx.bet, _replay, guild_id=self.host_ctx.guild_id
+            deps,
+            self.host_ctx.user_id,
+            self.host_ctx.bet,
+            _replay,
+            guild_id=self.host_ctx.guild_id,
+            activity_game="ecard",
         )
         return embed, replay_view
 
