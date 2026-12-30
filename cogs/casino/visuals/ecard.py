@@ -11,7 +11,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_jpeg,
+    encode_webp,
     load_sprite,
     load_stage,
     luxury_backdrop,
@@ -227,4 +227,4 @@ def render_ecard_table(
         if sub:
             draw.text((sx + slot_w // 2, 474), sub, font=sans(12, bold=True), fill=col, anchor="mm")
 
-    return encode_jpeg(img)
+    return encode_webp(img)

@@ -193,7 +193,7 @@ async def _say(interaction: discord.Interaction, text: str) -> None:
     await ui.reply_text(interaction, text, ephemeral=True)
 
 
-def _table_file(table: ChinchiroTable, emb: discord.Embed) -> discord.File | None:
+def _table_bytes(table: ChinchiroTable) -> bytes | None:
     if table.phase == engine.ROLLING:
         leaders = set(table.leaders)
         seats_payload = [
@@ -211,14 +211,13 @@ def _table_file(table: ChinchiroTable, emb: discord.Embed) -> discord.File | Non
             l_uid = table.last_thrown[0]
             if table.rolls.get(l_uid):
                 last_dice = table.rolls[l_uid][-1][0]
-        png = render_chinchiro_table(
+        return render_chinchiro_table(
             table.bet,
             seats_payload,
             last_dice=last_dice,
             headline="サイコロ勝負中",
             skin=table.skin,
         )
-        return ui.attach_embed_image(emb, png, "chinchiro_table.jpg")
     if table.phase == engine.DONE and table.results:
         seats_payload = [
             {
@@ -235,7 +234,7 @@ def _table_file(table: ChinchiroTable, emb: discord.Embed) -> discord.File | Non
         jp_winner = next((c for c in table.seats.values() if c.jackpot_won), None)
         jp_line = f"JACKPOT! {jp_winner.name} +{jp_winner.jackpot_won:,} ペリカ" if jp_winner else ""
         last_dice = table.results[0].rolls[-1][0] if table.results[0].rolls else None
-        png = render_chinchiro_table(
+        return render_chinchiro_table(
             table.bet,
             seats_payload,
             last_dice=last_dice,
@@ -243,7 +242,6 @@ def _table_file(table: ChinchiroTable, emb: discord.Embed) -> discord.File | Non
             jackpot_line=jp_line,
             skin=table.skin,
         )
-        return ui.attach_embed_image(emb, png, "chinchiro_table.jpg")
     return None
 
 
@@ -255,6 +253,7 @@ class TablePost:
         self.message: discord.Message | None = None
         self.lobby = TableView(table)
         self.rolling: RollView | None = None
+        self._last_img: bytes | None = None
 
     def view(self) -> discord.ui.View | None:
         if self.table.phase == engine.LOBBY:
@@ -274,8 +273,16 @@ class TablePost:
             return
         try:
             emb = table_embed(table)
-            tfile = _table_file(table, emb)
-            await ui.edit_message_with_file(self.message, embed=emb, view=self.view(), file=tfile)
+            img_bytes = _table_bytes(table)
+            if img_bytes is not None and img_bytes == self._last_img:
+                ui.keep_embed_image(emb, "chinchiro_table.webp")
+                tfile = None
+                keep = True
+            else:
+                self._last_img = img_bytes
+                tfile = ui.attach_embed_image(emb, img_bytes, "chinchiro_table.webp")
+                keep = False
+            await ui.edit_message_with_file(self.message, embed=emb, view=self.view(), file=tfile, keep_attachment=keep)
         except discord.HTTPException as exc:  # 投稿を消されていても、精算はそのまま進める
             _log.warning("チンチロの卓の表示に失敗: %r", exc)
 

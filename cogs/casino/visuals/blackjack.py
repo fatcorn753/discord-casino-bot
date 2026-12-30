@@ -12,7 +12,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_jpeg,
+    encode_webp,
     load_stage,
     luxury_backdrop,
     mincho,
@@ -189,4 +189,4 @@ def render_blackjack_table(
                 pad_y=5,
             )
 
-    return encode_jpeg(img)
+    return encode_webp(img)
