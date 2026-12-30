@@ -635,45 +635,115 @@
 /* -------- チンチロ（ソロ & 卓） -------- */
 .bowl-stage {
   position: relative;
-  width: min(360px, 100%);
+  width: min(400px, 100%);
   aspect-ratio: 1;
+  margin: 0 auto;
   display: grid;
   place-items: center;
 }
 
+.bowl-stage::before {
+  content: "";
+  position: absolute;
+  inset: -6%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(216, 174, 83, 0.22) 0%, rgba(160, 42, 32, 0.1) 42%, transparent 72%);
+  pointer-events: none;
+}
+
 .bowl-stage img.bowl-bg {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   object-fit: contain;
-  filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.72));
+  filter: drop-shadow(0 22px 34px rgba(0, 0, 0, 0.78));
 }
 
-.dice-tray {
+.bowl-canvas {
   position: absolute;
-  inset: 28%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 2;
+  pointer-events: none;
 }
 
-.die-img {
-  width: 58px;
-  height: 58px;
-  object-fit: contain;
-  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.65));
+.turn-indicator {
+  position: absolute;
+  top: 0.35rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  padding: 0.24rem 0.85rem;
+  border-radius: 999px;
+  background: rgba(12, 10, 10, 0.88);
+  border: 1px solid var(--gold-border);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--gold-light);
+  white-space: nowrap;
 }
 
-.dice-tray[data-rolling="true"] .die-img {
-  animation: diceRattle 0.24s ease-in-out infinite alternate;
+.role-callout {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-5deg);
+  z-index: 5;
+  padding: 0.45rem 1.35rem;
+  border-radius: 10px;
+  border: 3px solid var(--gold-light);
+  background: rgba(14, 10, 10, 0.92);
+  color: var(--gold-light);
+  font-family: var(--font-display);
+  font-size: clamp(1.35rem, 3.2vw, 2rem);
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.78), 0 0 28px rgba(216, 174, 83, 0.45);
+  pointer-events: none;
 }
 
-@keyframes diceRattle {
-  from {
-    transform: translate(-6px, -4px) rotate(-22deg);
+.role-callout[data-tone="jackpot"] {
+  border-color: #fde047;
+  background: linear-gradient(135deg, rgba(161, 98, 7, 0.94), rgba(66, 32, 6, 0.96));
+  color: #fef9c3;
+  box-shadow: 0 0 42px rgba(253, 224, 71, 0.85);
+}
+
+.role-callout[data-tone="win"] {
+  border-color: #fbbf24;
+  color: #fef08a;
+}
+
+.role-callout[data-tone="danger"] {
+  border-color: #fb7185;
+  background: rgba(98, 16, 28, 0.95);
+  color: #fecdd3;
+  box-shadow: 0 0 36px rgba(244, 63, 94, 0.72);
+}
+
+.role-callout[data-tone="muted"] {
+  border-color: rgba(179, 170, 152, 0.55);
+  color: var(--muted);
+}
+
+.role-callout[data-slam="true"] {
+  animation: stampSlam 0.36s var(--ease-spring) both;
+}
+
+@keyframes stampSlam {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) rotate(-14deg) scale(2.1);
   }
-  to {
-    transform: translate(6px, 4px) rotate(22deg);
+  65% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-4deg) scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: translate(-50%, -50%) rotate(-5deg) scale(1);
   }
 }
 
@@ -694,6 +764,76 @@
 .rolls-panel h4 {
   margin: 0 0 0.45rem;
   color: var(--gold-light);
+}
+
+.chinchiro-roll-item {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.22rem 0.35rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.roll-order {
+  font-size: 0.72rem;
+  color: var(--muted);
+  min-width: 28px;
+}
+
+.roll-mini-dice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+}
+
+.roll-mini-dice img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.roll-hand-tag {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.78rem;
+  padding: 0.14rem 0.48rem;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+.roll-hand-tag[data-tone="jackpot"] {
+  background: rgba(234, 179, 8, 0.28);
+  color: #fef08a;
+  border: 1px solid rgba(253, 224, 71, 0.65);
+}
+
+.roll-hand-tag[data-tone="win"] {
+  background: rgba(46, 186, 122, 0.22);
+  color: #a7f3d0;
+}
+
+.roll-hand-tag[data-tone="danger"] {
+  background: rgba(214, 58, 76, 0.26);
+  color: #fecdd3;
+}
+
+.roll-hand-tag[data-tone="muted"] {
+  color: var(--muted);
+}
+
+.seat-rolls-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+}
+
+.table-nav-slot,
+.table-res-slot {
+  width: 100%;
 }
 
 /* -------- パチンコ -------- */

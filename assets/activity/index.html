@@ -281,7 +281,9 @@
       <section class="game-stage" data-stage="chinchiro">
         <figure class="bowl-stage">
           <img class="bowl-bg" src="assets/visual/3d/chinchiro_bowl_3d.png" alt="漆丼" />
-          <section class="dice-tray"></section>
+          <canvas class="bowl-canvas" aria-hidden="true"></canvas>
+          <span class="turn-indicator" hidden></span>
+          <output class="role-callout" hidden></output>
         </figure>
         <section class="rolls-grid">
           <article class="rolls-panel">
@@ -297,6 +299,14 @@
       <section class="chinchiro-controls"></section>
       <section class="chinchiro-settlement"></section>
     </section>
+  </template>
+
+  <template class="tpl-chinchiro-roll-item">
+    <li class="chinchiro-roll-item">
+      <small class="roll-order"></small>
+      <section class="roll-mini-dice"></section>
+      <strong class="roll-hand-tag"></strong>
+    </li>
   </template>
 
   <template class="tpl-pachinko-view">
