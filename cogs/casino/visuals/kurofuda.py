@@ -316,11 +316,11 @@ def _draw_player_lane(
         mini_w = 38 if mini_h == 54 else 32
         mini_y = y0 + (46 if mini_h == 54 else 42)
         shown_discards = list(discards[-10:])
-        awk_idx = -1
-        if awakened_debtor_discard:
-            for di, dr in enumerate(shown_discards):
-                if dr == rules.RANK_DEBTOR:
-                    awk_idx = di
+        awk_idx = (
+            max((di for di, dr in enumerate(shown_discards) if dr == rules.RANK_DEBTOR), default=-1)
+            if awakened_debtor_discard
+            else -1
+        )
         for di, rank in enumerate(shown_discards):
             img.alpha_composite(_render_mini_discard(rank, w=mini_w, h=mini_h, awakened=(di == awk_idx)), (dx, mini_y))
             dx += mini_w + 6
@@ -337,6 +337,24 @@ def _draw_player_lane(
         back = render_card_back(42, 60)
         for i in range(min(2, hand_count)):
             paste_card_with_shadow(img, back, (x1 - 66 - i * 16, y0 + 24))
+
+
+def _find_gekokujo_uid(game: rules.KurofudaGame, names: dict[int, str]) -> int | None:
+    if game.total_debtor_discards() < 2:
+        return None
+    trigger_lines = [line for line in reversed(game.logs) if "下剋上" in line or "債務者（2枚目）" in line]
+    for line in trigger_lines:
+        matched = next(
+            (
+                cand
+                for cand in game.players
+                if f"{names.get(cand, str(cand))} が" in line or f"{names.get(cand, str(cand))} →" in line
+            ),
+            None,
+        )
+        if matched is not None:
+            return matched
+    return None
 
 
 def render_kurofuda_board(
@@ -360,17 +378,7 @@ def render_kurofuda_board(
     y = 88 if n <= 3 else 84
     win_set = set(game.winner_uids)
     finished = game.is_finished()
-    gekokujo_uid: int | None = None
-    if game.total_debtor_discards() >= 2:
-        for line in reversed(game.logs):
-            if "下剋上" in line or "債務者（2枚目）" in line:
-                for cand in game.players:
-                    cname = names.get(cand, str(cand))
-                    if f"{cname} が" in line or f"{cname} →" in line:
-                        gekokujo_uid = cand
-                        break
-                if gekokujo_uid is not None:
-                    break
+    gekokujo_uid = _find_gekokujo_uid(game, names)
     for uid in game.players:
         alive = bool(game.alive.get(uid, False))
         # 公開条件: god_view または 本人 または (終了時に敗北生存者) のみ
