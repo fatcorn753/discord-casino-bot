@@ -267,7 +267,7 @@ export class KurofudaView extends BaseRoomView {
     if (s.stage === "lobby" && s.closes_at) {
       this.mountTimer(stage, { label: "募集締切", deadlineTs: s.closes_at, totalSeconds: 60 });
     } else if (s.stage === "playing" && s.turn_deadline) {
-      this.mountTimer(stage, { label: "手番制限", deadlineTs: s.turn_deadline, totalSeconds: 60 });
+      this.mountTimer(stage, { label: "手番制限", deadlineTs: s.turn_deadline, totalSeconds: 90 });
     }
 
     const hudRow = document.createElement("section");

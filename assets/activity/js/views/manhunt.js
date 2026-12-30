@@ -98,7 +98,7 @@ export class ManhuntView extends BaseRoomView {
       this.mountTimer(stage, {
         label: "黒服・持ち時間",
         remainingSeconds: Number(s.guard_clock || 0),
-        totalSeconds: 120,
+        totalSeconds: 180,
         urgentSeconds: 15,
       });
     } else if ((s.stage === "playing" || s.stage === "awaiting_hider") && s.phase_deadline) {

@@ -2190,16 +2190,14 @@
 
 .ecard-tile {
   width: 112px;
-  height: 152px;
   padding: 0;
   border-radius: 12px;
   border: 2px solid var(--gold);
-  background: #1a1214;
+  background: #140f11;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: flex-end;
+  align-items: stretch;
   position: relative;
   transition: transform 0.2s var(--ease-spring), border-color 0.2s;
 }
@@ -2211,19 +2209,19 @@
 
 .ecard-tile img {
   width: 100%;
-  height: 100%;
+  aspect-ratio: 390 / 555;
   object-fit: cover;
+  display: block;
 }
 
 .ecard-tile span {
-  position: absolute;
-  bottom: 0;
-  inset-inline: 0;
-  padding: 0.22rem;
-  background: rgba(10, 8, 9, 0.85);
+  padding: 0.26rem 0.22rem;
+  background: rgba(10, 8, 9, 0.94);
+  border-top: 1px solid rgba(216, 174, 83, 0.3);
   color: var(--gold-light);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 700;
+  text-align: center;
 }
 
 /* -------- 黒札（ダークタロット風イラストカード） -------- */
