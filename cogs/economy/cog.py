@@ -175,7 +175,7 @@ class EconomyCog(commands.Cog):
             avatar_bytes=avatar_bytes,
             trust_exit_fee=quote["exit_fee"],
         )
-        file = ui.attach_embed_image(embed, png, "balance_card.jpg")
+        file = ui.attach_embed_image(embed, png, "balance_card.webp")
         if target.id == interaction.user.id:
             menu = BalanceMenuView(self._financials, self._ranking, target.id, gid, target.display_name)
             if file is not None:

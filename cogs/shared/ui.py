@@ -182,11 +182,17 @@ async def post_public(
 
 
 def attach_embed_image(embed: discord.Embed, png: bytes | None, filename: str) -> discord.File | None:
-    """PNG バイト列があれば Embed に attachment:// 画像として紐付け、送信用の discord.File を返す。"""
+    """画像バイト列があれば Embed に attachment:// 画像として紐付け、送信用の discord.File を返す。"""
     if not png:
         return None
     embed.set_image(url=f"attachment://{filename}")
     return discord.File(io.BytesIO(png), filename=filename)
+
+
+def keep_embed_image(embed: discord.Embed, filename: str) -> discord.Embed:
+    """既存の添付画像を再アップロードせず Embed 内に維持する（テキストのみ更新時のモザイク・レイアウト崩れ防止）。"""
+    embed.set_image(url=f"attachment://{filename}")
+    return embed
 
 
 async def send_response_with_file(
@@ -236,12 +242,20 @@ async def edit_original_with_file(
     embed: discord.Embed,
     view: discord.ui.View | None | Any = discord.utils.MISSING,
     file: discord.File | None = None,
+    keep_attachment: bool = False,
 ) -> None:
-    """interaction.edit_original_response で更新する。画像がなければ、前の画像を消す（残すと埋め込みの外に出る）。"""
+    """interaction.edit_original_response で更新する。
+
+    file が None のときは既定で前の画像を消す（残すと埋め込みの外に出る）。
+    Embed 内で同じ attachment:// を維持したいときだけ keep_attachment=True を指定する。
+    """
     kw: dict[str, Any] = {"embed": embed}
     if view is not discord.utils.MISSING:
         kw["view"] = view
-    kw["attachments"] = [file] if file is not None else []
+    if file is not None:
+        kw["attachments"] = [file]
+    elif not keep_attachment:
+        kw["attachments"] = []
     await interaction.edit_original_response(**kw)
 
 
@@ -251,12 +265,20 @@ async def edit_message_with_file(
     embed: discord.Embed,
     view: discord.ui.View | None | Any = discord.utils.MISSING,
     file: discord.File | None = None,
+    keep_attachment: bool = False,
 ) -> None:
-    """メッセージオブジェクトを更新する。画像がなければ、前の画像を消す（残すと埋め込みの外に出る）。"""
+    """メッセージオブジェクトを更新する。
+
+    file が None のときは既定で前の画像を消す（残すと埋め込みの外に出る）。
+    Embed 内で同じ attachment:// を維持したいときだけ keep_attachment=True を指定する。
+    """
     kw: dict[str, Any] = {"embed": embed}
     if view is not discord.utils.MISSING:
         kw["view"] = view
-    kw["attachments"] = [file] if file is not None else []
+    if file is not None:
+        kw["attachments"] = [file]
+    elif not keep_attachment:
+        kw["attachments"] = []
     await message.edit(**kw)
 
 
