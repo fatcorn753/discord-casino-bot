@@ -1,6 +1,8 @@
 /**
- * ポップアップモーダル（<dialog>）・確認ダイアログ・HUD 同期・精算バナー管理。
+ * ポップアップモーダル（<dialog>）・確認ダイアログ・HUD 同期・精算バナー・FX/効果音管理。
  */
+import { CasinoAudio, CasinoFxCanvas, animateCounter } from "./fx/casino_fx.js";
+
 export class CasinoModalShell {
   constructor(config) {
     this.config = config;
@@ -8,6 +10,7 @@ export class CasinoModalShell {
     this.titleEl = this.dialog.querySelector(".modal-title");
     this.tagEl = this.dialog.querySelector(".modal-tag");
     this.balanceEl = this.dialog.querySelector(".modal-balance");
+    this.deltaEl = this.dialog.querySelector(".balance-delta");
     this.contentEl = this.dialog.querySelector(".modal-content");
     this.toastEl = this.dialog.querySelector(".modal-toast");
 
@@ -23,26 +26,96 @@ export class CasinoModalShell {
     this.hudStatus = document.querySelector('[data-tone="status"]');
     this.hudPlayer = document.querySelector(".hud-player");
 
+    this.audio = new CasinoAudio();
+    this.fx = new CasinoFxCanvas(this.dialog.querySelector(".modal-fx-canvas"));
+
     this.activeView = null;
     this._closeGuard = null;
     this._toastTimer = null;
+    this._deltaTimer = null;
+    this._fxTimer = null;
+    this._lastBalance = null;
 
     this.dialog.querySelector('[data-action="close-modal"]').addEventListener("click", () => this.requestClose());
     this.dialog.addEventListener("cancel", (ev) => {
       ev.preventDefault();
       this.requestClose();
     });
+    for (const btn of document.querySelectorAll('[data-action="toggle-sound"]')) {
+      btn.addEventListener("click", () => {
+        this.audio.toggleMute();
+        this._syncSoundButtons();
+      });
+    }
+    this._syncSoundButtons();
+  }
+
+  _syncSoundButtons() {
+    const muted = this.audio.isMuted();
+    for (const btn of document.querySelectorAll('[data-action="toggle-sound"]')) {
+      btn.dataset.muted = String(muted);
+      btn.textContent = muted ? "🔇" : "🔊";
+      btn.setAttribute("aria-pressed", String(!muted));
+    }
   }
 
   setCloseGuard(fn) {
     this._closeGuard = typeof fn === "function" ? fn : null;
   }
 
+  triggerEffect(fxName, durationMs = 520) {
+    if (this._fxTimer) {
+      window.clearTimeout(this._fxTimer);
+      this._fxTimer = null;
+    }
+    delete this.dialog.dataset.fx;
+    // Reflow を挟んで同じ FX を連続再生可能にする
+    void this.dialog.offsetWidth;
+    this.dialog.dataset.fx = fxName;
+    this._fxTimer = window.setTimeout(() => {
+      delete this.dialog.dataset.fx;
+      this._fxTimer = null;
+    }, durationMs);
+  }
+
+  _showBalanceDelta(delta) {
+    if (!this.deltaEl || !delta) {
+      return;
+    }
+    if (this._deltaTimer) {
+      window.clearTimeout(this._deltaTimer);
+      this._deltaTimer = null;
+    }
+    const sign = delta > 0 ? "+" : "";
+    this.deltaEl.textContent = `${sign}${Number(delta).toLocaleString()} P`;
+    this.deltaEl.dataset.tone = delta > 0 ? "pos" : "neg";
+    this.deltaEl.hidden = false;
+    delete this.deltaEl.dataset.pop;
+    void this.deltaEl.offsetWidth;
+    this.deltaEl.dataset.pop = "true";
+    this._deltaTimer = window.setTimeout(() => {
+      this.deltaEl.hidden = true;
+      delete this.deltaEl.dataset.pop;
+      this._deltaTimer = null;
+    }, 1800);
+  }
+
   updateHud({ balance, debt, status, name }) {
     if (balance !== undefined) {
-      const text = `${Number(balance).toLocaleString()} P`;
-      this.hudBalance.textContent = text;
-      this.balanceEl.textContent = text;
+      const next = Number(balance);
+      if (this._lastBalance === null || this._lastBalance === next) {
+        const text = `${next.toLocaleString()} P`;
+        this.hudBalance.textContent = text;
+        this.balanceEl.textContent = text;
+      } else {
+        const delta = next - this._lastBalance;
+        animateCounter(this.hudBalance, this._lastBalance, next);
+        animateCounter(this.balanceEl, this._lastBalance, next);
+        if (this.dialog.open) {
+          this._showBalanceDelta(delta);
+        }
+      }
+      this._lastBalance = next;
     }
     if (debt !== undefined) {
       const d = Number(debt);
@@ -86,6 +159,12 @@ export class CasinoModalShell {
     }
     this.activeView = null;
     this._closeGuard = null;
+    if (this._fxTimer) {
+      window.clearTimeout(this._fxTimer);
+      this._fxTimer = null;
+    }
+    delete this.dialog.dataset.fx;
+    this.fx.clear();
     this.clearToast();
     if (this.dialog.open) {
       this.dialog.close();
@@ -144,8 +223,19 @@ export class CasinoModalShell {
     const node = tpl.content.firstElementChild.cloneNode(true);
     const derived = outcomeKey || (settlement.net > 0 ? "win" : settlement.net < 0 ? "lose" : "push");
     node.dataset.outcome = derived;
+    const netEl = node.querySelector(".settlement-net");
     const sign = settlement.net > 0 ? "+" : "";
-    node.querySelector(".settlement-net").textContent = `${sign}${Number(settlement.net).toLocaleString()} P`;
+    animateCounter(netEl, 0, settlement.net, {
+      durationMs: 560,
+      format: (v) => {
+        const rounded = Math.round(v);
+        const s = rounded > 0 ? "+" : "";
+        return `${s}${rounded.toLocaleString()} P`;
+      },
+    });
+    if (sign === "+" && settlement.net === 0) {
+      netEl.textContent = "0 P";
+    }
     const meta = node.querySelector(".settlement-meta");
     const pairs = [
       `賭け金: ${Number(settlement.bet).toLocaleString()} P`,
@@ -168,6 +258,23 @@ export class CasinoModalShell {
     }
     container.appendChild(node);
     this.updateHud({ balance: settlement.balance, debt: settlement.debt, status: settlement.status });
+    const betBase = Math.max(1, Number(settlement.bet) || 1);
+    const ratio = Number(settlement.payout) / betBase;
+    if (settlement.jackpot_won > 0 || outcomeKey === "blackjack" || ratio >= 10) {
+      this.fx.burstJackpot();
+      this.audio.playWin("jackpot");
+      this.triggerEffect("flash-gold", 620);
+    } else if (settlement.net > 0) {
+      const tier = ratio >= 3 ? "big" : "medium";
+      this.fx.burstWin({ intensity: tier });
+      this.audio.playWin(tier);
+      this.triggerEffect("flash-gold", 420);
+    } else if (settlement.net < 0) {
+      this.audio.playLose();
+      if (outcomeKey === "bust" || ratio === 0) {
+        this.triggerEffect("flash-crimson", 380);
+      }
+    }
     if (settlement.jackpot_won > 0) {
       this.showToast(`共有ジャックポット当選！ +${Number(settlement.jackpot_won).toLocaleString()} P`, "win", 6000);
     }
@@ -185,8 +292,25 @@ export class CasinoModalShell {
       btn.textContent = amt >= 1000 ? `${amt / 1000}k` : String(amt);
       btn.addEventListener("click", () => {
         input.value = String(amt);
+        this.audio.playChip();
       });
       presets.appendChild(btn);
+    }
+    const halfBtn = form.querySelector('[data-action="bet-half"]');
+    const doubleBtn = form.querySelector('[data-action="bet-double"]');
+    if (halfBtn) {
+      halfBtn.addEventListener("click", () => {
+        const cur = Math.max(10, Number(input.value) || defaultBet);
+        input.value = String(Math.max(10, Math.floor(cur / 20) * 10));
+        this.audio.playChip();
+      });
+    }
+    if (doubleBtn) {
+      doubleBtn.addEventListener("click", () => {
+        const cur = Math.max(10, Number(input.value) || defaultBet);
+        input.value = String(Math.max(10, cur * 2));
+        this.audio.playChip();
+      });
     }
     if (extraBuilder) {
       extraBuilder(form);
@@ -195,6 +319,7 @@ export class CasinoModalShell {
     submitBtn.textContent = buttonLabel;
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
+      this.audio.playClick();
       await onSubmit(Math.max(10, Number(input.value) || defaultBet), submitBtn, form);
     });
     return { form, input, submitBtn };

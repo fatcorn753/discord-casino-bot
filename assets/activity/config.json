@@ -120,7 +120,8 @@
   "balanceCardMeta": {
     "id": "balance",
     "name": "帝愛ブラックカード",
-    "image": "assets/visual/3d/balance_metal_bg.jpg"
+    "image": "assets/visual/3d/balance_metal_bg.jpg",
+    "summary": "手元残高・純資産・借金・戦績を 3D 金属カードで閲覧。"
   },
   "roulette": {
     "wheelOrder": [
@@ -166,6 +167,57 @@
     [0, 4, 8],
     [6, 4, 2]
   ],
+  "slotPayouts": [
+    { "symbol": "7️⃣", "mult": 100 },
+    { "symbol": "💎", "mult": 20 },
+    { "symbol": "🔔", "mult": 6 },
+    { "symbol": "🍇", "mult": 3.5 },
+    { "symbol": "🍋", "mult": 2 },
+    { "symbol": "🍒", "mult": 1.2 }
+  ],
+  "slotLinePalette": [
+    "#fde047",
+    "#38bdf8",
+    "#fb7185",
+    "#34d399",
+    "#c084fc",
+    "#fb923c",
+    "#f472b6",
+    "#22d3ee"
+  ],
+  "chinchiroRoleTiers": {
+    "pinzoro": { "tone": "jackpot", "banner": "ピンゾロ！！ 5倍" },
+    "arashi": { "tone": "win", "banner": "アラシ！！ 3倍" },
+    "shigoro": { "tone": "win", "banner": "シゴロ！！ 2倍" },
+    "me": { "tone": "normal", "banner": "" },
+    "menashi": { "tone": "muted", "banner": "目なし…" },
+    "hifumi": { "tone": "danger", "banner": "ヒフミ… 倍払い！！" }
+  },
+  "pachinkoConfig": {
+    "speedMultipliers": { "normal": 1, "fast": 0.45 },
+    "moodDurationMs": {
+      "normal": 1100,
+      "black": 1150,
+      "blue": 1250,
+      "red": 1450,
+      "gold": 1650
+    },
+    "launchHoldMs": 1850,
+    "pushTimeoutMs": 5000,
+    "pushAfterMs": 1150,
+    "summaryHoldMs": 550,
+    "reelPool": ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "🔥"],
+    "symbolMeta": {
+      "1️⃣": { "text": "1", "style": "odd" },
+      "2️⃣": { "text": "2", "style": "even" },
+      "3️⃣": { "text": "3", "style": "odd" },
+      "4️⃣": { "text": "4", "style": "even" },
+      "5️⃣": { "text": "5", "style": "odd" },
+      "6️⃣": { "text": "6", "style": "even" },
+      "7️⃣": { "text": "7", "style": "seven" },
+      "🔥": { "text": "炎", "style": "fire" }
+    }
+  },
   "ecardLabels": {
     "emperor": { "name": "皇帝", "img": "assets/visual/ecard_emperor.png" },
     "citizen": { "name": "市民", "img": "assets/visual/ecard_citizen.png" },

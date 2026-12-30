@@ -41,6 +41,7 @@
           <small>接続</small>
           <output class="hud-player">—</output>
         </span>
+        <button type="button" class="hud-chip sound-toggle" data-action="toggle-sound" data-muted="false" aria-label="効果音切替">🔊</button>
       </nav>
     </header>
 
@@ -92,13 +93,16 @@
         <span class="modal-tag" hidden>SOLO</span>
       </section>
       <section class="modal-header-right">
+        <output class="balance-delta" hidden></output>
         <span class="hud-chip" data-size="sm">
           <small>残高</small>
           <output class="modal-balance">0 P</output>
         </span>
+        <button type="button" class="hud-chip sound-toggle" data-action="toggle-sound" data-muted="false" aria-label="効果音切替">🔊</button>
         <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="close-modal" aria-label="閉じる">✕ 閉じる</button>
       </section>
     </header>
+    <canvas class="modal-fx-canvas" aria-hidden="true"></canvas>
     <section class="modal-body">
       <output class="modal-toast" hidden></output>
       <section class="modal-content"></section>
@@ -151,6 +155,10 @@
         <input type="number" min="10" step="10" value="500" />
       </label>
       <nav class="preset-row" aria-label="金額プリセット"></nav>
+      <nav class="bet-mult-row" aria-label="金額倍率">
+        <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="bet-half">½</button>
+        <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="bet-double">2×</button>
+      </nav>
       <button type="submit" class="btn" data-variant="primary">勝負する</button>
     </form>
   </template>

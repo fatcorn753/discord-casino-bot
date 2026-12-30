@@ -120,6 +120,7 @@ class CasinoActivityApp {
 
     for (const game of this.config.games) {
       const card = tpl.content.firstElementChild.cloneNode(true);
+      card.style.setProperty("--card-accent", game.accent || "#d8ae53");
       const img = card.querySelector("img");
       img.src = game.image;
       img.alt = game.name;
@@ -136,17 +137,25 @@ class CasinoActivityApp {
       card.querySelector("h3").textContent = game.name;
       card.querySelector("p").textContent = game.summary;
       card.disabled = disabled.has(game.featureKey);
-      card.addEventListener("click", () => this.openGame(game.id, { defaultBet: game.defaultBet }));
+      card.addEventListener("click", () => {
+        this.shell.audio.playClick();
+        this.openGame(game.id, { defaultBet: game.defaultBet });
+      });
       (game.category === "solo" ? soloGrid : multiGrid).appendChild(card);
     }
 
     const balCard = tpl.content.firstElementChild.cloneNode(true);
+    balCard.style.setProperty("--card-accent", "#e8c468");
+    balCard.dataset.featured = "account";
     balCard.querySelector("img").src = this.config.balanceCardMeta.image;
     balCard.querySelector("img").alt = this.config.balanceCardMeta.name;
     balCard.querySelector(".card-badge").textContent = "FINANCE";
     balCard.querySelector("h3").textContent = this.config.balanceCardMeta.name;
-    balCard.querySelector("p").textContent = "手元残高・純資産・借金・戦績を 3D 金属カードで閲覧。";
-    balCard.addEventListener("click", () => this.openGame("balance"));
+    balCard.querySelector("p").textContent = this.config.balanceCardMeta.summary;
+    balCard.addEventListener("click", () => {
+      this.shell.audio.playClick();
+      this.openGame("balance");
+    });
     accountGrid.appendChild(balCard);
 
     this._renderResumeBar();
