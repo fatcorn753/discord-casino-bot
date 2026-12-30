@@ -10,10 +10,14 @@ export class ChinchiroBowlAnimator {
   constructor(canvas, materialsConfig = null) {
     this.canvas = canvas;
     this.renderer = new Chinchiro3DRenderer(canvas, materialsConfig);
+    if (canvas && canvas.parentElement) {
+      canvas.parentElement.dataset.webgl = String(this.renderer.mode === "webgl");
+    }
     this._rafId = 0;
     this._stopped = false;
     this._resolve = null;
     this._ripples = [];
+    this._shakePower = 0;
     this._currentDice = [4, 5, 6];
     this._currentMat = "ivory";
   }
@@ -39,6 +43,7 @@ export class ChinchiroBowlAnimator {
     const totalMs = Math.max(FRAME_MS, (frames.length - 1) * FRAME_MS);
 
     this._ripples = [];
+    this._shakePower = 0;
     let eventIdx = 0;
     const startedAt = performance.now();
     let lastTs = startedAt;
@@ -60,7 +65,10 @@ export class ChinchiroBowlAnimator {
           const ev = events[eventIdx];
           eventIdx += 1;
           if (ev.kind === "bowl") {
-            this._ripples.push({ x: ev.x, y: ev.y, life: 0, maxLife: 0.42 });
+            this._ripples.push({ x: ev.x, y: ev.y, life: 0, maxLife: 0.48 });
+            if (ev.intensity > 0.55) {
+              this._shakePower = Math.max(this._shakePower, Math.min(1, ev.intensity) * 0.09);
+            }
           }
           if (onBounce) {
             onBounce(ev.intensity, ev.kind);
@@ -92,7 +100,13 @@ export class ChinchiroBowlAnimator {
           return rp.life < rp.maxLife;
         });
 
-        this.renderer.render(interpDice, this._currentMat, this._ripples);
+        this._shakePower = Math.max(0, this._shakePower - dt * 1.15);
+        const shakeOffset =
+          this._shakePower > 0.002
+            ? [(Math.random() - 0.5) * 2 * this._shakePower, (Math.random() - 0.5) * 2 * this._shakePower]
+            : [0, 0];
+
+        this.renderer.render(interpDice, this._currentMat, this._ripples, shakeOffset);
 
         if (elapsed >= totalMs) {
           this._finish();

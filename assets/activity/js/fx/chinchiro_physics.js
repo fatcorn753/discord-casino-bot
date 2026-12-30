@@ -3,15 +3,17 @@
  * 座標系: 丼底中心 (0, 0, 0), +Z が上。
  */
 
-export const DIE_HALF = 0.245;
-export const BOWL_WALL_R = 1.50;
+export const DIE_HALF = 0.22;
+export const BOWL_RIM_R = 1.56;
+export const BOWL_RIM_Z = 1.386;
+export const BOWL_WALL_R = 1.52;
 
-const GRAVITY = -14.5;
+const GRAVITY = -28.0;
 const INV_I = 1.5 / (DIE_HALF * DIE_HALF); // 立方体等方慣性モーメント I = (2/3) * m * h^2, m = 1
 const FRAME_DT = 1 / 60;
-const SUBSTEPS = 6;
+const SUBSTEPS = 8;
 const SUB_DT = FRAME_DT / SUBSTEPS;
-const MAX_FRAMES = 145;
+const MAX_FRAMES = 185;
 const SETTLE_STREAK = 8;
 
 const CUBE_CORNERS = [
@@ -139,16 +141,13 @@ function rotateVecInv(m, v) {
 }
 
 export function bowlHeight(r) {
-  const u = r / 1.45;
-  const rim = Math.max(0, (r - 1.12) / 0.5);
-  return 0.085 * r * r + 0.175 * u * u * u * u + 0.22 * rim * rim;
+  const u = Math.min(1.06, r / BOWL_RIM_R);
+  return 0.06 * r * r + 1.24 * Math.pow(u, 4.4);
 }
 
 function bowlSlope(r) {
-  const u = r / 1.45;
-  const rim = Math.max(0, (r - 1.12) / 0.5);
-  const dzRim = r > 1.12 ? 0.44 * rim / 0.5 : 0;
-  return 0.17 * r + (0.7 * u * u * u) / 1.45 + dzRim;
+  const u = Math.min(1.06, r / BOWL_RIM_R);
+  return 0.12 * r + ((1.24 * 4.4) / BOWL_RIM_R) * Math.pow(u, 3.4);
 }
 
 export function bowlNormal(x, y) {
@@ -310,7 +309,7 @@ function applyPairImpulse(a, b, px, py, pz, nx, ny, nz, pen, outEvents, timeMs) 
   const bcz = rbx * ny - rby * nx;
   const kNormal =
     2 + (acx * acx + acy * acy + acz * acz + bcx * bcx + bcy * bcy + bcz * bcz) * INV_I;
-  const e = -vn > 0.9 ? 0.48 : 0;
+  const e = -vn > 0.9 ? 0.62 : 0;
   const jn = (-(1 + e) * vn) / kNormal;
 
   a.vx -= jn * nx;
@@ -457,33 +456,80 @@ function solveDiePair(a, b, ma, mb, outEvents, timeMs) {
 
 function makeInitialBodies(seedOffset = 0) {
   const side = Math.random() >= 0.5 ? 1 : -1;
+  const roll = Math.random();
+  const mode = roll < 0.5 ? "swirl" : roll < 0.75 ? "drop" : "bank";
   const bodies = [];
+
   for (let i = 0; i < 3; i += 1) {
-    const spread = (i - 1) * 0.42;
-    const angle = (side > 0 ? 0.45 : Math.PI - 0.45) + (i - 1) * 0.25 + seedOffset * 0.19;
-    const startR = 0.92 + Math.random() * 0.22;
     const q = quatNormalize([
       Math.random() - 0.5,
       Math.random() - 0.5,
       Math.random() - 0.5,
       Math.random() - 0.5,
     ]);
-    // 漆丼の凹面に沿って軽く旋回しながら中央へ転がり落ちる初速
-    const tx = -Math.sin(angle) * side;
-    const ty = Math.cos(angle) * side;
-    const swirl = 2.6 + Math.random() * 1.4;
-    bodies.push({
-      x: Math.cos(angle) * startR,
-      y: Math.sin(angle) * startR + spread * 0.2,
-      z: 1.48 + i * 0.34 + Math.random() * 0.18,
-      vx: -Math.cos(angle) * (1.8 + Math.random() * 0.9) + tx * swirl,
-      vy: -Math.sin(angle) * (1.8 + Math.random() * 0.9) + ty * swirl,
-      vz: -0.6 + Math.random() * 0.7,
-      wx: (Math.random() - 0.5) * 18,
-      wy: (Math.random() - 0.5) * 18,
-      wz: (Math.random() - 0.5) * 14,
-      q,
-    });
+    const wx = (Math.random() < 0.5 ? -1 : 1) * (18 + Math.random() * 20);
+    const wy = (Math.random() < 0.5 ? -1 : 1) * (18 + Math.random() * 20);
+    const wz = (Math.random() < 0.5 ? -1 : 1) * (16 + Math.random() * 18);
+
+    if (mode === "swirl") {
+      // パターン 1: 壁沿い回し投げ（急曲面へ叩き込み 1〜2 周旋回させて落とす）
+      const angle = (side > 0 ? 0.35 : Math.PI - 0.35) + (i - 1) * 0.24 + seedOffset * 0.21;
+      const startR = 1.05 + Math.random() * 0.25;
+      const tx = -Math.sin(angle) * side;
+      const ty = Math.cos(angle) * side;
+      const swirl = 5.6 + Math.random() * 2.6;
+      const radialIn = 1.1 + Math.random() * 0.8;
+      bodies.push({
+        x: Math.cos(angle) * startR,
+        y: Math.sin(angle) * startR,
+        z: 3.1 + i * 0.38 + Math.random() * 0.24,
+        vx: -Math.cos(angle) * radialIn + tx * swirl,
+        vy: -Math.sin(angle) * radialIn + ty * swirl,
+        vz: -(2.5 + Math.random() * 1.7),
+        wx,
+        wy,
+        wz,
+        q,
+      });
+    } else if (mode === "drop") {
+      // パターン 2: 高所叩きつけ落とし（大きいバウンド＆空中 3 賽衝突）
+      const angle = (i * (Math.PI * 2)) / 3 + seedOffset * 0.43 + Math.random() * 0.45;
+      const startR = 0.55 + Math.random() * 0.45;
+      bodies.push({
+        x: Math.cos(angle) * startR,
+        y: Math.sin(angle) * startR,
+        z: 3.5 + i * 0.28 + Math.random() * 0.2,
+        vx: -Math.cos(angle) * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.8,
+        vy: -Math.sin(angle) * (1.2 + Math.random() * 1.4) + (Math.random() - 0.5) * 1.8,
+        vz: -(4.2 + Math.random() * 2.2),
+        wx,
+        wy,
+        wz,
+        q,
+      });
+    } else {
+      // パターン 3: 対角壁バウンド（対面急壁へ横切るように撃ち込む）
+      const angle = (side > 0 ? 0.25 : Math.PI + 0.25) + seedOffset * 0.27;
+      const oppX = -Math.cos(angle);
+      const oppY = -Math.sin(angle);
+      const perpX = -oppY;
+      const perpY = oppX;
+      const startR = 1.02 + Math.random() * 0.22;
+      const across = 5.2 + Math.random() * 2.2;
+      const lat = (i - 1) * 0.34;
+      bodies.push({
+        x: Math.cos(angle) * startR + perpX * lat,
+        y: Math.sin(angle) * startR + perpY * lat,
+        z: 3.15 + i * 0.32 + Math.random() * 0.2,
+        vx: oppX * across + perpX * (Math.random() - 0.5) * 1.8,
+        vy: oppY * across + perpY * (Math.random() - 0.5) * 1.8,
+        vz: -(2.1 + Math.random() * 1.4),
+        wx,
+        wy,
+        wz,
+        q,
+      });
+    }
   }
   return bodies;
 }
@@ -491,12 +537,12 @@ function makeInitialBodies(seedOffset = 0) {
 function stepPhysicsOnce(bodies, outEvents, timeMs) {
   for (const b of bodies) {
     b.vz += GRAVITY * SUB_DT;
-    b.vx *= 0.996;
-    b.vy *= 0.996;
-    b.vz *= 0.997;
-    b.wx *= 0.992;
-    b.wy *= 0.992;
-    b.wz *= 0.992;
+    b.vx *= 0.99975;
+    b.vy *= 0.99975;
+    b.vz *= 0.99985;
+    b.wx *= 0.9996;
+    b.wy *= 0.9996;
+    b.wz *= 0.9996;
     b.x += b.vx * SUB_DT;
     b.y += b.vy * SUB_DT;
     b.z += b.vz * SUB_DT;
@@ -520,25 +566,59 @@ function stepPhysicsOnce(bodies, outEvents, timeMs) {
           grounded = true;
           const n = bowlNormal(px, py);
           const pen = (hFloor - pz) * n[2];
-          b.x += n[0] * pen * 0.72;
-          b.y += n[1] * pen * 0.72;
-          b.z += n[2] * pen * 0.72;
-          applyContactImpulse(b, rvec[0], rvec[1], rvec[2], n[0], n[1], n[2], 0.42, 0.38, iter === 0 ? outEvents : null, timeMs, "bowl");
+          b.x += n[0] * pen * 0.78;
+          b.y += n[1] * pen * 0.78;
+          b.z += n[2] * pen * 0.78;
+          const isSteep = pr > 1.05;
+          applyContactImpulse(
+            b,
+            rvec[0],
+            rvec[1],
+            rvec[2],
+            n[0],
+            n[1],
+            n[2],
+            isSteep ? 0.62 : 0.52,
+            isSteep ? 0.22 : 0.30,
+            iter === 0 ? outEvents : null,
+            timeMs,
+            "bowl",
+          );
         }
-        if (pr > BOWL_WALL_R) {
+        if (pz < 2.4 && pr > BOWL_WALL_R) {
           const nx = -px / pr;
           const ny = -py / pr;
           const pen = pr - BOWL_WALL_R;
-          b.x += nx * pen * 0.85;
-          b.y += ny * pen * 0.85;
-          applyContactImpulse(b, rvec[0], rvec[1], rvec[2], nx, ny, 0.08, 0.52, 0.25, iter === 0 ? outEvents : null, timeMs, "bowl");
+          b.x += nx * pen * 0.88;
+          b.y += ny * pen * 0.88;
+          applyContactImpulse(
+            b,
+            rvec[0],
+            rvec[1],
+            rvec[2],
+            nx,
+            ny,
+            0.06,
+            0.62,
+            0.22,
+            iter === 0 ? outEvents : null,
+            timeMs,
+            "bowl",
+          );
         }
       }
-      // 角立ち防止の微小安定化トルク
       if (grounded) {
         const spd = Math.hypot(b.vx, b.vy, b.vz);
         const angSpd = Math.hypot(b.wx, b.wy, b.wz);
-        if (spd < 0.75 && angSpd < 2.2) {
+        // 接地かつ低速時のみ微小な転がり抵抗を与えてキレ良く止める
+        if (spd < 1.25) {
+          b.vx *= 0.994;
+          b.vy *= 0.994;
+          b.wx *= 0.994;
+          b.wy *= 0.994;
+          b.wz *= 0.994;
+        }
+        if (spd < 0.85 && angSpd < 2.5) {
           const top = topAxisInfo(m);
           if (top.dot < 0.94) {
             const la = LOCAL_AXES[top.axis];
@@ -547,9 +627,9 @@ function stepPhysicsOnce(bodies, outEvents, timeMs) {
             const tx = wa[1] * bn[2] - wa[2] * bn[1];
             const ty = wa[2] * bn[0] - wa[0] * bn[2];
             const tz = wa[0] * bn[1] - wa[1] * bn[0];
-            b.wx += tx * 16 * SUB_DT;
-            b.wy += ty * 16 * SUB_DT;
-            b.wz += tz * 16 * SUB_DT;
+            b.wx += tx * 18 * SUB_DT;
+            b.wy += ty * 18 * SUB_DT;
+            b.wz += tz * 18 * SUB_DT;
           }
         }
       }
@@ -576,7 +656,7 @@ function runSingleSimulation(seedOffset) {
 
     const maxLin = Math.max(...bodies.map((b) => Math.hypot(b.vx, b.vy, b.vz)));
     const maxAng = Math.max(...bodies.map((b) => Math.hypot(b.wx, b.wy, b.wz)));
-    if (f > 48 && maxLin < 0.08 && maxAng < 0.25) {
+    if (f > 62 && maxLin < 0.09 && maxAng < 0.28) {
       quietCount += 1;
       if (quietCount >= SETTLE_STREAK) {
         break;
@@ -586,17 +666,17 @@ function runSingleSimulation(seedOffset) {
     }
   }
 
-  // 最終フレームの姿勢品質検証（全賽平坦＆非重複）
+  // 最終フレームの姿勢品質検証（全賽平坦＆底面圏内＆非重複）
   const last = frames[frames.length - 1];
   let valid = true;
   for (let i = 0; i < 3; i += 1) {
     const info = topAxisInfo(quatToMat3(last[i].quat));
-    if (info.dot < 0.88 || Math.hypot(last[i].pos[0], last[i].pos[1]) > BOWL_WALL_R + 0.05) {
+    if (info.dot < 0.90 || Math.hypot(last[i].pos[0], last[i].pos[1]) > 1.12) {
       valid = false;
       break;
     }
     for (let j = i + 1; j < 3; j += 1) {
-      if (Math.hypot(last[i].pos[0] - last[j].pos[0], last[i].pos[1] - last[j].pos[1]) < DIE_HALF * 1.95) {
+      if (Math.hypot(last[i].pos[0] - last[j].pos[0], last[i].pos[1] - last[j].pos[1]) < DIE_HALF * 2.02) {
         valid = false;
       }
     }
@@ -610,11 +690,11 @@ function dedupeEvents(rawEvents) {
   let lastDie = -100;
   for (const ev of rawEvents) {
     if (ev.kind === "die") {
-      if (ev.timeMs - lastDie >= 45) {
+      if (ev.timeMs - lastDie >= 42) {
         lastDie = ev.timeMs;
         out.push(ev);
       }
-    } else if (ev.timeMs - lastBowl >= 62) {
+    } else if (ev.timeMs - lastBowl >= 56) {
       lastBowl = ev.timeMs;
       out.push(ev);
     }
@@ -625,7 +705,7 @@ function dedupeEvents(rawEvents) {
 export function simulateThrow(targetDice) {
   const targets = targetDice && targetDice.length === 3 ? targetDice.slice(0, 3) : [1, 2, 3];
   let best = null;
-  for (let attempt = 0; attempt < 6; attempt += 1) {
+  for (let attempt = 0; attempt < 8; attempt += 1) {
     const res = runSingleSimulation(attempt);
     best = res;
     if (res.valid) {
@@ -639,26 +719,24 @@ export function simulateThrow(targetDice) {
     return computeFaceMap(info.axis, targets[idx]);
   });
 
-  // 念のため全フレームを安定長（最低 1.05s）確保
   return {
     frames: best.frames,
     events: dedupeEvents(best.events),
     faceMaps,
-    durationMs: Math.max(1050, (best.frames.length - 1) * FRAME_DT * 1000),
+    durationMs: Math.max(1150, (best.frames.length - 1) * FRAME_DT * 1000),
   };
 }
 
 export function buildSettledPose(targetDice) {
   const targets = targetDice && targetDice.length === 3 ? targetDice.slice(0, 3) : [4, 5, 6];
   const spots = [
-    { x: -0.52, y: -0.22, yaw: -0.34 },
-    { x: 0.08, y: 0.44, yaw: 0.26 },
-    { x: 0.56, y: -0.26, yaw: 0.48 },
+    { x: -0.46, y: -0.22, yaw: -0.34 },
+    { x: 0.06, y: 0.40, yaw: 0.24 },
+    { x: 0.50, y: -0.26, yaw: 0.44 },
   ];
   const dice = spots.map((sp, idx) => {
     const r = Math.hypot(sp.x, sp.y);
     const n = bowlNormal(sp.x, sp.y);
-    // Z 軸回転 + 丼法線への傾き
     const qYaw = quatFromAxisAngle(0, 0, 1, sp.yaw);
     const tiltAxis = [-n[1], n[0], 0];
     const tiltSin = Math.hypot(tiltAxis[0], tiltAxis[1]);

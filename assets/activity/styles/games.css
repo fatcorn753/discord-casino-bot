@@ -890,8 +890,8 @@
 /* -------- チンチロ（ソロ & 卓） -------- */
 .bowl-stage {
   position: relative;
-  width: min(400px, 100%);
-  aspect-ratio: 1;
+  width: min(540px, 100%);
+  aspect-ratio: 4 / 3;
   margin: 0 auto;
   display: grid;
   place-items: center;
@@ -900,19 +900,24 @@
 .bowl-stage::before {
   content: "";
   position: absolute;
-  inset: -6%;
+  inset: 4% 8%;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(216, 174, 83, 0.22) 0%, rgba(160, 42, 32, 0.1) 42%, transparent 72%);
+  background: radial-gradient(circle, rgba(216, 174, 83, 0.22) 0%, rgba(160, 42, 32, 0.12) 44%, transparent 74%);
   pointer-events: none;
 }
 
 .bowl-stage img.bowl-bg {
   position: relative;
   z-index: 1;
-  width: 100%;
+  width: 78%;
   height: 100%;
   object-fit: contain;
   filter: drop-shadow(0 22px 34px rgba(0, 0, 0, 0.78));
+}
+
+.bowl-stage[data-webgl="true"] img.bowl-bg {
+  opacity: 0;
+  visibility: hidden;
 }
 
 .bowl-canvas {
