@@ -542,6 +542,7 @@ def test_all_commands_load_and_follow_discord_rules(bot, tmp_path):
     assert {o["name"] for o in quiz["options"]} == {"挑戦", "出題", "取り下げ"}  # サーバー内のクイズに管理者用は出ない
     casino = next(p for p in payloads if p["name"] == "カジノ")
     assert {o["name"] for o in casino["options"]} == {
+        "開く",
         "チンチロ",
         "チンチロ卓",
         "パチンコ",
