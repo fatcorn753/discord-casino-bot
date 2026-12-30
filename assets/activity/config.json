@@ -90,7 +90,7 @@
       "name": "黒札",
       "badge": "2-4人",
       "summary": "全 10 種 18 枚の序列心理戦。再起札と公開粛清を読み切れ。",
-      "image": "assets/visual/kurofuda_emblem_10.png",
+      "image": "assets/visual/kurofuda/card_10.jpg",
       "accent": "#a78bfa",
       "defaultBet": 1000
     },
@@ -223,6 +223,18 @@
     "citizen": { "name": "市民", "img": "assets/visual/ecard_citizen.png" },
     "slave": { "name": "奴隷", "img": "assets/visual/ecard_slave.png" }
   },
+  "kurofudaCatalog": [
+    { "rank": 1, "name": "債務者", "count": 2, "tier": "low", "effect": "1枚目は効果なし。2枚目で下剋上（公開粛清・反逆者は再起可）" },
+    { "rank": 2, "name": "黒服", "count": 2, "tier": "low", "effect": "尋問：1〜10を指名し、的中したら相手を脱落（反逆者は再起）" },
+    { "rank": 3, "name": "密偵", "count": 2, "tier": "low", "effect": "覗き見：相手の手札をこっそり確認" },
+    { "rank": 4, "name": "用心棒", "count": 2, "tier": "mid", "effect": "鉄壁：次の自分の手番まで相手の効果を無効化" },
+    { "rank": 5, "name": "取り立て屋", "count": 2, "tier": "mid", "effect": "強制徴収：相手に1枚引かせ、非公開で1枚選んで捨てさせる" },
+    { "rank": 6, "name": "班長", "count": 2, "tier": "mid", "effect": "サシ勝負：手札を比べ、小さい方が脱落（同数は両者脱落）" },
+    { "rank": 7, "name": "策士", "count": 2, "tier": "high", "effect": "先読み：次の手番で最大3枚引き1枚を残す（残りは山札へ戻す）" },
+    { "rank": 8, "name": "内通者", "count": 2, "tier": "high", "effect": "寝返り：相手と手札を入れ替える" },
+    { "rank": 9, "name": "会長", "count": 1, "tier": "imperial", "effect": "公開粛清：相手に1枚引かせ2枚公開、1枚破棄（反逆者は即脱落）" },
+    { "rank": 10, "name": "反逆者", "count": 1, "tier": "rebel", "effect": "切り札：自ら出せない。会長以外に捨てさせられたら再起札で復活" }
+  ],
   "suitIcons": {
     "♠": "assets/visual/suit_spade.png",
     "♥": "assets/visual/suit_heart.png",

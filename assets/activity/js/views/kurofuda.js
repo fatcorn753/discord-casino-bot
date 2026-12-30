@@ -40,6 +40,52 @@ export class KurofudaView extends BaseRoomView {
       },
     });
     container.appendChild(form);
+
+    const catalog = this.config.kurofudaCatalog || [];
+    if (catalog.length) {
+      const details = document.createElement("details");
+      details.setAttribute("class", "kurofuda-codex");
+      details.open = true;
+      const summary = document.createElement("summary");
+      summary.textContent = "黒札 全10種イラスト図鑑（全18枚）";
+      const grid = document.createElement("section");
+      grid.setAttribute("class", "kurofuda-codex-grid");
+      const tpl = document.querySelector("template.tpl-kurofuda-codex-card");
+      for (const item of catalog) {
+        const card = tpl.content.firstElementChild.cloneNode(true);
+        card.dataset.tier = item.tier || this._tierOf(item.rank);
+        const img = card.querySelector(".kurofuda-art");
+        img.src = this._artPath(item.rank);
+        img.alt = item.name;
+        card.querySelector(".kurofuda-rank-badge").textContent = String(item.rank);
+        card.querySelector(".kurofuda-count-badge").textContent = `×${item.count}`;
+        card.querySelector(".kurofuda-name").textContent = item.name;
+        card.querySelector(".kurofuda-effect").textContent = item.effect;
+        grid.appendChild(card);
+      }
+      details.append(summary, grid);
+      container.appendChild(details);
+    }
+  }
+
+  _tierOf(rank) {
+    if (rank === 10) {
+      return "rebel";
+    }
+    if (rank === 9) {
+      return "imperial";
+    }
+    if (rank >= 7) {
+      return "high";
+    }
+    if (rank >= 4) {
+      return "mid";
+    }
+    return "low";
+  }
+
+  _artPath(rank) {
+    return `assets/visual/kurofuda/card_${rank}.jpg`;
   }
 
   _cardDef(s, rank) {
@@ -50,14 +96,20 @@ export class KurofudaView extends BaseRoomView {
     const tpl = document.querySelector("template.tpl-kurofuda-card");
     const el = tpl.content.firstElementChild.cloneNode(true);
     const def = this._cardDef(s, rank);
-    const img = el.querySelector("img");
-    img.src = `assets/visual/kurofuda_emblem_${rank}.png`;
+    el.dataset.tier = this._tierOf(rank);
+    const img = el.querySelector(".kurofuda-art");
+    img.src = this._artPath(rank);
     img.alt = def.name;
-    el.querySelector("strong").textContent = `${rank}:${def.name}`;
-    el.querySelector("small").textContent = subText || def.short_effect;
+    el.querySelector(".kurofuda-rank-badge").textContent = String(rank);
+    el.querySelector(".kurofuda-lock-badge").hidden = rank !== 10;
+    el.querySelector(".kurofuda-name").textContent = def.name;
+    el.querySelector(".kurofuda-effect").textContent = subText || def.short_effect;
     el.disabled = disabled;
     if (onClick) {
-      el.addEventListener("click", onClick);
+      el.addEventListener("click", () => {
+        this.shell.audio.playCard();
+        onClick();
+      });
     }
     return el;
   }
@@ -90,9 +142,29 @@ export class KurofudaView extends BaseRoomView {
         shield.setAttribute("class", "seat-shield-icon");
         nm.appendChild(shield);
       }
-      const disc = document.createElement("small");
-      disc.textContent = `捨札: ${(seat.discards || []).map((r) => this._cardDef(s, r).name).join(" / ") || "なし"}`;
-      box.append(nm, disc);
+      const discards = seat.discards || [];
+      if (discards.length) {
+        const discWrap = document.createElement("section");
+        discWrap.setAttribute("class", "kurofuda-mini-discards");
+        for (const r of discards) {
+          const def = this._cardDef(s, r);
+          const chip = document.createElement("span");
+          chip.setAttribute("class", "kurofuda-mini-chip");
+          chip.dataset.tier = this._tierOf(r);
+          const thumb = document.createElement("img");
+          thumb.src = this._artPath(r);
+          thumb.alt = def.name;
+          const label = document.createElement("strong");
+          label.textContent = `${r}:${def.name}`;
+          chip.append(thumb, label);
+          discWrap.appendChild(chip);
+        }
+        box.append(nm, discWrap);
+      } else {
+        const disc = document.createElement("small");
+        disc.textContent = "捨札: なし";
+        box.append(nm, disc);
+      }
       seatsGrid.appendChild(box);
     }
     stage.appendChild(seatsGrid);

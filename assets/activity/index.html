@@ -438,10 +438,30 @@
 
   <template class="tpl-kurofuda-card">
     <button type="button" class="kurofuda-card">
-      <img alt="" />
-      <strong></strong>
-      <small></small>
+      <figure class="kurofuda-art-wrap">
+        <img class="kurofuda-art" alt="" />
+        <span class="kurofuda-rank-badge"></span>
+        <img class="kurofuda-lock-badge" src="assets/visual/lock_crimson.png" alt="出せない切り札" hidden />
+      </figure>
+      <section class="kurofuda-meta">
+        <strong class="kurofuda-name"></strong>
+        <small class="kurofuda-effect"></small>
+      </section>
     </button>
+  </template>
+
+  <template class="tpl-kurofuda-codex-card">
+    <article class="kurofuda-card" data-mode="codex">
+      <figure class="kurofuda-art-wrap">
+        <img class="kurofuda-art" alt="" />
+        <span class="kurofuda-rank-badge"></span>
+        <span class="kurofuda-count-badge"></span>
+      </figure>
+      <section class="kurofuda-meta">
+        <strong class="kurofuda-name"></strong>
+        <small class="kurofuda-effect"></small>
+      </section>
+    </article>
   </template>
 
   <template class="tpl-manhunt-room">

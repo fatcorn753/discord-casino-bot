@@ -4,8 +4,10 @@
 """
 
 from collections.abc import Sequence
+from functools import lru_cache
+from pathlib import Path
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from cogs.shared.visual import (
     VELVET_CRIMSON,
@@ -27,6 +29,53 @@ from domain.games import kurofuda as rules
 
 _BW, _BH = 960, 560
 _HW, _HH = 860, 440
+_ART_DIR = Path(__file__).resolve().parents[3] / "assets" / "visual" / "kurofuda"
+
+
+@lru_cache(maxsize=64)
+def _load_kurofuda_art(rank: int, size: tuple[int, int]) -> Image.Image | None:
+    """`assets/visual/kurofuda/card_{rank}.jpg` をアスペクト比維持でクロップして返す（欠損時は None）。"""
+    path = _ART_DIR / f"card_{rank}.jpg"
+    if not path.exists():
+        return None
+    with Image.open(path) as raw:
+        return ImageOps.fit(
+            raw.convert("RGBA"),
+            size,
+            method=Image.Resampling.LANCZOS,
+            centering=(0.5, 0.35),
+        )
+
+
+def _rounded_mask(size: tuple[int, int], radius: int) -> Image.Image:
+    w, h = size
+    mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle((0, 0, w - 1, h - 1), radius=radius, fill=255)
+    return mask
+
+
+def _build_card_scrim(size: tuple[int, int], base_rgb: tuple[int, int, int]) -> Image.Image:
+    """上段のイラストを見せつつ下部テキストの可読性を確保する縦グラデーション幕を生成する。"""
+    w, h = size
+    scrim = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(scrim)
+    for y in range(h):
+        t = y / float(max(1, h - 1))
+        if t < 0.18:
+            alpha = int(78 * (1.0 - t / 0.18))
+            col = (8, 6, 10, alpha)
+        elif t < 0.44:
+            continue
+        elif t < 0.68:
+            u = (t - 0.44) / 0.24
+            alpha = int(234 * u * u * (3.0 - 2.0 * u))
+            col = (*base_rgb, alpha)
+        else:
+            u = (t - 0.68) / 0.32
+            alpha = int(234 + 14 * u)
+            col = (*base_rgb, alpha)
+        sdraw.line([(0, y), (w, y)], fill=col)
+    return scrim
 
 
 def _tier_colors(rank: int) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int, int]]:
@@ -41,9 +90,9 @@ def _tier_colors(rank: int) -> tuple[tuple[int, int, int], tuple[int, int, int],
 
 
 def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, locked: bool = False) -> Image.Image:
-    """黒札オリジナルの大判カードを描画する。"""
+    """黒札オリジナルの大判カードを描画する（イラスト同梱時は全面アート優先）。"""
     cdef = rules.CARD_DEFS[rank]
-    top_rgb, _bot_rgb, border = _tier_colors(rank)
+    top_rgb, bot_rgb, border = _tier_colors(rank)
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
     r = max(10, width // 14)
@@ -53,12 +102,29 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
         radius=r,
         fill=(max(0, border[0] - 85), max(0, border[1] - 85), max(0, border[2] - 65), 255),
     )
-    draw.rounded_rectangle((0, 0, width - 1, height - 4), radius=r, fill=(*top_rgb, 255), outline=border, width=3)
+
+    inner_x0, inner_y0, inner_x1, inner_y1 = 3, 3, width - 3, height - 7
+    inner_size = (inner_x1 - inner_x0, inner_y1 - inner_y0)
+    art = _load_kurofuda_art(rank, inner_size)
+    if art is not None:
+        draw.rounded_rectangle((0, 0, width - 1, height - 4), radius=r, fill=(*bot_rgb, 255))
+        composed = art.copy()
+        composed.alpha_composite(_build_card_scrim(inner_size, bot_rgb))
+        art_layer = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+        art_layer.paste(composed, (inner_x0, inner_y0), _rounded_mask(inner_size, max(6, r - 3)))
+        img.alpha_composite(art_layer)
+        draw.rounded_rectangle((0, 0, width - 1, height - 4), radius=r, outline=border, width=3)
+    else:
+        draw.rounded_rectangle((0, 0, width - 1, height - 4), radius=r, fill=(*top_rgb, 255), outline=border, width=3)
+        es = int(width * 0.48)
+        emblem = load_sprite(f"kurofuda_emblem_{rank}.png", (es, es))
+        img.alpha_composite(emblem, ((width - es) // 2, int(height * 0.16)))
+
     draw.rounded_rectangle((7, 7, width - 8, height - 11), radius=max(6, r - 4), outline=(*border[:3], 130), width=1)
     gloss = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     ImageDraw.Draw(gloss).polygon(
         [(r, 3), (int(width * 0.72), 3), (int(width * 0.30), int(height * 0.38)), (3, int(height * 0.38)), (3, r)],
-        fill=(255, 255, 255, 24),
+        fill=(255, 255, 255, 18 if art is not None else 24),
     )
     img.alpha_composite(gloss)
 
@@ -67,11 +133,6 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
     rx, ry = 18 + rk_r, 18 + rk_r
     draw.ellipse((rx - rk_r, ry - rk_r, rx + rk_r, ry + rk_r), fill=(12, 10, 12, 235), outline=border, width=2)
     draw.text((rx, ry), str(cdef.rank), font=mincho(max(16, int(width * 0.13))), fill=(252, 234, 178, 255), anchor="mm")
-
-    # 焼き込み紋章スプライト
-    es = int(width * 0.48)
-    emblem = load_sprite(f"kurofuda_emblem_{rank}.png", (es, es))
-    img.alpha_composite(emblem, ((width - es) // 2, int(height * 0.16)))
 
     # 役名（明朝）
     name_y = int(height * 0.65)
@@ -105,13 +166,29 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
 
 
 def _render_mini_discard(rank: int, *, w: int = 44, h: int = 62) -> Image.Image:
-    top_rgb, _, border = _tier_colors(rank)
+    top_rgb, bot_rgb, border = _tier_colors(rank)
     img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
-    draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(*top_rgb, 245), outline=border, width=2)
-    draw.text((w // 2, 13), str(rank), font=mincho(16), fill=(252, 232, 174, 255), anchor="mm")
-    emb = load_sprite(f"kurofuda_emblem_{rank}.png", (28, 28))
-    img.alpha_composite(emb, ((w - 28) // 2, 22))
+    inner_size = (w - 4, h - 4)
+    art = _load_kurofuda_art(rank, inner_size)
+    if art is not None:
+        draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(*bot_rgb, 255))
+        composed = art.copy()
+        band = Image.new("RGBA", inner_size, (0, 0, 0, 0))
+        bdraw = ImageDraw.Draw(band, "RGBA")
+        bdraw.rectangle((0, 0, inner_size[0], 19), fill=(10, 8, 12, 165))
+        bdraw.rectangle((0, inner_size[1] - 16, inner_size[0], inner_size[1]), fill=(10, 8, 12, 195))
+        composed.alpha_composite(band)
+        art_layer = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+        art_layer.paste(composed, (2, 2), _rounded_mask(inner_size, 4))
+        img.alpha_composite(art_layer)
+        draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, outline=border, width=2)
+        draw.text((w // 2, 11), str(rank), font=mincho(15), fill=(252, 232, 174, 255), anchor="mm")
+    else:
+        draw.rounded_rectangle((0, 0, w - 1, h - 1), radius=6, fill=(*top_rgb, 245), outline=border, width=2)
+        draw.text((w // 2, 13), str(rank), font=mincho(16), fill=(252, 232, 174, 255), anchor="mm")
+        emb = load_sprite(f"kurofuda_emblem_{rank}.png", (28, 28))
+        img.alpha_composite(emb, ((w - 28) // 2, 22))
     draw.text(
         (w // 2, h - 8), rules.CARD_DEFS[rank].name[:2], font=sans(9, bold=True), fill=(238, 232, 220, 235), anchor="mm"
     )
