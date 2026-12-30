@@ -39,11 +39,12 @@ from services.economy import BalanceCard
 from tests.fakes import as_interaction, invoke
 from tests.support import make_economy_cog, make_test_bot
 
-_PNG_SIG = b"\x89PNG\r\n\x1a\n"
+_JPEG_SIG = b"\xff\xd8\xff"
 
 
-def _assert_valid_png(data: bytes, expected_size: tuple[int, int]) -> None:
-    assert data.startswith(_PNG_SIG)
+def _assert_valid_jpeg(data: bytes, expected_size: tuple[int, int]) -> None:
+    assert data.startswith(_JPEG_SIG)
+    assert len(data) < 300_000, f"JPEG 容量が上限超過しています: {len(data)} bytes"
     img = Image.open(io.BytesIO(data))
     assert img.size == expected_size
     stddev = ImageStat.Stat(img.convert("RGB")).stddev
@@ -113,8 +114,8 @@ def test_render_balance_card_all_statuses(
     status: str, color_id: str | None, debt: int, frozen: bool, name: str
 ) -> None:
     card = _sample_card(status, debt=debt, color_id=color_id, frozen=frozen)
-    _assert_valid_png(render_balance_card(card, name), (960, 560))
-    _assert_valid_png(
+    _assert_valid_jpeg(render_balance_card(card, name), (960, 560))
+    _assert_valid_jpeg(
         render_balance_card(card, name, avatar_bytes=_tiny_avatar_png(), trust_exit_fee=5_000), (960, 560)
     )
 
@@ -139,9 +140,9 @@ def test_balance_command_attaches_card_image(tmp_path) -> None:
         edit_original_response=_noop,
     )
     asyncio.run(invoke(EconomyCog.balance, cog, as_interaction(it)))
-    assert sent[0]["embed"].image.url == "attachment://balance_card.png"
+    assert sent[0]["embed"].image.url == "attachment://balance_card.jpg"
     assert isinstance(sent[0]["file"], discord.File)
-    assert sent[0]["file"].filename == "balance_card.png"
+    assert sent[0]["file"].filename == "balance_card.jpg"
 
 
 def test_ui_attach_embed_image_and_safe_edit_attachments() -> None:
@@ -165,11 +166,11 @@ def test_ui_attach_embed_image_and_safe_edit_attachments() -> None:
 
 
 def test_all_casino_visual_renderers() -> None:
-    _assert_valid_png(
+    _assert_valid_jpeg(
         render_blackjack_table([("A", "♠"), ("9", "♥")], [("10", "♦"), ("8", "♣")], 1_000, reveal_dealer=False),
         (960, 540),
     )
-    _assert_valid_png(
+    _assert_valid_jpeg(
         render_blackjack_table(
             [("K", "♣"), ("8", "♦")],
             [("A", "♠"), ("Q", "♥")],
@@ -196,11 +197,11 @@ def test_all_casino_visual_renderers() -> None:
             "hand_label": "ワンペア",
         },
     ]
-    _assert_valid_png(
+    _assert_valid_jpeg(
         render_poker_table([(14, 2), (10, 0), (2, 1)], 400, "フロップ", seats_poker, showdown=True, winners=[2]),
         (960, 560),
     )
-    _assert_valid_png(
+    _assert_valid_jpeg(
         render_poker_hand(
             [(14, 0), (13, 0)],
             [(12, 0), (11, 0), (10, 0)],
@@ -215,10 +216,10 @@ def test_all_casino_visual_renderers() -> None:
 
     names = {1: "アリス", 2: "ボブ", 3: "キャロル"}
     kgame = kf.KurofudaGame([1, 2, 3], names=names, rng=random.Random(1))
-    _assert_valid_png(render_kurofuda_board(kgame, names, 500), (960, 560))
-    _assert_valid_png(render_kurofuda_hand(kgame, names, 1, 500), (860, 440))
+    _assert_valid_jpeg(render_kurofuda_board(kgame, names, 500), (960, 560))
+    _assert_valid_jpeg(render_kurofuda_hand(kgame, names, 1, 500), (860, 440))
 
-    _assert_valid_png(
+    _assert_valid_jpeg(
         render_ecard_table(
             header="利根川AI戦",
             turn=1,
@@ -237,7 +238,7 @@ def test_all_casino_visual_renderers() -> None:
         ),
         (960, 540),
     )
-    _assert_valid_png(
+    _assert_valid_jpeg(
         render_ecard_table(
             header="対人戦",
             turn=2,
@@ -259,7 +260,7 @@ def test_all_casino_visual_renderers() -> None:
 
     for skin_id in (None, "skin_gold_dice", "skin_glass_dice", "skin_kuro"):
         sk = skins.SKINS[skin_id] if skin_id else None
-        _assert_valid_png(
+        _assert_valid_jpeg(
             render_chinchiro_solo(
                 [((2, 2, 5), ch.classify((2, 2, 5)))],
                 [((1, 1, 1), ch.classify((1, 1, 1)))],
@@ -270,7 +271,7 @@ def test_all_casino_visual_renderers() -> None:
             ),
             (960, 520),
         )
-    _assert_valid_png(
+    _assert_valid_jpeg(
         render_chinchiro_table(
             1000,
             [{"name": "A", "dice": (4, 5, 6), "hand_name": "シゴロ", "best": True, "net": 980}],
@@ -281,8 +282,8 @@ def test_all_casino_visual_renderers() -> None:
     )
 
     grid = ("7️⃣", "7️⃣", "7️⃣", "🍒", "🍋", "🍇", "🔔", "💎", "🍒")
-    _assert_valid_png(render_slot_machine(grid, stopped_cols=1, bet=100), (960, 540))
-    _assert_valid_png(
+    _assert_valid_jpeg(render_slot_machine(grid, stopped_cols=1, bet=100), (960, 540))
+    _assert_valid_jpeg(
         render_slot_machine(
             grid,
             stopped_cols=3,
@@ -294,21 +295,21 @@ def test_all_casino_visual_renderers() -> None:
         ),
         (960, 540),
     )
-    _assert_valid_png(render_roulette_wheel("赤", 100), (960, 540))
-    _assert_valid_png(render_roulette_wheel("赤", 100, result=1, won=True, net=100), (960, 540))
+    _assert_valid_jpeg(render_roulette_wheel("赤", 100), (960, 540))
+    _assert_valid_jpeg(render_roulette_wheel("赤", 100, result=1, won=True, net=100), (960, 540))
 
     for sk_id in (None, "skin_vip", "skin_numa", "skin_dopagaki", "skin_gaishutsu_pachinko"):
         sk = skins.SKINS[sk_id] if sk_id else None
         for stage in ("launch", "push", "result"):
-            _assert_valid_png(
+            _assert_valid_jpeg(
                 render_pachinko_cabinet(stage=stage, bet=500, top_mult=30, chains=3, net=15000, skin=sk),
                 (960, 540),
             )
 
     mgame = manhunt.ManhuntGame(random.Random(3))
     mgame.resolve_moves(manhunt.MOVE_STAY, random.Random(4))
-    _assert_valid_png(render_manhunt_board(mgame, bet=1000, hider_unit=None), (960, 540))
-    _assert_valid_png(render_manhunt_board(mgame, bet=1000, hider_unit=mgame.hider_unit), (960, 540))
+    _assert_valid_jpeg(render_manhunt_board(mgame, bet=1000, hider_unit=None), (960, 540))
+    _assert_valid_jpeg(render_manhunt_board(mgame, bet=1000, hider_unit=mgame.hider_unit), (960, 540))
 
 
 def test_kurofuda_public_board_does_not_leak_private_hands() -> None:
@@ -362,12 +363,12 @@ def test_blackjack_dealer_frame_payloads_do_not_leak_result() -> None:
         desc = emb.description or ""
         assert all(word not in desc for word in ("損益", "勝ち", "負け"))
         raw = _file_bytes(file)
-        _assert_valid_png(raw, (960, 540))
+        _assert_valid_jpeg(raw, (960, 540))
         frame_bytes.append(raw)
 
     _, final_file = view.final_payload()
     final_bytes = _file_bytes(final_file)
-    _assert_valid_png(final_bytes, (960, 540))
+    _assert_valid_jpeg(final_bytes, (960, 540))
     assert len({*frame_bytes, final_bytes}) == 4
 
 
@@ -395,7 +396,7 @@ def test_poker_runout_payloads_do_not_leak_river_or_winner() -> None:
         assert len(first_payloads) == 3
         first_bytes = [_file_bytes(f) for _, f in first_payloads]
         for raw in first_bytes:
-            _assert_valid_png(raw, (960, 560))
+            _assert_valid_jpeg(raw, (960, 560))
 
         orig = table.hand.board[4]
         table.hand.board[4] = (2, 3) if orig != (2, 3) else (14, 0)
