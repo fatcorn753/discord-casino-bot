@@ -383,6 +383,21 @@ def test_discord_integration_entry_points_and_conditional_buttons(tmp_path: Path
         assert cog.consume_launch_intent(1, 77) == {"game": "lobby"}
         assert cog.consume_launch_intent(1, 77) is None
 
+        # 既存 /カジノ <ゲーム> コマンドも Activity 有効時は直接ポップアップを起動する
+        await casino_cog.blackjack.callback(casino_cog, as_interaction(fake_it), 1000)  # type: ignore[arg-type]
+        assert len(launched) == 2
+        assert cog.consume_launch_intent(1, 77) == {"game": "blackjack", "bet": 1000}
+
+        await casino_cog.pachinko.callback(casino_cog, as_interaction(fake_it), 500, 3)  # type: ignore[arg-type]
+        assert len(launched) == 3
+        assert cog.consume_launch_intent(1, 77) == {"game": "pachinko", "bet": 500}
+
+        # 未登録（無効）時は False を返しチャット版へフォールバックする
+        bot.bridges.unregister(IActivityBridge, cog)
+        assert await casino_cog._maybe_launch_activity(as_interaction(fake_it), "slot", bet=500) is False
+        assert len(launched) == 3
+        bot.bridges.register(IActivityBridge, cog)
+
         # Activity 無効時のボタン非表示 / 有効時のボタン表示
         deps_off = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, {})
         deps_on = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, {"activity": {"enabled": True}})

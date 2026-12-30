@@ -101,11 +101,26 @@ class Casino(commands.Cog):
         times = sets if isinstance(sets, int) and 1 <= sets <= pachinko_game.MAX_SETS else 1
         return bet_choices(self._economy_svc, interaction, current, MIN_BET, times)
 
+    async def _maybe_launch_activity(
+        self,
+        interaction: discord.Interaction,
+        game: str,
+        *,
+        bet: int | None = None,
+    ) -> bool:
+        bridge = resolve_bridge(interaction.client, IActivityBridge)
+        if bridge is None or not bridge.is_enabled():
+            return False
+        await bridge.launch(interaction, game=game, bet=bet)
+        return True
+
     @casino.command(name="チンチロ", description="🎲 チンチロ。親と勝負、目が出なければ3回まで振れる")
     @app_commands.rename(bet="賭け金")
     @app_commands.describe(bet=BET_HELP)
     @app_commands.autocomplete(bet=_bet_autocomplete)
     async def chinchiro(self, interaction: discord.Interaction, bet: app_commands.Range[int, MIN_BET]):
+        if await self._maybe_launch_activity(interaction, "chinchiro", bet=bet):
+            return
         await play_chinchiro(interaction, self._deps, bet)
 
     @casino.command(
@@ -126,6 +141,8 @@ class Casino(commands.Cog):
         bet: app_commands.Range[int, MIN_BET],
         join: app_commands.Choice[int] | None = None,
     ):
+        if await self._maybe_launch_activity(interaction, "chinchiro_table", bet=bet):
+            return
         await open_table(interaction, self._deps, bet, join.value if join else None)
 
     @casino.command(name="パチンコ", description="🎰 玉を打ち出して、入った数だけ回転。当たれば連チャン")
@@ -141,6 +158,8 @@ class Casino(commands.Cog):
         bet: app_commands.Range[int, MIN_BET],
         sets: app_commands.Range[int, 1, pachinko_game.MAX_SETS] = 1,
     ):
+        if await self._maybe_launch_activity(interaction, "pachinko", bet=bet):
+            return
         await play_pachinko(interaction, self._deps, bet, sets)
 
     @casino.command(name="スロット", description="🍒 3×3 の盤面。縦・横・斜めの8ラインで3つ揃えば当たり")
@@ -148,6 +167,8 @@ class Casino(commands.Cog):
     @app_commands.describe(bet=BET_HELP)
     @app_commands.autocomplete(bet=_bet_autocomplete)
     async def slot(self, interaction: discord.Interaction, bet: app_commands.Range[int, MIN_BET]):
+        if await self._maybe_launch_activity(interaction, "slot", bet=bet):
+            return
         await play_slot(interaction, self._deps, bet)
 
     @casino.command(name="ブラックジャック", description="🃏 21に近づけてディーラーに勝つ（ヒット・スタンド・ダブル）")
@@ -155,6 +176,8 @@ class Casino(commands.Cog):
     @app_commands.describe(bet=BET_HELP)
     @app_commands.autocomplete(bet=_bet_autocomplete)
     async def blackjack(self, interaction: discord.Interaction, bet: app_commands.Range[int, MIN_BET]):
+        if await self._maybe_launch_activity(interaction, "blackjack", bet=bet):
+            return
         await play_blackjack(interaction, self._deps, bet)
 
     @casino.command(name="ルーレット", description="🎡 色・偶奇・範囲・数字に賭ける")
@@ -186,6 +209,8 @@ class Casino(commands.Cog):
         kind: app_commands.Choice[str],
         number: app_commands.Range[int, 0, 36] | None = None,
     ):
+        if await self._maybe_launch_activity(interaction, "roulette", bet=bet):
+            return
         await play_roulette(interaction, self._deps, bet, kind.value, number)
 
     @casino.command(
@@ -218,6 +243,8 @@ class Casino(commands.Cog):
         role: app_commands.Choice[str] | None = None,
         join: app_commands.Choice[int] | None = None,
     ):
+        if await self._maybe_launch_activity(interaction, "manhunt", bet=bet):
+            return
         await open_match(
             interaction,
             self._deps,
@@ -250,6 +277,8 @@ class Casino(commands.Cog):
         hands: app_commands.Choice[int] | None = None,
         join: app_commands.Choice[int] | None = None,
     ):
+        if await self._maybe_launch_activity(interaction, "poker", bet=bet):
+            return
         await open_poker_table(
             interaction,
             self._deps,
@@ -280,6 +309,8 @@ class Casino(commands.Cog):
         bet: app_commands.Range[int, MIN_BET],
         side: app_commands.Choice[str] | None = None,
     ):
+        if await self._maybe_launch_activity(interaction, "ecard", bet=bet):
+            return
         await open_ecard(interaction, self._deps, bet, side.value if side else ecard_game.SIDE_SLAVE)
 
     @casino.command(
@@ -307,6 +338,8 @@ class Casino(commands.Cog):
         players: app_commands.Choice[int] | None = None,
         join: app_commands.Choice[int] | None = None,
     ):
+        if await self._maybe_launch_activity(interaction, "kurofuda", bet=bet):
+            return
         await open_kurofuda(
             interaction,
             self._deps,
