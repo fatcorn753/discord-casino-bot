@@ -124,15 +124,19 @@ export class BlackjackView {
       return;
     }
     this.busy = true;
+    let started = false;
     try {
       this.state = await this.api.post("/api/solo/blackjack/start", { bet });
       this.defaultBet = bet;
       this.shell.clearToast();
-      this._paint();
+      started = true;
     } catch (err) {
       this.shell.showToast(err.message, "error");
     } finally {
       this.busy = false;
+      if (started) {
+        this._paint();
+      }
     }
   }
 
