@@ -301,19 +301,50 @@
 
   <template class="tpl-pachinko-view">
     <section class="pachinko-view">
-      <section class="pachinko-screen" data-mood="normal">
+      <section class="pachinko-cabinet-stage" data-mood="normal" data-pattern="idle">
+        <span class="pachinko-side-neon" data-side="left" aria-hidden="true"></span>
+        <span class="pachinko-side-neon" data-side="right" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="0" data-color="off" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="1" data-color="off" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="2" data-color="off" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="3" data-color="off" aria-hidden="true"></span>
+        <img class="pachinko-cabinet-art" src="assets/visual/3d/pachinko_cabinet_3d.png" alt="沼パチンコ筐体" />
+        <section class="pachinko-lcd">
+          <span class="pachinko-aura" aria-hidden="true"></span>
+          <canvas class="pachinko-board-canvas" hidden></canvas>
+          <section class="pachinko-reels" hidden></section>
+          <output class="pachinko-fever-hud" hidden></output>
+          <output class="pachinko-cutin" hidden></output>
+          <section class="pachinko-frame-text">
+            <strong class="pachinko-headline">玉を弾く準備をしてください</strong>
+            <p class="pachinko-line">100発打ち出しでスタート入賞を狙え</p>
+          </section>
+        </section>
         <header class="pachinko-screen-bar">
           <span class="pachinko-progress" hidden></span>
-          <button type="button" class="btn pachinko-skip" data-variant="ghost" data-size="sm" data-action="skip" hidden>スキップ ⏭</button>
+          <nav class="pachinko-bar-actions">
+            <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="toggle-speed" data-fast="false">標準</button>
+            <button type="button" class="btn pachinko-skip" data-variant="ghost" data-size="sm" data-action="skip" hidden>スキップ ⏭</button>
+          </nav>
         </header>
-        <section class="pachinko-monitor">
-          <section class="pachinko-frame-text">玉を弾く準備をしてください。</section>
-        </section>
-        <button type="button" class="btn push-button-live" data-variant="danger" data-action="push" hidden>👇 PUSH！！</button>
+        <button type="button" class="push-button-live" data-action="push" hidden>
+          <svg class="push-ring-svg" viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="54"></circle>
+          </svg>
+          <strong>PUSH!!</strong>
+          <small>押せ！</small>
+        </button>
       </section>
       <section class="pachinko-controls"></section>
       <section class="pachinko-settlement"></section>
     </section>
+  </template>
+
+  <template class="tpl-pachinko-drum">
+    <figure class="pachinko-drum" data-state="idle">
+      <strong class="pachinko-glyph">7</strong>
+      <img class="pachinko-glyph-img" alt="" hidden />
+    </figure>
   </template>
 
   <template class="tpl-room-view">
