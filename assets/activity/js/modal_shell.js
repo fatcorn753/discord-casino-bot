@@ -31,6 +31,7 @@ export class CasinoModalShell {
 
     this.activeView = null;
     this._closeGuard = null;
+    this._onClose = null;
     this._toastTimer = null;
     this._deltaTimer = null;
     this._fxTimer = null;
@@ -61,6 +62,10 @@ export class CasinoModalShell {
 
   setCloseGuard(fn) {
     this._closeGuard = typeof fn === "function" ? fn : null;
+  }
+
+  setOnClose(fn) {
+    this._onClose = typeof fn === "function" ? fn : null;
   }
 
   triggerEffect(fxName, durationMs = 520) {
@@ -168,6 +173,9 @@ export class CasinoModalShell {
     this.clearToast();
     if (this.dialog.open) {
       this.dialog.close();
+    }
+    if (this._onClose) {
+      this._onClose();
     }
   }
 

@@ -28,13 +28,16 @@ export class BalanceView {
   }
 
   _startLoop() {
-    const startTs = performance.now();
+    let startTs = null;
     const tick = (ts) => {
       if (this._stopped || !this._card) {
         this._rafId = 0;
         return;
       }
-      const t = (ts - startTs) / 1000;
+      if (startTs === null) {
+        startTs = ts;
+      }
+      const t = Math.max(0, (ts - startTs) / 1000);
       const aimRx = this._hovered ? this._targetRx : 6 + Math.sin(t * 1.1) * 3.5;
       const aimRy = this._hovered ? this._targetRy : -10 + Math.cos(t * 0.8) * 5.5;
       const aimFlip = this._flipped ? 180 : 0;

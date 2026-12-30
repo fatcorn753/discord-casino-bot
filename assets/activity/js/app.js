@@ -88,6 +88,7 @@ class CasinoActivityApp {
       jpEl.hidden = false;
     }
     document.querySelector('[data-action="balance"]').addEventListener("click", () => this.openGame("balance"));
+    this.shell.setOnClose(() => this._refreshMe());
 
     this.api.addEventListener("rooms_list", (ev) => {
       this.rooms = (ev.detail && ev.detail.rooms) || [];
@@ -207,20 +208,50 @@ class CasinoActivityApp {
     }
   }
 
+  async _refreshMe() {
+    try {
+      const me = await this.api.get("/api/me");
+      this.me = me;
+      this.rooms = me.rooms || [];
+      this.shell.updateHud({
+        balance: me.balance,
+        debt: me.debt,
+        status: me.status,
+        name: me.user.name,
+      });
+      this._renderResumeBar();
+    } catch {
+      // モーダル閉じ後の再同期失敗は次回の更新時に回復する
+    }
+  }
+
   openGame(gameId, opts = {}) {
+    if (this.shell.activeView && typeof this.shell.activeView.destroy === "function") {
+      this.shell.activeView.destroy();
+    }
+    const viewOpts = { ...opts };
+    if (
+      !viewOpts.initialState &&
+      this.me &&
+      this.me.active_solo &&
+      this.me.active_solo.game === gameId &&
+      !this.me.active_solo.finished
+    ) {
+      viewOpts.initialState = this.me.active_solo;
+    }
     const uid = this.me ? this.me.user.id : "";
     const viewMap = {
       balance: () => new BalanceView(this.shell, this.api, this.config),
-      blackjack: () => new BlackjackView(this.shell, this.api, this.config, opts),
-      roulette: () => new RouletteView(this.shell, this.api, this.config, opts),
-      slot: () => new SlotView(this.shell, this.api, this.config, opts),
-      chinchiro: () => new ChinchiroView(this.shell, this.api, this.config, opts),
-      pachinko: () => new PachinkoView(this.shell, this.api, this.config, opts),
-      poker: () => new PokerView(this.shell, this.api, this.config, { ...opts, myUserId: uid }),
-      ecard: () => new ECardView(this.shell, this.api, this.config, { ...opts, myUserId: uid }),
-      kurofuda: () => new KurofudaView(this.shell, this.api, this.config, { ...opts, myUserId: uid }),
-      chinchiro_table: () => new ChinchiroTableView(this.shell, this.api, this.config, { ...opts, myUserId: uid }),
-      manhunt: () => new ManhuntView(this.shell, this.api, this.config, { ...opts, myUserId: uid }),
+      blackjack: () => new BlackjackView(this.shell, this.api, this.config, viewOpts),
+      roulette: () => new RouletteView(this.shell, this.api, this.config, viewOpts),
+      slot: () => new SlotView(this.shell, this.api, this.config, viewOpts),
+      chinchiro: () => new ChinchiroView(this.shell, this.api, this.config, viewOpts),
+      pachinko: () => new PachinkoView(this.shell, this.api, this.config, viewOpts),
+      poker: () => new PokerView(this.shell, this.api, this.config, { ...viewOpts, myUserId: uid }),
+      ecard: () => new ECardView(this.shell, this.api, this.config, { ...viewOpts, myUserId: uid }),
+      kurofuda: () => new KurofudaView(this.shell, this.api, this.config, { ...viewOpts, myUserId: uid }),
+      chinchiro_table: () => new ChinchiroTableView(this.shell, this.api, this.config, { ...viewOpts, myUserId: uid }),
+      manhunt: () => new ManhuntView(this.shell, this.api, this.config, { ...viewOpts, myUserId: uid }),
     };
     const factory = viewMap[gameId];
     if (!factory) {

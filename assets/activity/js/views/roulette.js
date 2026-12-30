@@ -125,47 +125,55 @@ export class RouletteView {
     }
     const startWheel = this.wheelAngle;
     const startBall = this.ballAngle;
-    const startedAt = performance.now();
+    let startedAt = null;
     let lastSector = -1;
 
     return new Promise((resolve) => {
       const step = (ts) => {
-        if (this._stopped) {
+        try {
+          if (this._stopped) {
+            this._rafId = 0;
+            resolve();
+            return;
+          }
+          if (startedAt === null) {
+            startedAt = ts;
+          }
+          const p = Math.max(0, Math.min(1, (ts - startedAt) / durationMs));
+          const easeWheel = 1 - (1 - p) ** 3.2;
+          const easeBall = 1 - (1 - p) ** 2.6;
+          const curWheel = startWheel + (targetWheelDeg - startWheel) * easeWheel;
+          const curBall = startBall + (targetBallDeg - startBall) * easeBall;
+
+          // 終盤にかけて外周マホガニートラック(0.435)からポケット中心(0.335)へバウンド着地
+          let rRatio = 0.435;
+          if (p > 0.62) {
+            const drop = (p - 0.62) / 0.38;
+            const baseR = 0.435 - (0.435 - 0.335) * Math.min(1, drop * 1.45);
+            const bounce = drop < 0.9 ? Math.abs(Math.sin(drop * Math.PI * 3)) * (1 - drop) * 0.036 : 0;
+            rRatio = baseR + bounce;
+          }
+
+          const sector = Math.floor(Math.abs(curBall - curWheel) / 14);
+          if (sector !== lastSector && p < 0.96) {
+            lastSector = sector;
+            this.shell.audio.playRouletteTick();
+          }
+
+          this._applyWheelState(curWheel, curBall, rRatio);
+
+          if (p >= 1) {
+            this.wheelAngle = targetWheelDeg;
+            this.ballAngle = targetBallDeg;
+            this._rafId = 0;
+            resolve();
+            return;
+          }
+          this._rafId = window.requestAnimationFrame(step);
+        } catch (_err) {
           this._rafId = 0;
           resolve();
-          return;
         }
-        const p = Math.min(1, (ts - startedAt) / durationMs);
-        const easeWheel = 1 - (1 - p) ** 3.2;
-        const easeBall = 1 - (1 - p) ** 2.6;
-        const curWheel = startWheel + (targetWheelDeg - startWheel) * easeWheel;
-        const curBall = startBall + (targetBallDeg - startBall) * easeBall;
-
-        // 終盤にかけて外周マホガニートラック(0.435)からポケット中心(0.335)へバウンド着地
-        let rRatio = 0.435;
-        if (p > 0.62) {
-          const drop = (p - 0.62) / 0.38;
-          const baseR = 0.435 - (0.435 - 0.335) * Math.min(1, drop * 1.45);
-          const bounce = drop < 0.9 ? Math.abs(Math.sin(drop * Math.PI * 3)) * (1 - drop) * 0.036 : 0;
-          rRatio = baseR + bounce;
-        }
-
-        const sector = Math.floor(Math.abs(curBall - curWheel) / 14);
-        if (sector !== lastSector && p < 0.96) {
-          lastSector = sector;
-          this.shell.audio.playRouletteTick();
-        }
-
-        this._applyWheelState(curWheel, curBall, rRatio);
-
-        if (p >= 1) {
-          this.wheelAngle = targetWheelDeg;
-          this.ballAngle = targetBallDeg;
-          this._rafId = 0;
-          resolve();
-          return;
-        }
-        this._rafId = window.requestAnimationFrame(step);
       };
       this._rafId = window.requestAnimationFrame(step);
     });

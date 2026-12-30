@@ -448,12 +448,15 @@ export function animateCounter(el, fromVal, toVal, { durationMs = 520, format = 
   }
   const token = String((Number(el.dataset.animToken) || 0) + 1);
   el.dataset.animToken = token;
-  const startedAt = performance.now();
+  let startedAt = null;
   const tick = (ts) => {
     if (el.dataset.animToken !== token) {
       return;
     }
-    const p = Math.min(1, (ts - startedAt) / durationMs);
+    if (startedAt === null) {
+      startedAt = ts;
+    }
+    const p = Math.max(0, Math.min(1, (ts - startedAt) / durationMs));
     const eased = 1 - (1 - p) ** 3;
     el.textContent = fmt(start + (end - start) * eased);
     if (p < 1) {

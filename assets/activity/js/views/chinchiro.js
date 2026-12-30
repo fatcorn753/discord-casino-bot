@@ -117,7 +117,7 @@ export class ChinchiroView {
       const { form } = this.shell.createBetControls({
         defaultBet: this.defaultBet,
         buttonLabel: "勝負開始（親が振る）",
-        onSubmit: (bet) => this._start(bet),
+        onSubmit: (bet, submitBtn) => this._start(bet, submitBtn),
       });
       controls.appendChild(form);
       return;
@@ -157,7 +157,7 @@ export class ChinchiroView {
     const { form } = this.shell.createBetControls({
       defaultBet: this.defaultBet,
       buttonLabel: "もう一度勝負",
-      onSubmit: (bet) => this._start(bet),
+      onSubmit: (bet, submitBtn) => this._start(bet, submitBtn),
     });
     controls.appendChild(form);
   }
@@ -166,11 +166,14 @@ export class ChinchiroView {
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
 
-  async _start(bet) {
+  async _start(bet, submitBtn = null) {
     if (this.busy) {
       return;
     }
     this.busy = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
+    }
     const dealerList = this.root.querySelector('[data-role="dealer-rolls"]');
     const playerList = this.root.querySelector('[data-role="player-rolls"]');
     dealerList.replaceChildren();
