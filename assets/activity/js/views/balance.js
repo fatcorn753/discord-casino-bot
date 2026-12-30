@@ -1,6 +1,8 @@
 /**
- * 帝愛ブラックカード（残高・純資産・戦績）モーダルビュー。
+ * 帝愛ブラックカード（残高・純資産・戦績・ホログラム光沢・カウントアップ）モーダルビュー。
  */
+import { animateCounter } from "../fx/casino_fx.js";
+
 export class BalanceView {
   constructor(shell, api, config) {
     this.shell = shell;
@@ -26,7 +28,12 @@ export class BalanceView {
       root.querySelector(".card-tier").textContent = `${c.tier_label}  /  ${c.tier_sub}`;
       root.querySelector(".card-name").textContent = c.name;
       root.querySelector(".card-sub").textContent = c.title_name || c.status_label;
-      root.querySelector(".imperial-balance").textContent = `${Number(c.balance).toLocaleString()} P`;
+      const serialEl = root.querySelector(".card-serial");
+      if (serialEl) {
+        const tail = String(c.user_id || c.name || "0000").slice(-4).padStart(4, "0");
+        serialEl.textContent = `TEIAI-VIP •••• •••• ${tail}`;
+      }
+      animateCounter(root.querySelector(".imperial-balance"), 0, c.balance, { durationMs: 680 });
       root.querySelector(".seized-stamp").hidden = !c.stamp_text;
 
       const badges = root.querySelector(".card-badges");
@@ -60,19 +67,29 @@ export class BalanceView {
       for (const [label, val] of items) {
         const dl = statTpl.content.firstElementChild.cloneNode(true);
         dl.querySelector("dt").textContent = label;
-        dl.querySelector("dd").textContent = val;
+        const dd = dl.querySelector("dd");
+        dd.textContent = val;
+        if (label === "通算損益") {
+          dd.dataset.sign = c.play.net_total > 0 ? "pos" : c.play.net_total < 0 ? "neg" : "zero";
+        }
         grid.appendChild(dl);
       }
 
       this._onMove = (ev) => {
         const rect = cardEl.getBoundingClientRect();
-        const rx = ((ev.clientY - rect.top) / rect.height - 0.5) * -10;
-        const ry = ((ev.clientX - rect.left) / rect.width - 0.5) * 12;
+        const nx = (ev.clientX - rect.left) / rect.width;
+        const ny = (ev.clientY - rect.top) / rect.height;
+        const rx = (ny - 0.5) * -10;
+        const ry = (nx - 0.5) * 12;
         cardEl.style.transform = `rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg)`;
+        cardEl.style.setProperty("--mx", `${(nx * 100).toFixed(1)}%`);
+        cardEl.style.setProperty("--my", `${(ny * 100).toFixed(1)}%`);
       };
       cardEl.addEventListener("pointermove", this._onMove);
       cardEl.addEventListener("pointerleave", () => {
         cardEl.style.transform = "rotateX(0deg) rotateY(0deg)";
+        cardEl.style.setProperty("--mx", "30%");
+        cardEl.style.setProperty("--my", "22%");
       });
       this.shell.updateHud({ balance: c.balance, debt: c.debt, status: c.display_status });
     } catch (err) {

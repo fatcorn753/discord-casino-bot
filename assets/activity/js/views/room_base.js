@@ -212,22 +212,23 @@ export class BaseRoomView {
     const el = tpl.content.firstElementChild.cloneNode(true);
     if (!card || card.rank === "?") {
       el.dataset.hidden = "true";
-      el.querySelector("img").hidden = true;
-      el.querySelector("strong").textContent = "?";
       return el;
     }
     if (card.suit === "♥" || card.suit === "♦") {
       el.dataset.color = "red";
     }
-    const img = el.querySelector("img");
     const icon = this.config.suitIcons[card.suit];
-    if (icon) {
-      img.src = icon;
-      img.alt = card.suit;
-    } else {
-      img.hidden = true;
+    for (const rankEl of el.querySelectorAll(".corner-rank")) {
+      rankEl.textContent = card.rank;
     }
-    el.querySelector("strong").textContent = card.rank;
+    for (const imgEl of el.querySelectorAll(".corner-suit, .card-center-suit")) {
+      if (icon) {
+        imgEl.src = icon;
+        imgEl.alt = card.suit;
+      } else {
+        imgEl.hidden = true;
+      }
+    }
     return el;
   }
 

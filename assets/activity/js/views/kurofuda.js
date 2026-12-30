@@ -64,10 +64,14 @@ export class KurofudaView extends BaseRoomView {
 
   paintRoom(container, room) {
     const s = room.state;
+    const stage = document.createElement("section");
+    stage.setAttribute("class", "game-stage");
+    stage.dataset.stage = "kurofuda";
+
     const head = document.createElement("span");
     head.setAttribute("class", "hand-label");
     head.textContent = `T${s.turn} ｜ 山札残り ${s.deck_count} 枚 ｜ ${s.status_line || this.config.stageLabels[s.stage]}`;
-    container.appendChild(head);
+    stage.appendChild(head);
 
     const seatsGrid = document.createElement("section");
     seatsGrid.setAttribute("class", "poker-seats");
@@ -77,13 +81,21 @@ export class KurofudaView extends BaseRoomView {
       box.dataset.active = String(seat.uid === s.active_uid && s.stage === "playing");
       box.dataset.folded = String(!seat.alive);
       const nm = document.createElement("strong");
-      nm.textContent = `${seat.name}${seat.protected ? " 🛡" : ""}${seat.alive ? "" : " (脱落)"}`;
+      nm.setAttribute("class", "seat-name-row");
+      nm.textContent = `${seat.name}${seat.alive ? "" : " (脱落)"}`;
+      if (seat.protected) {
+        const shield = document.createElement("img");
+        shield.src = "assets/visual/shield_iron.png";
+        shield.alt = "守護中";
+        shield.setAttribute("class", "seat-shield-icon");
+        nm.appendChild(shield);
+      }
       const disc = document.createElement("small");
       disc.textContent = `捨札: ${(seat.discards || []).map((r) => this._cardDef(s, r).name).join(" / ") || "なし"}`;
       box.append(nm, disc);
       seatsGrid.appendChild(box);
     }
-    container.appendChild(seatsGrid);
+    stage.appendChild(seatsGrid);
 
     const mySeat = (s.seats || []).find((x) => x.uid === this.myUserId);
     const isMyTurn = s.stage === "playing" && s.active_uid === this.myUserId;
@@ -102,8 +114,9 @@ export class KurofudaView extends BaseRoomView {
           ),
         );
       });
-      container.appendChild(handBox);
+      stage.appendChild(handBox);
     }
+    container.appendChild(stage);
 
     if (isMyTurn && s.phase === "target_pick") {
       const nav = this.makeNavBar();

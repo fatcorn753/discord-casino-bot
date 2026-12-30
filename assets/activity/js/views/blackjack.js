@@ -21,33 +21,43 @@ export class BlackjackView {
     this._paint();
   }
 
-  _renderCard(card) {
+  _renderCard(card, dealIdx = 0, { flipReveal = false } = {}) {
     const tpl = document.querySelector("template.tpl-playing-card");
     const el = tpl.content.firstElementChild.cloneNode(true);
+    el.style.setProperty("--deal-idx", String(dealIdx));
+    if (flipReveal) {
+      el.dataset.flip = "true";
+    }
     if (card.rank === "?") {
       el.dataset.hidden = "true";
-      el.querySelector("img").hidden = true;
-      el.querySelector("strong").textContent = "?";
       return el;
     }
     if (card.suit === "♥" || card.suit === "♦") {
       el.dataset.color = "red";
     }
-    const img = el.querySelector("img");
     const icon = this.config.suitIcons[card.suit];
-    if (icon) {
-      img.src = icon;
-      img.alt = card.suit;
-    } else {
-      img.hidden = true;
+    for (const rankEl of el.querySelectorAll(".corner-rank")) {
+      rankEl.textContent = card.rank;
     }
-    el.querySelector("strong").textContent = card.rank;
+    for (const imgEl of el.querySelectorAll(".corner-suit, .card-center-suit")) {
+      if (icon) {
+        imgEl.src = icon;
+        imgEl.alt = card.suit;
+      } else {
+        imgEl.hidden = true;
+      }
+    }
     return el;
   }
 
   _paint() {
     const dealerHand = this.root.querySelector('[data-role="dealer"]');
     const playerHand = this.root.querySelector('[data-role="player"]');
+    const dealerScore = this.root.querySelector(".dealer-score");
+    const playerScore = this.root.querySelector(".player-score");
+    const potBox = this.root.querySelector(".table-chip-pot");
+    const doubleStack = potBox.querySelector('[data-stack="double"]');
+    const potLabel = potBox.querySelector(".pot-label");
     const actionsEl = this.root.querySelector(".bj-actions");
     const settleEl = this.root.querySelector(".bj-settlement");
     dealerHand.replaceChildren();
@@ -56,8 +66,11 @@ export class BlackjackView {
     settleEl.replaceChildren();
 
     if (!this.state) {
-      this.root.querySelector(".dealer-score").textContent = "—";
-      this.root.querySelector(".player-score").textContent = "—";
+      dealerScore.textContent = "—";
+      playerScore.textContent = "—";
+      delete dealerScore.dataset.tone;
+      delete playerScore.dataset.tone;
+      potBox.hidden = true;
       const { form } = this.shell.createBetControls({
         defaultBet: this.defaultBet,
         buttonLabel: "ディールする",
@@ -70,16 +83,28 @@ export class BlackjackView {
     if (this.state.skin && this.state.skin.palette_key) {
       this.shell.setSkin(this.state.skin.palette_key);
     }
-    this.root.querySelector(".dealer-score").textContent = this.state.finished
+    potBox.hidden = false;
+    doubleStack.hidden = !this.state.doubled;
+    potLabel.textContent = `${Number(this.state.bet || this.defaultBet).toLocaleString()} P`;
+
+    dealerScore.textContent = this.state.finished
       ? String(this.state.dealer_value)
       : `${this.state.dealer_value}+?`;
-    this.root.querySelector(".player-score").textContent = String(this.state.player_value);
-    for (const c of this.state.dealer) {
-      dealerHand.appendChild(this._renderCard(c));
-    }
-    for (const c of this.state.player) {
-      playerHand.appendChild(this._renderCard(c));
-    }
+    playerScore.textContent = String(this.state.player_value);
+    playerScore.dataset.tone =
+      this.state.outcome === "blackjack" || this.state.player_value === 21
+        ? "gold"
+        : this.state.outcome === "bust"
+          ? "danger"
+          : "";
+    dealerScore.dataset.tone = this.state.finished && this.state.dealer_value > 21 ? "danger" : "";
+
+    this.state.dealer.forEach((c, idx) => {
+      dealerHand.appendChild(this._renderCard(c, idx, { flipReveal: Boolean(this.state.finished && idx === 1) }));
+    });
+    this.state.player.forEach((c, idx) => {
+      playerHand.appendChild(this._renderCard(c, idx + 1));
+    });
 
     if (!this.state.finished) {
       const bar = document.createElement("nav");
@@ -128,6 +153,7 @@ export class BlackjackView {
     try {
       this.state = await this.api.post("/api/solo/blackjack/start", { bet });
       this.defaultBet = bet;
+      this.shell.audio.playCard();
       this.shell.clearToast();
       started = true;
     } catch (err) {
@@ -148,6 +174,7 @@ export class BlackjackView {
     this._paint();
     try {
       this.state = await this.api.post(`/api/solo/blackjack/${kind}`, {});
+      this.shell.audio.playCard();
     } catch (err) {
       this.shell.showToast(err.message, "error");
     } finally {

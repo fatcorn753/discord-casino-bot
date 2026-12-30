@@ -44,29 +44,34 @@ export class ManhuntView extends BaseRoomView {
 
   paintRoom(container, room) {
     const s = room.state;
+    const stage = document.createElement("section");
+    stage.setAttribute("class", "game-stage");
+    stage.dataset.stage = "manhunt";
+
     const roleLabel = s.my_role === "guard" ? "🕶️ 黒服" : s.my_role === "hider" ? "🎭 潜伏者" : "観戦";
     const head = document.createElement("span");
     head.setAttribute("class", "hand-label");
     head.textContent = `${roleLabel} ｜ T${s.turn}/${s.max_turns} ｜ 倍率 ${s.bet_rate}x ｜ 残時間 ${s.guard_clock}秒`;
-    container.appendChild(head);
+    stage.appendChild(head);
 
     const statusP = document.createElement("p");
     statusP.textContent = s.status_line || this.config.stageLabels[s.stage] || s.stage;
-    container.appendChild(statusP);
+    stage.appendChild(statusP);
 
     if (s.stage === "playing" || s.stage === "awaiting_hider" || s.stage === "done") {
       const ammoRow = document.createElement("section");
       ammoRow.setAttribute("class", "ammo-row");
       const ammoLbl = document.createElement("small");
-      ammoLbl.textContent = `残弾 ${s.bullets_left}:`;
+      ammoLbl.textContent = `残弾 ${s.bullets_left}/2:`;
       ammoRow.appendChild(ammoLbl);
-      for (let i = 0; i < s.bullets_left; i += 1) {
+      for (let i = 0; i < 2; i += 1) {
         const b = document.createElement("img");
         b.src = "assets/visual/bullet_brass.png";
-        b.alt = "弾丸";
+        b.alt = i < s.bullets_left ? "残弾" : "使用済み";
+        b.dataset.spent = String(i >= s.bullets_left);
         ammoRow.appendChild(b);
       }
-      container.appendChild(ammoRow);
+      stage.appendChild(ammoRow);
 
       const grid = document.createElement("section");
       grid.setAttribute("class", "manhunt-grid");
@@ -92,6 +97,7 @@ export class ManhuntView extends BaseRoomView {
           btn.dataset.isHider = String(Boolean(secret && secret.hider_unit === uid));
           btn.textContent = uid;
           const canShoot = s.my_role === "guard" && s.phase === "guard" && s.stage === "playing" && s.bullets_left > 0;
+          btn.dataset.targetable = String(canShoot);
           btn.disabled = !canShoot;
           btn.addEventListener("click", () => this.sendAction({ action: "shoot", unit_id: uid }));
           chips.appendChild(btn);
@@ -105,15 +111,16 @@ export class ManhuntView extends BaseRoomView {
         }
         grid.appendChild(node);
       }
-      container.appendChild(grid);
+      stage.appendChild(grid);
 
       if (secret) {
         const note = document.createElement("span");
         note.setAttribute("class", "hand-label");
         note.textContent = `秘匿情報: あなた=${secret.hider_unit}（${secret.hider_room}） / バースト累計=${secret.hider_bursts} / 戦利点=${secret.hider_reward_score}`;
-        container.appendChild(note);
+        stage.appendChild(note);
       }
     }
+    container.appendChild(stage);
 
     const bar = this.makeNavBar();
     if (s.stage === "lobby" && s.host_id === this.myUserId) {

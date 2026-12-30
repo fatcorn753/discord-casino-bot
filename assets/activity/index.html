@@ -136,8 +136,15 @@
 
   <template class="tpl-playing-card">
     <article class="playing-card">
-      <img alt="" />
-      <strong></strong>
+      <span class="card-corner" data-pos="tl">
+        <strong class="corner-rank"></strong>
+        <img class="corner-suit" alt="" />
+      </span>
+      <img class="card-center-suit" alt="" />
+      <span class="card-corner" data-pos="br">
+        <strong class="corner-rank"></strong>
+        <img class="corner-suit" alt="" />
+      </span>
     </article>
   </template>
 
@@ -181,6 +188,8 @@
     <section class="balance-view">
       <figure class="balance-card-wrap">
         <article class="imperial-card">
+          <span class="card-glare" aria-hidden="true"></span>
+          <img class="card-watermark" src="assets/visual/crest_teiai.png" alt="" aria-hidden="true" />
           <section class="card-top-row">
             <span class="card-tier"></span>
             <img src="assets/visual/3d/ic_chip_gold_3d.png" alt="IC チップ" />
@@ -191,6 +200,7 @@
             <p class="card-sub"></p>
           </header>
           <output class="imperial-balance">0 P</output>
+          <small class="card-serial">TEIAI-UNDERGROUND-0000</small>
           <section class="card-badges"></section>
         </article>
       </figure>
@@ -208,9 +218,27 @@
   <template class="tpl-bj-view">
     <section class="bj-view">
       <section class="game-stage" data-stage="blackjack">
+        <svg class="bj-table-arc" viewBox="0 0 600 90" aria-hidden="true">
+          <defs>
+            <path class="bj-arc-path" d="M 55 72 Q 300 6 545 72"></path>
+          </defs>
+          <text text-anchor="middle" x="300" y="34">BLACKJACK PAYS 3 TO 2</text>
+          <text class="bj-arc-sub" text-anchor="middle" x="300" y="54">DEALER STANDS ON 17 • CREDIT DOUBLE AVAILABLE</text>
+        </svg>
         <section class="hand-zone">
           <span class="hand-label">ディーラー <strong class="dealer-score">?</strong></span>
           <section class="card-hand" data-role="dealer"></section>
+        </section>
+        <section class="table-chip-pot" hidden>
+          <section class="chip-stack" data-stack="base">
+            <img src="assets/visual/3d/chip_gold_3d.png" alt="" />
+            <img src="assets/visual/3d/chip_crimson_3d.png" alt="" />
+          </section>
+          <section class="chip-stack" data-stack="double" hidden>
+            <img src="assets/visual/3d/chip_gold_3d.png" alt="" />
+            <img src="assets/visual/3d/chip_obsidian_3d.png" alt="" />
+          </section>
+          <strong class="pot-label">0 P</strong>
         </section>
         <section class="hand-zone">
           <span class="hand-label">あなた <strong class="player-score">0</strong></span>
@@ -227,10 +255,12 @@
       <section class="roulette-layout">
         <figure>
           <section class="wheel-box">
+            <span class="wheel-pointer" aria-hidden="true"></span>
             <img class="wheel-disc" src="assets/visual/3d/roulette_wheel_3d.png" alt="ルーレット盤" />
             <img class="wheel-ball" src="assets/visual/3d/roulette_ball_3d.png" alt="ルーレット球" />
           </section>
           <figcaption class="wheel-result-pill">賭け方を選んでスピン</figcaption>
+          <ul class="roulette-history" aria-label="直近の出目履歴"></ul>
         </figure>
         <section>
           <nav class="roulette-bets" aria-label="賭け方"></nav>

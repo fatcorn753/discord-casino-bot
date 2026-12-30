@@ -59,9 +59,12 @@ export class PokerView extends BaseRoomView {
     stage.dataset.stage = "poker";
 
     const info = document.createElement("span");
-    info.setAttribute("class", "hand-label");
+    info.setAttribute("class", "hand-label poker-pot-label");
+    const potChip = document.createElement("img");
+    potChip.src = "assets/visual/3d/chip_gold_3d.png";
+    potChip.alt = "";
     const st = s.street_label || this.config.stageLabels[s.phase] || s.phase;
-    info.textContent = `第${s.hand_num || 0}/${s.total_hands}局 ｜ ${st} ｜ ポット: ${Number(s.pot).toLocaleString()} P`;
+    info.append(potChip, document.createTextNode(`第${s.hand_num || 0}/${s.total_hands}局 ｜ ${st} ｜ ポット: ${Number(s.pot).toLocaleString()} P`));
     stage.appendChild(info);
 
     const boardZone = document.createElement("section");

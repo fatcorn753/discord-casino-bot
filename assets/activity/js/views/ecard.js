@@ -81,7 +81,8 @@ export class ECardView extends BaseRoomView {
     stage.appendChild(head);
 
     if (s.quote) {
-      const q = document.createElement("p");
+      const q = document.createElement("blockquote");
+      q.setAttribute("class", "ecard-quote");
       q.textContent = s.quote;
       stage.appendChild(q);
     }
@@ -89,18 +90,49 @@ export class ECardView extends BaseRoomView {
     if (s.stage === "playing") {
       const clash = document.createElement("section");
       clash.setAttribute("class", "ecard-clash");
-      const empInfo = document.createElement("article");
-      empInfo.textContent = `皇帝側: ${s.emperor_name}（👑×${s.emp_has_trump ? 1 : 0} / 👤×${s.emp_citizens}） ${s.emp_locked ? "【伏せ済み】" : ""}`;
+
+      const buildSide = (title, hasTrump, citizens, locked) => {
+        const panel = document.createElement("article");
+        panel.setAttribute("class", "ecard-side-panel");
+        const nm = document.createElement("strong");
+        nm.textContent = title;
+        const counts = document.createElement("small");
+        counts.textContent = `切札×${hasTrump ? 1 : 0} / 市民×${citizens}`;
+        const slot = document.createElement("section");
+        slot.setAttribute("class", "ecard-card-slot");
+        slot.dataset.locked = String(Boolean(locked));
+        if (locked) {
+          const back = document.createElement("img");
+          back.src = "assets/visual/card_back_luxury.png";
+          back.alt = "伏せ札";
+          slot.appendChild(back);
+        } else {
+          slot.textContent = "選択中…";
+        }
+        panel.append(nm, counts, slot);
+        return panel;
+      };
+
+      const empInfo = buildSide(`皇帝側: ${s.emperor_name}`, s.emp_has_trump, s.emp_citizens, s.emp_locked);
       const vs = document.createElement("strong");
+      vs.setAttribute("class", "ecard-vs-badge");
       vs.textContent = "VS";
-      const slvInfo = document.createElement("article");
-      slvInfo.textContent = `奴隷側: ${s.slave_name}（⛓️×${s.slv_has_trump ? 1 : 0} / 👤×${s.slv_citizens}） ${s.slv_locked ? "【伏せ済み】" : ""}`;
+      const slvInfo = buildSide(`奴隷側: ${s.slave_name}`, s.slv_has_trump, s.slv_citizens, s.slv_locked);
       clash.append(empInfo, vs, slvInfo);
       stage.appendChild(clash);
 
       if (s.watch_peek) {
         const peekName = this.config.ecardLabels[s.watch_peek].name;
-        this.shell.showToast(`⌚ 利根川の時計: 皇帝側の伏せ札は「${peekName}」`, "win", 6000);
+        const watchBanner = document.createElement("aside");
+        watchBanner.setAttribute("class", "ecard-watch-banner");
+        const wImg = document.createElement("img");
+        wImg.src = "assets/visual/watch_tonegawa.png";
+        wImg.alt = "利根川の時計";
+        const wTxt = document.createElement("strong");
+        wTxt.textContent = `利根川の時計: 皇帝側の伏せ札は「${peekName}」`;
+        watchBanner.append(wImg, wTxt);
+        stage.appendChild(watchBanner);
+        this.shell.showToast(`利根川の時計: 皇帝側の伏せ札は「${peekName}」`, "win", 6000);
       }
 
       if (s.my_side) {
