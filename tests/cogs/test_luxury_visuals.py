@@ -39,12 +39,10 @@ from services.economy import BalanceCard
 from tests.fakes import as_interaction, invoke
 from tests.support import make_economy_cog, make_test_bot
 
-_JPEG_SIG = b"\xff\xd8\xff"
 
-
-def _assert_valid_jpeg(data: bytes, expected_size: tuple[int, int]) -> None:
-    assert data.startswith(_JPEG_SIG)
-    assert len(data) < 300_000, f"JPEG 容量が上限超過しています: {len(data)} bytes"
+def _assert_valid_webp(data: bytes, expected_size: tuple[int, int], *, max_bytes: int = 90_000) -> None:
+    assert data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    assert len(data) < max_bytes, f"WebP 容量が上限超過しています: {len(data)} bytes"
     img = Image.open(io.BytesIO(data))
     assert img.size == expected_size
     stddev = ImageStat.Stat(img.convert("RGB")).stddev
@@ -114,9 +112,9 @@ def test_render_balance_card_all_statuses(
     status: str, color_id: str | None, debt: int, frozen: bool, name: str
 ) -> None:
     card = _sample_card(status, debt=debt, color_id=color_id, frozen=frozen)
-    _assert_valid_jpeg(render_balance_card(card, name), (960, 560))
-    _assert_valid_jpeg(
-        render_balance_card(card, name, avatar_bytes=_tiny_avatar_png(), trust_exit_fee=5_000), (960, 560)
+    _assert_valid_webp(render_balance_card(card, name), (800, 467))
+    _assert_valid_webp(
+        render_balance_card(card, name, avatar_bytes=_tiny_avatar_png(), trust_exit_fee=5_000), (800, 467)
     )
 
 
@@ -140,9 +138,9 @@ def test_balance_command_attaches_card_image(tmp_path) -> None:
         edit_original_response=_noop,
     )
     asyncio.run(invoke(EconomyCog.balance, cog, as_interaction(it)))
-    assert sent[0]["embed"].image.url == "attachment://balance_card.jpg"
+    assert sent[0]["embed"].image.url == "attachment://balance_card.webp"
     assert isinstance(sent[0]["file"], discord.File)
-    assert sent[0]["file"].filename == "balance_card.jpg"
+    assert sent[0]["file"].filename == "balance_card.webp"
 
 
 def test_ui_attach_embed_image_and_safe_edit_attachments() -> None:
@@ -166,11 +164,11 @@ def test_ui_attach_embed_image_and_safe_edit_attachments() -> None:
 
 
 def test_all_casino_visual_renderers() -> None:
-    _assert_valid_jpeg(
+    _assert_valid_webp(
         render_blackjack_table([("A", "♠"), ("9", "♥")], [("10", "♦"), ("8", "♣")], 1_000, reveal_dealer=False),
-        (960, 540),
+        (800, 450),
     )
-    _assert_valid_jpeg(
+    _assert_valid_webp(
         render_blackjack_table(
             [("K", "♣"), ("8", "♦")],
             [("A", "♠"), ("Q", "♥")],
@@ -180,7 +178,7 @@ def test_all_casino_visual_renderers() -> None:
             outcome="blackjack",
             net=3_000,
         ),
-        (960, 540),
+        (800, 450),
     )
 
     seats_poker = [
@@ -197,11 +195,11 @@ def test_all_casino_visual_renderers() -> None:
             "hand_label": "ワンペア",
         },
     ]
-    _assert_valid_jpeg(
+    _assert_valid_webp(
         render_poker_table([(14, 2), (10, 0), (2, 1)], 400, "フロップ", seats_poker, showdown=True, winners=[2]),
-        (960, 560),
+        (800, 467),
     )
-    _assert_valid_jpeg(
+    _assert_valid_webp(
         render_poker_hand(
             [(14, 0), (13, 0)],
             [(12, 0), (11, 0), (10, 0)],
@@ -216,10 +214,10 @@ def test_all_casino_visual_renderers() -> None:
 
     names = {1: "アリス", 2: "ボブ", 3: "キャロル"}
     kgame = kf.KurofudaGame([1, 2, 3], names=names, rng=random.Random(1))
-    _assert_valid_jpeg(render_kurofuda_board(kgame, names, 500), (960, 560))
-    _assert_valid_jpeg(render_kurofuda_hand(kgame, names, 1, 500), (860, 440))
+    _assert_valid_webp(render_kurofuda_board(kgame, names, 500), (800, 467))
+    _assert_valid_webp(render_kurofuda_hand(kgame, names, 1, 500), (800, 409))
 
-    _assert_valid_jpeg(
+    _assert_valid_webp(
         render_ecard_table(
             header="利根川AI戦",
             turn=1,
@@ -236,9 +234,9 @@ def test_all_casino_visual_renderers() -> None:
             show_watch=True,
             watch_used=False,
         ),
-        (960, 540),
+        (800, 450),
     )
-    _assert_valid_jpeg(
+    _assert_valid_webp(
         render_ecard_table(
             header="対人戦",
             turn=2,
@@ -255,12 +253,12 @@ def test_all_casino_visual_renderers() -> None:
             slv_card=ecard.SLAVE,
             banner="下剋上",
         ),
-        (960, 540),
+        (800, 450),
     )
 
     for skin_id in (None, "skin_gold_dice", "skin_glass_dice", "skin_kuro"):
         sk = skins.SKINS[skin_id] if skin_id else None
-        _assert_valid_jpeg(
+        _assert_valid_webp(
             render_chinchiro_solo(
                 [((2, 2, 5), ch.classify((2, 2, 5)))],
                 [((1, 1, 1), ch.classify((1, 1, 1)))],
@@ -269,21 +267,21 @@ def test_all_casino_visual_renderers() -> None:
                 net=2500,
                 skin=sk,
             ),
-            (960, 520),
+            (800, 433),
         )
-    _assert_valid_jpeg(
+    _assert_valid_webp(
         render_chinchiro_table(
             1000,
             [{"name": "A", "dice": (4, 5, 6), "hand_name": "シゴロ", "best": True, "net": 980}],
             last_dice=(4, 5, 6),
             jackpot_line="JACKPOT!",
         ),
-        (960, 560),
+        (800, 467),
     )
 
     grid = ("7️⃣", "7️⃣", "7️⃣", "🍒", "🍋", "🍇", "🔔", "💎", "🍒")
-    _assert_valid_jpeg(render_slot_machine(grid, stopped_cols=1, bet=100), (960, 540))
-    _assert_valid_jpeg(
+    _assert_valid_webp(render_slot_machine(grid, stopped_cols=1, bet=100), (800, 450))
+    _assert_valid_webp(
         render_slot_machine(
             grid,
             stopped_cols=3,
@@ -293,23 +291,23 @@ def test_all_casino_visual_renderers() -> None:
             winning_lines=[slot.LINES[0][1]],
             jackpot=True,
         ),
-        (960, 540),
+        (800, 450),
     )
-    _assert_valid_jpeg(render_roulette_wheel("赤", 100), (960, 540))
-    _assert_valid_jpeg(render_roulette_wheel("赤", 100, result=1, won=True, net=100), (960, 540))
+    _assert_valid_webp(render_roulette_wheel("赤", 100), (800, 450))
+    _assert_valid_webp(render_roulette_wheel("赤", 100, result=1, won=True, net=100), (800, 450))
 
     for sk_id in (None, "skin_vip", "skin_numa", "skin_dopagaki", "skin_gaishutsu_pachinko"):
         sk = skins.SKINS[sk_id] if sk_id else None
         for stage in ("launch", "push", "result"):
-            _assert_valid_jpeg(
+            _assert_valid_webp(
                 render_pachinko_cabinet(stage=stage, bet=500, top_mult=30, chains=3, net=15000, skin=sk),
-                (960, 540),
+                (800, 450),
             )
 
     mgame = manhunt.ManhuntGame(random.Random(3))
     mgame.resolve_moves(manhunt.MOVE_STAY, random.Random(4))
-    _assert_valid_jpeg(render_manhunt_board(mgame, bet=1000, hider_unit=None), (960, 540))
-    _assert_valid_jpeg(render_manhunt_board(mgame, bet=1000, hider_unit=mgame.hider_unit), (960, 540))
+    _assert_valid_webp(render_manhunt_board(mgame, bet=1000, hider_unit=None), (800, 450))
+    _assert_valid_webp(render_manhunt_board(mgame, bet=1000, hider_unit=mgame.hider_unit), (800, 450))
 
 
 def test_kurofuda_public_board_does_not_leak_private_hands() -> None:
@@ -363,12 +361,12 @@ def test_blackjack_dealer_frame_payloads_do_not_leak_result() -> None:
         desc = emb.description or ""
         assert all(word not in desc for word in ("損益", "勝ち", "負け"))
         raw = _file_bytes(file)
-        _assert_valid_jpeg(raw, (960, 540))
+        _assert_valid_webp(raw, (800, 450))
         frame_bytes.append(raw)
 
     _, final_file = view.final_payload()
     final_bytes = _file_bytes(final_file)
-    _assert_valid_jpeg(final_bytes, (960, 540))
+    _assert_valid_webp(final_bytes, (800, 450))
     assert len({*frame_bytes, final_bytes}) == 4
 
 
@@ -396,7 +394,7 @@ def test_poker_runout_payloads_do_not_leak_river_or_winner() -> None:
         assert len(first_payloads) == 3
         first_bytes = [_file_bytes(f) for _, f in first_payloads]
         for raw in first_bytes:
-            _assert_valid_jpeg(raw, (960, 560))
+            _assert_valid_webp(raw, (800, 467))
 
         orig = table.hand.board[4]
         table.hand.board[4] = (2, 3) if orig != (2, 3) else (14, 0)
@@ -438,7 +436,7 @@ def test_edits_without_image_clear_the_previous_attachment() -> None:
 
 
 def test_game_frames_never_leave_a_stale_image(monkeypatch) -> None:
-    """ルーレットは全コマに画像があり、パチンコは画像のないコマで必ず前の画像を消す。"""
+    """ルーレットは全コマで画像を維持しつつ途中再送をせず、パチンコも全コマで筐体画像を維持する。"""
     monkeypatch.setattr(simple, "STEP", 0)
     monkeypatch.setattr(pachinko, "STEP", 0)
     monkeypatch.setattr(pachinko, "PUSH_SECONDS", 0)
@@ -449,17 +447,19 @@ def test_game_frames_never_leave_a_stale_image(monkeypatch) -> None:
     wheel: list[tuple[discord.Embed, bool]] = []
     asyncio.run(simple.play_roulette(_recording_interaction(wheel), deps, 100, "red"))
     assert len(wheel) == 4
-    assert all(emb.image.url == "attachment://roulette.jpg" and touched for emb, touched in wheel)
+    assert all(emb.image.url == "attachment://roulette.webp" for emb, _ in wheel)
+    assert [touched for _, touched in wheel] == [True, False, False, True]
 
     for _ in range(5):
         shots: list[tuple[discord.Embed, bool]] = []
         asyncio.run(pachinko.play_pachinko(_recording_interaction(shots), deps, 100))
         assert len(shots) >= 2
-        assert all(touched for _, touched in shots)
+        assert all(emb.image.url == "attachment://pachinko.webp" for emb, _ in shots)
+        assert shots[0][1] and shots[-1][1]
 
 
 def test_chinchiro_keeps_the_board_image_while_rolling(monkeypatch) -> None:
-    """チンチロは、振っている間のコマにも盤面の画像を付ける。"""
+    """チンチロは、振っている間は再送せず盤面画像を維持し、確定時だけ画像を差し替える。"""
     monkeypatch.setattr(chinchiro, "STEP", 0)
     bot = make_test_bot()
     bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
@@ -475,4 +475,40 @@ def test_chinchiro_keeps_the_board_image_while_rolling(monkeypatch) -> None:
 
     asyncio.run(_run())
     assert len(shots) == 2
-    assert all(emb.image.url == "attachment://chinchiro.jpg" and touched for emb, touched in shots)
+    assert all(emb.image.url == "attachment://chinchiro.webp" for emb, _ in shots)
+    assert [touched for _, touched in shots] == [False, True]
+
+
+def test_blackjack_stand_frame0_reuses_existing_image() -> None:
+    """BJ スタンド直後の 1 コマ目は既存盤面画像を再アップロードせず維持する。"""
+    bot = make_test_bot()
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
+    ctx = begin_context(deps, 10, 1, "P1", 1_000, "ブラックジャック")
+    assert not isinstance(ctx, BeginFailure)
+    game = bj_rules.Game(random.Random(1))
+    game.player = [("10", "♠"), ("9", "♠")]
+    game.dealer = [("2", "♥"), ("3", "♥"), ("10", "♦"), ("4", "♣")]
+    view = blackjack.BlackjackView(ctx, as_interaction(SimpleNamespace()), game)
+
+    payloads = view.dealer_frame_payloads(keep_first=True)
+    assert len(payloads) == 3
+    assert payloads[0][0].image.url == "attachment://blackjack_table.webp"
+    assert payloads[0][1] is None
+    for _, file in payloads[1:]:
+        _assert_valid_webp(_file_bytes(file), (800, 450))
+
+
+def test_roulette_animated_spin_returns_multi_frame_webp() -> None:
+    """ルーレット回転時は 12 コマの軽量 Animated WebP を返す。"""
+    data = render_roulette_wheel("赤", 1_000, animated=True)
+    _assert_valid_webp(data, (800, 450), max_bytes=160_000)
+    img = Image.open(io.BytesIO(data))
+    assert getattr(img, "n_frames", 1) == 12
+
+
+def test_ui_keep_embed_image_sets_attachment_url() -> None:
+    emb = ui.embed("x")
+    out = ui.keep_embed_image(emb, "sample.webp")
+    assert out is emb
+    assert emb.image.url == "attachment://sample.webp"
