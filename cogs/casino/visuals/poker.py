@@ -11,8 +11,9 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
     load_sprite,
+    load_stage,
     luxury_backdrop,
     mincho,
     normalize_suit,
@@ -135,10 +136,14 @@ def render_poker_table(
     draw_luxury_frame(img, p, margin=12, watermark_opacity=0.0, corner_size=48)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # マホガニー＆真鍮の楕円テーブル
-    draw.ellipse((66, 144, _TW - 66, _TH - 122), fill=(52, 26, 18, 255), outline=(*p.gold, 210), width=4)
-    draw.ellipse((84, 162, _TW - 84, _TH - 140), fill=(16, 72, 54, 255), outline=(*p.gold, 130), width=2)
-    draw.ellipse((98, 176, _TW - 98, _TH - 154), outline=(*p.gold, 70), width=1)
+    # 3D PBR マホガニー＆ベルベット楕円テーブル（欠損時はフラット楕円へフォールバック）
+    table_3d = load_stage("3d/poker_table_3d.png", (_TW, _TH))
+    if table_3d is not None:
+        img.alpha_composite(table_3d, (0, 0))
+    else:
+        draw.ellipse((66, 144, _TW - 66, _TH - 122), fill=(52, 26, 18, 255), outline=(*p.gold, 210), width=4)
+        draw.ellipse((84, 162, _TW - 84, _TH - 140), fill=(16, 72, 54, 255), outline=(*p.gold, 130), width=2)
+        draw.ellipse((98, 176, _TW - 98, _TH - 154), outline=(*p.gold, 70), width=1)
 
     # 上部タイトル（小）
     title_txt = f"TEXAS HOLD'EM  •  {hand_tag}  •  {street_label}" if hand_tag else f"TEXAS HOLD'EM  •  {street_label}"
@@ -195,7 +200,7 @@ def render_poker_table(
             hand_label=str(seat.get("hand_label", "")),
         )
 
-    return encode_png(img)
+    return encode_jpeg(img)
 
 
 def render_poker_hand(
@@ -247,4 +252,4 @@ def render_poker_hand(
 
     draw.text((324, 228), f"持ちペリカ  {stack:,} P", font=sans(17, bold=True), fill=p.gold_light)
     draw.text((_HW - 52, 230), f"掛金計 {total_bet:,}", font=sans(14, bold=True), fill=(*p.muted, 255), anchor="ra")
-    return encode_png(img)
+    return encode_jpeg(img)

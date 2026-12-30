@@ -240,7 +240,7 @@ def table_embed_and_file(table: PokerTable) -> tuple[discord.Embed, discord.File
         showdown=showdown,
         winners=winners,
     )
-    return emb, ui.attach_embed_image(emb, png, "poker_table.png")
+    return emb, ui.attach_embed_image(emb, png, "poker_table.jpg")
 
 
 def runout_payloads(table: PokerTable) -> list[tuple[discord.Embed, discord.File | None]]:
@@ -275,7 +275,7 @@ def runout_payloads(table: PokerTable) -> list[tuple[discord.Embed, discord.File
             showdown=True,
             winners=(),
         )
-        payloads.append((emb, ui.attach_embed_image(emb, png, "poker_table.png")))
+        payloads.append((emb, ui.attach_embed_image(emb, png, "poker_table.jpg")))
     return payloads
 
 
@@ -304,7 +304,7 @@ def hand_embed_and_file(table: PokerTable, uid: int) -> tuple[discord.Embed, dis
         hint=h_hint,
         best_five=best_five,
     )
-    return emb, ui.attach_embed_image(emb, png, "poker_hand.png")
+    return emb, ui.attach_embed_image(emb, png, "poker_hand.jpg")
 
 
 def table_embed(table: PokerTable) -> discord.Embed:

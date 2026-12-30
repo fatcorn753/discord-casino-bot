@@ -11,8 +11,9 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
     load_sprite,
+    load_stage,
     luxury_backdrop,
     mincho,
     paste_card_with_shadow,
@@ -116,7 +117,8 @@ def render_ecard_table(
 ) -> bytes:
     """Eカード対峙アリーナ（960×540）を描画する。"""
     p = TEIAI_NOIR
-    img = luxury_backdrop(_W, _H, (42, 24, 24), (9, 8, 10), grain=7).copy()
+    stage = load_stage("3d/stage_ecard_3d.jpg", (_W, _H))
+    img = stage.copy() if stage is not None else luxury_backdrop(_W, _H, (42, 24, 24), (9, 8, 10), grain=7).copy()
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.055, corner_size=52)
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -225,4 +227,4 @@ def render_ecard_table(
         if sub:
             draw.text((sx + slot_w // 2, 474), sub, font=sans(12, bold=True), fill=col, anchor="mm")
 
-    return encode_png(img)
+    return encode_jpeg(img)

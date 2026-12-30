@@ -4,7 +4,7 @@ import math
 from collections.abc import Sequence
 from functools import lru_cache
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
     TEIAI_NOIR,
@@ -12,8 +12,9 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
     load_sprite,
+    load_stage,
     luxury_backdrop,
     mincho,
     palette_for_skin,
@@ -115,19 +116,23 @@ def render_slot_machine(
             anchor="ma",
         )
 
-    # 筐体ベゼル
+    # 3D PBR 筐体ベゼル＆曲面ドラム（欠損時はフラット枠へフォールバック）
     bx0, by0, bx1, by1 = 166, 92, _W - 166, 428
-    draw_panel(
-        draw,
-        (bx0 - 10, by0 - 10, bx1 + 10, by1 + 10),
-        fill=(36, 20, 14, 255),
-        outline=(*p.gold, 230),
-        radius=18,
-        width=3,
-    )
-    draw.rounded_rectangle(
-        (bx0, by0, bx1, by1), radius=12, fill=(14, 12, 14, 255), outline=(*p.gold_dark, 200), width=2
-    )
+    cab_3d = load_stage("3d/slot_cabinet_3d.png", (_W, _H))
+    if cab_3d is not None:
+        img.alpha_composite(cab_3d, (0, 0))
+    else:
+        draw_panel(
+            draw,
+            (bx0 - 10, by0 - 10, bx1 + 10, by1 + 10),
+            fill=(36, 20, 14, 255),
+            outline=(*p.gold, 230),
+            radius=18,
+            width=3,
+        )
+        draw.rounded_rectangle(
+            (bx0, by0, bx1, by1), radius=12, fill=(14, 12, 14, 255), outline=(*p.gold_dark, 200), width=2
+        )
 
     cw, ch, gap_x, gap_y = 186, 96, 18, 12
     grid_x = bx0 + 18
@@ -141,14 +146,14 @@ def render_slot_machine(
             cx0 = grid_x + col * (cw + gap_x)
             cy0 = grid_y + row * (ch + gap_y)
             centers[idx] = (cx0 + cw // 2, cy0 + ch // 2)
-            # リール窓（上下に柔らかな円筒シェーディング）
-            draw.rounded_rectangle(
-                (cx0, cy0, cx0 + cw, cy0 + ch), radius=10, fill=(246, 239, 224, 255), outline=(*p.gold, 220), width=2
-            )
-            draw.rounded_rectangle((cx0 + 2, cy0 + 2, cx0 + cw - 2, cy0 + 16), radius=6, fill=(224, 212, 188, 255))
-            draw.rounded_rectangle(
-                (cx0 + 2, cy0 + ch - 16, cx0 + cw - 2, cy0 + ch - 2), radius=6, fill=(212, 198, 170, 255)
-            )
+            if cab_3d is None:
+                draw.rounded_rectangle(
+                    (cx0, cy0, cx0 + cw, cy0 + ch),
+                    radius=10,
+                    fill=(246, 239, 224, 255),
+                    outline=(*p.gold, 220),
+                    width=2,
+                )
             if col < stopped_cols and idx < len(grid):
                 sym = table.get(grid[idx], grid[idx])
                 icon_path = _SYMBOL_ICON.get(sym, _SYMBOL_ICON.get(grid[idx], "slot_icons/seven.png"))
@@ -157,18 +162,25 @@ def render_slot_machine(
             else:
                 img.alpha_composite(spin_icon, (cx0 + (cw - 76) // 2, cy0 + (ch - 76) // 2))
 
-    # 揃ったマスの金枠ハイライト＋隙間だけ繋ぐ黄金インジケーター（絵柄を一切遮らない）
+    # 揃ったマスの Bloom 金枠ハイライト＋隙間だけ繋ぐ黄金インジケーター（絵柄を一切遮らない）
     if winning_lines and stopped_cols >= slot.SIZE:
         lit_cells = {idx for line in winning_lines for idx in line}
+        bloom = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+        bdraw = ImageDraw.Draw(bloom)
+        for idx in lit_cells:
+            r, c = divmod(idx, slot.SIZE)
+            cx0 = grid_x + c * (cw + gap_x)
+            cy0 = grid_y + r * (ch + gap_y)
+            bdraw.rounded_rectangle(
+                (cx0 - 4, cy0 - 4, cx0 + cw + 4, cy0 + ch + 4), radius=12, outline=(255, 214, 72, 235), width=7
+            )
+        img.alpha_composite(bloom.filter(ImageFilter.GaussianBlur(radius=6)))
         for idx in lit_cells:
             r, c = divmod(idx, slot.SIZE)
             cx0 = grid_x + c * (cw + gap_x)
             cy0 = grid_y + r * (ch + gap_y)
             draw.rounded_rectangle(
-                (cx0 - 4, cy0 - 4, cx0 + cw + 4, cy0 + ch + 4), radius=12, outline=(255, 222, 92, 255), width=5
-            )
-            draw.rounded_rectangle(
-                (cx0 - 1, cy0 - 1, cx0 + cw + 1, cy0 + ch + 1), radius=10, outline=(255, 250, 218, 255), width=2
+                (cx0 - 3, cy0 - 3, cx0 + cw + 3, cy0 + ch + 3), radius=11, outline=(255, 240, 172, 255), width=3
             )
         for i0, i1, i2 in winning_lines:
             for a, b in ((i0, i1), (i1, i2)):
@@ -188,7 +200,7 @@ def render_slot_machine(
         nc = p.success if net > 0 else (p.danger if net < 0 else p.text)
         draw.text((_W - 168, 475), f"{net:+,} ペリカ", font=sans(22, bold=True), fill=nc, anchor="rm")
 
-    return encode_png(img)
+    return encode_jpeg(img)
 
 
 @lru_cache(maxsize=2)
@@ -277,22 +289,51 @@ def render_roulette_wheel(
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.04, corner_size=50)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    wheel = _roulette_wheel_base(396)
-    wx, wy = 74, 72
-    img.alpha_composite(wheel, (wx, wy))
+    wheel_sz = 424
+    wheel_3d = load_stage("3d/roulette_wheel_3d.png", (wheel_sz, wheel_sz))
+    wx, wy = 60, 58
+    cx, cy = wx + wheel_sz // 2, wy + wheel_sz // 2
+    sh = Image.new("RGBA", (wheel_sz + 24, wheel_sz + 24), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).ellipse((18, 24, sh.width - 18, sh.height - 12), fill=(0, 0, 0, 175))
+    img.alpha_composite(sh.filter(ImageFilter.GaussianBlur(radius=9)), (wx - 12, wy - 12))
+
+    step = 360.0 / 37.0
+    if wheel_3d is not None:
+        img.alpha_composite(wheel_3d, (wx, wy))
+        scale = wheel_sz / 512.0
+        num_r = 186.0 * scale
+        f_num = sans(12, bold=True)
+        for idx_n, num in enumerate(_WHEEL_ORDER):
+            mid_ang = math.radians(-90.0 + idx_n * step)
+            tx = cx + math.cos(mid_ang) * num_r
+            ty = cy + math.sin(mid_ang) * num_r
+            draw.text((tx + 1, ty + 1), str(num), font=f_num, fill=(0, 0, 0, 210), anchor="mm")
+            draw.text((tx, ty), str(num), font=f_num, fill=(255, 252, 244, 255), anchor="mm")
+        ball_pocket_r = 156.0 * scale
+        ball_orbit_r = 216.0 * scale
+    else:
+        img.alpha_composite(_roulette_wheel_base(396), (74, 72))
+        cx, cy = 74 + 198, 72 + 198
+        ball_pocket_r = 126.0
+        ball_orbit_r = 156.0
 
     # ボール位置（result 確定時はそのポケット、回転中は上部の軌道を回る）
-    cx, cy = wx + 198, wy + 198
     target_num = result if result is not None else 0
     idx = _WHEEL_ORDER.index(target_num) if target_num in _WHEEL_ORDER else 0
-    step = 360.0 / 37.0
     ang = math.radians(-90.0 + idx * step if result is not None else -38.0)
-    ball_r = 126 if result is not None else 156
+    ball_r = ball_pocket_r if result is not None else ball_orbit_r
     bx = cx + math.cos(ang) * ball_r
     by = cy + math.sin(ang) * ball_r
     if result is not None:
-        draw.ellipse((bx - 16, by - 16, bx + 16, by + 16), outline=(255, 232, 128, 230), width=3)
-    draw.ellipse((bx - 9, by - 9, bx + 9, by + 9), fill=(255, 253, 248, 255), outline=(140, 128, 108, 220), width=2)
+        ring = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+        ImageDraw.Draw(ring).ellipse((bx - 16, by - 16, bx + 16, by + 16), outline=(255, 224, 96, 245), width=4)
+        img.alpha_composite(ring.filter(ImageFilter.GaussianBlur(radius=3)))
+        draw.ellipse((bx - 14, by - 14, bx + 14, by + 14), outline=(255, 242, 168, 255), width=2)
+    ball_3d = load_stage("3d/roulette_ball_3d.png", (20, 20))
+    if ball_3d is not None:
+        img.alpha_composite(ball_3d, (int(bx) - 10, int(by) - 10))
+    else:
+        draw.ellipse((bx - 9, by - 9, bx + 9, by + 9), fill=(255, 253, 248, 255), outline=(140, 128, 108, 220), width=2)
 
     # 右パネル: 賭け内容・出目メダリオン・収支
     draw_panel(draw, (518, 66, _W - 46, _H - 66), fill=p.panel_fill, outline=(*p.gold, 180), radius=14)
@@ -342,4 +383,4 @@ def render_roulette_wheel(
             pad_y=7,
         )
 
-    return encode_png(img)
+    return encode_jpeg(img)

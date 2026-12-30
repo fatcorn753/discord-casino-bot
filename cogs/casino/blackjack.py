@@ -127,7 +127,7 @@ class BlackjackView(GameOwnerView):
                 reveal_dealer=idx > 0,
                 doubled=g.doubled,
             )
-            payloads.append((emb, ui.attach_embed_image(emb, png, "blackjack_table.png")))
+            payloads.append((emb, ui.attach_embed_image(emb, png, "blackjack_table.jpg")))
         return payloads
 
     def play_payload(self) -> tuple[discord.Embed, discord.File | None]:
@@ -139,11 +139,11 @@ class BlackjackView(GameOwnerView):
             reveal_dealer=False,
             doubled=self.game.doubled,
         )
-        return emb, ui.attach_embed_image(emb, png, "blackjack_table.png")
+        return emb, ui.attach_embed_image(emb, png, "blackjack_table.jpg")
 
     def final_payload(self) -> tuple[discord.Embed, discord.File | None]:
         emb = self.final_embed()
-        return emb, ui.attach_embed_image(emb, self._final_png, "blackjack_table.png")
+        return emb, ui.attach_embed_image(emb, self._final_png, "blackjack_table.jpg")
 
     def replay_view(self) -> ReplayView:
         """結果の下に付ける「もう一度」ボタン（ダブルで増えた賭け金ではなく、最初の賭け金）。"""

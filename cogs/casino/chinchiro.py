@@ -154,11 +154,11 @@ class ChinchiroView(GameOwnerView):
             self.ctx.bet,
             skin=self.ctx.skin,
         )
-        return emb, ui.attach_embed_image(emb, png, "chinchiro.png")
+        return emb, ui.attach_embed_image(emb, png, "chinchiro.jpg")
 
     def final_payload(self) -> tuple[discord.Embed, discord.File | None]:
         emb = self.final_embed()
-        return emb, ui.attach_embed_image(emb, self._final_png, "chinchiro.png")
+        return emb, ui.attach_embed_image(emb, self._final_png, "chinchiro.jpg")
 
     def embed(self, rolling: bool = False) -> discord.Embed:
         parts = [f"賭け金: **{ui.pelica(self.ctx.bet)}**", _rolls_text(self.dealer_rolls, "親", self.ctx.skin)]

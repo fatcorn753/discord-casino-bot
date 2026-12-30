@@ -397,7 +397,7 @@ class ECardGameView(discord.ui.View):
             reveal_last=True,
             banner="決着",
         )
-        efile = ui.attach_embed_image(embed, png, "ecard_table.png")
+        efile = ui.attach_embed_image(embed, png, "ecard_table.jpg")
         await ui.edit_message_with_file(self.message, embed=embed, view=view, file=efile)
         if isinstance(view, ReplayView):
             view.origin = interaction
@@ -420,7 +420,7 @@ class ECardGameView(discord.ui.View):
             ef1 = ui.attach_embed_image(
                 emb,
                 _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=False, banner="ざわ…ざわ…"),
-                "ecard_table.png",
+                "ecard_table.jpg",
             )
             await ui.safe_edit_message(
                 interaction,
@@ -439,7 +439,7 @@ class ECardGameView(discord.ui.View):
             ef2 = ui.attach_embed_image(
                 emb2,
                 _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=True, banner="オープンっ……！！"),
-                "ecard_table.png",
+                "ecard_table.jpg",
             )
             await ui.edit_message_with_file(self.message, embed=emb2, view=self, file=ef2)
         else:
@@ -453,7 +453,7 @@ class ECardGameView(discord.ui.View):
             ef = ui.attach_embed_image(
                 emb,
                 _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=True, banner="オープンっ……！！"),
-                "ecard_table.png",
+                "ecard_table.jpg",
             )
             await ui.safe_edit_message(
                 interaction,
@@ -499,7 +499,7 @@ class ECardGameView(discord.ui.View):
                 )
                 emb_b = _board_embed(self.host_ctx, self.guest_ctx, self.match, self.quote)
                 efb = ui.attach_embed_image(
-                    emb_b, _ecard_image(self.host_ctx, self.guest_ctx, self.match), "ecard_table.png"
+                    emb_b, _ecard_image(self.host_ctx, self.guest_ctx, self.match), "ecard_table.jpg"
                 )
                 await ui.edit_message_with_file(self.message, embed=emb_b, view=self, file=efb)
                 return
@@ -529,7 +529,7 @@ class ECardGameView(discord.ui.View):
                 efd = ui.attach_embed_image(
                     emb_d,
                     _ecard_image(self.host_ctx, self.guest_ctx, self.match, reveal_last=True, banner="引き分け"),
-                    "ecard_table.png",
+                    "ecard_table.jpg",
                 )
                 await ui.edit_message_with_file(self.message, embed=emb_d, view=self, file=efd)
                 return
@@ -548,7 +548,7 @@ class ECardGameView(discord.ui.View):
             ef_r1 = ui.attach_embed_image(
                 emb_r1,
                 _ecard_image(self.host_ctx, self.guest_ctx, self.match, reveal_last=True, banner="第1戦 決着"),
-                "ecard_table.png",
+                "ecard_table.jpg",
             )
             await ui.edit_message_with_file(self.message, embed=emb_r1, view=self, file=ef_r1)
             await asyncio.sleep(ROUND_GAP_DELAY)
@@ -557,7 +557,7 @@ class ECardGameView(discord.ui.View):
             ef_r2 = ui.attach_embed_image(
                 emb_r2,
                 _ecard_image(self.host_ctx, self.guest_ctx, self.match, banner="第2戦 開始"),
-                "ecard_table.png",
+                "ecard_table.jpg",
             )
             await ui.edit_message_with_file(self.message, embed=emb_r2, view=self, file=ef_r2)
 
@@ -618,7 +618,7 @@ class ECardGameView(discord.ui.View):
             ef_w = ui.attach_embed_image(
                 emb_w,
                 _ecard_image(self.host_ctx, self.guest_ctx, self.match),
-                "ecard_table.png",
+                "ecard_table.jpg",
             )
             await ui.edit_message_with_file(self.message, embed=emb_w, view=self, file=ef_w)
 
@@ -660,7 +660,7 @@ class ECardGameView(discord.ui.View):
             efile = ui.attach_embed_image(
                 embed,
                 _ecard_image(self.host_ctx, self.guest_ctx, self.match, reveal_last=False, banner="時間切れ"),
-                "ecard_table.png",
+                "ecard_table.jpg",
             )
             await ui.edit_message_with_file(self.message, embed=embed, view=None, file=efile)
         except discord.HTTPException:
@@ -719,7 +719,7 @@ class ECardLobbyView(discord.ui.View):
         )
         view = ECardGameView(self.host_ctx, guest_ctx, match, self.message, self.host_side)
         embed = _board_embed(self.host_ctx, guest_ctx, match, view.quote)
-        efile = ui.attach_embed_image(embed, _ecard_image(self.host_ctx, guest_ctx, match), "ecard_table.png")
+        efile = ui.attach_embed_image(embed, _ecard_image(self.host_ctx, guest_ctx, match), "ecard_table.jpg")
         if interaction is not None:
             await ui.safe_edit_message(
                 interaction,

@@ -3,7 +3,7 @@
 公開盤面では潜伏者本人のユニットを絶対にハイライトしない（hider_unit を渡さないこと）。
 """
 
-from PIL import ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
     TEIAI_NOIR,
@@ -11,7 +11,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
     load_sprite,
     luxury_backdrop,
     mincho,
@@ -166,13 +166,21 @@ def render_manhunt_board(
             anchor="ma",
         )
 
-    # 環状リングの接続線（R1↔R2↔R3↔R4↔R1）
-    link_col = (*p.gold, 175)
+    # 環状リングの接続線（R1↔R2↔R3↔R4↔R1）＋控えめな金発光レーダーハブ
+    ring_glow = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+    rg = ImageDraw.Draw(ring_glow)
+    rg.line([(424, 204), (536, 204)], fill=(*p.gold, 150), width=6)
+    rg.line([(424, 424), (536, 424)], fill=(*p.gold, 150), width=6)
+    rg.line([(239, 294), (239, 336)], fill=(*p.gold, 150), width=6)
+    rg.line([(721, 294), (721, 336)], fill=(*p.gold, 150), width=6)
+    rg.ellipse((444, 280, 516, 350), outline=(*p.gold, 170), width=5)
+    img.alpha_composite(ring_glow.filter(ImageFilter.GaussianBlur(radius=5)))
+    link_col = (*p.gold, 215)
     draw.line([(424, 204), (536, 204)], fill=link_col, width=3)
     draw.line([(424, 424), (536, 424)], fill=link_col, width=3)
     draw.line([(239, 294), (239, 336)], fill=link_col, width=3)
     draw.line([(721, 294), (721, 336)], fill=link_col, width=3)
-    draw.ellipse((446, 282, 514, 348), fill=(16, 18, 26, 240), outline=(*p.gold, 175), width=2)
+    draw.ellipse((446, 282, 514, 348), fill=(16, 18, 26, 255), outline=(*p.gold, 210), width=2)
     draw.text((480, 315), "RING", font=sans(12, bold=True), fill=p.gold_light, anchor="mm")
 
     latest = game.latest_turn()
@@ -201,4 +209,4 @@ def render_manhunt_board(
             reward_per_unit=rpu,
         )
 
-    return encode_png(img)
+    return encode_jpeg(img)

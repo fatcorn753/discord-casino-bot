@@ -1,14 +1,16 @@
 """地下パチンコ筐体液晶（960×540）のラグジュアリー描画（全スキンカラー対応）。"""
 
-from PIL import ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
     TEIAI_NOIR,
+    draw_bloom_bar,
     draw_gold_text,
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
+    load_stage,
     luxury_backdrop,
     mincho,
     palette_for_skin,
@@ -65,10 +67,13 @@ def render_pachinko_cabinet(
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.05, corner_size=50)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # 筐体サイド LED ライン
+    # 3D PBR 筐体フレーム（欠損時はフラット枠へフォールバック）
     led_col = p.danger if stage == "push" else (p.gold_light if top_mult >= 10 else p.accent)
-    draw.rounded_rectangle((56, 76, 72, _H - 76), radius=8, fill=(*led_col, 215))
-    draw.rounded_rectangle((_W - 72, 76, _W - 56, _H - 76), radius=8, fill=(*led_col, 215))
+    cab_3d = load_stage("3d/pachinko_cabinet_3d.png", (_W, _H))
+    if cab_3d is not None:
+        img.alpha_composite(cab_3d, (0, 0))
+    draw_bloom_bar(img, (59, 82, 69, _H - 82), led_col, radius=5, glow_radius=12)
+    draw_bloom_bar(img, (_W - 69, 82, _W - 59, _H - 82), led_col, radius=5, glow_radius=12)
 
     # 上部ヘッダー
     bet_txt = f"BET {bet:,}" + (f" × {sets}セット" if sets > 1 else "")
@@ -84,19 +89,28 @@ def render_pachinko_cabinet(
     )
     draw.text((_W // 2, 62), bet_txt, font=sans(13, bold=True), fill=(*p.muted, 255), anchor="ma")
 
-    # 保留玉インジケーター（4玉）
+    # 保留玉インジケーター（4玉・立体光沢＆発光）
     orb_colors = [
-        (228, 224, 216, 230),
-        (59, 130, 246, 235) if stage != "launch" else (120, 120, 128, 160),
-        (239, 68, 68, 240) if (stage == "push" or top_mult >= 10) else (120, 120, 128, 160),
-        (250, 204, 21, 250) if (stage == "push" or top_mult >= 30) else (120, 120, 128, 160),
+        (228, 224, 216),
+        (59, 130, 246) if stage != "launch" else (96, 98, 108),
+        (239, 68, 68) if (stage == "push" or top_mult >= 10) else (96, 98, 108),
+        (250, 204, 21) if (stage == "push" or top_mult >= 30) else (96, 98, 108),
     ]
+    orb_glow = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+    ogdraw = ImageDraw.Draw(orb_glow)
     for i, oc in enumerate(orb_colors):
         ox = _W // 2 - 78 + i * 52
-        draw.ellipse((ox - 12, 88, ox + 12, 112), fill=oc, outline=(*p.gold, 210), width=2)
+        if oc != (96, 98, 108):
+            ogdraw.ellipse((ox - 14, 86, ox + 14, 114), fill=(*oc, 180))
+    img.alpha_composite(orb_glow.filter(ImageFilter.GaussianBlur(radius=6)))
+    for i, oc in enumerate(orb_colors):
+        ox = _W // 2 - 78 + i * 52
+        draw.ellipse((ox - 10, 90, ox + 10, 110), fill=(*oc, 255), outline=(*p.gold, 215), width=2)
+        draw.ellipse((ox - 5, 93, ox, 98), fill=(255, 255, 255, 255))
 
-    # メイン液晶枠
-    draw_panel(draw, (112, 124, _W - 112, 412), fill=(12, 10, 14, 238), outline=(*led_col, 220), radius=18, width=3)
+    # メイン液晶枠（3D 土台が無いときのみフラット枠を描く）
+    if cab_3d is None:
+        draw_panel(draw, (112, 124, _W - 112, 412), fill=(12, 10, 14, 238), outline=(*led_col, 220), radius=18, width=3)
 
     if stage == "push":
         draw_gold_text(
@@ -177,4 +191,4 @@ def render_pachinko_cabinet(
             pad_y=5,
         )
 
-    return encode_png(img)
+    return encode_jpeg(img)

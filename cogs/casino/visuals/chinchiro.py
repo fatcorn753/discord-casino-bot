@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
     TEIAI_NOIR,
@@ -11,8 +11,9 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
     load_sprite,
+    load_stage,
     luxury_backdrop,
     mincho,
     palette_for_skin,
@@ -44,29 +45,43 @@ def _draw_bowl(
     gold_rgb: tuple[int, int, int],
 ) -> None:
     cx, cy = center
-    # 丼の外側ドロップシャドウ
-    draw.ellipse((cx - radius - 8, cy - radius + 6, cx + radius + 8, cy + radius + 16), fill=(0, 0, 0, 145))
-    # 黒漆＆金縁リング
-    draw.ellipse(
-        (cx - radius, cy - radius, cx + radius, cy + radius), fill=(26, 16, 14, 255), outline=(*gold_rgb, 235), width=5
-    )
-    inner_r = int(radius * 0.87)
-    draw.ellipse(
-        (cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r),
-        fill=(78, 18, 22, 255),
-        outline=(*gold_rgb, 150),
-        width=2,
-    )
-    deep_r = int(radius * 0.72)
-    draw.ellipse(
-        (cx - deep_r, cy - deep_r, cx + deep_r, cy + deep_r), fill=(46, 10, 14, 255), outline=(0, 0, 0, 110), width=2
-    )
+    bowl_sz = int(radius * 2.24)
+    # 丼の外側ソフト接地影
+    sh = Image.new("RGBA", (bowl_sz + 24, bowl_sz + 24), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).ellipse((20, 26, sh.width - 20, sh.height - 14), fill=(0, 0, 0, 175))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=9))
+    img.alpha_composite(sh, (cx - sh.width // 2, cy - sh.height // 2))
+
+    bowl_3d = load_stage("3d/chinchiro_bowl_3d.png", (bowl_sz, bowl_sz))
+    if bowl_3d is not None:
+        img.alpha_composite(bowl_3d, (cx - bowl_sz // 2, cy - bowl_sz // 2))
+    else:
+        draw.ellipse(
+            (cx - radius, cy - radius, cx + radius, cy + radius),
+            fill=(26, 16, 14, 255),
+            outline=(*gold_rgb, 235),
+            width=5,
+        )
+        inner_r = int(radius * 0.87)
+        draw.ellipse(
+            (cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r),
+            fill=(78, 18, 22, 255),
+            outline=(*gold_rgb, 150),
+            width=2,
+        )
+        deep_r = int(radius * 0.72)
+        draw.ellipse(
+            (cx - deep_r, cy - deep_r, cx + deep_r, cy + deep_r),
+            fill=(46, 10, 14, 255),
+            outline=(0, 0, 0, 110),
+            width=2,
+        )
 
     if not dice:
         draw.text((cx, cy), "?", font=mincho(64), fill=(*gold_rgb, 120), anchor="mm")
         return
 
-    die_size = max(46, int(radius * 0.44))
+    die_size = max(50, int(radius * 0.50))
     for idx, face in enumerate(dice[:3]):
         ox, oy, ang = _BOWL_OFFSETS[idx]
         scale = radius / 145.0
@@ -74,6 +89,10 @@ def _draw_bowl(
         rot = die.rotate(ang, resample=Image.Resampling.BICUBIC, expand=True)
         px = int(cx + ox * scale - rot.width // 2)
         py = int(cy + oy * scale - rot.height // 2)
+        dsh = Image.new("RGBA", (die_size + 16, die_size + 16), (0, 0, 0, 0))
+        ImageDraw.Draw(dsh).ellipse((12, 16, dsh.width - 12, dsh.height - 8), fill=(0, 0, 0, 150))
+        dsh = dsh.filter(ImageFilter.GaussianBlur(radius=5))
+        img.alpha_composite(dsh, (px + (rot.width - dsh.width) // 2 + 4, py + (rot.height - dsh.height) // 2 + 6))
         img.alpha_composite(rot, (px, py))
 
 
@@ -213,7 +232,7 @@ def render_chinchiro_solo(
             pad_y=7,
         )
 
-    return encode_png(img)
+    return encode_jpeg(img)
 
 
 def render_chinchiro_table(
@@ -307,4 +326,4 @@ def render_chinchiro_table(
             anchor="mm",
         )
 
-    return encode_png(img)
+    return encode_jpeg(img)

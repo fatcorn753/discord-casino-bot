@@ -33,7 +33,7 @@ def _attach_board_png(
     *,
     viewer_uid: int | None = None,
     god_view: bool = False,
-    filename: str = "kurofuda_board.png",
+    filename: str = "kurofuda_board.jpg",
 ) -> discord.File | None:
     if match.game is None or match.stage not in (engine.STAGE_PLAYING, engine.STAGE_DONE):
         return None
@@ -44,10 +44,10 @@ def _attach_board_png(
 
 def _attach_hand_png(emb: discord.Embed, match: KurofudaMatch, uid: int) -> discord.File | None:
     if match.game is None or match.stage != engine.STAGE_PLAYING:
-        return _attach_board_png(emb, match, viewer_uid=uid, filename="kurofuda_hand.png")
+        return _attach_board_png(emb, match, viewer_uid=uid, filename="kurofuda_hand.jpg")
     names = {u: match.name_of(u) for u in match.game.players}
     png = render_kurofuda_hand(match.game, names, uid, match.bet)
-    return ui.attach_embed_image(emb, png, "kurofuda_hand.png")
+    return ui.attach_embed_image(emb, png, "kurofuda_hand.jpg")
 
 
 async def _handle_action(
@@ -321,7 +321,7 @@ async def _send_spectator_god_panel(interaction: discord.Interaction, post: Kuro
         return
     post.spectator_names[uid] = name or f"<@{uid}>"
     embed = embeds.spectator_god_embed(post.match, spectator_names=post.spectator_name_list())
-    sfile = _attach_board_png(embed, post.match, god_view=True, filename="kurofuda_god.png")
+    sfile = _attach_board_png(embed, post.match, god_view=True, filename="kurofuda_god.jpg")
     if interaction.response.is_done():
         try:
             sent = await ui.followup_with_file(interaction, embed=embed, file=sfile, ephemeral=True, wait=True)
@@ -518,14 +518,14 @@ class KurofudaPost:
             return
         try:
             emb = embeds.spectator_god_embed(self.match, spectator_names=self.spectator_name_list())
-            sfile = _attach_board_png(emb, self.match, god_view=True, filename="kurofuda_god.png")
+            sfile = _attach_board_png(emb, self.match, god_view=True, filename="kurofuda_god.jpg")
             await ui.edit_message_with_file(msg, embed=emb, view=None, file=sfile)
         except discord.HTTPException as exc:
             _log.warning("黒札 神視点観戦パネル更新に失敗: %r", exc)
             self.spectator_messages.pop(uid, None)
 
     async def _edit_lobby(self, embed: discord.Embed, view: discord.ui.View | None) -> None:
-        bfile = _attach_board_png(embed, self.match, filename="kurofuda_board.png")
+        bfile = _attach_board_png(embed, self.match, filename="kurofuda_board.jpg")
         try:
             await ui.edit_message_with_file(self.lobby_message, embed=embed, view=view, file=bfile)
             return
@@ -534,7 +534,7 @@ class KurofudaPost:
                 _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
                 return
         try:
-            bfile2 = _attach_board_png(embed, self.match, filename="kurofuda_board.png") if bfile is not None else None
+            bfile2 = _attach_board_png(embed, self.match, filename="kurofuda_board.jpg") if bfile is not None else None
             await ui.edit_message_with_file(self.lobby_fallback, embed=embed, view=view, file=bfile2)
         except discord.HTTPException as exc:
             _log.warning("黒札 募集投稿の更新に失敗: %r", exc)

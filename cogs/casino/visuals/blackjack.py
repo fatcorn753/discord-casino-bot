@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
     VELVET_EMERALD,
@@ -12,7 +12,8 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
+    load_stage,
     luxury_backdrop,
     mincho,
     normalize_suit,
@@ -94,12 +95,16 @@ def render_blackjack_table(
 ) -> bytes:
     """ブラックジャック卓を描画する。"""
     p = VELVET_EMERALD
-    img = luxury_backdrop(_W, _H, p.bg_center, p.bg_edge, grain=7).copy()
+    stage = load_stage("3d/stage_blackjack_3d.jpg", (_W, _H))
+    img = stage.copy() if stage is not None else luxury_backdrop(_W, _H, p.bg_center, p.bg_edge, grain=7).copy()
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.065, corner_size=54)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # 卓上アーチ風装飾ライン（ディーラー背後の控えめな飾り）
+    # 卓上アーチ風装飾ライン（ディーラー背後の控えめな飾り）＋タイトル可読性用ソフトシャドウ
     draw.arc((180, -140, _W - 180, 175), start=18, end=162, fill=(*p.gold, 56), width=2)
+    title_bg = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+    ImageDraw.Draw(title_bg).rounded_rectangle((_W // 2 - 170, 22, _W // 2 + 170, 72), radius=24, fill=(4, 10, 8, 175))
+    img.alpha_composite(title_bg.filter(ImageFilter.GaussianBlur(radius=10)))
     draw_gold_text(
         img,
         (_W // 2, 28),
@@ -184,4 +189,4 @@ def render_blackjack_table(
                 pad_y=5,
             )
 
-    return encode_png(img)
+    return encode_jpeg(img)

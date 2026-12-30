@@ -712,7 +712,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
             launch_file = ui.attach_embed_image(
                 launch_emb,
                 render_pachinko_cabinet(stage="launch", bet=bet, sets=sets, skin=ctx.skin),
-                "pachinko.png",
+                "pachinko.jpg",
             )
             await ui.send_response_with_file(interaction, embed=launch_emb, file=launch_file)
             pushes = 0  # PUSH で待った回数（連続のセットで待ちすぎないように、PUSH_MAX まで）
@@ -729,7 +729,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                     ui.attach_embed_image(
                         f_emb,
                         render_pachinko_cabinet(stage="push", bet=bet, sets=sets, skin=ctx.skin),
-                        "pachinko.png",
+                        "pachinko.jpg",
                     )
                     if waits
                     else None
@@ -761,7 +761,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                     net=net + ctx.jackpot_won,
                     skin=ctx.skin,
                 ),
-                "pachinko.png",
+                "pachinko.jpg",
             )
             await ui.edit_original_with_file(interaction, embed=res_emb, view=view, file=res_file)
         except discord.HTTPException as exc:

@@ -456,7 +456,7 @@ def _attach_manhunt_png(emb: discord.Embed, match: ManhuntMatch, *, for_hider: b
         return None
     hider_unit = match.game.hider_unit if for_hider else None
     png = render_manhunt_board(match.game, bet=match.base_bet, hider_unit=hider_unit, headline=match.status_line)
-    fname = "manhunt_hider.png" if for_hider else "manhunt_board.png"
+    fname = "manhunt_hider.jpg" if for_hider else "manhunt_board.jpg"
     return ui.attach_embed_image(emb, png, fname)
 
 

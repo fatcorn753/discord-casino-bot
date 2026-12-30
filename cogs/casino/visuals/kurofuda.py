@@ -14,7 +14,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
     load_sprite,
     luxury_backdrop,
     mincho,
@@ -47,8 +47,20 @@ def _render_kurofuda_card(rank: int, *, width: int = 216, height: int = 278, loc
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
     r = max(10, width // 14)
-    draw.rounded_rectangle((0, 0, width - 1, height - 1), radius=r, fill=(*top_rgb, 255), outline=border, width=3)
-    draw.rounded_rectangle((7, 7, width - 8, height - 8), radius=max(6, r - 4), outline=(*border[:3], 130), width=1)
+    # 物理カード厚エッジ（下端 3px）
+    draw.rounded_rectangle(
+        (0, 3, width - 1, height - 1),
+        radius=r,
+        fill=(max(0, border[0] - 85), max(0, border[1] - 85), max(0, border[2] - 65), 255),
+    )
+    draw.rounded_rectangle((0, 0, width - 1, height - 4), radius=r, fill=(*top_rgb, 255), outline=border, width=3)
+    draw.rounded_rectangle((7, 7, width - 8, height - 11), radius=max(6, r - 4), outline=(*border[:3], 130), width=1)
+    gloss = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(gloss).polygon(
+        [(r, 3), (int(width * 0.72), 3), (int(width * 0.30), int(height * 0.38)), (3, int(height * 0.38)), (3, r)],
+        fill=(255, 255, 255, 24),
+    )
+    img.alpha_composite(gloss)
 
     # ランク紋章（左上）
     rk_r = max(14, int(width * 0.115))
@@ -263,7 +275,7 @@ def render_kurofuda_board(
     else:
         draw.text((48, fy + 16), "再起札：使用済み", font=sans(14, bold=True), fill=(176, 152, 152, 220), anchor="lm")
 
-    return encode_png(img)
+    return encode_jpeg(img)
 
 
 def render_kurofuda_hand(
@@ -284,7 +296,7 @@ def render_kurofuda_hand(
     active = uid == game.active_uid and not game.is_finished()
     if not alive:
         draw.text((_HW // 2, 250), "脱落しました — 観戦モード", font=mincho(30), fill=(238, 182, 188, 240), anchor="mm")
-        return encode_png(img)
+        return encode_jpeg(img)
 
     if game.phase == rules.PHASE_STRATEGIST_PICK and active and game.strategist_choices:
         cards_to_show = list(game.strategist_choices[:3])
@@ -301,7 +313,7 @@ def render_kurofuda_hand(
     )
     n = len(cards_to_show)
     if n == 0:
-        return encode_png(img)
+        return encode_jpeg(img)
     cw, ch = (252, 286) if n <= 2 else (206, 260)
     gap = 44 if n <= 2 else 28
     total_w = n * cw + (n - 1) * gap
@@ -312,4 +324,4 @@ def render_kurofuda_hand(
         glow = (248, 214, 108, 145) if active else None
         paste_card_with_shadow(img, card_img, (sx + idx * (cw + gap), sy), glow=glow)
 
-    return encode_png(img)
+    return encode_jpeg(img)

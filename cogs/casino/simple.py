@@ -138,7 +138,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         first_file = ui.attach_embed_image(
             first_emb,
             render_slot_machine(grid, stopped_cols=0, skin=ctx.skin, bet=bet),
-            "slot.png",
+            "slot.jpg",
         )
         mid_embeds: list[discord.Embed] = []
         mid_files: list[discord.File | None] = []
@@ -149,7 +149,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
                 ui.attach_embed_image(
                     m_emb,
                     render_slot_machine(grid, stopped_cols=stopped, skin=ctx.skin, bet=bet),
-                    "slot.png",
+                    "slot.jpg",
                 )
             )
         hit_names = {h.name for h in slot.hits(grid)}
@@ -167,7 +167,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
                 winning_lines=win_idxs,
                 jackpot=slot.is_jackpot(grid),
             ),
-            "slot.png",
+            "slot.jpg",
         )
         await show(
             interaction,
@@ -225,12 +225,12 @@ async def play_roulette(
         r_first_file = ui.attach_embed_image(
             r_first,
             render_roulette_wheel(name, bet, skin=ctx.skin),
-            "roulette.png",
+            "roulette.jpg",
         )
         r_final_file = ui.attach_embed_image(
             final,
             render_roulette_wheel(name, bet, result=result, won=bool(payout), net=net + ctx.jackpot_won, skin=ctx.skin),
-            "roulette.png",
+            "roulette.jpg",
         )
         await show(
             interaction,

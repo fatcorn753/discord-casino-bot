@@ -218,7 +218,7 @@ def _table_file(table: ChinchiroTable, emb: discord.Embed) -> discord.File | Non
             headline="サイコロ勝負中",
             skin=table.skin,
         )
-        return ui.attach_embed_image(emb, png, "chinchiro_table.png")
+        return ui.attach_embed_image(emb, png, "chinchiro_table.jpg")
     if table.phase == engine.DONE and table.results:
         seats_payload = [
             {
@@ -243,7 +243,7 @@ def _table_file(table: ChinchiroTable, emb: discord.Embed) -> discord.File | Non
             jackpot_line=jp_line,
             skin=table.skin,
         )
-        return ui.attach_embed_image(emb, png, "chinchiro_table.png")
+        return ui.attach_embed_image(emb, png, "chinchiro_table.jpg")
     return None
 
 
