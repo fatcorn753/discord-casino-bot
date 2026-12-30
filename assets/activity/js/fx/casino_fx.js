@@ -9,6 +9,7 @@ export class CasinoAudio {
     this._ctx = null;
     this._master = null;
     this._reverb = null;
+    this._driveCurves = new Map();
     this._muted = false;
     try {
       this._muted = window.localStorage.getItem(MUTE_KEY) === "1";
@@ -38,20 +39,41 @@ export class CasinoAudio {
     return this._muted;
   }
 
-  _buildImpulseResponse(ctx, seconds = 0.58, decay = 3.2) {
-    const len = Math.max(256, Math.floor(ctx.sampleRate * seconds));
+  _buildImpulseResponse(ctx, seconds = 1.15, decay = 2.8) {
+    const len = Math.max(512, Math.floor(ctx.sampleRate * seconds));
+    const preDelay = Math.floor(ctx.sampleRate * 0.014);
     const buf = ctx.createBuffer(2, len, ctx.sampleRate);
     for (let ch = 0; ch < 2; ch += 1) {
       const out = buf.getChannelData(ch);
       let lp = 0;
-      for (let i = 0; i < len; i += 1) {
-        const env = (1 - i / len) ** decay;
+      for (let i = preDelay; i < len; i += 1) {
+        const progress = (i - preDelay) / Math.max(1, len - preDelay);
+        const env = (1 - progress) ** decay;
         const white = (Math.random() * 2 - 1) * env;
-        lp += 0.24 * (white - lp);
+        lp += 0.16 * (white - lp);
         out[i] = lp;
       }
     }
     return buf;
+  }
+
+  _makeDriveCurve(amount = 2.4) {
+    const key = Number(amount).toFixed(2);
+    const cached = this._driveCurves.get(key);
+    if (cached) {
+      return cached;
+    }
+    const samples = 512;
+    const curve = new Float32Array(samples);
+    const k = Math.max(0.5, amount);
+    for (let i = 0; i < samples; i += 1) {
+      const x = (i * 2) / (samples - 1) - 1;
+      // 非対称ソフトサチュレーション（暗い倍音で映画的 BRAAM に厚みを付与）
+      const biased = x >= 0 ? Math.tanh(x * k) : Math.tanh(x * k * 1.12);
+      curve[i] = biased / Math.tanh(k * 1.12);
+    }
+    this._driveCurves.set(key, curve);
+    return curve;
   }
 
   _ensureContext() {
@@ -70,24 +92,24 @@ export class CasinoAudio {
         this._reverb = null;
         try {
           const comp = ctx.createDynamicsCompressor();
-          comp.threshold.value = -16;
-          comp.knee.value = 12;
-          comp.ratio.value = 4;
-          comp.attack.value = 0.004;
-          comp.release.value = 0.18;
+          comp.threshold.value = -14;
+          comp.knee.value = 14;
+          comp.ratio.value = 4.5;
+          comp.attack.value = 0.003;
+          comp.release.value = 0.22;
           const masterGain = ctx.createGain();
-          masterGain.gain.value = 0.88;
+          masterGain.gain.value = 0.9;
           comp.connect(masterGain);
           masterGain.connect(ctx.destination);
           this._master = comp;
 
           const convolver = ctx.createConvolver();
-          convolver.buffer = this._buildImpulseResponse(ctx, 0.58, 3.2);
+          convolver.buffer = this._buildImpulseResponse(ctx, 1.15, 2.8);
           const wetLp = ctx.createBiquadFilter();
           wetLp.type = "lowpass";
-          wetLp.frequency.value = 1500;
+          wetLp.frequency.value = 1150;
           const wetGain = ctx.createGain();
-          wetGain.gain.value = 0.28;
+          wetGain.gain.value = 0.36;
           convolver.connect(wetLp);
           wetLp.connect(wetGain);
           wetGain.connect(this._master);
@@ -97,7 +119,7 @@ export class CasinoAudio {
           this._reverb = null;
         }
       }
-      if (this._ctx.state === "suspended") {
+      if (this._ctx.state === "suspended" && typeof this._ctx.resume === "function") {
         this._ctx.resume().catch(() => {});
       }
       return this._ctx;
@@ -116,51 +138,194 @@ export class CasinoAudio {
     }
   }
 
-  _tone(
-    freq,
-    duration,
-    {
-      type = "sine",
-      gain = 0.08,
-      endFreq = null,
-      delay = 0,
-      filterFreq = 2200,
-      filterType = "lowpass",
-      q = 0.8,
-      detune = 0,
-      attack = 0.01,
-      sendWet = 0.25,
-    } = {},
-  ) {
+  _modalPing(partials, { delay = 0, sendWet = 0.22 } = {}) {
+    // 固定周波数の物理共鳴モードを励起（ピッチスライドなし＝陶器・象牙・漆・鋼鉄）
     const ctx = this._ensureContext();
     if (!ctx) {
       return;
     }
     try {
       const now = ctx.currentTime + delay;
+      const bus = ctx.createGain();
+      bus.gain.setValueAtTime(1, now);
+      this._routeNode(ctx, bus, sendWet);
+      for (const p of partials) {
+        const osc = ctx.createOscillator();
+        const amp = ctx.createGain();
+        const decay = Math.max(0.012, p.decay || 0.04);
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(Math.max(20, p.freq), now);
+        amp.gain.setValueAtTime(0.0001, now);
+        amp.gain.linearRampToValueAtTime(Math.max(0.0002, p.gain || 0.05), now + 0.0012);
+        amp.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+        osc.connect(amp);
+        amp.connect(bus);
+        osc.start(now);
+        osc.stop(now + decay + 0.02);
+      }
+    } catch {
+      // 音声出力失敗時は黙って続行
+    }
+  }
+
+  _fmMetal(
+    carrierFreq,
+    ratio,
+    modIndex,
+    duration,
+    {
+      gain = 0.09,
+      delay = 0,
+      filterFreq = 2200,
+      filterEndFreq = null,
+      attack = 0.003,
+      sendWet = 0.45,
+    } = {},
+  ) {
+    // 2 オペレータ FM 非整数倍音シンセ（鉄鐘・破断鎖・擦弦金属ノイズ）
+    const ctx = this._ensureContext();
+    if (!ctx) {
+      return;
+    }
+    try {
+      const now = ctx.currentTime + delay;
+      const dur = Math.max(0.03, duration);
+      const cf = Math.max(20, carrierFreq);
+      const carrier = ctx.createOscillator();
+      const mod = ctx.createOscillator();
+      const modGain = ctx.createGain();
+      const filter = ctx.createBiquadFilter();
+      const amp = ctx.createGain();
+
+      carrier.type = "sine";
+      carrier.frequency.setValueAtTime(cf, now);
+      mod.type = "sine";
+      mod.frequency.setValueAtTime(Math.max(20, cf * ratio), now);
+
+      const peakMod = Math.max(1, cf * modIndex);
+      modGain.gain.setValueAtTime(peakMod, now);
+      modGain.gain.exponentialRampToValueAtTime(0.5, now + dur * 0.88);
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(Math.max(60, filterFreq), now);
+      if (filterEndFreq !== null) {
+        filter.frequency.exponentialRampToValueAtTime(Math.max(60, filterEndFreq), now + dur);
+      }
+      filter.Q.setValueAtTime(0.9, now);
+
+      const atk = Math.min(attack, dur * 0.45);
+      amp.gain.setValueAtTime(0.0001, now);
+      amp.gain.linearRampToValueAtTime(Math.max(0.0002, gain), now + Math.max(0.0015, atk));
+      amp.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      mod.connect(modGain);
+      modGain.connect(carrier.frequency);
+      carrier.connect(filter);
+      filter.connect(amp);
+      this._routeNode(ctx, amp, sendWet);
+
+      mod.start(now);
+      carrier.start(now);
+      mod.stop(now + dur + 0.04);
+      carrier.stop(now + dur + 0.04);
+    } catch {
+      // 音声出力失敗時は黙って続行
+    }
+  }
+
+  _braam(
+    freqs,
+    duration,
+    {
+      gain = 0.085,
+      delay = 0,
+      filterStart = 1800,
+      filterEnd = 260,
+      drive = 2.4,
+      attack = 0.025,
+      sendWet = 0.62,
+    } = {},
+  ) {
+    // 映画劇伴調の暗い飽和ブラス／重低音ドローン（WaveShaper + 動的 LPF）
+    const ctx = this._ensureContext();
+    if (!ctx) {
+      return;
+    }
+    try {
+      const now = ctx.currentTime + delay;
+      const dur = Math.max(0.08, duration);
+      const mixer = ctx.createGain();
+      const perOsc = Math.max(0.001, 1 / Math.max(1, freqs.length));
+      mixer.gain.setValueAtTime(perOsc, now);
+
+      let chain = mixer;
+      try {
+        const shaper = ctx.createWaveShaper();
+        shaper.curve = this._makeDriveCurve(drive);
+        shaper.oversample = "2x";
+        chain.connect(shaper);
+        chain = shaper;
+      } catch {
+        // WaveShaper 非対応環境では素通し
+      }
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(Math.max(80, filterStart), now);
+      filter.frequency.exponentialRampToValueAtTime(Math.max(60, filterEnd), now + dur);
+      filter.Q.setValueAtTime(1.15, now);
+
+      const amp = ctx.createGain();
+      const atk = Math.min(attack, dur * 0.4);
+      amp.gain.setValueAtTime(0.0001, now);
+      amp.gain.linearRampToValueAtTime(Math.max(0.0002, gain), now + Math.max(0.004, atk));
+      amp.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      chain.connect(filter);
+      filter.connect(amp);
+      this._routeNode(ctx, amp, sendWet);
+
+      freqs.forEach((f, idx) => {
+        for (const detune of [-7, 7]) {
+          const osc = ctx.createOscillator();
+          osc.type = "sawtooth";
+          osc.frequency.setValueAtTime(Math.max(20, f), now);
+          osc.detune.setValueAtTime(detune + (idx % 2 === 0 ? -1.5 : 1.5), now);
+          osc.connect(mixer);
+          osc.start(now);
+          osc.stop(now + dur + 0.04);
+        }
+      });
+    } catch {
+      // 音声出力失敗時は黙って続行
+    }
+  }
+
+  _subDrop(startFreq, endFreq, duration, { gain = 0.14, delay = 0, sendWet = 0.35 } = {}) {
+    // 胸に響く映画的重低音インパクト
+    const ctx = this._ensureContext();
+    if (!ctx) {
+      return;
+    }
+    try {
+      const now = ctx.currentTime + delay;
+      const dur = Math.max(0.04, duration);
       const osc = ctx.createOscillator();
       const filter = ctx.createBiquadFilter();
       const amp = ctx.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(freq, now);
-      if (detune) {
-        osc.detune.setValueAtTime(detune, now);
-      }
-      if (endFreq !== null) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
-      }
-      filter.type = filterType;
-      filter.frequency.setValueAtTime(filterFreq, now);
-      filter.Q.setValueAtTime(q, now);
-      const atk = Math.min(attack, duration * 0.45);
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(Math.max(20, startFreq), now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + dur);
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(180, now);
       amp.gain.setValueAtTime(0.0001, now);
-      amp.gain.linearRampToValueAtTime(gain, now + Math.max(0.002, atk));
-      amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      amp.gain.linearRampToValueAtTime(Math.max(0.0002, gain), now + 0.006);
+      amp.gain.exponentialRampToValueAtTime(0.0001, now + dur);
       osc.connect(filter);
       filter.connect(amp);
       this._routeNode(ctx, amp, sendWet);
       osc.start(now);
-      osc.stop(now + duration + 0.03);
+      osc.stop(now + dur + 0.03);
     } catch {
       // 音声出力失敗時は黙って続行
     }
@@ -171,9 +336,11 @@ export class CasinoAudio {
     {
       filterType = "bandpass",
       filterFreq = 1800,
+      filterEndFreq = null,
       q = 1.6,
       gain = 0.05,
       delay = 0,
+      attack = 0.002,
       sendWet = 0.2,
     } = {},
   ) {
@@ -182,7 +349,8 @@ export class CasinoAudio {
       return;
     }
     try {
-      const sampleCount = Math.max(64, Math.floor(ctx.sampleRate * duration));
+      const dur = Math.max(0.01, duration);
+      const sampleCount = Math.max(64, Math.floor(ctx.sampleRate * dur));
       const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
       const data = buffer.getChannelData(0);
       for (let i = 0; i < sampleCount; i += 1) {
@@ -191,173 +359,205 @@ export class CasinoAudio {
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       const filter = ctx.createBiquadFilter();
-      filter.type = filterType;
-      filter.frequency.value = filterFreq;
-      filter.Q.value = q;
-      const amp = ctx.createGain();
       const now = ctx.currentTime + delay;
-      amp.gain.setValueAtTime(gain, now);
-      amp.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      filter.type = filterType;
+      filter.frequency.setValueAtTime(Math.max(40, filterFreq), now);
+      if (filterEndFreq !== null) {
+        filter.frequency.exponentialRampToValueAtTime(Math.max(40, filterEndFreq), now + dur);
+      }
+      filter.Q.setValueAtTime(q, now);
+      const amp = ctx.createGain();
+      const atk = Math.min(attack, dur * 0.45);
+      amp.gain.setValueAtTime(0.0001, now);
+      amp.gain.linearRampToValueAtTime(Math.max(0.0002, gain), now + Math.max(0.001, atk));
+      amp.gain.exponentialRampToValueAtTime(0.0001, now + dur);
       src.connect(filter);
       filter.connect(amp);
       this._routeNode(ctx, amp, sendWet);
       src.start(now);
-      src.stop(now + duration + 0.03);
+      src.stop(now + dur + 0.03);
     } catch {
       // 音声出力失敗時は黙って続行
     }
   }
 
   playClick() {
-    // 冷たい金属リレー／ラッチの切替音
-    this._noise(0.024, { filterType: "bandpass", filterFreq: 2400, q: 4.5, gain: 0.06, sendWet: 0.14 });
-    this._tone(190, 0.048, { type: "triangle", gain: 0.055, endFreq: 78, filterFreq: 680, attack: 0.003, sendWet: 0.16 });
+    // 無機質な鋼鉄ラッチ／シャッターの乾いた機械音
+    this._noise(0.016, { filterType: "bandpass", filterFreq: 1650, q: 7.0, gain: 0.11, sendWet: 0.1 });
+    this._noise(0.014, { filterType: "bandpass", filterFreq: 4100, q: 5.0, gain: 0.065, sendWet: 0.1 });
+    this._modalPing([{ freq: 118, decay: 0.024, gain: 0.085 }], { sendWet: 0.08 });
   }
 
   playChip() {
-    // 重厚なセラミック製カジノプラークの硬質な接触音
-    this._tone(2380, 0.038, { type: "sine", gain: 0.042, endFreq: 2150, filterFreq: 4800, attack: 0.002, sendWet: 0.24 });
-    this._tone(3190, 0.032, { type: "triangle", gain: 0.028, endFreq: 2860, filterFreq: 5200, attack: 0.002, sendWet: 0.22 });
-    this._noise(0.022, { filterType: "highpass", filterFreq: 4200, q: 1.2, gain: 0.036, sendWet: 0.18 });
-    this._tone(160, 0.055, { type: "sine", gain: 0.05, endFreq: 85, filterFreq: 420, attack: 0.003, sendWet: 0.14 });
+    // 重いクレイ／セラミック製カジノプラークの硬質衝突
+    this._noise(0.015, { filterType: "highpass", filterFreq: 4600, q: 1.0, gain: 0.085, sendWet: 0.18 });
+    this._modalPing(
+      [
+        { freq: 2420, decay: 0.038, gain: 0.072 },
+        { freq: 3780, decay: 0.028, gain: 0.045 },
+        { freq: 5410, decay: 0.02, gain: 0.026 },
+        { freq: 140, decay: 0.032, gain: 0.055 },
+      ],
+      { sendWet: 0.22 },
+    );
   }
 
   playCard() {
-    // 厚手の黒札を卓に叩きつける鋭い摩擦・着卓音
-    this._noise(0.075, { filterType: "bandpass", filterFreq: 1450, q: 2.0, gain: 0.068, sendWet: 0.26 });
-    this._tone(145, 0.06, { type: "triangle", gain: 0.052, endFreq: 58, filterFreq: 480, attack: 0.003, sendWet: 0.18 });
-    this._noise(0.02, { filterType: "bandpass", filterFreq: 2900, q: 3.5, gain: 0.042, delay: 0.012, sendWet: 0.18 });
+    // 厚手の黒札を滑らせ、重く卓に伏せる実写フォーリー
+    this._noise(0.058, { filterType: "bandpass", filterFreq: 950, filterEndFreq: 2200, q: 2.0, gain: 0.24, sendWet: 0.22 });
+    this._noise(0.036, { filterType: "lowpass", filterFreq: 420, q: 0.9, gain: 0.28, delay: 0.024, sendWet: 0.24 });
+    this._noise(0.02, { filterType: "bandpass", filterFreq: 3100, q: 2.6, gain: 0.19, delay: 0.024, sendWet: 0.18 });
   }
 
   playReelTick() {
-    // 重く圧迫感のある機械式ドラムラチェット
-    this._tone(210, 0.032, { type: "sawtooth", gain: 0.03, endFreq: 115, filterFreq: 720, attack: 0.002, sendWet: 0.12 });
-    this._noise(0.014, { filterType: "bandpass", filterFreq: 2600, q: 4.0, gain: 0.022, sendWet: 0.1 });
+    // 重い機械式ソレノイド・ラチェットの乾いた刻み
+    this._noise(0.015, { filterType: "bandpass", filterFreq: 720, q: 3.2, gain: 0.26, sendWet: 0.1 });
+    this._noise(0.013, { filterType: "bandpass", filterFreq: 2300, q: 3.8, gain: 0.16, sendWet: 0.08 });
+    this._modalPing([{ freq: 145, decay: 0.018, gain: 0.07 }], { sendWet: 0.08 });
   }
 
   playReelStop(colIndex = 0) {
-    // 鉄閂が落ちるような冷徹なロック音
-    const base = 110 + colIndex * 14;
-    this._tone(base, 0.15, { type: "triangle", gain: 0.115, endFreq: 36, filterFreq: 460, attack: 0.003, sendWet: 0.34 });
-    this._tone(base * 2.7, 0.07, { type: "square", gain: 0.028, endFreq: base * 1.6, filterFreq: 1100, attack: 0.002, sendWet: 0.28 });
-    this._noise(0.075, { filterType: "bandpass", filterFreq: 680 + colIndex * 90, q: 1.8, gain: 0.065, sendWet: 0.26 });
+    // 鉄閂が落ちる冷徹なロック衝撃
+    this._subDrop(78 + colIndex * 6, 34, 0.15, { gain: 0.15, sendWet: 0.34 });
+    this._fmMetal(360 + colIndex * 32, 2.76, 3.2, 0.09, { gain: 0.085, filterFreq: 1800, filterEndFreq: 520, sendWet: 0.32 });
+    this._noise(0.055, { filterType: "bandpass", filterFreq: 950 + colIndex * 80, q: 1.8, gain: 0.09, sendWet: 0.24 });
   }
 
   playReach() {
-    // 「ざわ…ざわ…」を想起させる D フリジアン／トライトーンの冷酷なうねり
-    this._tone(73.42, 0.68, { type: "sawtooth", gain: 0.068, endFreq: 71.5, filterFreq: 420, detune: -7, attack: 0.08, sendWet: 0.55 });
-    this._tone(73.42, 0.68, { type: "sawtooth", gain: 0.056, endFreq: 73.8, filterFreq: 460, detune: 8, attack: 0.1, sendWet: 0.55 });
-    this._tone(146.83, 0.42, { type: "sawtooth", gain: 0.05, endFreq: 155.56, filterFreq: 950, q: 1.5, attack: 0.04, delay: 0.06, sendWet: 0.55 });
-    this._tone(207.65, 0.48, { type: "sawtooth", gain: 0.046, endFreq: 196.0, filterFreq: 920, q: 1.4, attack: 0.06, delay: 0.18, sendWet: 0.58 });
-    this._noise(0.56, { filterType: "bandpass", filterFreq: 520, q: 2.2, gain: 0.036, delay: 0.02, sendWet: 0.55 });
+    // 「ざわ…ざわ…」地下空間の鼓動＋不協和擦弦金属＋這い寄る息ノイズ
+    this._subDrop(54, 30, 0.18, { gain: 0.15, delay: 0, sendWet: 0.48 });
+    this._subDrop(54, 30, 0.19, { gain: 0.13, delay: 0.28, sendWet: 0.52 });
+    this._fmMetal(293.66, 1.414, 1.4, 0.9, { gain: 0.052, filterFreq: 1400, filterEndFreq: 420, attack: 0.24, sendWet: 0.65 });
+    this._fmMetal(311.13, 1.414, 1.2, 0.9, { gain: 0.046, delay: 0.04, filterFreq: 1300, filterEndFreq: 380, attack: 0.28, sendWet: 0.65 });
+    this._noise(0.85, { filterType: "bandpass", filterFreq: 620, filterEndFreq: 1280, q: 2.8, gain: 0.07, attack: 0.22, sendWet: 0.65 });
   }
 
   playDiceBounce(intensity = 0.7, kind = "bowl") {
-    const k = Math.max(0.18, Math.min(1, intensity));
+    const k = Math.max(0.2, Math.min(1, intensity));
     if (kind === "die") {
-      // 象牙・骨賽同士の乾いた硬質衝突
-      const freq = 1650 + Math.random() * 580;
-      this._tone(freq, 0.032, { type: "triangle", gain: 0.072 * k, endFreq: freq * 0.52, filterFreq: 4200, attack: 0.002, sendWet: 0.28 });
-      this._noise(0.024, { filterType: "bandpass", filterFreq: 3300, q: 3.2, gain: 0.05 * k, sendWet: 0.24 });
+      // 象牙・骨賽の乾いた実写衝突（モーダル固定周波数）
+      this._noise(0.013, { filterType: "bandpass", filterFreq: 3800, q: 3.0, gain: 0.075 * k, sendWet: 0.22 });
+      this._modalPing(
+        [
+          { freq: 2150 + Math.random() * 420, decay: 0.032, gain: 0.085 * k },
+          { freq: 3620 + Math.random() * 520, decay: 0.024, gain: 0.052 * k },
+          { freq: 5180 + Math.random() * 540, decay: 0.018, gain: 0.03 * k },
+        ],
+        { sendWet: 0.26 },
+      );
       return;
     }
-    // 漆丼の深く冷たい共鳴胴鳴り
-    const freq = 420 + Math.random() * 200;
-    this._tone(freq, 0.072, { type: "triangle", gain: 0.082 * k, endFreq: 185, filterFreq: 1200, attack: 0.002, sendWet: 0.36 });
-    this._tone(freq * 2.15, 0.042, { type: "sine", gain: 0.032 * k, endFreq: freq * 1.15, filterFreq: 2400, attack: 0.002, sendWet: 0.3 });
-    this._noise(0.045, { filterType: "bandpass", filterFreq: 1120, q: 2.2, gain: 0.05 * k, sendWet: 0.28 });
+    // 漆どんぶりの乾いた打音と空洞胴鳴り
+    this._noise(0.02, { filterType: "bandpass", filterFreq: 1450, q: 2.2, gain: 0.075 * k, sendWet: 0.28 });
+    this._modalPing(
+      [
+        { freq: 510 + Math.random() * 85, decay: 0.058, gain: 0.1 * k },
+        { freq: 1160 + Math.random() * 140, decay: 0.038, gain: 0.055 * k },
+        { freq: 1940 + Math.random() * 180, decay: 0.024, gain: 0.032 * k },
+      ],
+      { sendWet: 0.34 },
+    );
   }
 
   playPachinkoPin() {
     // 沼の冷たい鋼鉄釘・真鍮ピン反響
-    const freq = 2650 + Math.random() * 750;
-    this._tone(freq, 0.028, { type: "sine", gain: 0.02, endFreq: freq * 0.88, filterFreq: 5600, attack: 0.002, sendWet: 0.22 });
-    this._tone(4100 + Math.random() * 1000, 0.018, { type: "sine", gain: 0.009, endFreq: 3500, filterFreq: 6200, attack: 0.002, sendWet: 0.18 });
+    this._modalPing(
+      [
+        { freq: 2950 + Math.random() * 700, decay: 0.024, gain: 0.038 },
+        { freq: 5120 + Math.random() * 1080, decay: 0.015, gain: 0.02 },
+      ],
+      { sendWet: 0.25 },
+    );
   }
 
   playPachinkoStart() {
-    // スタート入賞の重い落とし込み＋虚無の五度
-    this._tone(130, 0.12, { type: "triangle", gain: 0.09, endFreq: 55, filterFreq: 480, attack: 0.003, sendWet: 0.3 });
-    this._tone(293.66, 0.22, { type: "triangle", gain: 0.055, filterFreq: 1200, attack: 0.008, delay: 0.03, sendWet: 0.48 });
-    this._tone(440.0, 0.28, { type: "triangle", gain: 0.052, filterFreq: 1350, attack: 0.01, delay: 0.09, sendWet: 0.52 });
+    // 鋼球の入賞落下音＋一撃の冷たい鉄鐘
+    this._subDrop(95, 42, 0.11, { gain: 0.12, sendWet: 0.3 });
+    this._noise(0.016, { filterType: "bandpass", filterFreq: 1900, q: 4.0, gain: 0.068, sendWet: 0.24 });
+    this._fmMetal(146.83, 2.756, 2.1, 0.56, { gain: 0.095, filterFreq: 1400, filterEndFreq: 380, delay: 0.02, sendWet: 0.55 });
   }
 
   playPushSmash() {
-    // 地下金庫の重扉を叩きつけるような地震級インパクト
-    this._tone(95, 0.38, { type: "sawtooth", gain: 0.14, endFreq: 26, filterFreq: 340, attack: 0.003, sendWet: 0.52 });
-    this._noise(0.24, { filterType: "lowpass", filterFreq: 640, q: 1.0, gain: 0.11, sendWet: 0.48 });
-    this._tone(146.83, 0.32, { type: "sawtooth", gain: 0.06, endFreq: 140, filterFreq: 860, detune: -6, attack: 0.008, delay: 0.02, sendWet: 0.52 });
-    this._tone(207.65, 0.34, { type: "sawtooth", gain: 0.052, endFreq: 196, filterFreq: 820, detune: 6, attack: 0.01, delay: 0.02, sendWet: 0.52 });
+    // 地下金庫の重扉を叩きつける衝撃＋単発ダーク BRAAM
+    this._subDrop(82, 24, 0.52, { gain: 0.19, sendWet: 0.55 });
+    this._noise(0.24, { filterType: "lowpass", filterFreq: 420, q: 1.0, gain: 0.14, sendWet: 0.52 });
+    this._braam([55, 73.42, 110], 0.58, { gain: 0.115, filterStart: 1500, filterEnd: 220, drive: 2.8, attack: 0.014, sendWet: 0.62 });
   }
 
   playRouletteTick() {
-    // 乾いた木製・真鍮フレットの冷たい刻み音
-    this._noise(0.018, { filterType: "bandpass", filterFreq: 2100, q: 5.0, gain: 0.044, sendWet: 0.18 });
-    this._tone(640, 0.026, { type: "triangle", gain: 0.038, endFreq: 310, filterFreq: 1500, attack: 0.002, sendWet: 0.16 });
+    // 極乾の木製・象牙フレット刻み音
+    this._noise(0.014, { filterType: "bandpass", filterFreq: 1950, q: 4.2, gain: 0.22, sendWet: 0.14 });
+    this._noise(0.012, { filterType: "bandpass", filterFreq: 3500, q: 4.0, gain: 0.15, sendWet: 0.12 });
+    this._modalPing([{ freq: 820, decay: 0.016, gain: 0.065 }], { sendWet: 0.12 });
   }
 
   playWin(tier = "medium") {
-    // 帝愛調の冷徹な D マイナー／フリジアン勝利和音（明るい長調を排除）
+    // アルペジオ完全排除：冷徹な鉄鐘・映画的ダーク BRAAM による勝利宣告
     if (tier === "jackpot") {
-      this._tone(73.42, 0.95, { type: "sawtooth", gain: 0.095, endFreq: 73.42, filterFreq: 320, attack: 0.01, sendWet: 0.55 });
-      const seq = [
-        [146.83, 0.0],
-        [174.61, 0.1],
-        [220.0, 0.2],
-        [233.08, 0.32],
-        [220.0, 0.44],
-        [293.66, 0.56],
-      ];
-      for (const [f, d] of seq) {
-        this._tone(f, 0.48, { type: "sawtooth", gain: 0.06, filterFreq: 1080, detune: -6, delay: d, sendWet: 0.52 });
-        this._tone(f * 2, 0.44, { type: "triangle", gain: 0.034, filterFreq: 1900, detune: 5, delay: d, sendWet: 0.48 });
-      }
-      this._tone(880.0, 0.72, { type: "sine", gain: 0.028, filterFreq: 2800, delay: 0.56, sendWet: 0.62 });
-      this._tone(1174.66, 0.78, { type: "sine", gain: 0.022, filterFreq: 3200, delay: 0.62, sendWet: 0.62 });
+      this._subDrop(74, 24, 0.42, { gain: 0.17, delay: 0, sendWet: 0.58 });
+      this._fmMetal(73.42, 2.756, 2.4, 0.65, { gain: 0.095, filterFreq: 1200, filterEndFreq: 280, sendWet: 0.6 });
+      this._braam([36.71, 73.42, 110.0, 146.83, 220.0], 1.45, {
+        gain: 0.14,
+        delay: 0.22,
+        filterStart: 2200,
+        filterEnd: 300,
+        drive: 3.0,
+        attack: 0.02,
+        sendWet: 0.72,
+      });
+      this._fmMetal(440.0, 2.756, 2.2, 1.4, { gain: 0.068, delay: 0.22, filterFreq: 2400, filterEndFreq: 420, sendWet: 0.78 });
       return;
     }
     if (tier === "big") {
-      this._tone(73.42, 0.72, { type: "sawtooth", gain: 0.08, filterFreq: 340, attack: 0.01, sendWet: 0.5 });
-      const notes = [293.66, 349.23, 440.0, 587.33];
-      notes.forEach((f, idx) => {
-        this._tone(f, 0.36, { type: "sawtooth", gain: 0.052, filterFreq: 1120, detune: idx % 2 ? 5 : -5, delay: idx * 0.085, sendWet: 0.48 });
-      });
-      this._tone(880.0, 0.46, { type: "sine", gain: 0.026, filterFreq: 2600, delay: 0.28, sendWet: 0.56 });
+      this._braam([73.42, 110.0, 146.83], 0.95, { gain: 0.12, filterStart: 1700, filterEnd: 260, drive: 2.4, attack: 0.018, sendWet: 0.64 });
+      this._fmMetal(293.66, 2.756, 2.0, 1.05, { gain: 0.075, filterFreq: 2000, filterEndFreq: 380, sendWet: 0.65 });
       return;
     }
     if (tier === "small") {
-      this._tone(293.66, 0.18, { type: "triangle", gain: 0.062, filterFreq: 1180, sendWet: 0.38 });
-      this._tone(440.0, 0.26, { type: "triangle", gain: 0.058, filterFreq: 1320, delay: 0.075, sendWet: 0.42 });
+      this._fmMetal(146.83, 2.756, 1.8, 0.55, { gain: 0.095, filterFreq: 1500, filterEndFreq: 360, sendWet: 0.5 });
+      this._modalPing([{ freq: 2420, decay: 0.032, gain: 0.032 }], { sendWet: 0.2 });
       return;
     }
-    this._tone(146.83, 0.44, { type: "sawtooth", gain: 0.055, filterFreq: 560, attack: 0.01, sendWet: 0.42 });
-    const notes = [293.66, 349.23, 440.0];
-    notes.forEach((f, idx) => {
-      this._tone(f, 0.28, { type: "triangle", gain: 0.058, filterFreq: 1280, delay: idx * 0.08, sendWet: 0.44 });
-    });
+    this._subDrop(74, 44, 0.26, { gain: 0.14, sendWet: 0.45 });
+    this._fmMetal(146.83, 2.01, 1.6, 0.78, { gain: 0.088, filterFreq: 1650, filterEndFreq: 320, sendWet: 0.58 });
+    this._fmMetal(220.0, 2.756, 1.4, 0.72, { gain: 0.07, filterFreq: 1800, filterEndFreq: 360, sendWet: 0.58 });
   }
 
   playLose() {
-    // 鉄格子の閉鎖音＋短二度・トライトーン下降の冷酷な葬送ブラス
-    this._tone(82.41, 0.42, { type: "triangle", gain: 0.115, endFreq: 28, filterFreq: 280, attack: 0.004, sendWet: 0.55 });
-    this._tone(155.56, 0.36, { type: "sawtooth", gain: 0.062, endFreq: 146.83, filterFreq: 520, detune: -6, attack: 0.018, delay: 0.04, sendWet: 0.58 });
-    this._tone(103.83, 0.58, { type: "sawtooth", gain: 0.066, endFreq: 73.42, filterFreq: 500, detune: 6, attack: 0.025, delay: 0.14, sendWet: 0.62 });
-    this._noise(0.28, { filterType: "bandpass", filterFreq: 860, q: 3.0, gain: 0.042, delay: 0.02, sendWet: 0.52 });
+    // 断頭台・鉄格子の閉鎖＋不協和弔鐘
+    this._subDrop(64, 22, 0.58, { gain: 0.18, sendWet: 0.62 });
+    this._noise(0.24, { filterType: "lowpass", filterFreq: 280, q: 0.9, gain: 0.12, sendWet: 0.55 });
+    this._fmMetal(73.42, 1.414, 2.4, 1.05, { gain: 0.09, delay: 0.03, filterFreq: 880, filterEndFreq: 180, sendWet: 0.72 });
+    this._fmMetal(103.83, 1.414, 1.8, 0.95, { gain: 0.078, delay: 0.05, filterFreq: 780, filterEndFreq: 160, sendWet: 0.72 });
   }
 
   playGekokujo() {
-    // 鎖引きちぎり＋地下金庫衝撃波＋冷徹なフリジアン反逆ブラス（債務者2周目・下剋上）
-    this._noise(0.09, { filterType: "bandpass", filterFreq: 3400, q: 4.5, gain: 0.09, sendWet: 0.45 });
-    this._tone(1480, 0.09, { type: "square", gain: 0.036, endFreq: 620, filterFreq: 3200, attack: 0.002, sendWet: 0.44 });
-    this._tone(2110, 0.075, { type: "triangle", gain: 0.042, endFreq: 980, filterFreq: 3200, attack: 0.002, delay: 0.025, sendWet: 0.42 });
+    // 鉄鎖破断（多段金属リンク）→ 地下衝撃波 → フリジアン不協和から唸る飽和ブラス＆鋼鐘
+    this._noise(0.065, { filterType: "bandpass", filterFreq: 3600, q: 4.5, gain: 0.11, sendWet: 0.42 });
+    this._fmMetal(1680, 2.756, 4.2, 0.14, { gain: 0.088, filterFreq: 4200, filterEndFreq: 1100, sendWet: 0.46 });
+    this._fmMetal(2140, 2.756, 3.6, 0.11, { gain: 0.06, delay: 0.045, filterFreq: 4400, filterEndFreq: 1200, sendWet: 0.44 });
+    this._noise(0.05, { filterType: "bandpass", filterFreq: 3200, q: 4.0, gain: 0.065, delay: 0.095, sendWet: 0.44 });
 
-    this._tone(68, 0.55, { type: "sawtooth", gain: 0.15, endFreq: 24, filterFreq: 260, attack: 0.005, delay: 0.065, sendWet: 0.6 });
-    this._noise(0.26, { filterType: "lowpass", filterFreq: 580, q: 1.0, gain: 0.095, delay: 0.065, sendWet: 0.52 });
-
-    this._tone(155.56, 0.24, { type: "sawtooth", gain: 0.072, endFreq: 146.83, filterFreq: 1050, detune: -6, attack: 0.015, delay: 0.09, sendWet: 0.62 });
-    this._tone(220.0, 0.52, { type: "sawtooth", gain: 0.06, filterFreq: 1050, detune: 5, attack: 0.018, delay: 0.11, sendWet: 0.62 });
-    this._tone(293.66, 0.58, { type: "sawtooth", gain: 0.058, filterFreq: 1080, detune: -5, attack: 0.018, delay: 0.13, sendWet: 0.62 });
-    this._tone(349.23, 0.46, { type: "sawtooth", gain: 0.052, filterFreq: 1180, detune: 6, attack: 0.02, delay: 0.24, sendWet: 0.62 });
+    this._subDrop(74, 22, 0.65, { gain: 0.19, delay: 0.11, sendWet: 0.64 });
+    this._braam([73.42, 77.78, 146.83], 0.32, {
+      gain: 0.115,
+      delay: 0.11,
+      filterStart: 1900,
+      filterEnd: 480,
+      drive: 3.2,
+      attack: 0.015,
+      sendWet: 0.62,
+    });
+    this._braam([73.42, 110.0, 146.83, 220.0], 1.05, {
+      gain: 0.135,
+      delay: 0.26,
+      filterStart: 2400,
+      filterEnd: 320,
+      drive: 3.0,
+      attack: 0.02,
+      sendWet: 0.72,
+    });
+    this._fmMetal(293.66, 2.756, 2.8, 0.95, { gain: 0.075, delay: 0.26, filterFreq: 2200, filterEndFreq: 400, sendWet: 0.72 });
   }
 }
 
