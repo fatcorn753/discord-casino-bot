@@ -432,31 +432,53 @@ export class CasinoAudio {
     this._noise(0.85, { filterType: "bandpass", filterFreq: 620, filterEndFreq: 1280, q: 2.8, gain: 0.07, attack: 0.22, sendWet: 0.65 });
   }
 
-  playDiceBounce(intensity = 0.7, kind = "bowl") {
-    const k = Math.max(0.2, Math.min(1, intensity));
+  playDiceBounce(intensity = 0.7, kind = "bowl", radial = 0.5) {
+    // 近接・極乾の磁器どんぶり＋高密度レジン／象牙サイコロの実写モーダル音響
+    const k = Math.max(0.08, Math.min(1, intensity));
     if (kind === "die") {
-      // 象牙・骨賽の乾いた実写衝突（モーダル固定周波数）
-      this._noise(0.013, { filterType: "bandpass", filterFreq: 3800, q: 3.0, gain: 0.075 * k, sendWet: 0.22 });
+      const jit = 0.988 + Math.random() * 0.024;
+      this._noise(0.004, { filterType: "bandpass", filterFreq: 4600, q: 1.2, gain: 0.22 * k, sendWet: 0.04 });
       this._modalPing(
         [
-          { freq: 2150 + Math.random() * 420, decay: 0.032, gain: 0.085 * k },
-          { freq: 3620 + Math.random() * 520, decay: 0.024, gain: 0.052 * k },
-          { freq: 5180 + Math.random() * 540, decay: 0.018, gain: 0.03 * k },
+          { freq: 2860 * jit, decay: 0.012, gain: 0.12 * k },
+          { freq: 4390 * jit, decay: 0.012, gain: 0.075 * k },
+          { freq: 6240 * jit, decay: 0.012, gain: 0.042 * k },
         ],
-        { sendWet: 0.26 },
+        { sendWet: 0.04 },
       );
       return;
     }
-    // 漆どんぶりの乾いた打音と空洞胴鳴り
-    this._noise(0.02, { filterType: "bandpass", filterFreq: 1450, q: 2.2, gain: 0.075 * k, sendWet: 0.28 });
+
+    const r = Math.max(0, Math.min(1, Number.isFinite(radial) ? radial : 0.5));
+    const jit = 0.994 + Math.random() * 0.012;
+    const baseDamp = 0.75 + 0.6 * r;
+    const glazeScale = 0.55 + 0.95 * r;
+    const footScale = 1.15 - 0.5 * r;
+
+    this._noise(0.005, { filterType: "highpass", filterFreq: 2800, q: 0.9, gain: 0.24 * k, sendWet: 0.08 });
+    this._noise(0.004, { filterType: "bandpass", filterFreq: 5200, q: 1.4, gain: 0.19 * k * glazeScale, sendWet: 0.08 });
     this._modalPing(
       [
-        { freq: 510 + Math.random() * 85, decay: 0.058, gain: 0.1 * k },
-        { freq: 1160 + Math.random() * 140, decay: 0.038, gain: 0.055 * k },
-        { freq: 1940 + Math.random() * 180, decay: 0.024, gain: 0.032 * k },
+        { freq: 320 * jit, decay: Math.max(0.02, 0.028 * footScale), gain: 0.082 * k * footScale },
+        { freq: 1095 * jit, decay: Math.max(0.022, 0.036 * baseDamp), gain: 0.095 * k },
+        { freq: 2040 * jit, decay: Math.max(0.02, 0.042 * baseDamp), gain: 0.068 * k * glazeScale },
+        { freq: 3180 * jit, decay: Math.max(0.018, 0.046 * baseDamp), gain: 0.048 * k * glazeScale },
+        { freq: 4680 * jit, decay: Math.max(0.015, 0.052 * baseDamp), gain: 0.03 * k * glazeScale },
       ],
-      { sendWet: 0.34 },
+      { sendWet: 0.08 },
     );
+    if (k > 0.55) {
+      // 強いバウンド直後の角転がりマイクロ・クリック
+      const microDelay = 0.008 + Math.random() * 0.005;
+      this._noise(0.004, { filterType: "bandpass", filterFreq: 4900, q: 1.4, gain: 0.085 * k, delay: microDelay, sendWet: 0.06 });
+      this._modalPing(
+        [
+          { freq: 1095 * jit, decay: 0.022, gain: 0.033 * k },
+          { freq: 2040 * jit, decay: 0.02, gain: 0.024 * k * glazeScale },
+        ],
+        { delay: microDelay, sendWet: 0.06 },
+      );
+    }
   }
 
   playPachinkoPin() {

@@ -143,7 +143,7 @@ export class ChinchiroTableView extends BaseRoomView {
         .toss({
           finalDice: latestRoll.dice,
           mat,
-          onBounce: (k, kind) => this.shell.audio.playDiceBounce(k, kind),
+          onBounce: (k, kind, radial) => this.shell.audio.playDiceBounce(k, kind, radial),
         })
         .then(() => this._showCallout(stage, latestRoll));
     } else if (this._bowl) {

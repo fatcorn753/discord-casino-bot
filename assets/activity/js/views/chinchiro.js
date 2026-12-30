@@ -195,7 +195,7 @@ export class ChinchiroView {
         await this.bowl.toss({
           finalDice: roll.dice,
           mat,
-          onBounce: (k, kind) => this.shell.audio.playDiceBounce(k, kind),
+          onBounce: (k, kind, radial) => this.shell.audio.playDiceBounce(k, kind, radial),
         });
         if (this._stopped) {
           return;
@@ -233,7 +233,7 @@ export class ChinchiroView {
       await this.bowl.toss({
         finalDice: latestRoll.dice,
         mat: this._dieMat(res.skin),
-        onBounce: (k, kind) => this.shell.audio.playDiceBounce(k, kind),
+        onBounce: (k, kind, radial) => this.shell.audio.playDiceBounce(k, kind, radial),
       });
       if (this._stopped) {
         return;

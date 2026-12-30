@@ -264,10 +264,10 @@ function applyContactImpulse(body, rx, ry, rz, nx, ny, nz, restitution, friction
     body.wz += tcz * jt * INV_I;
   }
 
-  if (-vn > 0.85 && outEvents) {
+  if (-vn > 0.28 && outEvents) {
     outEvents.push({
       timeMs,
-      intensity: Math.min(1, (-vn - 0.6) / 6.5),
+      intensity: Math.max(0.07, Math.min(1, (-vn - 0.22) / 5.8)),
       x: body.x + rx,
       y: body.y + ry,
       z: body.z + rz,
@@ -343,10 +343,10 @@ function applyPairImpulse(a, b, px, py, pz, nx, ny, nz, pen, outEvents, timeMs) 
     b.vz += jt * tz;
   }
 
-  if (-vn > 0.7 && outEvents) {
+  if (-vn > 0.26 && outEvents) {
     outEvents.push({
       timeMs,
-      intensity: Math.min(1, (-vn - 0.5) / 5.5),
+      intensity: Math.max(0.08, Math.min(1, (-vn - 0.2) / 5.0)),
       x: px,
       y: py,
       z: pz,
@@ -689,12 +689,15 @@ function dedupeEvents(rawEvents) {
   let lastBowl = -100;
   let lastDie = -100;
   for (const ev of rawEvents) {
+    if (out.length >= 44) {
+      break;
+    }
     if (ev.kind === "die") {
-      if (ev.timeMs - lastDie >= 42) {
+      if (ev.timeMs - lastDie >= 18) {
         lastDie = ev.timeMs;
         out.push(ev);
       }
-    } else if (ev.timeMs - lastBowl >= 56) {
+    } else if (ev.timeMs - lastBowl >= 22) {
       lastBowl = ev.timeMs;
       out.push(ev);
     }

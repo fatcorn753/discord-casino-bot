@@ -72,14 +72,15 @@ export class ChinchiroBowlAnimator {
           while (eventIdx < events.length && events[eventIdx].timeMs <= clampedMs) {
             const ev = events[eventIdx];
             eventIdx += 1;
-            if (ev.kind === "bowl") {
+            if (ev.kind === "bowl" && ev.intensity > 0.22) {
               this._ripples.push({ x: ev.x, y: ev.y, life: 0, maxLife: 0.48 });
               if (ev.intensity > 0.55) {
                 this._shakePower = Math.max(this._shakePower, Math.min(1, ev.intensity) * 0.09);
               }
             }
             if (onBounce) {
-              onBounce(ev.intensity, ev.kind);
+              const radial = Math.min(1, Math.hypot(ev.x || 0, ev.y || 0) / 1.56);
+              onBounce(ev.intensity, ev.kind, radial);
             }
           }
 
