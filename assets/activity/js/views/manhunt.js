@@ -146,6 +146,7 @@ export class ManhuntView extends BaseRoomView {
         bar.appendChild(this.makeButton("次T倍プッシュ予約", "danger", () => this.sendAction({ action: "reserve_double" }), "sm"));
       }
     }
+    this.appendDevControls(bar, room);
     bar.appendChild(this.makeBackButton());
     container.appendChild(bar);
 

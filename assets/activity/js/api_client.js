@@ -77,11 +77,24 @@ export class CasinoApiClient extends EventTarget {
       }
     });
     ws.addEventListener("close", () => {
-      if (this._closed) {
+      if (this._closed || this.ws !== ws) {
         return;
       }
       this._reconnectTimer = window.setTimeout(() => this.connectWs(), 2000);
     });
+  }
+
+  reconnectWs() {
+    if (this._reconnectTimer) {
+      window.clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    const prev = this.ws;
+    this.ws = null;
+    if (prev) {
+      prev.close();
+    }
+    this.connectWs();
   }
 
   subscribeRoom(roomId) {

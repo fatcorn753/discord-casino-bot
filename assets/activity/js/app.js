@@ -24,6 +24,7 @@ class CasinoActivityApp {
     this.shell = null;
     this.me = null;
     this.rooms = [];
+    this.devBypass = false;
   }
 
   async boot() {
@@ -45,6 +46,7 @@ class CasinoActivityApp {
         return;
       }
       if (conn.devBypass) {
+        this.devBypass = true;
         authStatus.textContent = "ローカル開発プレビューモードで入場できます。";
         devBtn.hidden = false;
         devBtn.addEventListener("click", async () => {
@@ -89,6 +91,7 @@ class CasinoActivityApp {
     }
     document.querySelector('[data-action="balance"]').addEventListener("click", () => this.openGame("balance"));
     this.shell.setOnClose(() => this._refreshMe());
+    this._setupDevSwitcher();
 
     this.api.addEventListener("rooms_list", (ev) => {
       this.rooms = (ev.detail && ev.detail.rooms) || [];
@@ -208,6 +211,46 @@ class CasinoActivityApp {
     }
   }
 
+  _setupDevSwitcher() {
+    const btn = document.querySelector('[data-action="dev-switch-user"]');
+    if (!btn || !this.devBypass) {
+      return;
+    }
+    btn.hidden = false;
+    const syncLabel = () => {
+      const uid = String(this.me && this.me.user ? this.me.user.id : "1001");
+      btn.textContent = uid === "2002" ? "DEV視点: 利根川 ⇄ カイジ" : "DEV視点: カイジ ⇄ 利根川";
+    };
+    syncLabel();
+    btn.addEventListener("click", async () => {
+      btn.disabled = true;
+      try {
+        const curId = String(this.me && this.me.user ? this.me.user.id : "1001");
+        const nextUser =
+          curId === "2002"
+            ? { user_id: 1001, display_name: "カイジ（開発プレビュー）" }
+            : { user_id: 2002, display_name: "利根川（テストNPC）" };
+        const activeView = this.shell.activeView;
+        const activeGameId = activeView && activeView.gameId ? activeView.gameId : null;
+        const activeRoomId = activeView && activeView.currentRoomId ? activeView.currentRoomId : null;
+        await this.discord.loginDev(nextUser);
+        this.api.reconnectWs();
+        await this._refreshMe();
+        this._renderLobby();
+        syncLabel();
+        if (activeGameId && activeRoomId) {
+          this.openGame(activeGameId, { initialRoomId: activeRoomId });
+        } else if (activeGameId) {
+          this.openGame(activeGameId);
+        }
+      } catch (err) {
+        this.shell.showToast(err.message, "error");
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
+
   async _refreshMe() {
     try {
       const me = await this.api.get("/api/me");
@@ -229,7 +272,7 @@ class CasinoActivityApp {
     if (this.shell.activeView && typeof this.shell.activeView.destroy === "function") {
       this.shell.activeView.destroy();
     }
-    const viewOpts = { ...opts };
+    const viewOpts = { ...opts, devBypass: this.devBypass };
     if (
       !viewOpts.initialState &&
       this.me &&

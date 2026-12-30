@@ -133,6 +133,7 @@ export class PokerView extends BaseRoomView {
     } else if (s.phase === "between_hands") {
       bar.appendChild(this.makeButton("次の局へ", "primary", () => this.sendAction({ action: "next_hand" })));
     }
+    this.appendDevControls(bar, room);
     bar.appendChild(this.makeBackButton());
     container.appendChild(bar);
 

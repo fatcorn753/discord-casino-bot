@@ -15,6 +15,7 @@ from cogs.activity.auth import (
     authorize_guild,
     dev_bypass_allowed,
 )
+from cogs.activity.dev_bots import DevBotCoordinator
 from cogs.activity.rooms import RoomHub, WsClient
 from cogs.activity.schemas import serialize_balance_card
 from cogs.activity.solo_manager import SoloGameManager
@@ -99,6 +100,7 @@ class ActivityServer:
         self._economy = economy_svc
         self._solo = solo
         self._rooms = rooms
+        self._dev_bots = DevBotCoordinator(rooms)
         self._bridge = bridge
         self._version = version
         self._signer = TokenSigner(cfg.session_secret, deps.casino.clock)
@@ -157,6 +159,8 @@ class ActivityServer:
             app.router.add_post(f"{prefix}/api/rooms/{{room_id}}/leave", self._handle_room_leave)
             app.router.add_post(f"{prefix}/api/rooms/{{room_id}}/start", self._handle_room_start)
             app.router.add_post(f"{prefix}/api/rooms/{{room_id}}/action", self._handle_room_action)
+            app.router.add_post(f"{prefix}/api/dev/rooms/{{room_id}}/bot-join", self._handle_dev_bot_join)
+            app.router.add_post(f"{prefix}/api/dev/rooms/{{room_id}}/bot-step", self._handle_dev_bot_step)
             app.router.add_get(f"{prefix}/ws", self._handle_ws)
             if ACTIVITY_DIR.exists():
                 app.router.add_static(f"{prefix}/static/", ACTIVITY_DIR)
@@ -176,6 +180,7 @@ class ActivityServer:
         _log.info("✓ Activity サーバ起動: http://%s:%s", self.cfg.host, self.cfg.port)
 
     async def stop(self) -> None:
+        await self._dev_bots.close()
         if self._runner is not None:
             await self._runner.cleanup()
             self._runner = None
@@ -475,6 +480,24 @@ class ActivityServer:
             return claims
         body = await _read_json(request)
         ok, data = await self._rooms.room_action(claims.guild_id, request.match_info["room_id"], claims.user_id, body)
+        return _json_ok({"room": data}) if ok else self._result_response(False, data)
+
+    async def _handle_dev_bot_join(self, request: web.Request) -> web.Response:
+        if not dev_bypass_allowed(self.cfg, request.remote):
+            return _json_err("ローカル開発機能は無効です。", title="禁止", status=403)
+        claims = self._require_claims(request)
+        if isinstance(claims, web.Response):
+            return claims
+        ok, data = await self._dev_bots.join_next_bot(claims.guild_id, request.match_info["room_id"], claims.user_id)
+        return _json_ok({"room": data}) if ok else self._result_response(False, data)
+
+    async def _handle_dev_bot_step(self, request: web.Request) -> web.Response:
+        if not dev_bypass_allowed(self.cfg, request.remote):
+            return _json_err("ローカル開発機能は無効です。", title="禁止", status=403)
+        claims = self._require_claims(request)
+        if isinstance(claims, web.Response):
+            return claims
+        ok, data = await self._dev_bots.step_once(claims.guild_id, request.match_info["room_id"], claims.user_id)
         return _json_ok({"room": data}) if ok else self._result_response(False, data)
 
     # ------------------------------ WebSocket ------------------------------ #

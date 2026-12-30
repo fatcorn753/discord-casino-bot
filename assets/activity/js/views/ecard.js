@@ -172,6 +172,7 @@ export class ECardView extends BaseRoomView {
     if (s.stage === "playing" && s.can_use_watch) {
       bar.appendChild(this.makeButton("⌚ 利根川の時計を使う", "danger", () => this.sendAction({ action: "watch" })));
     }
+    this.appendDevControls(bar, room);
     bar.appendChild(this.makeBackButton());
     container.appendChild(bar);
 

@@ -2,7 +2,12 @@
  * マルチプレイヤー 5 卓共通のロビー・WebSocket 購読・部屋ライフサイクル基底クラス。
  */
 export class BaseRoomView {
-  constructor(shell, api, config, { gameId, title, tag, defaultBet = 1000, myUserId = "", initialRoomId = null }) {
+  constructor(
+    shell,
+    api,
+    config,
+    { gameId, title, tag, defaultBet = 1000, myUserId = "", initialRoomId = null, devBypass = false },
+  ) {
     this.shell = shell;
     this.api = api;
     this.config = config;
@@ -12,6 +17,7 @@ export class BaseRoomView {
     this.defaultBet = defaultBet;
     this.myUserId = String(myUserId);
     this.currentRoomId = initialRoomId;
+    this.devBypass = Boolean(devBypass);
     this.room = null;
     this.rooms = [];
     this.root = null;
@@ -135,6 +141,44 @@ export class BaseRoomView {
       this._paint();
     } catch (err) {
       this.shell.showToast(err.message, "error");
+    }
+  }
+
+  async devJoinBot() {
+    if (!this.currentRoomId || !this.devBypass) {
+      return;
+    }
+    try {
+      const data = await this.api.post(`/api/dev/rooms/${encodeURIComponent(this.currentRoomId)}/bot-join`, {});
+      this.room = data.room;
+      this._paint();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+  }
+
+  async devStepBot() {
+    if (!this.currentRoomId || !this.devBypass) {
+      return;
+    }
+    try {
+      const data = await this.api.post(`/api/dev/rooms/${encodeURIComponent(this.currentRoomId)}/bot-step`, {});
+      this.room = data.room;
+      this._paint();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+  }
+
+  appendDevControls(bar, room) {
+    if (!this.devBypass || !room || room.finished) {
+      return;
+    }
+    const isLobby = room.stage === "lobby" || room.stage === "open";
+    if (isLobby && room.players < room.max_players) {
+      bar.appendChild(this.makeButton("🤖 テスト相手を呼ぶ", "ghost", () => this.devJoinBot(), "sm"));
+    } else if (!isLobby) {
+      bar.appendChild(this.makeButton("⚡ 相手を1手進める", "ghost", () => this.devStepBot(), "sm"));
     }
   }
 

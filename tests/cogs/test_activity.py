@@ -122,6 +122,9 @@ def test_auth_security_and_proxy_prefix(tmp_path: Path):
             # 未承認ギルドは OAuth2 成功でも 403
             bad_g = await client.post("/api/auth/token", json={"code": "valid-code", "guild_id": 999})
             assert bad_g.status == 403
+            # dev_bypass=False ではテストNPC用エンドポイントは 403
+            assert (await client.post("/api/dev/rooms/dummy/bot-join", json={})).status == 403
+            assert (await client.post("/api/dev/rooms/dummy/bot-step", json={})).status == 403
 
             # 承認済みギルドは /.proxy 経由でも通る
             ok = await client.post("/.proxy/api/auth/token", json={"code": "valid-code", "guild_id": 1})
@@ -326,6 +329,28 @@ def test_multiplayer_ws_secrecy_and_full_flows(tmp_path: Path):
                 assert k3["purge_cause"] == ""
                 assert k3["comeback_available"] is True
                 await client.post(f"/api/rooms/{kid}/action", headers=h3, json={"action": "forfeit"})
+                await asyncio.sleep(0.55)
+
+                # ---------- 3b. dev テストNPC参戦・1手進行（手札非漏洩維持） ---------- #
+                bot.repos.wallet.for_guild(gid).credit(2002, 50_000, "test-fund")
+                kf_dev = await (
+                    await client.post(
+                        "/api/rooms", headers=h3, json={"game": "kurofuda", "bet": 200, "target_players": 2}
+                    )
+                ).json()
+                kdid = kf_dev["room"]["room_id"]
+                joined_bot = await (await client.post(f"/api/dev/rooms/{kdid}/bot-join", headers=h3, json={})).json()
+                assert joined_bot["ok"] is True
+                kd_state = joined_bot["room"]["state"]
+                assert kd_state["stage"] == "playing"
+                bot_seat = next(s for s in kd_state["seats"] if s["uid"] == "2002")
+                assert bot_seat["hand"] is None
+                if kd_state["active_uid"] == "2002":
+                    step_res = await (await client.post(f"/api/dev/rooms/{kdid}/bot-step", headers=h3, json={})).json()
+                    assert step_res["ok"] is True
+                    step_bot = next(s for s in step_res["room"]["state"]["seats"] if s["uid"] == "2002")
+                    assert step_bot["hand"] is None
+                await client.post(f"/api/rooms/{kdid}/action", headers=h3, json={"action": "forfeit"})
                 await asyncio.sleep(0.55)
 
                 # ---------- 4. チンチロ卓: 参加→開始→振り ---------- #

@@ -199,6 +199,7 @@ export class ChinchiroTableView extends BaseRoomView {
     } else if (s.phase === "rolling" && s.current_uid === this.myUserId && !s.rolling_uid) {
       bar.appendChild(this.makeButton("🎲 自分の番を振る", "primary", () => this.sendAction({ action: "roll" })));
     }
+    this.appendDevControls(bar, room);
     bar.appendChild(this.makeBackButton());
     navSlot.appendChild(bar);
 

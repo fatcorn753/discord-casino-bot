@@ -423,6 +423,7 @@ export class KurofudaView extends BaseRoomView {
     } else if (s.stage === "playing" && mySeat && mySeat.alive) {
       bar.appendChild(this.makeButton("降参", "danger", () => this.sendAction({ action: "forfeit" }), "sm"));
     }
+    this.appendDevControls(bar, room);
     bar.appendChild(this.makeBackButton());
     container.appendChild(bar);
 
