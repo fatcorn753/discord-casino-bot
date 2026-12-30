@@ -1,6 +1,13 @@
 /**
- * スロット モーダルビュー（3×3 8 ライン・SVG 当選ライン・スキン絵柄差し替え）。
+ * スロット モーダルビュー（3×3 8 ライン・SVG 当選ライン・スキン絵柄差し替え・リーチタメ演出）。
  */
+const SPIN_SYMBOLS = ["🍒", "🍋", "🍇", "🔔", "💎", "7️⃣"];
+const REEL_TICK_MS = 75;
+const FIRST_STOP_MS = 750;
+const SECOND_STOP_MS = 680;
+const THIRD_STOP_MS = 780;
+const REACH_HOLD_MS = 1280;
+
 export class SlotView {
   constructor(shell, api, config, { defaultBet = 500 } = {}) {
     this.shell = shell;
@@ -10,6 +17,8 @@ export class SlotView {
     this.cells = [];
     this.root = null;
     this.busy = false;
+    this._stopped = false;
+    this._reelTimers = [];
   }
 
   render() {
@@ -56,6 +65,35 @@ export class SlotView {
     }
   }
 
+  _findReachCells(grid) {
+    const reach = new Set();
+    const pairs = [
+      [0, 1],
+      [3, 4],
+      [6, 7],
+      [0, 4],
+      [6, 4],
+    ];
+    for (const [a, b] of pairs) {
+      if (grid[a] && grid[a] === grid[b]) {
+        reach.add(a);
+        reach.add(b);
+      }
+    }
+    return reach;
+  }
+
+  _clearTimers() {
+    for (const id of this._reelTimers) {
+      window.clearInterval(id);
+    }
+    this._reelTimers = [];
+  }
+
+  _sleep(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
   async _spin(bet) {
     if (this.busy) {
       return;
@@ -65,13 +103,34 @@ export class SlotView {
     const settleEl = this.root.querySelector(".slot-settlement");
     settleEl.replaceChildren();
     this._drawLines([]);
-    banner.textContent = "回転中…";
+    this._clearTimers();
+    banner.textContent = "リール回転中…";
+
+    const activeCols = new Set([0, 1, 2]);
+    let tick = 0;
     for (const cell of this.cells) {
       cell.dataset.win = "false";
+      cell.dataset.reach = "false";
+      cell.dataset.stopped = "false";
       cell.dataset.spinning = "true";
-      const img = cell.querySelector("img");
-      img.src = this.config.slotIcons["🌀"];
     }
+    const timer = window.setInterval(() => {
+      if (this._stopped) {
+        this._clearTimers();
+        return;
+      }
+      tick += 1;
+      for (const col of activeCols) {
+        for (let row = 0; row < 3; row += 1) {
+          const idx = row * 3 + col;
+          const sym = SPIN_SYMBOLS[(tick + row * 2 + col * 3) % SPIN_SYMBOLS.length];
+          const img = this.cells[idx].querySelector("img");
+          img.src = this.config.slotIcons[sym] || this.config.slotIcons["🍒"];
+          img.alt = sym;
+        }
+      }
+    }, REEL_TICK_MS);
+    this._reelTimers.push(timer);
 
     try {
       const res = await this.api.post("/api/solo/slot/spin", { bet });
@@ -79,18 +138,38 @@ export class SlotView {
       if (res.skin && res.skin.palette_key) {
         this.shell.setSkin(res.skin.palette_key);
       }
+
+      const delays = [FIRST_STOP_MS, SECOND_STOP_MS, THIRD_STOP_MS];
       for (let col = 0; col < 3; col += 1) {
-        await new Promise((r) => window.setTimeout(r, 260));
+        let waitMs = delays[col];
+        if (col === 2) {
+          const reachCells = this._findReachCells(res.display_grid);
+          if (reachCells.size > 0) {
+            for (const rIdx of reachCells) {
+              this.cells[rIdx].dataset.reach = "true";
+            }
+            banner.textContent = "リーチ！！ ざわ…ざわ…";
+            waitMs = REACH_HOLD_MS;
+          }
+        }
+        await this._sleep(waitMs);
+        if (this._stopped) {
+          return;
+        }
+        activeCols.delete(col);
         for (let row = 0; row < 3; row += 1) {
           const idx = row * 3 + col;
           const sym = res.display_grid[idx];
           const cell = this.cells[idx];
           cell.dataset.spinning = "false";
+          cell.dataset.stopped = "true";
           const img = cell.querySelector("img");
           img.src = this.config.slotIcons[sym] || this.config.slotIcons["🍒"];
           img.alt = sym;
         }
       }
+      this._clearTimers();
+
       const winSet = new Set();
       for (const ln of res.winning_lines || []) {
         for (const i of ln.indices) {
@@ -98,14 +177,17 @@ export class SlotView {
         }
       }
       this.cells.forEach((cell, i) => {
+        cell.dataset.reach = "false";
         cell.dataset.win = String(winSet.has(i));
       });
       this._drawLines(res.winning_lines);
       banner.textContent = res.label;
       this.shell.renderSettlement(settleEl, res.settlement, res.jackpot ? "blackjack" : res.hits.length ? "win" : "lose");
     } catch (err) {
+      this._clearTimers();
       for (const cell of this.cells) {
         cell.dataset.spinning = "false";
+        cell.dataset.reach = "false";
       }
       banner.textContent = "エラー";
       this.shell.showToast(err.message, "error");
@@ -114,5 +196,8 @@ export class SlotView {
     }
   }
 
-  destroy() {}
+  destroy() {
+    this._stopped = true;
+    this._clearTimers();
+  }
 }

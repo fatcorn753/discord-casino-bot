@@ -239,7 +239,7 @@
       <section class="slot-cabinet">
         <section class="slot-reel-frame">
           <section class="slot-grid"></section>
-          <svg class="slot-lines-svg" viewBox="0 0 300 300" aria-hidden="true"></svg>
+          <svg class="slot-lines-svg" viewBox="0 0 300 300" preserveAspectRatio="none" aria-hidden="true"></svg>
         </section>
       </section>
       <output class="slot-banner">8 ラインで 3 つ揃えろ</output>
@@ -280,7 +280,13 @@
   <template class="tpl-pachinko-view">
     <section class="pachinko-view">
       <section class="pachinko-screen" data-mood="normal">
-        <p class="pachinko-frame-text">玉を弾く準備をしてください。</p>
+        <header class="pachinko-screen-bar">
+          <span class="pachinko-progress" hidden></span>
+          <button type="button" class="btn pachinko-skip" data-variant="ghost" data-size="sm" data-action="skip" hidden>スキップ ⏭</button>
+        </header>
+        <section class="pachinko-monitor">
+          <section class="pachinko-frame-text">玉を弾く準備をしてください。</section>
+        </section>
         <button type="button" class="btn push-button-live" data-variant="danger" data-action="push" hidden>👇 PUSH！！</button>
       </section>
       <section class="pachinko-controls"></section>

@@ -350,8 +350,8 @@
 
 /* ポップアップモーダル（<dialog>） */
 dialog.casino-modal {
-  width: min(980px, 95vw);
-  max-width: 980px;
+  width: min(1060px, 96vw);
+  max-width: 1060px;
   max-height: 92vh;
   padding: 0;
   border: 1px solid var(--gold-border);
