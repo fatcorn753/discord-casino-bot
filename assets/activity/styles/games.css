@@ -2922,11 +2922,42 @@ button.kurofuda-card:disabled {
   filter: grayscale(1);
 }
 
+@media (hover: none), (max-width: 720px) {
+  .shortcut-hint {
+    display: none;
+  }
+}
+
+@media (max-height: 640px) {
+  .wheel-box {
+    width: 248px;
+    height: 248px;
+  }
+  .bowl-stage {
+    max-height: 240px;
+  }
+  .slot-cabinet {
+    padding: 0.72rem 0.9rem 0.9rem;
+    gap: 0.55rem;
+  }
+}
+
 @media (max-width: 720px) {
   .roulette-layout,
   .ecard-clash,
+  .ecard-reveal-banner,
   .manhunt-grid {
     grid-template-columns: 1fr;
+  }
+
+  .number-grid {
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+    grid-template-columns: 36px repeat(12, minmax(28px, 1fr));
+  }
+
+  .kurofuda-card:not([data-mode="codex"]) {
+    width: min(172px, 44vw);
   }
 
   .kurofuda-codex-grid {

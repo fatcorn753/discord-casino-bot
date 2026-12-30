@@ -32,6 +32,7 @@ export class CasinoModalShell {
     this.activeView = null;
     this._closeGuard = null;
     this._onClose = null;
+    this._onWsRetry = null;
     this._toastTimer = null;
     this._deltaTimer = null;
     this._fxTimer = null;
@@ -59,6 +60,14 @@ export class CasinoModalShell {
       btn.addEventListener("click", () => {
         this.audio.toggleAmbient();
         this._syncSoundButtons();
+      });
+    }
+    for (const btn of document.querySelectorAll('[data-action="ws-retry"]')) {
+      btn.addEventListener("click", () => {
+        const st = btn.dataset.wsState;
+        if ((st === "reconnecting" || st === "closed") && this._onWsRetry) {
+          this._onWsRetry();
+        }
       });
     }
     this._syncSoundButtons();
@@ -112,6 +121,25 @@ export class CasinoModalShell {
 
   setOnClose(fn) {
     this._onClose = typeof fn === "function" ? fn : null;
+  }
+
+  setOnWsRetry(fn) {
+    this._onWsRetry = typeof fn === "function" ? fn : null;
+  }
+
+  setWsState(state) {
+    const labelMap = {
+      connected: "LIVE",
+      connecting: "接続中…",
+      reconnecting: "再接続中…",
+      closed: "切断",
+    };
+    const next = labelMap[state] ? state : "connecting";
+    for (const pill of document.querySelectorAll(".ws-status-pill")) {
+      pill.dataset.wsState = next;
+      pill.textContent = labelMap[next];
+      pill.title = next === "reconnecting" || next === "closed" ? "クリックして今すぐ再接続" : "リアルタイム同期中";
+    }
   }
 
   triggerEffect(fxName, durationMs = 520) {

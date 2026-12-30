@@ -8,9 +8,17 @@ export class CasinoApiClient extends EventTarget {
     const isDiscordProxy = window.location.hostname.endsWith(".discordsays.com");
     this.proxyPrefix = isDiscordProxy || window.location.pathname.startsWith("/.proxy") ? "/.proxy" : "";
     this.ws = null;
+    this.wsState = "closed";
     this.subscribedRoomId = null;
     this._closed = false;
+    this._everConnected = false;
     this._reconnectTimer = null;
+    this._reconnectDelayMs = 1500;
+  }
+
+  _setWsState(state, { recovered = false } = {}) {
+    this.wsState = state;
+    this.dispatchEvent(new CustomEvent("ws_status", { detail: { state, recovered } }));
   }
 
   setToken(token) {
@@ -56,11 +64,19 @@ export class CasinoApiClient extends EventTarget {
     if (!this.token || this._closed) {
       return;
     }
+    this._setWsState(this._everConnected ? "reconnecting" : "connecting");
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${proto}//${window.location.host}${this.proxyPrefix}/ws?token=${encodeURIComponent(this.token)}`;
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
     ws.addEventListener("open", () => {
+      if (this.ws !== ws) {
+        return;
+      }
+      const recovered = this._everConnected;
+      this._everConnected = true;
+      this._reconnectDelayMs = 1500;
+      this._setWsState("connected", { recovered });
       if (this.subscribedRoomId) {
         this.subscribeRoom(this.subscribedRoomId);
       }
@@ -80,8 +96,32 @@ export class CasinoApiClient extends EventTarget {
       if (this._closed || this.ws !== ws) {
         return;
       }
-      this._reconnectTimer = window.setTimeout(() => this.connectWs(), 2000);
+      const delay = this._reconnectDelayMs;
+      this._reconnectDelayMs = delay < 3000 ? 3000 : 5000;
+      this._setWsState("reconnecting");
+      this._reconnectTimer = window.setTimeout(() => this.connectWs(), delay);
     });
+  }
+
+  retryWsNow() {
+    if (this._closed || this.wsState === "connected") {
+      return;
+    }
+    if (this._reconnectTimer) {
+      window.clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    this._reconnectDelayMs = 1500;
+    const prev = this.ws;
+    this.ws = null;
+    if (prev) {
+      try {
+        prev.close();
+      } catch {
+        // 切断済みソケットは無視
+      }
+    }
+    this.connectWs();
   }
 
   reconnectWs() {
@@ -89,6 +129,7 @@ export class CasinoApiClient extends EventTarget {
       window.clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
     }
+    this._reconnectDelayMs = 1500;
     const prev = this.ws;
     this.ws = null;
     if (prev) {
@@ -113,5 +154,6 @@ export class CasinoApiClient extends EventTarget {
     if (this.ws) {
       this.ws.close();
     }
+    this._setWsState("closed");
   }
 }

@@ -41,6 +41,7 @@
           <small>接続</small>
           <output class="hud-player">—</output>
         </span>
+        <button type="button" class="ws-status-pill" data-ws-state="connecting" data-action="ws-retry" aria-label="通信状態">接続中…</button>
         <button type="button" class="hud-chip" data-action="dev-switch-user" hidden>視点切替</button>
         <button type="button" class="hud-chip sound-toggle" data-action="toggle-sound" data-muted="false" aria-label="効果音切替">SE ON</button>
         <input type="range" class="volume-slider" data-action="volume" min="0" max="100" step="5" value="85" aria-label="音量" />
@@ -97,6 +98,7 @@
       </section>
       <section class="modal-header-right">
         <output class="balance-delta" hidden></output>
+        <button type="button" class="ws-status-pill" data-ws-state="connecting" data-action="ws-retry" aria-label="通信状態">接続中…</button>
         <span class="hud-chip" data-size="sm">
           <small>残高</small>
           <output class="modal-balance">0 P</output>

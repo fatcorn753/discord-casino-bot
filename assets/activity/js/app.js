@@ -87,8 +87,16 @@ class CasinoActivityApp {
     this._updateJackpotTicker(this.me.jackpot_pool);
     document.querySelector('[data-action="balance"]').addEventListener("click", () => this.openGame("balance"));
     this.shell.setOnClose(() => this._refreshMe());
+    this.shell.setOnWsRetry(() => this.api.retryWsNow());
     this._setupDevSwitcher();
 
+    this.api.addEventListener("ws_status", (ev) => {
+      const detail = ev.detail || {};
+      this.shell.setWsState(detail.state || "connecting");
+      if (detail.recovered) {
+        this._refreshMe();
+      }
+    });
     this.api.addEventListener("rooms_list", (ev) => {
       this.rooms = (ev.detail && ev.detail.rooms) || [];
       this._renderLobby();
