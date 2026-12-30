@@ -13,7 +13,7 @@
       "name": "ブラックジャック",
       "badge": "SOLO",
       "summary": "21 に近づけてディーラーを討つ。ヒット・スタンド・信用ダブル。",
-      "image": "assets/visual/3d/stage_blackjack_3d.jpg",
+      "image": "assets/visual/lobby/thumb_blackjack.jpg",
       "accent": "#d8ae53",
       "defaultBet": 500
     },
@@ -24,7 +24,7 @@
       "name": "ルーレット",
       "badge": "SOLO",
       "summary": "ヨーロピアン 37 ポケット。3D 回転盤とパール玉の行方。",
-      "image": "assets/visual/3d/roulette_wheel_3d.png",
+      "image": "assets/visual/lobby/thumb_roulette.jpg",
       "accent": "#c84658",
       "defaultBet": 500
     },
@@ -35,7 +35,7 @@
       "name": "スロット",
       "badge": "SOLO",
       "summary": "3×3 8 ライン。7️⃣ 揃えで 100 倍、複数ライン同時合算。",
-      "image": "assets/visual/3d/slot_cabinet_3d.png",
+      "image": "assets/visual/lobby/thumb_slot.jpg",
       "accent": "#e8b44c",
       "defaultBet": 500
     },
@@ -46,7 +46,7 @@
       "name": "地下チンチロ",
       "badge": "SOLO",
       "summary": "漆丼に放つ 3 つの賽。親と一騎打ち、ヒフミは倍払い。",
-      "image": "assets/visual/3d/chinchiro_bowl_3d.png",
+      "image": "assets/visual/lobby/thumb_chinchiro.jpg",
       "accent": "#d8ae53",
       "defaultBet": 500
     },
@@ -57,7 +57,7 @@
       "name": "沼パチンコ",
       "badge": "SOLO",
       "summary": "100 発打ち出し・連続セット可。PUSH 演出から連チャンを狙え。",
-      "image": "assets/visual/3d/pachinko_cabinet_3d.png",
+      "image": "assets/visual/lobby/thumb_pachinko.jpg",
       "accent": "#34d399",
       "defaultBet": 500
     },
@@ -68,7 +68,7 @@
       "name": "ポーカー",
       "badge": "2-6人 / AI",
       "summary": "テキサスホールデム。複数局持ち越し・即席ディーラー戦対応。",
-      "image": "assets/visual/3d/poker_table_3d.png",
+      "image": "assets/visual/lobby/thumb_poker.jpg",
       "accent": "#38b68c",
       "defaultBet": 1000
     },
@@ -79,7 +79,7 @@
       "name": "Eカード",
       "badge": "1on1 / 利根川",
       "summary": "皇帝 ＞ 市民 ＞ 奴隷 ＞ 皇帝。利根川の時計で伏せ札を覗け。",
-      "image": "assets/visual/3d/stage_ecard_3d.jpg",
+      "image": "assets/visual/lobby/thumb_ecard.jpg",
       "accent": "#d63a4c",
       "defaultBet": 1000
     },
@@ -90,7 +90,7 @@
       "name": "黒札",
       "badge": "2-4人",
       "summary": "全 10 種 18 枚の序列心理戦。再起札と公開粛清を読み切れ。",
-      "image": "assets/visual/kurofuda/card_10.jpg",
+      "image": "assets/visual/lobby/thumb_kurofuda.jpg",
       "accent": "#a78bfa",
       "defaultBet": 1000
     },
@@ -101,7 +101,7 @@
       "name": "チンチロ卓",
       "badge": "2-6人",
       "summary": "全員で順番に賽を振り、最強役が総取り（場代 2%）。",
-      "image": "assets/visual/3d/chinchiro_bowl_3d.png",
+      "image": "assets/visual/lobby/thumb_chinchiro_table.jpg",
       "accent": "#f0c869",
       "defaultBet": 1000
     },
@@ -112,7 +112,7 @@
       "name": "黒服狙撃",
       "badge": "1on1 心理戦",
       "summary": "NPC 7 体に紛れた潜伏者を定員操作と 2 発の弾で撃ち抜く。",
-      "image": "assets/visual/bullet_brass.png",
+      "image": "assets/visual/lobby/thumb_manhunt.jpg",
       "accent": "#e07a5f",
       "defaultBet": 1000
     }
@@ -120,7 +120,7 @@
   "balanceCardMeta": {
     "id": "balance",
     "name": "帝愛ブラックカード",
-    "image": "assets/visual/3d/balance_metal_bg.jpg",
+    "image": "assets/visual/lobby/thumb_balance.jpg",
     "summary": "手元残高・純資産・借金・戦績を 3D 金属カードで閲覧。"
   },
   "roulette": {

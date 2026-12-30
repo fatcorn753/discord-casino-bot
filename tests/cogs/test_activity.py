@@ -477,6 +477,10 @@ def test_frontend_static_conventions_and_sdk_bundle():
     act_dir = ROOT / "assets" / "activity"
     cfg = json.loads((act_dir / "config.json").read_text(encoding="utf-8"))
     assert len(cfg["games"]) == 10
+    for game in cfg["games"]:
+        assert (ROOT / game["image"]).is_file(), f"Missing lobby image for {game['id']}: {game['image']}"
+    bal_img = cfg["balanceCardMeta"]["image"]
+    assert (ROOT / bal_img).is_file(), f"Missing balance card lobby image: {bal_img}"
 
     sdk_text = (act_dir / "vendor" / "discord-sdk.mjs").read_text(encoding="utf-8")
     assert len(sdk_text) > 50_000

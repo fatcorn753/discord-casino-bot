@@ -267,10 +267,26 @@
   transform: scale(1.06);
 }
 
+.game-card figure::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(10, 8, 9, 0.42) 0%,
+    transparent 32%,
+    transparent 62%,
+    rgba(12, 10, 11, 0.86) 100%
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+
 .card-badge {
   position: absolute;
   top: 0.55rem;
   left: 0.55rem;
+  z-index: 2;
   padding: 0.16rem 0.52rem;
   border-radius: 999px;
   font-size: 0.68rem;
@@ -285,6 +301,7 @@
   position: absolute;
   top: 0.55rem;
   right: 0.55rem;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
