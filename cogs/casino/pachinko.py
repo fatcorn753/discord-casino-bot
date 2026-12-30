@@ -87,6 +87,7 @@ from cogs.casino.texts import (
 from cogs.casino.texts import (
     PACHINKO_TITLE as TITLE,
 )
+from cogs.casino.visuals import render_pachinko_cabinet
 from cogs.shared import ui
 from domain.games import pachinko, rtplevel
 
@@ -700,16 +701,20 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
         legend = pachinko_legend(ctx.skin)  # 変更品の絵柄が、元のどれか（全コマの下に出す）
         step = "最初の表示"
         try:
-            await interaction.response.send_message(
-                embed=_with_legend(
-                    ui.embed(
-                        game_title(TITLE, ctx),
-                        head + "玉を弾く…ざわ… ざわ…" + (f"\n{ctx.skin.start_line}" if ctx.skin else ""),
-                        ui.DARK,
-                    ),
-                    legend,
-                )
+            launch_emb = _with_legend(
+                ui.embed(
+                    game_title(TITLE, ctx),
+                    head + "玉を弾く…ざわ… ざわ…" + (f"\n{ctx.skin.start_line}" if ctx.skin else ""),
+                    ui.DARK,
+                ),
+                legend,
             )
+            launch_file = ui.attach_embed_image(
+                launch_emb,
+                render_pachinko_cabinet(stage="launch", bet=bet, sets=sets, skin=ctx.skin),
+                "pachinko.png",
+            )
+            await ui.send_response_with_file(interaction, embed=launch_emb, file=launch_file)
             pushes = 0  # PUSH で待った回数（連続のセットで待ちすぎないように、PUSH_MAX まで）
             for i, frame in enumerate(frames, start=1):
                 await asyncio.sleep(STEP)
@@ -717,12 +722,19 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                 waits = pushes < PUSH_MAX and frame.push
                 push = PushView(ctx.user_id, _pushed_embed(ctx, head, i)) if waits else None
                 pushes += waits
-                await interaction.edit_original_response(
-                    embed=_with_legend(
-                        ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin)), legend
-                    ),
-                    view=push,
+                f_emb = _with_legend(
+                    ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin)), legend
                 )
+                pf = (
+                    ui.attach_embed_image(
+                        f_emb,
+                        render_pachinko_cabinet(stage="push", bet=bet, sets=sets, skin=ctx.skin),
+                        "pachinko.png",
+                    )
+                    if waits
+                    else None
+                )
+                await ui.edit_original_with_file(interaction, embed=f_emb, view=push, file=pf)
                 if push is not None:
                     await push.wait_press()
             await asyncio.sleep(STEP)
@@ -736,10 +748,22 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                 guild_id=ctx.guild_id,
             )
             view.origin = interaction
-            await interaction.edit_original_response(
-                embed=_with_legend(ui.embed(f"{game_title(TITLE, ctx)} — {title_net(ctx, net)}", body, color), legend),
-                view=view,
+            max_chains = max((r.chains for r in results), default=0)
+            res_emb = _with_legend(ui.embed(f"{game_title(TITLE, ctx)} — {title_net(ctx, net)}", body, color), legend)
+            res_file = ui.attach_embed_image(
+                res_emb,
+                render_pachinko_cabinet(
+                    stage="result",
+                    bet=bet,
+                    sets=sets,
+                    top_mult=top,
+                    chains=max_chains,
+                    net=net + ctx.jackpot_won,
+                    skin=ctx.skin,
+                ),
+                "pachinko.png",
             )
+            await ui.edit_original_with_file(interaction, embed=res_emb, view=view, file=res_file)
         except discord.HTTPException as exc:
             log_display_failure("パチンコ", step, exc)  # 表示に失敗しても、精算は済んでいる
     except Exception:

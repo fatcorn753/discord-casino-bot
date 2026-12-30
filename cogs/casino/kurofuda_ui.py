@@ -12,6 +12,7 @@ from cogs.casino import kurofuda_embeds as embeds
 from cogs.casino import kurofuda_engine as engine
 from cogs.casino.common import CasinoDeps, start_game
 from cogs.casino.kurofuda_engine import KurofudaMatch
+from cogs.casino.visuals import render_kurofuda_board, render_kurofuda_hand
 from cogs.shared import approval_guard, ui
 from domain.games import kurofuda as rules
 
@@ -24,6 +25,29 @@ def _remaining_counts(game: rules.KurofudaGame) -> dict[int, int]:
         for c in ds:
             used[c] += 1
     return {r: rules.CARD_DEFS[r].count - used[r] for r in rules.ALL_RANKS}
+
+
+def _attach_board_png(
+    emb: discord.Embed,
+    match: KurofudaMatch,
+    *,
+    viewer_uid: int | None = None,
+    god_view: bool = False,
+    filename: str = "kurofuda_board.png",
+) -> discord.File | None:
+    if match.game is None or match.stage not in (engine.STAGE_PLAYING, engine.STAGE_DONE):
+        return None
+    names = {u: match.name_of(u) for u in match.game.players}
+    png = render_kurofuda_board(match.game, names, match.bet, viewer_uid=viewer_uid, god_view=god_view)
+    return ui.attach_embed_image(emb, png, filename)
+
+
+def _attach_hand_png(emb: discord.Embed, match: KurofudaMatch, uid: int) -> discord.File | None:
+    if match.game is None or match.stage != engine.STAGE_PLAYING:
+        return _attach_board_png(emb, match, viewer_uid=uid, filename="kurofuda_hand.png")
+    names = {u: match.name_of(u) for u in match.game.players}
+    png = render_kurofuda_hand(match.game, names, uid, match.bet)
+    return ui.attach_embed_image(emb, png, "kurofuda_hand.png")
 
 
 async def _handle_action(
@@ -45,9 +69,13 @@ async def _handle_action(
     view = post.build_hand_view(uid)
     notice = res.private_message or res.message
     try:
-        sent = await interaction.followup.send(
-            embed=embeds.hand_embed(post.match, uid, notice=notice, spectator_count=post.spectator_count),
+        emb = embeds.hand_embed(post.match, uid, notice=notice, spectator_count=post.spectator_count)
+        hfile = _attach_hand_png(emb, post.match, uid)
+        sent = await ui.followup_with_file(
+            interaction,
+            embed=emb,
             view=view if view is not None else discord.utils.MISSING,
+            file=hfile,
             ephemeral=True,
             wait=True,
         )
@@ -196,10 +224,13 @@ class _RefreshHandButton(discord.ui.Button["KurofudaActionView"]):
 
     async def callback(self, interaction: discord.Interaction) -> None:
         view = self._post.build_hand_view(self._uid)
+        emb = embeds.hand_embed(self._post.match, self._uid, spectator_count=self._post.spectator_count)
+        hfile = _attach_hand_png(emb, self._post.match, self._uid)
         await ui.safe_edit_message(
             interaction,
-            embed=embeds.hand_embed(self._post.match, self._uid, spectator_count=self._post.spectator_count),
+            embed=emb,
             view=view,
+            attachments=[hfile] if hfile is not None else discord.utils.MISSING,
         )
         if interaction.message is not None:
             self._post.register_hand_message(self._uid, interaction.message, view)
@@ -251,11 +282,14 @@ class KurofudaActionView(discord.ui.View):
 async def _send_hand_panel(interaction: discord.Interaction, post: KurofudaPost, uid: int) -> None:
     view = post.build_hand_view(uid)
     embed = embeds.hand_embed(post.match, uid, spectator_count=post.spectator_count)
+    hfile = _attach_hand_png(embed, post.match, uid)
     if interaction.response.is_done():
         try:
-            sent = await interaction.followup.send(
+            sent = await ui.followup_with_file(
+                interaction,
                 embed=embed,
                 view=view if view is not None else discord.utils.MISSING,
+                file=hfile,
                 ephemeral=True,
                 wait=True,
             )
@@ -264,10 +298,13 @@ async def _send_hand_panel(interaction: discord.Interaction, post: KurofudaPost,
             if view is not None:
                 view.stop()
         return
-    if view is not None:
-        await interaction.response.send_message(embed=embed, view=view, ephemeral=True)
-    else:
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+    await ui.send_response_with_file(
+        interaction,
+        embed=embed,
+        view=view if view is not None else discord.utils.MISSING,
+        file=hfile,
+        ephemeral=True,
+    )
     try:
         post.register_hand_message(uid, await interaction.original_response(), view)
     except discord.HTTPException:
@@ -284,14 +321,15 @@ async def _send_spectator_god_panel(interaction: discord.Interaction, post: Kuro
         return
     post.spectator_names[uid] = name or f"<@{uid}>"
     embed = embeds.spectator_god_embed(post.match, spectator_names=post.spectator_name_list())
+    sfile = _attach_board_png(embed, post.match, god_view=True, filename="kurofuda_god.png")
     if interaction.response.is_done():
         try:
-            sent = await interaction.followup.send(embed=embed, ephemeral=True, wait=True)
+            sent = await ui.followup_with_file(interaction, embed=embed, file=sfile, ephemeral=True, wait=True)
             post.spectator_messages[uid] = sent
         except discord.HTTPException:
             return
     else:
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+        await ui.send_response_with_file(interaction, embed=embed, file=sfile, ephemeral=True)
         try:
             post.spectator_messages[uid] = await interaction.original_response()
         except discord.HTTPException:
@@ -461,10 +499,9 @@ class KurofudaPost:
         self._stop_hand_view(uid)
         view = self.build_hand_view(uid)
         try:
-            await msg.edit(
-                embed=embeds.hand_embed(self.match, uid, notice=notice, spectator_count=self.spectator_count),
-                view=view,
-            )
+            emb = embeds.hand_embed(self.match, uid, notice=notice, spectator_count=self.spectator_count)
+            hfile = _attach_hand_png(emb, self.match, uid)
+            await ui.edit_message_with_file(msg, embed=emb, view=view, file=hfile)
         except discord.HTTPException as exc:
             _log.warning("黒札 統合パネル更新に失敗: %r", exc)
             self.hand_messages.pop(uid, None)
@@ -480,24 +517,25 @@ class KurofudaPost:
         if msg is None:
             return
         try:
-            await msg.edit(
-                embed=embeds.spectator_god_embed(self.match, spectator_names=self.spectator_name_list()),
-                view=None,
-            )
+            emb = embeds.spectator_god_embed(self.match, spectator_names=self.spectator_name_list())
+            sfile = _attach_board_png(emb, self.match, god_view=True, filename="kurofuda_god.png")
+            await ui.edit_message_with_file(msg, embed=emb, view=None, file=sfile)
         except discord.HTTPException as exc:
             _log.warning("黒札 神視点観戦パネル更新に失敗: %r", exc)
             self.spectator_messages.pop(uid, None)
 
     async def _edit_lobby(self, embed: discord.Embed, view: discord.ui.View | None) -> None:
+        bfile = _attach_board_png(embed, self.match, filename="kurofuda_board.png")
         try:
-            await self.lobby_message.edit(embed=embed, view=view)
+            await ui.edit_message_with_file(self.lobby_message, embed=embed, view=view, file=bfile)
             return
         except discord.HTTPException as exc:
             if self.lobby_fallback is None:
                 _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
                 return
         try:
-            await self.lobby_fallback.edit(embed=embed, view=view)
+            bfile2 = _attach_board_png(embed, self.match, filename="kurofuda_board.png") if bfile is not None else None
+            await ui.edit_message_with_file(self.lobby_fallback, embed=embed, view=view, file=bfile2)
         except discord.HTTPException as exc:
             _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
 

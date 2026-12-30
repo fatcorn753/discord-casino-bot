@@ -34,6 +34,7 @@ from cogs.casino.texts import (
 from cogs.casino.texts import (
     BLACKJACK_TITLE as TITLE,
 )
+from cogs.casino.visuals import render_blackjack_table
 from cogs.shared import ui
 from cogs.shared.confirm import confirm_action
 from cogs.shared.messages import format_failure
@@ -62,9 +63,13 @@ async def play_blackjack(interaction: discord.Interaction, deps: CasinoDeps, bet
         game = rules.Game(RNG)
         view = BlackjackView(ctx, interaction, game)
         if game.finished:  # 最初の2枚で決着（ナチュラルブラックジャック）
-            await ui.send_pre_edited(interaction, embed=view.final_embed(), view=view.replay_view())
+            emb, file = view.final_payload()
+            kw = {"file": file} if file is not None else {}
+            await ui.send_pre_edited(interaction, embed=emb, view=view.replay_view(), **kw)
         else:
-            await ui.send_pre_edited(interaction, embed=view.embed(), view=view)
+            emb, file = view.play_payload()
+            kw = {"file": file} if file is not None else {}
+            await ui.send_pre_edited(interaction, embed=emb, view=view, **kw)
     except Exception:
         ctx.abort()
         raise
@@ -78,6 +83,7 @@ class BlackjackView(GameOwnerView):
         self.game = game
         self._timed_out = False
         self._final = None  # 精算した結果の表示。精算は一度きりなので、2回目以降はこれを返す
+        self._final_png: bytes | None = None
 
     def embed(self) -> discord.Embed:
         g = self.game
@@ -107,6 +113,37 @@ class BlackjackView(GameOwnerView):
             for n in range(2, len(g.dealer))
         ]
         return [ui.embed(game_title(TITLE, self.ctx), f"**ディーラー**  {hand}\n{mine}", ui.DARK) for hand in hands]
+
+    def dealer_frame_payloads(self) -> list[tuple[discord.Embed, discord.File | None]]:
+        """ディーラーの番のコマに、結果を漏らさない進行画像（伏せ札・途中ドローのみ）を添えて返す。"""
+        g = self.game
+        payloads: list[tuple[discord.Embed, discord.File | None]] = []
+        for idx, emb in enumerate(self.dealer_frames()):
+            shown = g.dealer[:2] if idx == 0 else g.dealer[: idx + 1]
+            png = render_blackjack_table(
+                shown,
+                g.player,
+                self.ctx.bet,
+                reveal_dealer=idx > 0,
+                doubled=g.doubled,
+            )
+            payloads.append((emb, ui.attach_embed_image(emb, png, "blackjack_table.png")))
+        return payloads
+
+    def play_payload(self) -> tuple[discord.Embed, discord.File | None]:
+        emb = self.embed()
+        png = render_blackjack_table(
+            self.game.dealer,
+            self.game.player,
+            self.ctx.bet,
+            reveal_dealer=False,
+            doubled=self.game.doubled,
+        )
+        return emb, ui.attach_embed_image(emb, png, "blackjack_table.png")
+
+    def final_payload(self) -> tuple[discord.Embed, discord.File | None]:
+        emb = self.final_embed()
+        return emb, ui.attach_embed_image(emb, self._final_png, "blackjack_table.png")
 
     def replay_view(self) -> ReplayView:
         """結果の下に付ける「もう一度」ボタン（ダブルで増えた賭け金ではなく、最初の賭け金）。"""
@@ -157,6 +194,15 @@ class BlackjackView(GameOwnerView):
             color = ui.GOLD
         color = result_color(self.ctx, net, color)
         self._final = ui.embed(f"{game_title(TITLE, self.ctx)} — {title_net(self.ctx, net)}", body, color)
+        self._final_png = render_blackjack_table(
+            g.dealer,
+            g.player,
+            bet,
+            reveal_dealer=True,
+            doubled=g.doubled,
+            outcome=res,
+            net=net + self.ctx.jackpot_won,
+        )
         return self._final
 
     def settle_abandoned(self) -> None:
@@ -177,23 +223,42 @@ class BlackjackView(GameOwnerView):
         if self.game.finished:
             self.stop()
             self.final_embed()  # 先に精算する。演出の途中でメッセージが消えても、結果は変わらない
-            frames = self.dealer_frames()
+            frames = self.dealer_frame_payloads()
             if not frames:
-                return await ui.safe_edit_message(interaction, embed=self.final_embed(), view=self.replay_view())
-            await ui.safe_edit_message(interaction, embed=frames[0], view=None)
+                emb, file = self.final_payload()
+                return await ui.safe_edit_message(
+                    interaction,
+                    embed=emb,
+                    view=self.replay_view(),
+                    attachments=[file] if file is not None else discord.utils.MISSING,
+                )
+            f0, file0 = frames[0]
+            await ui.safe_edit_message(
+                interaction,
+                embed=f0,
+                view=None,
+                attachments=[file0] if file0 is not None else discord.utils.MISSING,
+            )
             await self._show_result(frames[1:])
         else:
             self.double_button.disabled = True  # ダブルは最初の判断のときだけ
-            await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
+            emb, file = self.play_payload()
+            await ui.safe_edit_message(
+                interaction,
+                embed=emb,
+                view=self,
+                attachments=[file] if file is not None else discord.utils.MISSING,
+            )
 
-    async def _show_result(self, frames: list[discord.Embed]) -> None:
+    async def _show_result(self, frames: list[tuple[discord.Embed, discord.File | None]]) -> None:
         """残りのコマを順に見せて、結果を出す（もとのメッセージを書き換える）。精算は済んでいる。"""
         try:
-            for frame in frames:
+            for frame, ffile in frames:
                 await asyncio.sleep(STEP)
-                await self.origin.edit_original_response(embed=frame, view=None)
+                await ui.edit_original_with_file(self.origin, embed=frame, view=None, file=ffile)
             await asyncio.sleep(STEP)
-            await self.origin.edit_original_response(embed=self.final_embed(), view=self.replay_view())
+            emb, file = self.final_payload()
+            await ui.edit_original_with_file(self.origin, embed=emb, view=self.replay_view(), file=file)
         except discord.HTTPException as exc:
             log_display_failure("ブラックジャック", "結果の表示", exc)
 
@@ -202,10 +267,11 @@ class BlackjackView(GameOwnerView):
         if self.game.finished:
             self.stop()
             self.final_embed()
-            await self._show_result(self.dealer_frames())
+            await self._show_result(self.dealer_frame_payloads())
         else:
             self.double_button.disabled = True
-            await self.origin.edit_original_response(embed=self.embed(), view=self)
+            emb, file = self.play_payload()
+            await ui.edit_original_with_file(self.origin, embed=emb, view=self, file=file)
 
     @discord.ui.button(label="ヒット（もう1枚）", style=discord.ButtonStyle.primary)
     async def hit_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -271,6 +337,7 @@ class BlackjackView(GameOwnerView):
         self._timed_out = True
         self.game.stand()
         try:
-            await self.origin.edit_original_response(embed=self.final_embed(), view=self.replay_view())
+            emb, file = self.final_payload()
+            await ui.edit_original_with_file(self.origin, embed=emb, view=self.replay_view(), file=file)
         except discord.HTTPException as exc:
             log_display_failure("ブラックジャック", "時間切れの表示", exc)  # 表示に失敗しても、精算は済んでいる

@@ -8,6 +8,7 @@ import discord
 from cogs.casino import poker_engine as engine
 from cogs.casino.common import CasinoDeps, signed, start_game
 from cogs.casino.poker_engine import PokerTable
+from cogs.casino.visuals import render_poker_hand, render_poker_table
 from cogs.shared import approval_guard, ui
 from domain.games import poker as rules
 
@@ -206,6 +207,106 @@ def folded_embed(table: PokerTable) -> discord.Embed:
     return ui.embed(TITLE, table.fold_reason or "卓を閉じました。", ui.INFO)
 
 
+def table_embed_and_file(table: PokerTable) -> tuple[discord.Embed, discord.File | None]:
+    emb = table_embed(table)
+    hand = table.hand
+    if table.phase == engine.OPEN or hand is None:
+        return emb, None
+    showdown = bool(hand.summary is not None and hand.summary.showdown)
+    winners = hand.summary.winners if hand.summary is not None else ()
+    hand_labels = hand.summary.hand_labels if hand.summary is not None else {}
+    seats_payload = [
+        {
+            "uid": uid,
+            "name": hand.players[uid].name,
+            "stack": table.stacks.get(uid, hand.players[uid].stack)
+            if table.phase == engine.FINISHED
+            else hand.players[uid].stack,
+            "total_bet": hand.players[uid].total_bet,
+            "folded": hand.players[uid].folded,
+            "all_in": hand.players[uid].all_in,
+            "active": hand.current_uid == uid and table.phase == engine.PLAYING,
+            "hole": hand.players[uid].hole if showdown and not hand.players[uid].folded else (),
+            "hand_label": hand_labels.get(uid, "") if showdown and not hand.players[uid].folded else "",
+        }
+        for uid in hand.seats
+    ]
+    png = render_poker_table(
+        hand.board,
+        hand.pot,
+        rules.STREET_LABEL[hand.street],
+        seats_payload,
+        hand_tag=_hand_tag(table),
+        showdown=showdown,
+        winners=winners,
+    )
+    return emb, ui.attach_embed_image(emb, png, "poker_table.png")
+
+
+def runout_payloads(table: PokerTable) -> list[tuple[discord.Embed, discord.File | None]]:
+    """オールインで残りの場札を開くコマに、5枚目と勝者を漏らさない卓画像を添えて返す。"""
+    hand = table.hand
+    embeds = runout_embeds(table)
+    if hand is None or hand.runout_from is None or not embeds:
+        return []
+    shown_counts = [hand.runout_from, *(n for n in (3, 4) if n > hand.runout_from)]
+    seats_payload = [
+        {
+            "uid": uid,
+            "name": hand.players[uid].name,
+            "stack": hand.players[uid].stack,
+            "total_bet": hand.players[uid].total_bet,
+            "folded": hand.players[uid].folded,
+            "all_in": hand.players[uid].all_in,
+            "active": False,
+            "hole": hand.players[uid].hole if not hand.players[uid].folded else (),
+            "hand_label": "",
+        }
+        for uid in hand.seats
+    ]
+    payloads: list[tuple[discord.Embed, discord.File | None]] = []
+    for emb, shown in zip(embeds, shown_counts, strict=True):
+        png = render_poker_table(
+            hand.board[:shown],
+            hand.pot,
+            "オールイン勝負",
+            seats_payload,
+            hand_tag=_hand_tag(table),
+            showdown=True,
+            winners=(),
+        )
+        payloads.append((emb, ui.attach_embed_image(emb, png, "poker_table.png")))
+    return payloads
+
+
+def hand_embed_and_file(table: PokerTable, uid: int) -> tuple[discord.Embed, discord.File | None]:
+    emb = hand_embed(table, uid)
+    hand = table.hand
+    if table.phase in (engine.OPEN, engine.FOLDED) or hand is None or uid not in hand.players:
+        return emb, None
+    p = hand.players[uid]
+    if len(hand.board) >= 3:
+        sc, five = rules.best_hand_with_cards(list(p.hole) + hand.board)
+        h_name = rules.hand_name(sc)
+        h_hint = rules.hand_hint(sc)
+        best_five: tuple[rules.Card, ...] = tuple(five)
+    else:
+        h_name = "プリフロップ"
+        h_hint = rules.preflop_hint(p.hole)
+        best_five = ()
+    stack = table.stacks.get(uid, p.stack) if hand.finished else p.stack
+    png = render_poker_hand(
+        p.hole,
+        hand.board,
+        stack=stack,
+        total_bet=p.total_bet,
+        hand_name=h_name,
+        hint=h_hint,
+        best_five=best_five,
+    )
+    return emb, ui.attach_embed_image(emb, png, "poker_hand.png")
+
+
 def table_embed(table: PokerTable) -> discord.Embed:
     if table.phase == engine.OPEN:
         return lobby_embed(table)
@@ -241,7 +342,8 @@ class LobbyView(discord.ui.View):
         if err is not None:
             await ui.reply_error(interaction, err, title="参加できません")
             return
-        await interaction.response.send_message(embed=hand_embed(self.table, uid), ephemeral=True)
+        hemb, hfile = hand_embed_and_file(self.table, uid)
+        await ui.send_response_with_file(interaction, embed=hemb, file=hfile, ephemeral=True)
         if self._hand_messages is not None:
             try:
                 self._hand_messages[uid] = await interaction.original_response()
@@ -376,7 +478,8 @@ class PlayingView(discord.ui.View):
         if hand is None or uid not in hand.players:
             await ui.reply_warn(interaction, "この卓に参加していません。", title="確認できません")
             return
-        await interaction.response.send_message(embed=hand_embed(self.table, uid), ephemeral=True)
+        hemb, hfile = hand_embed_and_file(self.table, uid)
+        await ui.send_response_with_file(interaction, embed=hemb, file=hfile, ephemeral=True)
         if self._hand_messages is not None:
             try:
                 self._hand_messages[uid] = await interaction.original_response()
@@ -464,7 +567,8 @@ async def _refresh_hand_messages(
 ) -> None:
     for uid, hmsg in list(hand_messages.items()):
         try:
-            await hmsg.edit(embed=hand_embed(table, uid))
+            hemb, hfile = hand_embed_and_file(table, uid)
+            await ui.edit_message_with_file(hmsg, embed=hemb, file=hfile)
         except discord.HTTPException:
             hand_messages.pop(uid, None)
 
@@ -509,14 +613,15 @@ async def open_poker_table(
     async def _update(t: PokerTable) -> None:
         try:
             if t.hand_num not in shown_runouts:
-                for embed in runout_embeds(t):
+                for remb, rfile in runout_payloads(t):
                     shown_runouts.add(t.hand_num)
-                    await msg.edit(embed=embed, view=None)
+                    await ui.edit_message_with_file(msg, embed=remb, view=None, file=rfile)
                     await asyncio.sleep(RUNOUT_SECONDS)
             view = table_view(t, hand_messages)
             if isinstance(view, RematchView):
                 view.message = msg
-            await msg.edit(embed=table_embed(t), view=view)
+            temb, tfile = table_embed_and_file(t)
+            await ui.edit_message_with_file(msg, embed=temb, view=view, file=tfile)
         except discord.HTTPException as exc:
             _log.warning("ポーカー卓メッセージ更新失敗: %r", exc)
         if hand_messages:

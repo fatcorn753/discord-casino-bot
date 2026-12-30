@@ -1,0 +1,310 @@
+"""チンチロ（ソロ 960×520・卓 960×560）の黒漆丼＆3Dサイコロ描画。"""
+
+from collections.abc import Sequence
+
+from PIL import Image, ImageDraw
+
+from cogs.shared.visual import (
+    TEIAI_NOIR,
+    dice_material_for_skin,
+    draw_gold_text,
+    draw_luxury_frame,
+    draw_panel,
+    draw_pill,
+    encode_png,
+    load_sprite,
+    luxury_backdrop,
+    mincho,
+    palette_for_skin,
+    render_die,
+    sans,
+    skin_id_of,
+    truncate_text,
+)
+from domain.games import chinchiro as rules
+
+_SW, _SH = 960, 520
+_TW, _TH = 960, 560
+
+_BOWL_OFFSETS: tuple[tuple[int, int, float], ...] = (
+    (-58, -14, -14.0),
+    (22, -26, 11.0),
+    (-12, 34, -4.0),
+)
+
+
+def _draw_bowl(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    center: tuple[int, int],
+    radius: int,
+    dice: Sequence[int] | None,
+    *,
+    material: str,
+    gold_rgb: tuple[int, int, int],
+) -> None:
+    cx, cy = center
+    # 丼の外側ドロップシャドウ
+    draw.ellipse((cx - radius - 8, cy - radius + 6, cx + radius + 8, cy + radius + 16), fill=(0, 0, 0, 145))
+    # 黒漆＆金縁リング
+    draw.ellipse(
+        (cx - radius, cy - radius, cx + radius, cy + radius), fill=(26, 16, 14, 255), outline=(*gold_rgb, 235), width=5
+    )
+    inner_r = int(radius * 0.87)
+    draw.ellipse(
+        (cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r),
+        fill=(78, 18, 22, 255),
+        outline=(*gold_rgb, 150),
+        width=2,
+    )
+    deep_r = int(radius * 0.72)
+    draw.ellipse(
+        (cx - deep_r, cy - deep_r, cx + deep_r, cy + deep_r), fill=(46, 10, 14, 255), outline=(0, 0, 0, 110), width=2
+    )
+
+    if not dice:
+        draw.text((cx, cy), "?", font=mincho(64), fill=(*gold_rgb, 120), anchor="mm")
+        return
+
+    die_size = max(46, int(radius * 0.44))
+    for idx, face in enumerate(dice[:3]):
+        ox, oy, ang = _BOWL_OFFSETS[idx]
+        scale = radius / 145.0
+        die = render_die(int(face), material=material, size=die_size)
+        rot = die.rotate(ang, resample=Image.Resampling.BICUBIC, expand=True)
+        px = int(cx + ox * scale - rot.width // 2)
+        py = int(cy + oy * scale - rot.height // 2)
+        img.alpha_composite(rot, (px, py))
+
+
+def _draw_rolls_panel(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    box: tuple[int, int, int, int],
+    *,
+    title: str,
+    rolls: Sequence[tuple[tuple[int, int, int], rules.Hand]],
+    material: str,
+    gold_rgb: tuple[int, int, int],
+    panel_fill: tuple[int, int, int, int],
+    highlight: bool = False,
+) -> None:
+    x0, y0, x1, y1 = box
+    outline = (*gold_rgb, 250) if highlight else (*gold_rgb, 130)
+    draw_panel(draw, box, fill=panel_fill, outline=outline, radius=12, width=2 if highlight else 1)
+    draw.text((x0 + 18, y0 + 14), title, font=mincho(22), fill=(252, 236, 182, 255))
+
+    if not rolls:
+        draw.text((x0 + 18, y0 + 62), "まだ振っていません", font=sans(14), fill=(176, 168, 156, 205))
+        return
+
+    y = y0 + 52
+    for idx, (dice, hand) in enumerate(rolls[:3], 1):
+        draw.text((x0 + 18, y + 18), f"{idx}.", font=sans(14, bold=True), fill=(196, 188, 174, 230), anchor="lm")
+        dx = x0 + 42
+        for d in dice[:3]:
+            img.alpha_composite(render_die(int(d), material=material, size=34), (dx, y))
+            dx += 38
+        h_col = (255, 226, 122) if hand.kind in (rules.PINZORO, rules.ARASHI, rules.SHIGORO) else (246, 240, 230)
+        draw.text(
+            (dx + 8, y + 17),
+            truncate_text(draw, hand.name, mincho(18), x1 - dx - 22),
+            font=mincho(18),
+            fill=h_col,
+            anchor="lm",
+        )
+        y += 44
+
+
+def render_chinchiro_solo(
+    dealer_rolls: Sequence[tuple[tuple[int, int, int], rules.Hand]],
+    player_rolls: Sequence[tuple[tuple[int, int, int], rules.Hand]],
+    bet: int,
+    *,
+    active_dice: Sequence[int] | None = None,
+    outcome: str | None = None,
+    net: int | None = None,
+    headline: str = "",
+    skin: object = None,
+) -> bytes:
+    """ソロチンチロの丼・出目・勝敗バナー（960×520）を描画する。"""
+    sid = skin_id_of(skin)
+    p = palette_for_skin(sid, default=TEIAI_NOIR)
+    material = dice_material_for_skin(sid)
+    img = luxury_backdrop(_SW, _SH, p.bg_center, p.bg_edge, grain=7).copy()
+    draw_luxury_frame(img, p, margin=14, watermark_opacity=0.05, corner_size=52)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    draw_gold_text(
+        img,
+        (_SW // 2, 24),
+        "地下チンチロ",
+        mincho(28),
+        top_rgb=p.gold_light,
+        mid_rgb=p.gold,
+        bot_rgb=p.gold_dark,
+        anchor="ma",
+    )
+    draw.text((_SW // 2, 58), f"BET  {bet:,} ペリカ", font=sans(14, bold=True), fill=(*p.muted, 255), anchor="ma")
+
+    shown_dice = active_dice
+    if shown_dice is None:
+        if player_rolls:
+            shown_dice = player_rolls[-1][0]
+        elif dealer_rolls:
+            shown_dice = dealer_rolls[-1][0]
+
+    _draw_bowl(img, draw, (_SW // 2, 246), 142, shown_dice, material=material, gold_rgb=p.gold)
+
+    _draw_rolls_panel(
+        img,
+        draw,
+        (42, 114, 314, 378),
+        title="親（ディーラー）",
+        rolls=dealer_rolls,
+        material=material,
+        gold_rgb=p.gold,
+        panel_fill=p.panel_fill,
+        highlight=(outcome == "lose"),
+    )
+    _draw_rolls_panel(
+        img,
+        draw,
+        (_SW - 314, 114, _SW - 42, 378),
+        title="あなた（子）",
+        rolls=player_rolls,
+        material=material,
+        gold_rgb=p.gold,
+        panel_fill=p.panel_fill,
+        highlight=(outcome == "win"),
+    )
+
+    if outcome:
+        bar_col = (
+            (18, 78, 52, 232) if outcome == "win" else ((112, 22, 36, 235) if outcome == "lose" else (48, 52, 64, 225))
+        )
+        border_c = p.success if outcome == "win" else (p.danger if outcome == "lose" else p.gold)
+        draw_panel(draw, (110, 412, _SW - 110, 480), fill=bar_col, outline=(*border_c, 230), radius=12, width=2)
+        tag = "勝利" if outcome == "win" else ("敗北" if outcome == "lose" else "引き分け")
+        main_txt = headline or tag
+        if net is not None:
+            main_txt = f"{tag}   {net:+,} ペリカ"
+        draw_gold_text(
+            img,
+            (_SW // 2, 446),
+            main_txt,
+            mincho(28),
+            top_rgb=(255, 250, 232),
+            mid_rgb=border_c,
+            bot_rgb=(max(0, border_c[0] - 50), max(0, border_c[1] - 50), max(0, border_c[2] - 40)),
+            anchor="mm",
+        )
+    else:
+        draw_pill(
+            draw,
+            _SW // 2 - 88,
+            426,
+            "賽を振る番…",
+            sans(16, bold=True),
+            bg=p.panel_fill,
+            fg=p.gold_light,
+            outline=(*p.gold, 190),
+            pad_x=38,
+            pad_y=7,
+        )
+
+    return encode_png(img)
+
+
+def render_chinchiro_table(
+    bet: int,
+    seats: Sequence[dict[str, object]],
+    *,
+    last_dice: Sequence[int] | None = None,
+    headline: str = "",
+    jackpot_line: str = "",
+    skin: object = None,
+) -> bytes:
+    """多人数チンチロ卓の丼・参加者出目一覧（960×560）を描画する。"""
+    sid = skin_id_of(skin)
+    p = palette_for_skin(sid, default=TEIAI_NOIR)
+    material = dice_material_for_skin(sid)
+    img = luxury_backdrop(_TW, _TH, p.bg_center, p.bg_edge, grain=7).copy()
+    draw_luxury_frame(img, p, margin=14, watermark_opacity=0.05, corner_size=52)
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    draw_gold_text(
+        img, (44, 24), "地下チンチロの卓", mincho(26), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark
+    )
+    draw.text((44, 58), f"BET {bet:,} P  •  {len(seats)}人", font=sans(14, bold=True), fill=(*p.muted, 255))
+    if headline:
+        draw.text(
+            (_TW - 44, 34),
+            truncate_text(draw, headline, mincho(20), 460),
+            font=mincho(20),
+            fill=p.gold_light,
+            anchor="ra",
+        )
+
+    _draw_bowl(img, draw, (196, 266), 124, last_dice, material=material, gold_rgb=p.gold)
+
+    # 右側: 各席の出目カード
+    count = max(1, len(seats))
+    row_h = min(68, max(44, 356 // count))
+    gap = 8
+    y = 102
+    for seat in seats[:7]:
+        name = str(seat.get("name", ""))
+        dice_val = seat.get("dice")
+        hand_name = str(seat.get("hand_name", "順番待ち"))
+        is_best = bool(seat.get("best", False))
+        net_val = seat.get("net")
+        outline = (255, 224, 114, 245) if is_best else (*p.gold, 115)
+        fill = (52, 36, 14, 232) if is_best else p.panel_fill
+        draw_panel(
+            draw, (360, y, _TW - 42, y + row_h), fill=fill, outline=outline, radius=10, width=2 if is_best else 1
+        )
+
+        tx = 378
+        if is_best:
+            img.alpha_composite(load_sprite("crown_gold.png", (24, 24)), (tx, y + (row_h - 24) // 2))
+            tx += 30
+        draw.text(
+            (tx, y + row_h // 2),
+            truncate_text(draw, name, sans(15, bold=True), 165),
+            font=sans(15, bold=True),
+            fill=(248, 242, 232, 255),
+            anchor="lm",
+        )
+
+        if isinstance(dice_val, Sequence) and len(dice_val) == 3:
+            ds = min(32, row_h - 16)
+            dx = 588
+            for d in dice_val:
+                img.alpha_composite(render_die(int(d), material=material, size=ds), (dx, y + (row_h - ds) // 2))
+                dx += ds + 4
+        draw.text(
+            (712, y + row_h // 2),
+            truncate_text(draw, hand_name, mincho(16), 110),
+            font=mincho(16),
+            fill=p.gold_light,
+            anchor="lm",
+        )
+        if isinstance(net_val, int):
+            nc = p.success if net_val > 0 else (p.danger if net_val < 0 else p.muted)
+            draw.text((_TW - 58, y + row_h // 2), f"{net_val:+,}", font=sans(16, bold=True), fill=nc, anchor="rm")
+        y += row_h + gap
+
+    if jackpot_line:
+        draw_panel(
+            draw, (44, 466, _TW - 44, 518), fill=(86, 56, 12, 235), outline=(255, 224, 114, 240), radius=10, width=2
+        )
+        draw.text(
+            (_TW // 2, 492),
+            truncate_text(draw, jackpot_line, mincho(20), 820),
+            font=mincho(20),
+            fill=(255, 242, 180),
+            anchor="mm",
+        )
+
+    return encode_png(img)
