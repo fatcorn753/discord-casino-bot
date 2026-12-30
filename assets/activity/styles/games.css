@@ -1,65 +1,153 @@
 /* 全 9 ゲーム＋帝愛ブラックカード専用演出スタイル（#id セレクタ不使用） */
 
-/* -------- 帝愛ブラックカード -------- */
+/* -------- 帝愛ブラックカード（真の 3D 厚み・Z軸視差・裏面フリップ） -------- */
 .balance-card-wrap {
-  perspective: 1100px;
-  display: grid;
-  place-items: center;
-  padding: 0.6rem 0;
-}
-
-.imperial-card {
-  --mx: 30%;
-  --my: 22%;
-  width: min(560px, 100%);
-  border-radius: 18px;
-  padding: 1.4rem 1.55rem;
-  border: 1px solid rgba(216, 174, 83, 0.55);
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.06) 0%, rgba(0, 0, 0, 0.35) 100%),
-    url("../../assets/visual/3d/balance_metal_bg.jpg") center / cover no-repeat;
-  box-shadow: 0 26px 56px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 240, 190, 0.35);
-  transform-style: preserve-3d;
-  transition: transform 0.16s ease-out;
+  perspective: 1200px;
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 0.9rem;
+  align-items: center;
+  gap: 1.15rem;
+  padding: 1.45rem 0 0.5rem;
+  margin: 0;
+}
+
+.imperial-card-shadow {
+  position: absolute;
+  top: 2.6rem;
+  width: min(500px, 86%);
+  height: 240px;
+  border-radius: 26px;
+  background: radial-gradient(ellipse at 50% 50%, rgba(0, 0, 0, 0.85) 0%, rgba(0, 0, 0, 0.42) 55%, transparent 78%);
+  filter: blur(22px);
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform;
+}
+
+.imperial-card-3d {
+  --mx: 30%;
+  --my: 22%;
+  --sheen: -12deg;
+  --card-rim-accent: #d8ae53;
   position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  min-height: 298px;
+  transform-style: preserve-3d;
+  cursor: pointer;
+  user-select: none;
+  will-change: transform;
+}
+
+.imperial-card-3d:focus-visible {
+  outline: 2px solid var(--gold-light);
+  outline-offset: 8px;
+  border-radius: 20px;
+}
+
+.imperial-card-3d[data-status="bankrupt"] {
+  --card-rim-accent: #e13a48;
+}
+
+.imperial-card-3d[data-status="underground"] {
+  --card-rim-accent: #ea7634;
+}
+
+/* 5 層押出し金属金エッジ（厚み 10px） */
+.card-edge-slice {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  pointer-events: none;
+  background: linear-gradient(135deg, #f9e6ac 0%, #9b7225 26%, #45300d 55%, #c89b3c 82%, #f4da88 100%);
+  border: 1px solid rgba(255, 232, 162, 0.55);
+}
+
+.card-edge-slice[data-depth="1"] { transform: translateZ(-2px); }
+.card-edge-slice[data-depth="2"] { transform: translateZ(-4px); filter: brightness(0.88); }
+.card-edge-slice[data-depth="3"] { transform: translateZ(-6px); filter: brightness(0.76); }
+.card-edge-slice[data-depth="4"] { transform: translateZ(-8px); filter: brightness(0.66); }
+.card-edge-slice[data-depth="5"] { transform: translateZ(-10px); filter: brightness(0.56); }
+
+.imperial-face {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  transform-style: preserve-3d;
+}
+
+.imperial-face[data-side="front"] {
+  transform: translateZ(0px);
+}
+
+.imperial-face[data-side="back"] {
+  transform: rotateY(180deg) translateZ(10px);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 0 0 1.25rem;
+}
+
+/* 背景クリップ専用層（外側 3D の preserve-3d を壊さない） */
+.card-surface-clip {
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
   overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--card-rim-accent) 72%, #fff3c4);
+  background:
+    linear-gradient(calc(125deg + var(--sheen)), rgba(255, 245, 210, 0.14) 0%, transparent 32%, rgba(255, 255, 255, 0.04) 55%, rgba(0, 0, 0, 0.42) 100%),
+    url("../../assets/visual/3d/balance_metal_bg.jpg") center / cover no-repeat;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 220, 0.52),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
+    0 18px 36px rgba(0, 0, 0, 0.52);
+  pointer-events: none;
+}
+
+.card-inner-bezel {
+  position: absolute;
+  inset: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(249, 230, 172, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 240, 190, 0.16);
+  pointer-events: none;
 }
 
 .card-glare {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  background: radial-gradient(circle at var(--mx) var(--my), rgba(255, 248, 220, 0.24) 0%, rgba(216, 174, 83, 0.08) 28%, transparent 58%);
+  background:
+    radial-gradient(circle at var(--mx) var(--my), rgba(255, 250, 228, 0.36) 0%, rgba(216, 174, 83, 0.12) 28%, transparent 58%),
+    linear-gradient(calc(115deg + var(--sheen)), transparent 32%, rgba(255, 245, 200, 0.12) 48%, transparent 64%);
   mix-blend-mode: screen;
 }
 
 .card-watermark {
   position: absolute;
-  right: 1.2rem;
-  bottom: -0.6rem;
-  width: 170px;
-  height: 170px;
+  right: 1.15rem;
+  bottom: -0.65rem;
+  width: 176px;
+  height: 176px;
   object-fit: contain;
-  opacity: 0.08;
+  opacity: 0.1;
   pointer-events: none;
 }
 
-.card-serial {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.76rem;
-  letter-spacing: 0.2em;
-  color: rgba(249, 230, 172, 0.56);
-}
-
-.imperial-card[data-status="bankrupt"] {
-  border-color: rgba(225, 58, 72, 0.75);
-}
-
-.imperial-card[data-status="underground"] {
-  border-color: rgba(234, 118, 52, 0.7);
+.card-emboss-layer {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  padding: 1.45rem 1.65rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.65rem;
+  transform-style: preserve-3d;
 }
 
 .card-top-row {
@@ -67,20 +155,51 @@
   justify-content: space-between;
   align-items: center;
   gap: 0.6rem;
+  transform: translateZ(18px);
 }
 
 .card-top-row img {
-  width: 56px;
+  width: 58px;
   height: auto;
-  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.6));
+  transform: translateZ(8px);
+  filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.68));
+}
+
+.card-emboss-layer header {
+  transform: translateZ(18px);
+}
+
+.card-emboss-layer header p {
+  margin: 0.15rem 0 0;
+  color: var(--muted);
 }
 
 .imperial-balance {
   font-family: var(--font-display);
-  font-size: clamp(2rem, 4.5vw, 2.75rem);
+  font-size: clamp(2.1rem, 4.6vw, 2.85rem);
   letter-spacing: 0.03em;
   color: var(--gold-light);
-  text-shadow: 0 2px 14px rgba(216, 174, 83, 0.45);
+  transform: translateZ(30px);
+  text-shadow:
+    0 1px 0 rgba(255, 248, 220, 0.72),
+    0 3px 0 rgba(92, 62, 16, 0.88),
+    0 8px 18px rgba(0, 0, 0, 0.72);
+}
+
+.card-serial {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.78rem;
+  letter-spacing: 0.22em;
+  color: rgba(249, 230, 172, 0.72);
+  transform: translateZ(14px);
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.85);
+}
+
+.card-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  transform: translateZ(22px);
 }
 
 .seized-stamp {
@@ -93,7 +212,81 @@
   color: rgba(236, 58, 74, 0.92);
   font-family: var(--font-display);
   font-size: 1.8rem;
-  transform: rotate(12deg);
+  transform: translateZ(36px) rotate(12deg);
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.65));
+}
+
+/* 裏面 */
+.card-magstripe {
+  position: relative;
+  z-index: 2;
+  margin-top: 1.65rem;
+  height: 46px;
+  width: 100%;
+  background: linear-gradient(180deg, #0b0a0a 0%, #241f1c 48%, #070606 100%);
+  border-block: 1px solid rgba(216, 174, 83, 0.28);
+  transform: translateZ(4px);
+}
+
+.card-back-body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0 1.65rem;
+  transform-style: preserve-3d;
+}
+
+.card-sign-strip {
+  flex: 1;
+  padding: 0.55rem 0.9rem;
+  border-radius: 6px;
+  background: repeating-linear-gradient(135deg, #ebe6da 0 8px, #ded7c7 8px 16px);
+  color: #1c1814;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  transform: translateZ(14px);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+
+.card-sign-strip small {
+  font-size: 0.62rem;
+  letter-spacing: 0.14em;
+  color: #5c5347;
+}
+
+.card-sign-strip strong {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+}
+
+.card-back-holo {
+  width: 72px;
+  height: 72px;
+  object-fit: contain;
+  transform: translateZ(20px);
+  filter: drop-shadow(0 0 14px rgba(249, 230, 172, 0.45));
+}
+
+.card-back-footer {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 1.65rem;
+  font-size: 0.78rem;
+  color: var(--gold-light);
+  transform: translateZ(12px);
+}
+
+.card-3d-hint {
+  font-size: 0.74rem;
+  color: var(--muted);
+  letter-spacing: 0.08em;
 }
 
 .stat-grid {
@@ -581,6 +774,20 @@
   box-shadow: inset 0 0 56px rgba(253, 224, 71, 0.34), 0 0 44px rgba(253, 224, 71, 0.5);
 }
 
+.slot-cabinet-top {
+  position: relative;
+  width: min(720px, 100%);
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.slot-cabinet[data-state="reach"] .slot-payout-strip {
+  opacity: 0;
+  transition: opacity 0.2s;
+}
+
 .slot-payout-strip {
   list-style: none;
   margin: 0;
@@ -592,6 +799,7 @@
   border-radius: 999px;
   background: rgba(10, 8, 8, 0.78);
   border: 1px solid rgba(216, 174, 83, 0.32);
+  transition: opacity 0.2s;
 }
 
 .slot-payout-item {
@@ -845,32 +1053,33 @@
 
 .slot-reach-overlay {
   position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
   z-index: 6;
-  padding: 0.45rem 1.45rem;
+  padding: 0.34rem 1.35rem;
   border-radius: 999px;
-  background: linear-gradient(90deg, rgba(159, 18, 57, 0.94), rgba(225, 29, 72, 0.94), rgba(159, 18, 57, 0.94));
+  background: linear-gradient(90deg, rgba(159, 18, 57, 0.96), rgba(225, 29, 72, 0.96), rgba(159, 18, 57, 0.96));
   border: 2px solid #fecdd3;
   color: #fff1f2;
   font-family: var(--font-display);
-  font-size: 1.38rem;
+  font-size: 1.15rem;
   letter-spacing: 0.08em;
   white-space: nowrap;
-  box-shadow: 0 0 36px rgba(244, 63, 94, 0.85);
+  box-shadow: 0 0 28px rgba(244, 63, 94, 0.85);
   pointer-events: none;
-  animation: reachBannerPop 0.34s var(--ease-spring) both;
+  animation: reachBannerPop 0.32s var(--ease-spring) both;
 }
 
 @keyframes reachBannerPop {
   from {
     opacity: 0;
-    transform: translate(-50%, -50%) scale(0.75);
+    transform: scale(0.8);
   }
   to {
     opacity: 1;
-    transform: translate(-50%, -50%) scale(1);
+    transform: scale(1);
   }
 }
 
@@ -885,6 +1094,14 @@
   font-size: 1.22rem;
   letter-spacing: 0.04em;
   color: var(--gold-light);
+  transition: border-color 0.25s, box-shadow 0.25s, color 0.25s;
+}
+
+.slot-banner[data-state="reach"] {
+  border-color: #fb7185;
+  color: #ffe4e6;
+  background: linear-gradient(90deg, rgba(88, 16, 30, 0.92), rgba(159, 18, 57, 0.92), rgba(88, 16, 30, 0.92));
+  box-shadow: 0 0 24px rgba(244, 63, 94, 0.55);
 }
 
 /* -------- チンチロ（ソロ & 卓） -------- */

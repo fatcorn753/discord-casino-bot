@@ -187,22 +187,54 @@
   <template class="tpl-balance-view">
     <section class="balance-view">
       <figure class="balance-card-wrap">
-        <article class="imperial-card">
-          <span class="card-glare" aria-hidden="true"></span>
-          <img class="card-watermark" src="assets/visual/crest_teiai.png" alt="" aria-hidden="true" />
-          <section class="card-top-row">
-            <span class="card-tier"></span>
-            <img src="assets/visual/3d/ic_chip_gold_3d.png" alt="IC チップ" />
+        <span class="imperial-card-shadow" aria-hidden="true"></span>
+        <article class="imperial-card-3d" role="button" tabindex="0" aria-label="帝愛ブラックカードを裏返す" data-flipped="false">
+          <span class="card-edge-slice" data-depth="1" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="2" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="3" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="4" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="5" aria-hidden="true"></span>
+          <section class="imperial-face" data-side="front">
+            <span class="card-surface-clip" aria-hidden="true">
+              <span class="card-glare"></span>
+              <img class="card-watermark" src="assets/visual/crest_teiai.png" alt="" />
+              <span class="card-inner-bezel"></span>
+            </span>
+            <section class="card-emboss-layer">
+              <section class="card-top-row">
+                <span class="card-tier"></span>
+                <img src="assets/visual/3d/ic_chip_gold_3d.png" alt="IC チップ" />
+              </section>
+              <span class="seized-stamp" hidden>差押</span>
+              <header>
+                <strong class="card-name"></strong>
+                <p class="card-sub"></p>
+              </header>
+              <output class="imperial-balance">0 P</output>
+              <small class="card-serial">TEIAI-VIP •••• •••• 0000</small>
+              <section class="card-badges"></section>
+            </section>
           </section>
-          <span class="seized-stamp" hidden>差押</span>
-          <header>
-            <strong class="card-name"></strong>
-            <p class="card-sub"></p>
-          </header>
-          <output class="imperial-balance">0 P</output>
-          <small class="card-serial">TEIAI-UNDERGROUND-0000</small>
-          <section class="card-badges"></section>
+          <section class="imperial-face" data-side="back">
+            <span class="card-surface-clip" aria-hidden="true">
+              <span class="card-glare"></span>
+              <span class="card-inner-bezel"></span>
+            </span>
+            <span class="card-magstripe" aria-hidden="true"></span>
+            <section class="card-back-body">
+              <section class="card-sign-strip">
+                <small>AUTHORIZED SIGNATURE</small>
+                <strong class="card-back-name"></strong>
+              </section>
+              <img class="card-back-holo" src="assets/visual/crest_teiai.png" alt="帝愛ホログラム紋章" />
+            </section>
+            <footer class="card-back-footer">
+              <span class="card-back-meta"></span>
+              <small class="card-back-serial"></small>
+            </footer>
+          </section>
         </article>
+        <figcaption class="card-3d-hint">カーソルで立体傾き ／ クリックで裏面表示</figcaption>
       </figure>
       <section class="stat-grid"></section>
     </section>
@@ -275,12 +307,14 @@
   <template class="tpl-slot-view">
     <section class="slot-view">
       <section class="slot-cabinet" data-state="idle">
-        <ul class="slot-payout-strip" aria-label="配当一覧"></ul>
+        <header class="slot-cabinet-top">
+          <ul class="slot-payout-strip" aria-label="配当一覧"></ul>
+          <output class="slot-reach-overlay" hidden></output>
+        </header>
         <section class="slot-reel-frame">
           <section class="slot-grid"></section>
           <svg class="slot-lines-svg" aria-hidden="true"></svg>
           <section class="slot-hit-badges" aria-hidden="true"></section>
-          <output class="slot-reach-overlay" hidden></output>
         </section>
       </section>
       <output class="slot-banner">8 ラインで 3 つ揃えろ</output>

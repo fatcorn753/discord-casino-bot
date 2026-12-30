@@ -162,7 +162,7 @@ export class SlotView {
       const hit = hitByName.get(line.name);
       if (hit && pillTpl) {
         const pill = pillTpl.content.firstElementChild.cloneNode(true);
-        const offsetY = count > 1 ? (i - (count - 1) / 2) * 28 : -28;
+        const offsetY = count > 1 ? (i - (count - 1) / 2) * 28 : -36;
         pill.textContent = `${hit.symbol} ×${hit.mult}`;
         pill.style.left = `${p2.x.toFixed(1)}px`;
         pill.style.top = `${Math.max(18, Math.min(h - 18, p2.y + offsetY)).toFixed(1)}px`;
@@ -217,6 +217,7 @@ export class SlotView {
     this._drawLines([]);
     this._clearTimers();
     cabinet.dataset.state = "spinning";
+    banner.dataset.state = "idle";
     reachOverlay.hidden = true;
     banner.textContent = "リール回転中…";
 
@@ -271,6 +272,7 @@ export class SlotView {
               this.cells[tIdx].dataset.targetReach = "true";
             }
             cabinet.dataset.state = "reach";
+            banner.dataset.state = "reach";
             reachOverlay.textContent = "ざわ…ざわ… リーチ！！";
             reachOverlay.hidden = false;
             banner.textContent = "リーチ！！ 運命の第3リール…";
@@ -298,6 +300,7 @@ export class SlotView {
       }
       this._clearTimers();
       reachOverlay.hidden = true;
+      banner.dataset.state = "idle";
 
       const winSet = new Set();
       for (const ln of res.winning_lines || []) {
@@ -325,6 +328,7 @@ export class SlotView {
     } catch (err) {
       this._clearTimers();
       cabinet.dataset.state = "idle";
+      banner.dataset.state = "idle";
       reachOverlay.hidden = true;
       for (const cell of this.cells) {
         cell.dataset.spinning = "false";
