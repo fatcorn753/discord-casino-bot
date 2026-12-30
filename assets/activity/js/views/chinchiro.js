@@ -23,7 +23,7 @@ export class ChinchiroView {
     const tpl = document.querySelector("template.tpl-chinchiro-view");
     this.root = tpl.content.firstElementChild.cloneNode(true);
     this.shell.contentEl.appendChild(this.root);
-    this.bowl = new ChinchiroBowlAnimator(this.root.querySelector(".bowl-canvas"));
+    this.bowl = new ChinchiroBowlAnimator(this.root.querySelector(".bowl-canvas"), this.config.diceMaterials3d);
     this._paint();
   }
 
@@ -103,7 +103,7 @@ export class ChinchiroView {
     }
   }
 
-  _paint() {
+  _paint({ keepDicePose = false } = {}) {
     const controls = this.root.querySelector(".chinchiro-controls");
     const settleEl = this.root.querySelector(".chinchiro-settlement");
     controls.replaceChildren();
@@ -126,10 +126,12 @@ export class ChinchiroView {
     const skin = this.state.skin || null;
     this._paintRolls(this.root.querySelector('[data-role="dealer-rolls"]'), this.state.dealer_rolls, skin);
     this._paintRolls(this.root.querySelector('[data-role="player-rolls"]'), this.state.player_rolls, skin);
-    const latest = this.state.player_rolls.length
-      ? this.state.player_rolls[this.state.player_rolls.length - 1].dice
-      : this.state.dealer_rolls[this.state.dealer_rolls.length - 1].dice;
-    this.bowl.setStaticDice(latest, this._dieMat(skin));
+    if (!keepDicePose) {
+      const latest = this.state.player_rolls.length
+        ? this.state.player_rolls[this.state.player_rolls.length - 1].dice
+        : this.state.dealer_rolls[this.state.dealer_rolls.length - 1].dice;
+      this.bowl.setStaticDice(latest, this._dieMat(skin));
+    }
 
     if (!this.state.finished) {
       const left = this.state.max_rolls - this.state.player_rolls.length;
@@ -190,8 +192,7 @@ export class ChinchiroView {
         await this.bowl.toss({
           finalDice: roll.dice,
           mat,
-          durationMs: 920,
-          onBounce: (k) => this.shell.audio.playDiceBounce(k),
+          onBounce: (k, kind) => this.shell.audio.playDiceBounce(k, kind),
         });
         if (this._stopped) {
           return;
@@ -208,7 +209,7 @@ export class ChinchiroView {
     } finally {
       this.busy = false;
       if (!this._stopped) {
-        this._paint();
+        this._paint({ keepDicePose: Boolean(this.state && (this.state.dealer_rolls || []).length) });
       }
     }
   }
@@ -229,8 +230,7 @@ export class ChinchiroView {
       await this.bowl.toss({
         finalDice: latestRoll.dice,
         mat: this._dieMat(res.skin),
-        durationMs: 980,
-        onBounce: (k) => this.shell.audio.playDiceBounce(k),
+        onBounce: (k, kind) => this.shell.audio.playDiceBounce(k, kind),
       });
       if (this._stopped) {
         return;
@@ -242,7 +242,7 @@ export class ChinchiroView {
     } finally {
       this.busy = false;
       if (!this._stopped) {
-        this._paint();
+        this._paint({ keepDicePose: true });
       }
     }
   }

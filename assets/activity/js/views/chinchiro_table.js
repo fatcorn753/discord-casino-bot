@@ -100,7 +100,7 @@ export class ChinchiroTableView extends BaseRoomView {
     if (this._bowl) {
       this._bowl.destroy();
     }
-    this._bowl = new ChinchiroBowlAnimator(canvas);
+    this._bowl = new ChinchiroBowlAnimator(canvas, this.config.diceMaterials3d);
     this._stageEl = stage;
     this._navSlot = navSlot;
     this._resSlot = resSlot;
@@ -143,8 +143,7 @@ export class ChinchiroTableView extends BaseRoomView {
         .toss({
           finalDice: latestRoll.dice,
           mat,
-          durationMs: 920,
-          onBounce: (k) => this.shell.audio.playDiceBounce(k),
+          onBounce: (k, kind) => this.shell.audio.playDiceBounce(k, kind),
         })
         .then(() => this._showCallout(stage, latestRoll));
     } else if (this._bowl) {

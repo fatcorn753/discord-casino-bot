@@ -144,11 +144,17 @@ export class CasinoAudio {
     this._tone(659, 0.36, { type: "triangle", gain: 0.06, endFreq: 740, delay: 0.26 });
   }
 
-  playDiceBounce(intensity = 0.7) {
-    const k = Math.max(0.2, Math.min(1, intensity));
-    const freq = 950 + Math.random() * 480;
-    this._tone(freq, 0.045, { type: "triangle", gain: 0.065 * k, endFreq: freq * 0.48 });
-    this._noise(0.04, { gain: 0.05 * k, filterFreq: 2100 });
+  playDiceBounce(intensity = 0.7, kind = "bowl") {
+    const k = Math.max(0.18, Math.min(1, intensity));
+    if (kind === "die") {
+      const freq = 1450 + Math.random() * 650;
+      this._tone(freq, 0.036, { type: "triangle", gain: 0.068 * k, endFreq: freq * 0.56 });
+      this._noise(0.028, { gain: 0.048 * k, filterFreq: 3100 });
+      return;
+    }
+    const freq = 720 + Math.random() * 380;
+    this._tone(freq, 0.055, { type: "triangle", gain: 0.072 * k, endFreq: freq * 0.42 });
+    this._noise(0.048, { gain: 0.052 * k, filterFreq: 1380 });
   }
 
   playPachinkoPin() {

@@ -278,6 +278,13 @@
       "skin_vip": "frost"
     }
   },
+  "diceMaterials3d": {
+    "ivory": { "body": "#ebe2cc", "pip": "#181515", "one": "#b81d29", "rim": "#fff9e6", "metallic": 0.06, "shininess": 48 },
+    "gold": { "body": "#e0aa36", "pip": "#1e1208", "one": "#b41d26", "rim": "#fff2b2", "metallic": 0.72, "shininess": 86 },
+    "ruby": { "body": "#9c1228", "pip": "#f7f2e8", "one": "#f7ca44", "rim": "#ff8ca0", "metallic": 0.18, "shininess": 96 },
+    "obsidian": { "body": "#1d1f28", "pip": "#e6b340", "one": "#d92638", "rim": "#9fb0cc", "metallic": 0.42, "shininess": 76 },
+    "frost": { "body": "#9fd4ee", "pip": "#11284a", "one": "#c41e32", "rim": "#ffffff", "metallic": 0.12, "shininess": 82 }
+  },
   "labels": {
     "closeConfirmTitle": "対局を離れますか？",
     "closeConfirmBody": "対局が進行中です。モーダルを閉じても対局は裏で続行し、再度開けば復帰できます（時間切れ時は自動精算）。",
