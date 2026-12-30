@@ -1,0 +1,327 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>帝愛・地下カジノ</title>
+  <link rel="stylesheet" href="static/styles/tokens.css" />
+  <link rel="stylesheet" href="static/styles/layout.css" />
+  <link rel="stylesheet" href="static/styles/games.css" />
+</head>
+<body>
+  <section class="auth-overlay" data-screen="auth">
+    <article class="auth-card">
+      <img src="assets/visual/crest_teiai.png" alt="帝愛紋章" />
+      <h2>帝愛・地下カジノ</h2>
+      <p class="auth-status">帝愛地下ネットワークへ接続中…</p>
+      <button type="button" class="btn" data-variant="primary" data-action="dev-login" hidden>ローカル開発モードで入場</button>
+    </article>
+  </section>
+
+  <section class="app-shell" data-screen="app" hidden>
+    <header class="lobby-header">
+      <section class="brand-mark">
+        <img src="assets/visual/crest_teiai.png" alt="帝愛紋章" />
+        <header>
+          <h1 class="brand-title">帝愛・地下カジノ</h1>
+          <p class="brand-subtitle">TEIAI UNDERGROUND CASINO</p>
+        </header>
+      </section>
+      <nav class="hud-bar" aria-label="プレイヤー情報">
+        <button type="button" class="hud-chip" data-action="balance">
+          <small>残高</small>
+          <output class="hud-balance">0 P</output>
+        </button>
+        <output class="hud-chip" data-tone="debt" hidden>
+          <small>借金</small>
+          <span class="hud-debt">0 P</span>
+        </output>
+        <span class="hud-chip" data-tone="status">カタギ</span>
+        <span class="hud-chip">
+          <small>接続</small>
+          <output class="hud-player">—</output>
+        </span>
+      </nav>
+    </header>
+
+    <main class="lobby-main">
+      <aside class="banner-strip">
+        <strong>グランドロビー — ポップアップ卓</strong>
+        <span class="jackpot-ticker" hidden></span>
+        <span>各カードをクリックすると専用モーダルが開きます。</span>
+      </aside>
+
+      <aside class="resume-bar" hidden>
+        <strong>進行中の対局があります</strong>
+        <nav class="resume-buttons"></nav>
+      </aside>
+
+      <section aria-label="ソロゲーム">
+        <header class="section-heading">
+          <h2>地下ソロフロア</h2>
+          <span>SOLO TABLES</span>
+        </header>
+        <section class="game-grid" data-grid="solo"></section>
+      </section>
+
+      <section aria-label="マルチプレイヤー卓">
+        <header class="section-heading">
+          <h2>対人・特別卓（リアルタイム同期）</h2>
+          <span>MULTIPLAYER &amp; PVP</span>
+        </header>
+        <section class="game-grid" data-grid="multi"></section>
+      </section>
+
+      <section aria-label="会員証">
+        <header class="section-heading">
+          <h2>帝愛ファイナンス会員証</h2>
+          <span>MEMBER CARD</span>
+        </header>
+        <section class="game-grid" data-grid="account"></section>
+      </section>
+    </main>
+
+    <footer class="lobby-footer">仮想通貨「ペリカ」専用・換金不可</footer>
+  </section>
+
+  <!-- メインポップアップモーダル -->
+  <dialog class="casino-modal" aria-labelledby="modal-title-heading">
+    <header class="modal-header">
+      <section class="modal-title-group">
+        <h2 id="modal-title-heading" class="modal-title">—</h2>
+        <span class="modal-tag" hidden>SOLO</span>
+      </section>
+      <section class="modal-header-right">
+        <span class="hud-chip" data-size="sm">
+          <small>残高</small>
+          <output class="modal-balance">0 P</output>
+        </span>
+        <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="close-modal" aria-label="閉じる">✕ 閉じる</button>
+      </section>
+    </header>
+    <section class="modal-body">
+      <output class="modal-toast" hidden></output>
+      <section class="modal-content"></section>
+    </section>
+  </dialog>
+
+  <!-- 確認モーダル（帝愛信用ダブル・閉じる確認） -->
+  <dialog class="confirm-modal" aria-labelledby="confirm-title-heading">
+    <h3 id="confirm-title-heading" class="confirm-title">確認</h3>
+    <p class="confirm-body"></p>
+    <menu>
+      <button type="button" class="btn" data-variant="ghost" data-action="confirm-cancel">やめる</button>
+      <button type="button" class="btn" data-variant="primary" data-action="confirm-ok">実行する</button>
+    </menu>
+  </dialog>
+
+  <!-- テンプレート群 -->
+  <template class="tpl-game-card">
+    <button type="button" class="game-card">
+      <figure>
+        <img alt="" />
+        <span class="card-badge"></span>
+        <span class="room-count-badge" hidden></span>
+      </figure>
+      <section class="game-card-body">
+        <h3></h3>
+        <p></p>
+      </section>
+    </button>
+  </template>
+
+  <template class="tpl-playing-card">
+    <article class="playing-card">
+      <img alt="" />
+      <strong></strong>
+    </article>
+  </template>
+
+  <template class="tpl-settlement">
+    <section class="settlement-panel">
+      <output class="settlement-net"></output>
+      <section class="settlement-meta"></section>
+    </section>
+  </template>
+
+  <template class="tpl-bet-controls">
+    <form class="control-bar">
+      <label class="bet-field">
+        <span>賭け金</span>
+        <input type="number" min="10" step="10" value="500" />
+      </label>
+      <nav class="preset-row" aria-label="金額プリセット"></nav>
+      <button type="submit" class="btn" data-variant="primary">勝負する</button>
+    </form>
+  </template>
+
+  <template class="tpl-preset-btn">
+    <button type="button" class="btn" data-variant="ghost" data-size="sm"></button>
+  </template>
+
+  <template class="tpl-room-row">
+    <article class="room-row">
+      <section>
+        <strong class="room-title"></strong>
+        <p class="room-meta"></p>
+      </section>
+      <nav class="room-actions"></nav>
+    </article>
+  </template>
+
+  <template class="tpl-balance-view">
+    <section class="balance-view">
+      <figure class="balance-card-wrap">
+        <article class="imperial-card">
+          <section class="card-top-row">
+            <span class="card-tier"></span>
+            <img src="assets/visual/3d/ic_chip_gold_3d.png" alt="IC チップ" />
+          </section>
+          <span class="seized-stamp" hidden>差押</span>
+          <header>
+            <strong class="card-name"></strong>
+            <p class="card-sub"></p>
+          </header>
+          <output class="imperial-balance">0 P</output>
+          <section class="card-badges"></section>
+        </article>
+      </figure>
+      <section class="stat-grid"></section>
+    </section>
+  </template>
+
+  <template class="tpl-stat-dl">
+    <dl>
+      <dt></dt>
+      <dd></dd>
+    </dl>
+  </template>
+
+  <template class="tpl-bj-view">
+    <section class="bj-view">
+      <section class="game-stage" data-stage="blackjack">
+        <section class="hand-zone">
+          <span class="hand-label">ディーラー <strong class="dealer-score">?</strong></span>
+          <section class="card-hand" data-role="dealer"></section>
+        </section>
+        <section class="hand-zone">
+          <span class="hand-label">あなた <strong class="player-score">0</strong></span>
+          <section class="card-hand" data-role="player"></section>
+        </section>
+      </section>
+      <section class="bj-actions"></section>
+      <section class="bj-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-roulette-view">
+    <section class="roulette-view">
+      <section class="roulette-layout">
+        <figure>
+          <section class="wheel-box">
+            <img class="wheel-disc" src="assets/visual/3d/roulette_wheel_3d.png" alt="ルーレット盤" />
+            <img class="wheel-ball" src="assets/visual/3d/roulette_ball_3d.png" alt="ルーレット球" />
+          </section>
+          <figcaption class="wheel-result-pill">賭け方を選んでスピン</figcaption>
+        </figure>
+        <section>
+          <nav class="roulette-bets" aria-label="賭け方"></nav>
+          <nav class="number-grid" aria-label="数字ストレート" hidden></nav>
+        </section>
+      </section>
+      <section class="roulette-controls"></section>
+      <section class="roulette-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-slot-view">
+    <section class="slot-view">
+      <section class="slot-cabinet">
+        <section class="slot-reel-frame">
+          <section class="slot-grid"></section>
+          <svg class="slot-lines-svg" viewBox="0 0 300 300" aria-hidden="true"></svg>
+        </section>
+      </section>
+      <output class="slot-banner">8 ラインで 3 つ揃えろ</output>
+      <section class="slot-controls"></section>
+      <section class="slot-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-slot-cell">
+    <figure class="slot-cell">
+      <img alt="" />
+    </figure>
+  </template>
+
+  <template class="tpl-chinchiro-view">
+    <section class="chinchiro-view">
+      <section class="game-stage" data-stage="chinchiro">
+        <figure class="bowl-stage">
+          <img class="bowl-bg" src="assets/visual/3d/chinchiro_bowl_3d.png" alt="漆丼" />
+          <section class="dice-tray"></section>
+        </figure>
+        <section class="rolls-grid">
+          <article class="rolls-panel">
+            <h4>親（ディーラー）</h4>
+            <ul class="log-list" data-role="dealer-rolls"></ul>
+          </article>
+          <article class="rolls-panel">
+            <h4>あなた</h4>
+            <ul class="log-list" data-role="player-rolls"></ul>
+          </article>
+        </section>
+      </section>
+      <section class="chinchiro-controls"></section>
+      <section class="chinchiro-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-pachinko-view">
+    <section class="pachinko-view">
+      <section class="pachinko-screen" data-mood="normal">
+        <p class="pachinko-frame-text">玉を弾く準備をしてください。</p>
+        <button type="button" class="btn push-button-live" data-variant="danger" data-action="push" hidden>👇 PUSH！！</button>
+      </section>
+      <section class="pachinko-controls"></section>
+      <section class="pachinko-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-room-view">
+    <section class="room-view">
+      <section class="room-lobby-controls"></section>
+      <section class="room-list"></section>
+      <section class="room-stage" hidden></section>
+    </section>
+  </template>
+
+  <template class="tpl-ecard-tile">
+    <button type="button" class="ecard-tile">
+      <img alt="" />
+      <span></span>
+    </button>
+  </template>
+
+  <template class="tpl-kurofuda-card">
+    <button type="button" class="kurofuda-card">
+      <img alt="" />
+      <strong></strong>
+      <small></small>
+    </button>
+  </template>
+
+  <template class="tpl-manhunt-room">
+    <article class="room-node">
+      <header class="card-top-row">
+        <strong class="node-title"></strong>
+        <span class="node-meta"></span>
+      </header>
+      <section class="unit-chips"></section>
+      <nav class="node-actions"></nav>
+    </article>
+  </template>
+
+  <script type="module" src="static/js/app.js"></script>
+</body>
+</html>

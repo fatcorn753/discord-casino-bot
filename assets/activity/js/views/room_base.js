@@ -1,0 +1,258 @@
+/**
+ * マルチプレイヤー 5 卓共通のロビー・WebSocket 購読・部屋ライフサイクル基底クラス。
+ */
+export class BaseRoomView {
+  constructor(shell, api, config, { gameId, title, tag, defaultBet = 1000, myUserId = "", initialRoomId = null }) {
+    this.shell = shell;
+    this.api = api;
+    this.config = config;
+    this.gameId = gameId;
+    this.title = title;
+    this.tag = tag;
+    this.defaultBet = defaultBet;
+    this.myUserId = String(myUserId);
+    this.currentRoomId = initialRoomId;
+    this.room = null;
+    this.rooms = [];
+    this.root = null;
+    this._onRoomState = (ev) => {
+      const r = ev.detail && ev.detail.room;
+      if (r && r.room_id === this.currentRoomId) {
+        this.room = r;
+        this._paint();
+      }
+    };
+    this._onRoomsList = (ev) => {
+      const all = (ev.detail && ev.detail.rooms) || [];
+      this.rooms = all.filter((r) => r.game === this.gameId);
+      if (!this.room) {
+        this._paintLobby();
+      }
+    };
+  }
+
+  async render() {
+    this.shell.open({ title: this.title, tag: this.tag });
+    this.shell.setCloseGuard(() => Boolean(this.room && !this.room.finished));
+    const tpl = document.querySelector("template.tpl-room-view");
+    this.root = tpl.content.firstElementChild.cloneNode(true);
+    this.shell.contentEl.appendChild(this.root);
+
+    this.api.addEventListener("room_state", this._onRoomState);
+    this.api.addEventListener("rooms_list", this._onRoomsList);
+
+    if (this.currentRoomId) {
+      await this._openRoom(this.currentRoomId);
+      return;
+    }
+    await this._refreshLobby();
+  }
+
+  async _refreshLobby() {
+    try {
+      const data = await this.api.get(`/api/rooms?game=${encodeURIComponent(this.gameId)}`);
+      this.rooms = data.rooms || [];
+      this._paintLobby();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+  }
+
+  async _openRoom(roomId) {
+    try {
+      const data = await this.api.get(`/api/rooms/${encodeURIComponent(roomId)}`);
+      this.currentRoomId = roomId;
+      this.room = data.room;
+      this.api.subscribeRoom(roomId);
+      this._paint();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+      this.currentRoomId = null;
+      this.room = null;
+      await this._refreshLobby();
+    }
+  }
+
+  async createRoom(payload) {
+    try {
+      const data = await this.api.post("/api/rooms", { game: this.gameId, ...payload });
+      this.room = data.room;
+      this.currentRoomId = this.room.room_id;
+      this.api.subscribeRoom(this.currentRoomId);
+      this._paint();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+  }
+
+  async joinRoom(roomId) {
+    try {
+      const data = await this.api.post(`/api/rooms/${encodeURIComponent(roomId)}/join`, {});
+      this.room = data.room;
+      this.currentRoomId = roomId;
+      this.api.subscribeRoom(roomId);
+      this._paint();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+  }
+
+  async leaveRoom() {
+    if (!this.currentRoomId) {
+      return;
+    }
+    try {
+      await this.api.post(`/api/rooms/${encodeURIComponent(this.currentRoomId)}/leave`, {});
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+    this.api.subscribeRoom(null);
+    this.currentRoomId = null;
+    this.room = null;
+    await this._refreshLobby();
+  }
+
+  async startRoom() {
+    if (!this.currentRoomId) {
+      return;
+    }
+    try {
+      const data = await this.api.post(`/api/rooms/${encodeURIComponent(this.currentRoomId)}/start`, {});
+      this.room = data.room;
+      this._paint();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+  }
+
+  async sendAction(payload) {
+    if (!this.currentRoomId) {
+      return;
+    }
+    try {
+      const data = await this.api.post(`/api/rooms/${encodeURIComponent(this.currentRoomId)}/action`, payload);
+      this.room = data.room;
+      this._paint();
+    } catch (err) {
+      this.shell.showToast(err.message, "error");
+    }
+  }
+
+  _paint() {
+    const lobbyControls = this.root.querySelector(".room-lobby-controls");
+    const listEl = this.root.querySelector(".room-list");
+    const stageEl = this.root.querySelector(".room-stage");
+    if (!this.room) {
+      lobbyControls.hidden = false;
+      listEl.hidden = false;
+      stageEl.hidden = true;
+      this._paintLobby();
+      return;
+    }
+    lobbyControls.hidden = true;
+    listEl.hidden = true;
+    stageEl.hidden = false;
+    stageEl.replaceChildren();
+    this.paintRoom(stageEl, this.room);
+  }
+
+  _paintLobby() {
+    const lobbyControls = this.root.querySelector(".room-lobby-controls");
+    const listEl = this.root.querySelector(".room-list");
+    const stageEl = this.root.querySelector(".room-stage");
+    lobbyControls.hidden = false;
+    listEl.hidden = false;
+    stageEl.hidden = true;
+
+    lobbyControls.replaceChildren();
+    this.buildCreateControls(lobbyControls);
+
+    listEl.replaceChildren();
+    if (!this.rooms.length) {
+      const empty = document.createElement("p");
+      empty.textContent = this.config.labels.noRooms;
+      listEl.appendChild(empty);
+      return;
+    }
+    const tpl = document.querySelector("template.tpl-room-row");
+    for (const r of this.rooms) {
+      const row = tpl.content.firstElementChild.cloneNode(true);
+      const stageLabel = this.config.stageLabels[r.stage] || r.stage;
+      row.querySelector(".room-title").textContent = `${r.host_name || "主催者"} の卓（${stageLabel}）`;
+      row.querySelector(".room-meta").textContent =
+        `賭け金: ${Number(r.bet).toLocaleString()} P ｜ 参加: ${r.players}/${r.max_players}人`;
+      const actions = row.querySelector(".room-actions");
+      const isMember = (r.member_ids || []).includes(this.myUserId);
+      if (isMember) {
+        actions.appendChild(this.makeButton("卓に戻る", "primary", () => this._openRoom(r.room_id), "sm"));
+      } else if (!r.finished && (r.stage === "lobby" || r.stage === "open")) {
+        actions.appendChild(this.makeButton("参加する", "success", () => this.joinRoom(r.room_id), "sm"));
+      } else {
+        actions.appendChild(this.makeButton("観戦する", "ghost", () => this._openRoom(r.room_id), "sm"));
+      }
+      listEl.appendChild(row);
+    }
+  }
+
+  makeButton(label, variant, onClick, size = "") {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.setAttribute("class", "btn");
+    btn.dataset.variant = variant;
+    if (size) {
+      btn.dataset.size = size;
+    }
+    btn.textContent = label;
+    btn.addEventListener("click", onClick);
+    return btn;
+  }
+
+  makeCard(card) {
+    const tpl = document.querySelector("template.tpl-playing-card");
+    const el = tpl.content.firstElementChild.cloneNode(true);
+    if (!card || card.rank === "?") {
+      el.dataset.hidden = "true";
+      el.querySelector("img").hidden = true;
+      el.querySelector("strong").textContent = "?";
+      return el;
+    }
+    if (card.suit === "♥" || card.suit === "♦") {
+      el.dataset.color = "red";
+    }
+    const img = el.querySelector("img");
+    const icon = this.config.suitIcons[card.suit];
+    if (icon) {
+      img.src = icon;
+      img.alt = card.suit;
+    } else {
+      img.hidden = true;
+    }
+    el.querySelector("strong").textContent = card.rank;
+    return el;
+  }
+
+  makeNavBar() {
+    const nav = document.createElement("nav");
+    nav.setAttribute("class", "control-bar");
+    return nav;
+  }
+
+  makeBackButton() {
+    return this.makeButton("ロビーへ戻る", "ghost", () => {
+      this.api.subscribeRoom(null);
+      this.currentRoomId = null;
+      this.room = null;
+      this._refreshLobby();
+    }, "sm");
+  }
+
+  buildCreateControls(_container) {}
+  paintRoom(_container, _room) {}
+
+  destroy() {
+    this.shell.setCloseGuard(null);
+    this.api.removeEventListener("room_state", this._onRoomState);
+    this.api.removeEventListener("rooms_list", this._onRoomsList);
+    this.api.subscribeRoom(null);
+  }
+}

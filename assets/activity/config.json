@@ -1,0 +1,238 @@
+{
+  "brand": {
+    "title": "帝愛・地下カジノ",
+    "subtitle": "TEIAI UNDERGROUND CASINO",
+    "footer": "仮想通貨「ペリカ」専用・換金不可"
+  },
+  "betPresets": [100, 500, 1000, 5000, 10000],
+  "games": [
+    {
+      "id": "blackjack",
+      "featureKey": "blackjack",
+      "category": "solo",
+      "name": "ブラックジャック",
+      "badge": "SOLO",
+      "summary": "21 に近づけてディーラーを討つ。ヒット・スタンド・信用ダブル。",
+      "image": "assets/visual/3d/stage_blackjack_3d.jpg",
+      "accent": "#d8ae53",
+      "defaultBet": 500
+    },
+    {
+      "id": "roulette",
+      "featureKey": "roulette",
+      "category": "solo",
+      "name": "ルーレット",
+      "badge": "SOLO",
+      "summary": "ヨーロピアン 37 ポケット。3D 回転盤とパール玉の行方。",
+      "image": "assets/visual/3d/roulette_wheel_3d.png",
+      "accent": "#c84658",
+      "defaultBet": 500
+    },
+    {
+      "id": "slot",
+      "featureKey": "slot",
+      "category": "solo",
+      "name": "スロット",
+      "badge": "SOLO",
+      "summary": "3×3 8 ライン。7️⃣ 揃えで 100 倍、複数ライン同時合算。",
+      "image": "assets/visual/3d/slot_cabinet_3d.png",
+      "accent": "#e8b44c",
+      "defaultBet": 500
+    },
+    {
+      "id": "chinchiro",
+      "featureKey": "chinchiro",
+      "category": "solo",
+      "name": "地下チンチロ",
+      "badge": "SOLO",
+      "summary": "漆丼に放つ 3 つの賽。親と一騎打ち、ヒフミは倍払い。",
+      "image": "assets/visual/3d/chinchiro_bowl_3d.png",
+      "accent": "#d8ae53",
+      "defaultBet": 500
+    },
+    {
+      "id": "pachinko",
+      "featureKey": "pachinko",
+      "category": "solo",
+      "name": "沼パチンコ",
+      "badge": "SOLO",
+      "summary": "100 発打ち出し・連続セット可。PUSH 演出から連チャンを狙え。",
+      "image": "assets/visual/3d/pachinko_cabinet_3d.png",
+      "accent": "#34d399",
+      "defaultBet": 500
+    },
+    {
+      "id": "poker",
+      "featureKey": "poker",
+      "category": "multi",
+      "name": "ポーカー",
+      "badge": "2-6人 / AI",
+      "summary": "テキサスホールデム。複数局持ち越し・即席ディーラー戦対応。",
+      "image": "assets/visual/3d/poker_table_3d.png",
+      "accent": "#38b68c",
+      "defaultBet": 1000
+    },
+    {
+      "id": "ecard",
+      "featureKey": "ecard",
+      "category": "multi",
+      "name": "Eカード",
+      "badge": "1on1 / 利根川",
+      "summary": "皇帝 ＞ 市民 ＞ 奴隷 ＞ 皇帝。利根川の時計で伏せ札を覗け。",
+      "image": "assets/visual/3d/stage_ecard_3d.jpg",
+      "accent": "#d63a4c",
+      "defaultBet": 1000
+    },
+    {
+      "id": "kurofuda",
+      "featureKey": "kurofuda",
+      "category": "multi",
+      "name": "黒札",
+      "badge": "2-4人",
+      "summary": "全 10 種 18 枚の序列心理戦。再起札と公開粛清を読み切れ。",
+      "image": "assets/visual/kurofuda_emblem_10.png",
+      "accent": "#a78bfa",
+      "defaultBet": 1000
+    },
+    {
+      "id": "chinchiro_table",
+      "featureKey": "chinchiro",
+      "category": "multi",
+      "name": "チンチロ卓",
+      "badge": "2-6人",
+      "summary": "全員で順番に賽を振り、最強役が総取り（場代 2%）。",
+      "image": "assets/visual/3d/chinchiro_bowl_3d.png",
+      "accent": "#f0c869",
+      "defaultBet": 1000
+    },
+    {
+      "id": "manhunt",
+      "featureKey": "manhunt",
+      "category": "multi",
+      "name": "黒服狙撃",
+      "badge": "1on1 心理戦",
+      "summary": "NPC 7 体に紛れた潜伏者を定員操作と 2 発の弾で撃ち抜く。",
+      "image": "assets/visual/bullet_brass.png",
+      "accent": "#e07a5f",
+      "defaultBet": 1000
+    }
+  ],
+  "balanceCardMeta": {
+    "id": "balance",
+    "name": "帝愛ブラックカード",
+    "image": "assets/visual/3d/balance_metal_bg.jpg"
+  },
+  "roulette": {
+    "wheelOrder": [
+      0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10,
+      5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26
+    ],
+    "redNumbers": [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36],
+    "bets": [
+      { "kind": "red", "label": "赤", "mult": "2倍" },
+      { "kind": "black", "label": "黒", "mult": "2倍" },
+      { "kind": "even", "label": "偶数", "mult": "2倍" },
+      { "kind": "odd", "label": "奇数", "mult": "2倍" },
+      { "kind": "low", "label": "1〜18", "mult": "2倍" },
+      { "kind": "high", "label": "19〜36", "mult": "2倍" },
+      { "kind": "dozen1", "label": "1〜12", "mult": "3倍" },
+      { "kind": "dozen2", "label": "13〜24", "mult": "3倍" },
+      { "kind": "dozen3", "label": "25〜36", "mult": "3倍" },
+      { "kind": "number", "label": "ストレート (0-36)", "mult": "36倍" }
+    ]
+  },
+  "slotIcons": {
+    "🍒": "assets/visual/slot_icons/cherry.png",
+    "🍋": "assets/visual/slot_icons/lemon.png",
+    "🍇": "assets/visual/slot_icons/grape.png",
+    "🔔": "assets/visual/slot_icons/bell.png",
+    "💎": "assets/visual/slot_icons/diamond.png",
+    "7️⃣": "assets/visual/slot_icons/seven.png",
+    "🥜": "assets/visual/slot_icons/peanut.png",
+    "🍢": "assets/visual/slot_icons/yakitori.png",
+    "🍻": "assets/visual/slot_icons/cheers.png",
+    "🥩": "assets/visual/slot_icons/steak.png",
+    "🎟️": "assets/visual/slot_icons/ticket.png",
+    "🍺": "assets/visual/slot_icons/beer.png",
+    "🌀": "assets/visual/slot_icons/spin.png"
+  },
+  "slotLineCoords": [
+    [0, 1, 2],
+    [3, 4, 5],
+    [6, 7, 8],
+    [0, 3, 6],
+    [1, 4, 7],
+    [2, 5, 8],
+    [0, 4, 8],
+    [6, 4, 2]
+  ],
+  "ecardLabels": {
+    "emperor": { "name": "皇帝", "img": "assets/visual/ecard_emperor.png" },
+    "citizen": { "name": "市民", "img": "assets/visual/ecard_citizen.png" },
+    "slave": { "name": "奴隷", "img": "assets/visual/ecard_slave.png" }
+  },
+  "suitIcons": {
+    "♠": "assets/visual/suit_spade.png",
+    "♥": "assets/visual/suit_heart.png",
+    "♦": "assets/visual/suit_diamond.png",
+    "♣": "assets/visual/suit_club.png"
+  },
+  "outcomeLabels": {
+    "blackjack": "ブラックジャック！ 3:2 払い戻し",
+    "win": "勝利",
+    "push": "引き分け",
+    "lose": "敗北",
+    "bust": "バースト（21超過）",
+    "draw": "引き分け"
+  },
+  "stageLabels": {
+    "lobby": "募集中",
+    "open": "募集中",
+    "playing": "対局中",
+    "rolling": "勝負中",
+    "between_hands": "次局待機",
+    "awaiting_hider": "潜伏準備中",
+    "done": "決着",
+    "finished": "決着",
+    "folded": "中止・返金",
+    "failed": "異常終了"
+  },
+  "roomOptions": {
+    "joinSeconds": [
+      { "value": 30, "label": "30秒" },
+      { "value": 60, "label": "1分" },
+      { "value": 120, "label": "2分" },
+      { "value": 180, "label": "3分" }
+    ],
+    "pokerHands": [1, 3, 5, 10],
+    "kurofudaPlayers": [2, 3, 4],
+    "pachinkoSets": [1, 3, 5, 10],
+    "manhuntRoles": [
+      { "value": "random", "label": "おまかせ" },
+      { "value": "guard", "label": "黒服（捜査・狙撃）" },
+      { "value": "hider", "label": "潜伏者（移動・バースト）" }
+    ],
+    "ecardSides": [
+      { "value": "slave", "label": "奴隷側 (×4.8)" },
+      { "value": "emperor", "label": "皇帝側 (×1.2)" }
+    ]
+  },
+  "diceAssets": {
+    "default": "ivory",
+    "skinMap": {
+      "skin_gold_dice": "gold",
+      "skin_glass_dice": "ruby",
+      "skin_kuro": "obsidian",
+      "skin_vip": "frost"
+    }
+  },
+  "labels": {
+    "closeConfirmTitle": "対局を離れますか？",
+    "closeConfirmBody": "対局が進行中です。モーダルを閉じても対局は裏で続行し、再度開けば復帰できます（時間切れ時は自動精算）。",
+    "creditConfirmTitle": "帝愛の信用でダブルしますか？",
+    "noRooms": "現在開かれている卓はありません。新しく卓を立てましょう。",
+    "balanceError": "ペリカが不足しています。",
+    "authPending": "帝愛地下ネットワークへ接続中…",
+    "authFailed": "認証に失敗しました。Discord から再起動してください。"
+  }
+}
