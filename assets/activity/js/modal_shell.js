@@ -54,7 +54,7 @@ export class CasinoModalShell {
     const muted = this.audio.isMuted();
     for (const btn of document.querySelectorAll('[data-action="toggle-sound"]')) {
       btn.dataset.muted = String(muted);
-      btn.textContent = muted ? "🔇" : "🔊";
+      btn.textContent = muted ? "消音" : "SE ON";
       btn.setAttribute("aria-pressed", String(!muted));
     }
   }
@@ -187,7 +187,7 @@ export class CasinoModalShell {
 
   showToast(message, tone = "info", durationMs = 4200) {
     this.clearToast();
-    this.toastEl.textContent = message;
+    this.toastEl.textContent = String(message || "").replaceAll("**", "");
     this.toastEl.dataset.tone = tone;
     this.toastEl.hidden = false;
     if (durationMs > 0) {

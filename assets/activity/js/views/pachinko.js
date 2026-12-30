@@ -31,6 +31,7 @@ export class PachinkoView {
     this._spinInterval = null;
     this._cutinTimer = null;
     this._spinningCols = new Set();
+    this._hasHoldOmen = false;
   }
 
   _speedScale() {
@@ -361,6 +362,7 @@ export class PachinkoView {
     reelsBox.hidden = true;
     boardCanvas.hidden = true;
     this._stopSpinLoop();
+    this._hasHoldOmen = false;
     this._setOrbs(["off", "off", "off", "off"]);
 
     progressEl.hidden = false;
@@ -415,6 +417,7 @@ export class PachinkoView {
         stage.dataset.mood = frame.mood || "normal";
 
         if (parsed.holdColors) {
+          this._hasHoldOmen = true;
           this._setOrbs(parsed.holdColors);
         }
         if (parsed.hasAllSpin) {
@@ -428,6 +431,9 @@ export class PachinkoView {
         }
 
         if (parsed.reels) {
+          if (!this._hasHoldOmen) {
+            this._setOrbs(["white", "off", "off", "off"]);
+          }
           const isReach = parsed.reels[0] === parsed.reels[1] && parsed.reels[2] === "🌀";
           this._updateReels(parsed.reels, { slow: parsed.hasSlow, allSpin: parsed.hasAllSpin, reach: isReach });
         } else if (parsed.hasFever) {

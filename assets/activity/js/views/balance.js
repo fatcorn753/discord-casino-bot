@@ -30,7 +30,8 @@ export class BalanceView {
       root.querySelector(".card-sub").textContent = c.title_name || c.status_label;
       const serialEl = root.querySelector(".card-serial");
       if (serialEl) {
-        const tail = String(c.user_id || c.name || "0000").slice(-4).padStart(4, "0");
+        const rawId = String(c.user_id || "").replace(/\D/g, "");
+        const tail = (rawId || "0001").slice(-4).padStart(4, "0");
         serialEl.textContent = `TEIAI-VIP •••• •••• ${tail}`;
       }
       animateCounter(root.querySelector(".imperial-balance"), 0, c.balance, { durationMs: 680 });
