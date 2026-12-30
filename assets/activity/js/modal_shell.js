@@ -62,6 +62,26 @@ export class CasinoModalShell {
       });
     }
     this._syncSoundButtons();
+    this._onGlobalKeyDown = (ev) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey || this.confirmDialog.open) {
+        return;
+      }
+      const target = ev.target;
+      const tag = target && target.tagName ? target.tagName.toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (target && target.isContentEditable)) {
+        return;
+      }
+      if (ev.key === "m" || ev.key === "M") {
+        ev.preventDefault();
+        this.audio.toggleMute();
+        this._syncSoundButtons();
+        return;
+      }
+      if (this.dialog.open && this.activeView && typeof this.activeView.handleKeyDown === "function") {
+        this.activeView.handleKeyDown(ev);
+      }
+    };
+    window.addEventListener("keydown", this._onGlobalKeyDown);
   }
 
   _syncSoundButtons() {
@@ -314,11 +334,22 @@ export class CasinoModalShell {
     }
   }
 
-  createBetControls({ defaultBet = 500, buttonLabel = "勝負する", onSubmit, extraBuilder = null }) {
+  createBetControls({ defaultBet = 500, buttonLabel = "勝負する", onSubmit, extraBuilder = null, storageKey = "" }) {
     const tpl = document.querySelector("template.tpl-bet-controls");
     const form = tpl.content.firstElementChild.cloneNode(true);
     const input = form.querySelector("input");
-    input.value = String(defaultBet);
+    let initialBet = defaultBet;
+    if (storageKey) {
+      try {
+        const saved = Number(window.localStorage.getItem(`teiai_bet_${storageKey}`));
+        if (Number.isFinite(saved) && saved >= 10) {
+          initialBet = Math.floor(saved);
+        }
+      } catch {
+        // localStorage 非対応時は無視
+      }
+    }
+    input.value = String(initialBet);
     const presets = form.querySelector(".preset-row");
     const presetTpl = document.querySelector("template.tpl-preset-btn");
     for (const amt of this.config.betPresets) {
@@ -332,17 +363,25 @@ export class CasinoModalShell {
     }
     const halfBtn = form.querySelector('[data-action="bet-half"]');
     const doubleBtn = form.querySelector('[data-action="bet-double"]');
+    const maxBtn = form.querySelector('[data-action="bet-max"]');
     if (halfBtn) {
       halfBtn.addEventListener("click", () => {
-        const cur = Math.max(10, Number(input.value) || defaultBet);
+        const cur = Math.max(10, Number(input.value) || initialBet);
         input.value = String(Math.max(10, Math.floor(cur / 20) * 10));
         this.audio.playChip();
       });
     }
     if (doubleBtn) {
       doubleBtn.addEventListener("click", () => {
-        const cur = Math.max(10, Number(input.value) || defaultBet);
+        const cur = Math.max(10, Number(input.value) || initialBet);
         input.value = String(Math.max(10, cur * 2));
+        this.audio.playChip();
+      });
+    }
+    if (maxBtn) {
+      maxBtn.addEventListener("click", () => {
+        const bal = this._lastBalance !== null ? Math.floor(this._lastBalance / 10) * 10 : initialBet;
+        input.value = String(Math.max(10, bal));
         this.audio.playChip();
       });
     }
@@ -353,8 +392,16 @@ export class CasinoModalShell {
     submitBtn.textContent = buttonLabel;
     form.addEventListener("submit", async (ev) => {
       ev.preventDefault();
+      const betVal = Math.max(10, Math.floor(Number(input.value) || initialBet));
+      if (storageKey) {
+        try {
+          window.localStorage.setItem(`teiai_bet_${storageKey}`, String(betVal));
+        } catch {
+          // localStorage 非対応時は無視
+        }
+      }
       this.audio.playClick();
-      await onSubmit(Math.max(10, Number(input.value) || defaultBet), submitBtn, form);
+      await onSubmit(betVal, submitBtn, form);
     });
     return { form, input, submitBtn };
   }

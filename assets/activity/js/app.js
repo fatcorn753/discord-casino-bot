@@ -84,11 +84,7 @@ class CasinoActivityApp {
       status: this.me.status,
       name: this.me.user.name,
     });
-    const jpEl = document.querySelector(".jackpot-ticker");
-    if (jpEl && this.me.jackpot_pool > 0) {
-      jpEl.textContent = `共有ジャックポット: ${Number(this.me.jackpot_pool).toLocaleString()} P`;
-      jpEl.hidden = false;
-    }
+    this._updateJackpotTicker(this.me.jackpot_pool);
     document.querySelector('[data-action="balance"]').addEventListener("click", () => this.openGame("balance"));
     this.shell.setOnClose(() => this._refreshMe());
     this._setupDevSwitcher();
@@ -165,6 +161,25 @@ class CasinoActivityApp {
     this._renderResumeBar();
   }
 
+  _gameName(gameId) {
+    const found = (this.config && this.config.games ? this.config.games : []).find((g) => g.id === gameId);
+    return found ? found.name : gameId;
+  }
+
+  _updateJackpotTicker(pool) {
+    const jpEl = document.querySelector(".jackpot-ticker");
+    if (!jpEl) {
+      return;
+    }
+    const amt = Number(pool || 0);
+    if (amt > 0) {
+      jpEl.textContent = `共有ジャックポット: ${amt.toLocaleString()} P`;
+      jpEl.hidden = false;
+    } else {
+      jpEl.hidden = true;
+    }
+  }
+
   _renderResumeBar() {
     const bar = document.querySelector(".resume-bar");
     const nav = bar.querySelector(".resume-buttons");
@@ -182,7 +197,7 @@ class CasinoActivityApp {
       btn.setAttribute("class", "btn");
       btn.dataset.variant = "success";
       btn.dataset.size = "sm";
-      btn.textContent = `${activeSolo.game} に復帰`;
+      btn.textContent = `${this._gameName(activeSolo.game)} に復帰`;
       btn.addEventListener("click", () => this.openGame(activeSolo.game, { initialState: activeSolo }));
       nav.appendChild(btn);
     }
@@ -192,7 +207,7 @@ class CasinoActivityApp {
       btn.setAttribute("class", "btn");
       btn.dataset.variant = "success";
       btn.dataset.size = "sm";
-      btn.textContent = `${r.game} 卓へ復帰`;
+      btn.textContent = `${this._gameName(r.game)} 卓へ復帰`;
       btn.addEventListener("click", () => this.openGame(r.game, { initialRoomId: r.room_id }));
       nav.appendChild(btn);
     }
@@ -262,6 +277,7 @@ class CasinoActivityApp {
         status: me.status,
         name: me.user.name,
       });
+      this._updateJackpotTicker(me.jackpot_pool);
       this._renderResumeBar();
     } catch {
       // モーダル閉じ後の再同期失敗は次回の更新時に回復する

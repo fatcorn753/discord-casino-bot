@@ -10,6 +10,9 @@ export class BlackjackView {
     this.state = initialState;
     this.root = null;
     this.busy = false;
+    this._animatedDealerCount = 0;
+    this._animatedPlayerCount = 0;
+    this._holeRevealed = false;
   }
 
   render() {
@@ -17,16 +20,50 @@ export class BlackjackView {
     this.shell.setCloseGuard(() => Boolean(this.state && !this.state.finished));
     const tpl = document.querySelector("template.tpl-bj-view");
     this.root = tpl.content.firstElementChild.cloneNode(true);
+    const hint = document.createElement("small");
+    hint.setAttribute("class", "shortcut-hint");
+    hint.textContent = "操作キー: Space ディール / H ヒット / S スタンド / D ダブル / M 消音";
+    this.root.appendChild(hint);
     this.shell.contentEl.appendChild(this.root);
     this._paint();
   }
 
-  _renderCard(card, dealIdx = 0, { flipReveal = false } = {}) {
+  handleKeyDown(ev) {
+    if (this.busy) {
+      return;
+    }
+    const k = ev.key.toLowerCase();
+    if (ev.code === "Space" && (!this.state || this.state.finished)) {
+      ev.preventDefault();
+      const form = this.root && this.root.querySelector("form.control-bar");
+      if (form) {
+        form.requestSubmit();
+      }
+      return;
+    }
+    if (!this.state || this.state.finished) {
+      return;
+    }
+    if (k === "h") {
+      ev.preventDefault();
+      this._act("hit");
+    } else if (k === "s") {
+      ev.preventDefault();
+      this._act("stand");
+    } else if (k === "d" && this.state.can_double) {
+      ev.preventDefault();
+      this._double(false);
+    }
+  }
+
+  _renderCard(card, dealIdx = 0, { flipReveal = false, isStatic = false } = {}) {
     const tpl = document.querySelector("template.tpl-playing-card");
     const el = tpl.content.firstElementChild.cloneNode(true);
     el.style.setProperty("--deal-idx", String(dealIdx));
     if (flipReveal) {
       el.dataset.flip = "true";
+    } else if (isStatic) {
+      el.dataset.static = "true";
     }
     if (card.rank === "?") {
       el.dataset.hidden = "true";
@@ -66,6 +103,9 @@ export class BlackjackView {
     settleEl.replaceChildren();
 
     if (!this.state) {
+      this._animatedDealerCount = 0;
+      this._animatedPlayerCount = 0;
+      this._holeRevealed = false;
       dealerScore.textContent = "—";
       playerScore.textContent = "—";
       delete dealerScore.dataset.tone;
@@ -74,6 +114,7 @@ export class BlackjackView {
       const { form } = this.shell.createBetControls({
         defaultBet: this.defaultBet,
         buttonLabel: "ディールする",
+        storageKey: "blackjack",
         onSubmit: (bet) => this._start(bet),
       });
       actionsEl.appendChild(form);
@@ -99,12 +140,29 @@ export class BlackjackView {
           : "";
     dealerScore.dataset.tone = this.state.finished && this.state.dealer_value > 21 ? "danger" : "";
 
+    const prevD = this._animatedDealerCount;
+    const prevP = this._animatedPlayerCount;
+    const shouldFlipHole = Boolean(this.state.finished && !this._holeRevealed);
     this.state.dealer.forEach((c, idx) => {
-      dealerHand.appendChild(this._renderCard(c, idx, { flipReveal: Boolean(this.state.finished && idx === 1) }));
+      dealerHand.appendChild(
+        this._renderCard(c, Math.max(0, idx - prevD), {
+          flipReveal: shouldFlipHole && idx === 1,
+          isStatic: idx < prevD,
+        }),
+      );
     });
     this.state.player.forEach((c, idx) => {
-      playerHand.appendChild(this._renderCard(c, idx + 1));
+      playerHand.appendChild(
+        this._renderCard(c, Math.max(0, idx - prevP), {
+          isStatic: idx < prevP,
+        }),
+      );
     });
+    this._animatedDealerCount = this.state.dealer.length;
+    this._animatedPlayerCount = this.state.player.length;
+    if (this.state.finished) {
+      this._holeRevealed = true;
+    }
 
     if (!this.state.finished) {
       const bar = document.createElement("nav");
@@ -129,6 +187,7 @@ export class BlackjackView {
     const { form } = this.shell.createBetControls({
       defaultBet: this.state.base_bet || this.defaultBet,
       buttonLabel: "もう一度ディール",
+      storageKey: "blackjack",
       onSubmit: (bet) => this._start(bet),
     });
     actionsEl.appendChild(form);
@@ -152,6 +211,9 @@ export class BlackjackView {
     let started = false;
     try {
       this.state = await this.api.post("/api/solo/blackjack/start", { bet });
+      this._animatedDealerCount = 0;
+      this._animatedPlayerCount = 0;
+      this._holeRevealed = false;
       this.defaultBet = bet;
       this.shell.audio.playCard();
       this.shell.clearToast();
@@ -199,6 +261,8 @@ export class BlackjackView {
         }
         return;
       }
+      this.shell.audio.playChip();
+      this.shell.audio.playCard();
       this.state = res;
     } catch (err) {
       this.shell.showToast(err.message, "error");

@@ -12,6 +12,7 @@ export class RouletteView {
     this.wheelAngle = 0;
     this.ballAngle = 0;
     this.history = [];
+    this.lastHitNumber = null;
     this.root = null;
     this.busy = false;
     this._rafId = 0;
@@ -22,6 +23,10 @@ export class RouletteView {
     this.shell.open({ title: "ルーレット", tag: "SOLO" });
     const tpl = document.querySelector("template.tpl-roulette-view");
     this.root = tpl.content.firstElementChild.cloneNode(true);
+    const hint = document.createElement("small");
+    hint.setAttribute("class", "shortcut-hint");
+    hint.textContent = "操作キー: Space スピン / M 消音";
+    this.root.appendChild(hint);
     this.shell.contentEl.appendChild(this.root);
 
     this._renderBets();
@@ -30,10 +35,22 @@ export class RouletteView {
     const { form } = this.shell.createBetControls({
       defaultBet: this.defaultBet,
       buttonLabel: "スピンする",
+      storageKey: "roulette",
       onSubmit: (bet) => this._spin(bet),
     });
     controls.appendChild(form);
     this._applyWheelState(this.wheelAngle, this.ballAngle, 0.435);
+  }
+
+  handleKeyDown(ev) {
+    if (this.busy || ev.code !== "Space") {
+      return;
+    }
+    ev.preventDefault();
+    const form = this.root && this.root.querySelector("form.control-bar");
+    if (form) {
+      form.requestSubmit();
+    }
   }
 
   _renderBets() {
@@ -61,11 +78,28 @@ export class RouletteView {
     buttons.forEach((btn, idx) => {
       btn.dataset.active = String(this.config.roulette.bets[idx].kind === this.kind);
     });
-    this.root.querySelector(".number-grid").hidden = this.kind !== "number";
+    const grid = this.root.querySelector(".number-grid");
+    grid.hidden = false;
+    for (const el of grid.querySelectorAll("button")) {
+      const n = Number(el.textContent);
+      el.dataset.selected = String(this.kind === "number" && this.number === n);
+    }
+  }
+
+  _syncHitHighlight() {
+    const grid = this.root && this.root.querySelector(".number-grid");
+    if (!grid) {
+      return;
+    }
+    for (const el of grid.querySelectorAll("button")) {
+      const n = Number(el.textContent);
+      el.dataset.hit = String(this.lastHitNumber !== null && n === this.lastHitNumber);
+    }
   }
 
   _renderNumbers() {
     const grid = this.root.querySelector(".number-grid");
+    grid.hidden = false;
     grid.replaceChildren();
     const reds = new Set(this.config.roulette.redNumbers);
     const makeNumBtn = (n) => {
@@ -73,14 +107,14 @@ export class RouletteView {
       btn.type = "button";
       btn.setAttribute("class", "num-btn");
       btn.dataset.color = n === 0 ? "green" : reds.has(n) ? "red" : "black";
-      btn.dataset.selected = String(this.number === n);
+      btn.dataset.selected = String(this.kind === "number" && this.number === n);
+      btn.dataset.hit = String(this.lastHitNumber !== null && n === this.lastHitNumber);
       btn.textContent = String(n);
       btn.addEventListener("click", () => {
+        this.kind = "number";
         this.number = n;
         this.shell.audio.playChip();
-        for (const el of grid.querySelectorAll("button")) {
-          el.dataset.selected = String(Number(el.textContent) === n);
-        }
+        this._syncBetButtons();
       });
       return btn;
     };
@@ -197,6 +231,8 @@ export class RouletteView {
     const resultPill = this.root.querySelector(".wheel-result-pill");
     const settleEl = this.root.querySelector(".roulette-settlement");
     settleEl.replaceChildren();
+    this.lastHitNumber = null;
+    this._syncHitHighlight();
     delete resultPill.dataset.color;
     resultPill.textContent = "スピン中…";
 
@@ -216,6 +252,8 @@ export class RouletteView {
       }
 
       const colorKey = this._colorKeyOf(res.color);
+      this.lastHitNumber = Number(res.result);
+      this._syncHitHighlight();
       resultPill.dataset.color = colorKey;
       resultPill.textContent = `出目: ${res.result}（${res.color}） — ${res.won ? "的中！" : "ハズレ"}`;
       this.history.unshift({ result: res.result, colorKey });

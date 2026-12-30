@@ -22,9 +22,28 @@ export class ChinchiroView {
     this.shell.setCloseGuard(() => Boolean(this.state && !this.state.finished));
     const tpl = document.querySelector("template.tpl-chinchiro-view");
     this.root = tpl.content.firstElementChild.cloneNode(true);
+    const hint = document.createElement("small");
+    hint.setAttribute("class", "shortcut-hint");
+    hint.textContent = "操作キー: Space 勝負開始・投擲 / M 消音";
+    this.root.appendChild(hint);
     this.shell.contentEl.appendChild(this.root);
     this.bowl = new ChinchiroBowlAnimator(this.root.querySelector(".bowl-canvas"), this.config.diceMaterials3d);
     this._paint();
+  }
+
+  handleKeyDown(ev) {
+    if (this.busy || ev.code !== "Space") {
+      return;
+    }
+    ev.preventDefault();
+    if (!this.state || this.state.finished) {
+      const form = this.root && this.root.querySelector("form.control-bar");
+      if (form) {
+        form.requestSubmit();
+      }
+      return;
+    }
+    this._roll();
   }
 
   _dieMat(skin) {
@@ -117,6 +136,7 @@ export class ChinchiroView {
       const { form } = this.shell.createBetControls({
         defaultBet: this.defaultBet,
         buttonLabel: "勝負開始（親が振る）",
+        storageKey: "chinchiro",
         onSubmit: (bet, submitBtn) => this._start(bet, submitBtn),
       });
       controls.appendChild(form);
@@ -157,6 +177,7 @@ export class ChinchiroView {
     const { form } = this.shell.createBetControls({
       defaultBet: this.defaultBet,
       buttonLabel: "もう一度勝負",
+      storageKey: "chinchiro",
       onSubmit: (bet, submitBtn) => this._start(bet, submitBtn),
     });
     controls.appendChild(form);

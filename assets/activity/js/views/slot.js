@@ -59,9 +59,25 @@ export class SlotView {
     const { form } = this.shell.createBetControls({
       defaultBet: this.defaultBet,
       buttonLabel: "レバーを引く",
+      storageKey: "slot",
       onSubmit: (bet) => this._spin(bet),
     });
     controls.appendChild(form);
+    const hint = document.createElement("small");
+    hint.setAttribute("class", "shortcut-hint");
+    hint.textContent = "操作キー: Space スピン / M 消音";
+    this.root.appendChild(hint);
+  }
+
+  handleKeyDown(ev) {
+    if (this.busy || ev.code !== "Space") {
+      return;
+    }
+    ev.preventDefault();
+    const form = this.root && this.root.querySelector("form.control-bar");
+    if (form) {
+      form.requestSubmit();
+    }
   }
 
   _renderPayoutStrip() {

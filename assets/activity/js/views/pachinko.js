@@ -89,6 +89,7 @@ export class PachinkoView {
     const { form } = this.shell.createBetControls({
       defaultBet: this.defaultBet,
       buttonLabel: "打ち出す（100発/セット）",
+      storageKey: "pachinko",
       onSubmit: (bet) => this._play(bet),
       extraBuilder: (f) => {
         const label = document.createElement("label");
@@ -113,6 +114,37 @@ export class PachinkoView {
       },
     });
     controls.appendChild(form);
+    const hint = document.createElement("small");
+    hint.setAttribute("class", "shortcut-hint");
+    hint.textContent = "操作キー: Space 打ち出し・PUSH / F 高速切替 / M 消音";
+    this.root.appendChild(hint);
+  }
+
+  handleKeyDown(ev) {
+    const k = ev.key.toLowerCase();
+    if (k === "f") {
+      ev.preventDefault();
+      const speedBtn = this.root && this.root.querySelector('[data-action="toggle-speed"]');
+      if (speedBtn) {
+        speedBtn.click();
+      }
+      return;
+    }
+    if (ev.code !== "Space") {
+      return;
+    }
+    ev.preventDefault();
+    const pushBtn = this.root && this.root.querySelector('[data-action="push"]');
+    if (pushBtn && !pushBtn.hidden && this._pushResolve) {
+      pushBtn.click();
+      return;
+    }
+    if (!this.busy) {
+      const form = this.root && this.root.querySelector("form.control-bar");
+      if (form) {
+        form.requestSubmit();
+      }
+    }
   }
 
   _initDrums() {

@@ -745,6 +745,34 @@
   box-shadow: 0 0 12px rgba(249, 230, 172, 0.65);
 }
 
+.num-btn[data-hit="true"] {
+  position: relative;
+  z-index: 2;
+  outline: 2px solid #fde047;
+  box-shadow: 0 0 18px rgba(253, 224, 71, 0.9), inset 0 0 8px rgba(253, 224, 71, 0.55);
+  animation: rouletteHitPulse 0.95s ease-in-out infinite alternate;
+}
+
+@keyframes rouletteHitPulse {
+  from {
+    transform: scale(1);
+    box-shadow: 0 0 12px rgba(253, 224, 71, 0.72), inset 0 0 6px rgba(253, 224, 71, 0.4);
+  }
+  to {
+    transform: scale(1.09);
+    box-shadow: 0 0 24px rgba(253, 224, 71, 1), inset 0 0 12px rgba(253, 224, 71, 0.75);
+  }
+}
+
+.shortcut-hint {
+  display: block;
+  text-align: center;
+  margin-top: 0.25rem;
+  font-size: 0.7rem;
+  color: rgba(179, 170, 152, 0.72);
+  letter-spacing: 0.04em;
+}
+
 /* -------- スロット -------- */
 .slot-view {
   display: flex;
