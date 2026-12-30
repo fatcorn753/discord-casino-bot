@@ -10,6 +10,8 @@ import discord
 import pytest
 from PIL import Image, ImageStat
 
+from cogs.casino import blackjack, poker_engine, poker_ui
+from cogs.casino.common import BeginFailure, CasinoDeps, begin_context
 from cogs.casino.visuals import (
     render_blackjack_table,
     render_chinchiro_solo,
@@ -29,6 +31,7 @@ from cogs.economy.cog import EconomyCog
 from cogs.shared import ui
 from cogs.shared.visual import sanitize_text
 from domain import skins
+from domain.games import blackjack as bj_rules
 from domain.games import chinchiro as ch
 from domain.games import ecard, manhunt, slot
 from domain.games import kurofuda as kf
@@ -333,3 +336,70 @@ def test_manhunt_public_board_hides_hider_identity() -> None:
     assert render_manhunt_board(g1, bet=1000, hider_unit=None) != render_manhunt_board(
         g1, bet=1000, hider_unit=g1.hider_unit
     )
+
+
+def _file_bytes(file: discord.File | None) -> bytes:
+    assert isinstance(file, discord.File)
+    return cast(io.BytesIO, file.fp).getvalue()
+
+
+def test_blackjack_dealer_frame_payloads_do_not_leak_result() -> None:
+    """BJ のディーラー進行コマ画像は各段で異なり、決着バナーや損益を先に漏らさない。"""
+    bot = make_test_bot()
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
+    ctx = begin_context(deps, 10, 1, "P1", 1_000, "ブラックジャック")
+    assert not isinstance(ctx, BeginFailure)
+    game = bj_rules.Game(random.Random(1))
+    game.player = [("10", "♠"), ("9", "♠")]
+    game.dealer = [("2", "♥"), ("3", "♥"), ("10", "♦"), ("4", "♣")]
+    view = blackjack.BlackjackView(ctx, as_interaction(SimpleNamespace()), game)
+
+    payloads = view.dealer_frame_payloads()
+    assert len(payloads) == 3
+    frame_bytes: list[bytes] = []
+    for emb, file in payloads:
+        desc = emb.description or ""
+        assert all(word not in desc for word in ("損益", "勝ち", "負け"))
+        raw = _file_bytes(file)
+        _assert_valid_png(raw, (960, 540))
+        frame_bytes.append(raw)
+
+    _, final_file = view.final_payload()
+    final_bytes = _file_bytes(final_file)
+    _assert_valid_png(final_bytes, (960, 540))
+    assert len({*frame_bytes, final_bytes}) == 4
+
+
+def test_poker_runout_payloads_do_not_leak_river_or_winner() -> None:
+    """ポーカーのオールイン進行画像は5枚目の場札が変わっても同一で、勝者情報を先に漏らさない。"""
+
+    async def _run() -> None:
+        bot = make_test_bot()
+        deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+        table = poker_engine.PokerTable(deps, host_id=1, buyin=1_000, total_hands=1, rng=random.Random(5))
+        for uid in (1, 2):
+            bot.repos.for_guild(10).wallet.credit(uid, 5_000, "テスト")
+            ctx = begin_context(deps, 10, uid, f"P{uid}", 1_000, "ポーカー")
+            assert not isinstance(ctx, BeginFailure)
+            table.seats[uid], table.names[uid] = ctx, f"P{uid}"
+        await table.start()
+        assert table.hand is not None
+        for _ in range(2):
+            uid = table.hand.current_uid
+            assert uid is not None
+            assert await table.act(uid, "all_in" if table.hand.current_bet <= 100 else "check_call") is None
+        assert table.phase == poker_engine.FINISHED and table.hand.runout_from == 0
+
+        first_payloads = poker_ui.runout_payloads(table)
+        assert len(first_payloads) == 3
+        first_bytes = [_file_bytes(f) for _, f in first_payloads]
+        for raw in first_bytes:
+            _assert_valid_png(raw, (960, 560))
+
+        orig = table.hand.board[4]
+        table.hand.board[4] = (2, 3) if orig != (2, 3) else (14, 0)
+        second_bytes = [_file_bytes(f) for _, f in poker_ui.runout_payloads(table)]
+        assert first_bytes == second_bytes
+
+    asyncio.run(_run())
