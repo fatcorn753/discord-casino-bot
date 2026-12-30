@@ -56,6 +56,19 @@ export class ChinchiroTableView extends BaseRoomView {
     delete el.dataset.slam;
     void el.offsetWidth;
     el.dataset.slam = "true";
+    if (tier.tone === "jackpot") {
+      this.shell.fx.burstJackpot();
+      this.shell.audio.playWin("jackpot");
+      this.shell.triggerEffect("shake-lg", 480);
+    } else if (tier.tone === "win") {
+      this.shell.fx.burstWin({ intensity: "medium" });
+      this.shell.audio.playWin("small");
+      this.shell.triggerEffect("shake-sm", 300);
+    } else if (tier.tone === "danger") {
+      this.shell.triggerEffect("flash-crimson", 420);
+      this.shell.triggerEffect("shake-lg", 460);
+      this.shell.audio.playLose();
+    }
     this._calloutTimer = window.setTimeout(() => {
       el.hidden = true;
       delete el.dataset.slam;
@@ -90,11 +103,13 @@ export class ChinchiroTableView extends BaseRoomView {
 
     const seatsBox = document.createElement("section");
     seatsBox.setAttribute("class", "poker-seats");
+    const timerSlot = document.createElement("section");
+    timerSlot.setAttribute("class", "table-timer-slot");
     const navSlot = document.createElement("section");
     navSlot.setAttribute("class", "table-nav-slot");
     const resSlot = document.createElement("section");
     resSlot.setAttribute("class", "table-res-slot");
-    stage.append(bowl, seatsBox);
+    stage.append(bowl, timerSlot, seatsBox);
     container.append(stage, navSlot, resSlot);
 
     if (this._bowl) {
@@ -102,6 +117,7 @@ export class ChinchiroTableView extends BaseRoomView {
     }
     this._bowl = new ChinchiroBowlAnimator(canvas, this.config.diceMaterials3d);
     this._stageEl = stage;
+    this._timerSlot = timerSlot;
     this._navSlot = navSlot;
     this._resSlot = resSlot;
     this._lastRollCount = 0;
@@ -115,6 +131,12 @@ export class ChinchiroTableView extends BaseRoomView {
     const seatsBox = stage.querySelector(".poker-seats");
     const navSlot = this._navSlot;
     const resSlot = this._resSlot;
+    this._timerSlot.replaceChildren();
+    if (s.phase === "lobby" && s.closes_at) {
+      this.mountTimer(this._timerSlot, { label: "募集締切", deadlineTs: s.closes_at, totalSeconds: 60 });
+    } else {
+      this.clearTimer();
+    }
 
     let totalRolls = 0;
     let latestRoll = null;
@@ -205,18 +227,18 @@ export class ChinchiroTableView extends BaseRoomView {
 
     resSlot.replaceChildren();
     if (s.results && s.results.length) {
-      const list = document.createElement("ul");
-      list.setAttribute("class", "log-list");
-      for (const r of s.results) {
-        const li = document.createElement("li");
-        li.textContent = `${r.best ? "👑 " : ""}${r.name}: ${r.net >= 0 ? "+" : ""}${Number(r.net).toLocaleString()} P`;
-        list.appendChild(li);
-      }
-      resSlot.appendChild(list);
+      const myRes = s.results.find((r) => r.uid === this.myUserId) || null;
+      this.renderRoomSettlement(resSlot, {
+        roomKey: `chinchiro_table:${room.room_id}`,
+        myResult: myRes ? { ...myRes, won: Boolean(myRes.best) } : null,
+        standings: s.results.map((r) => ({ name: r.name, net: r.net, won: Boolean(r.best) })),
+        headline: myRes ? (myRes.best ? "チンチロ卓 総取り！" : "チンチロ卓 決着") : "決着",
+      });
     }
   }
 
   _paint() {
+    this.clearTimer();
     const lobbyControls = this.root.querySelector(".room-lobby-controls");
     const listEl = this.root.querySelector(".room-list");
     const stageEl = this.root.querySelector(".room-stage");

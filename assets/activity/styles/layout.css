@@ -843,6 +843,43 @@ dialog.casino-modal[data-fx="flash-crimson"]::after {
   color: var(--muted);
 }
 
+.settlement-standings {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0.45rem 0 0;
+  width: 100%;
+  border-top: 1px solid rgba(216, 174, 83, 0.2);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: 0.35rem 0.8rem;
+  font-size: 0.8rem;
+}
+
+.settlement-standings li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding: 0.2rem 0.48rem;
+  border-radius: 6px;
+  background: rgba(10, 8, 9, 0.45);
+}
+
+.settlement-standings li[data-winner="true"] {
+  border: 1px solid rgba(253, 224, 71, 0.42);
+  background: rgba(161, 98, 7, 0.22);
+}
+
+.settlement-standings span[data-sign="pos"] {
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.settlement-standings span[data-sign="neg"] {
+  color: #fda4af;
+  font-weight: 700;
+}
+
 .room-list {
   display: flex;
   flex-direction: column;

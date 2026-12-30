@@ -498,6 +498,50 @@
     </article>
   </template>
 
+  <template class="tpl-room-timer">
+    <aside class="room-timer" data-urgent="false" data-expired="false">
+      <header class="timer-meta">
+        <span class="timer-label">残り時間</span>
+        <strong class="timer-remaining">—</strong>
+      </header>
+      <span class="timer-bar-track" aria-hidden="true">
+        <span class="timer-bar-fill"></span>
+      </span>
+    </aside>
+  </template>
+
+  <template class="tpl-ecard-reveal">
+    <aside class="ecard-reveal-banner">
+      <figure class="ecard-reveal-card" data-side="emperor">
+        <img alt="皇帝側公開札" />
+        <figcaption>皇帝側</figcaption>
+      </figure>
+      <section class="ecard-reveal-mid">
+        <small class="ecard-reveal-turn"></small>
+        <strong class="ecard-reveal-outcome"></strong>
+      </section>
+      <figure class="ecard-reveal-card" data-side="slave">
+        <img alt="奴隷側公開札" />
+        <figcaption>奴隷側</figcaption>
+      </figure>
+    </aside>
+  </template>
+
+  <template class="tpl-ecard-upset-cutin">
+    <aside class="ecard-upset-cutin" aria-live="assertive">
+      <span class="gekokujo-slash" data-line="1" aria-hidden="true"></span>
+      <span class="gekokujo-slash" data-line="2" aria-hidden="true"></span>
+      <figure class="gekokujo-banner">
+        <img class="gekokujo-portrait" src="assets/visual/ecard_slave.png" alt="奴隷・皇帝撃破" />
+        <figcaption class="gekokujo-copy">
+          <small>SLAVE UPSET • E-CARD</small>
+          <strong>奴 隷 下 剋 上</strong>
+          <span>皇帝を討ち崩した ── 奇跡の逆転撃破</span>
+        </figcaption>
+      </figure>
+    </aside>
+  </template>
+
   <script type="module" src="static/js/app.js"></script>
 </body>
 </html>

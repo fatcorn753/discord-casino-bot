@@ -14,6 +14,9 @@ export class KurofudaView extends BaseRoomView {
     this.targetPlayers = 2;
     this._lastDebtorCount = 0;
     this._lastRoomId = null;
+    this._lastComebackAvail = null;
+    this._lastAliveMap = null;
+    this._lastProtectedMap = null;
     this._cutinTimer = null;
     this._codexAwakened = false;
   }
@@ -205,9 +208,44 @@ export class KurofudaView extends BaseRoomView {
       0,
     );
     const debtorDiscards = Number(s.debtor_discards ?? countedDebtors);
-    if (room.room_id !== this._lastRoomId) {
+    const comebackAvail = s.comeback_available !== undefined ? Boolean(s.comeback_available) : true;
+    const isNewRoom = room.room_id !== this._lastRoomId;
+    if (isNewRoom) {
       this._lastDebtorCount = debtorDiscards;
+      this._lastComebackAvail = comebackAvail;
+      this._lastAliveMap = new Map((s.seats || []).map((seat) => [seat.uid, Boolean(seat.alive)]));
+      this._lastProtectedMap = new Map((s.seats || []).map((seat) => [seat.uid, Boolean(seat.protected)]));
       this._lastRoomId = room.room_id;
+    } else {
+      let someoneDied = false;
+      let someoneProtected = false;
+      const nextAlive = new Map();
+      const nextProtected = new Map();
+      for (const seat of s.seats || []) {
+        const aliveNow = Boolean(seat.alive);
+        const protNow = Boolean(seat.protected);
+        if (this._lastAliveMap && this._lastAliveMap.get(seat.uid) === true && !aliveNow) {
+          someoneDied = true;
+        }
+        if (this._lastProtectedMap && this._lastProtectedMap.get(seat.uid) === false && protNow) {
+          someoneProtected = true;
+        }
+        nextAlive.set(seat.uid, aliveNow);
+        nextProtected.set(seat.uid, protNow);
+      }
+      if (this._lastComebackAvail === true && !comebackAvail && s.stage === "playing") {
+        this.shell.audio.playRebelRevive();
+        this.shell.triggerEffect("flash-gold", 520);
+        this.shell.showToast("反逆者・再起札が発動！ 盤面が覆る！", "win", 4200);
+      } else if (someoneDied) {
+        this.shell.audio.playElimination();
+        this.shell.triggerEffect("shake-sm", 340);
+      } else if (someoneProtected) {
+        this.shell.audio.playShieldClang();
+      }
+      this._lastAliveMap = nextAlive;
+      this._lastProtectedMap = nextProtected;
+      this._lastComebackAvail = comebackAvail;
     }
 
     const stage = document.createElement("section");
@@ -226,11 +264,16 @@ export class KurofudaView extends BaseRoomView {
     head.textContent = `T${s.turn} ｜ 山札残り ${s.deck_count} 枚 ｜ ${cleanStatus}`;
     stage.appendChild(head);
 
+    if (s.stage === "lobby" && s.closes_at) {
+      this.mountTimer(stage, { label: "募集締切", deadlineTs: s.closes_at, totalSeconds: 60 });
+    } else if (s.stage === "playing" && s.turn_deadline) {
+      this.mountTimer(stage, { label: "手番制限", deadlineTs: s.turn_deadline, totalSeconds: 60 });
+    }
+
     const hudRow = document.createElement("section");
     hudRow.setAttribute("class", "kurofuda-hud-row");
     const comebackPill = document.createElement("span");
     comebackPill.setAttribute("class", "kurofuda-status-pill");
-    const comebackAvail = s.comeback_available !== undefined ? Boolean(s.comeback_available) : true;
     comebackPill.dataset.comeback = comebackAvail ? "available" : "used";
     comebackPill.textContent = comebackAvail ? "再起札: 封印中" : "再起札: 使用済";
     const debtorPill = document.createElement("span");
@@ -311,9 +354,49 @@ export class KurofudaView extends BaseRoomView {
         disc.textContent = "捨札: なし";
         box.append(nm, disc);
       }
+      if (s.stage === "done" && seat.hand && seat.hand.length) {
+        const revWrap = document.createElement("section");
+        revWrap.setAttribute("class", "kurofuda-mini-discards");
+        revWrap.dataset.revealed = "true";
+        const revTag = document.createElement("small");
+        revTag.textContent = "最終手札:";
+        revWrap.appendChild(revTag);
+        for (const hr of seat.hand) {
+          const hDef = this._cardDef(s, hr);
+          const chip = document.createElement("span");
+          chip.setAttribute("class", "kurofuda-mini-chip");
+          chip.dataset.tier = this._tierOf(hr);
+          const thumb = document.createElement("img");
+          thumb.src = this._artPath(hr, false);
+          thumb.alt = hDef.name;
+          const lbl = document.createElement("strong");
+          lbl.textContent = `${hr}:${hDef.name}`;
+          chip.append(thumb, lbl);
+          revWrap.appendChild(chip);
+        }
+        box.appendChild(revWrap);
+      }
       seatsGrid.appendChild(box);
     }
     stage.appendChild(seatsGrid);
+
+    if (s.stage === "done" && s.comeback_revealed) {
+      const cbRank = Number(s.comeback_revealed);
+      const cbDef = this._cardDef(s, cbRank);
+      const cbPanel = document.createElement("aside");
+      cbPanel.setAttribute("class", "kurofuda-comeback-reveal");
+      const cbImg = document.createElement("img");
+      cbImg.src = this._artPath(cbRank, false);
+      cbImg.alt = cbDef.name;
+      const cbCopy = document.createElement("section");
+      const cbTitle = document.createElement("strong");
+      cbTitle.textContent = `公開・再起札: ${cbRank} ${cbDef.name}`;
+      const cbDesc = document.createElement("small");
+      cbDesc.textContent = cbDef.short_effect || "封印されていた再起札";
+      cbCopy.append(cbTitle, cbDesc);
+      cbPanel.append(cbImg, cbCopy);
+      stage.appendChild(cbPanel);
+    }
 
     const mySeat = (s.seats || []).find((x) => x.uid === this.myUserId);
     const isMyTurn = s.stage === "playing" && s.active_uid === this.myUserId;
@@ -362,6 +445,80 @@ export class KurofudaView extends BaseRoomView {
       });
       purgePanel.append(heading, purgeCards);
       stage.appendChild(purgePanel);
+    } else if (isMyTurn && s.phase === "collect_pick") {
+      const panel = document.createElement("section");
+      panel.setAttribute("class", "kurofuda-choice-panel");
+      const heading = document.createElement("strong");
+      heading.setAttribute("class", "kurofuda-purge-heading");
+      heading.textContent = "取り立て屋・強制徴収 — 捨てさせる1枚を選択";
+      const cards = document.createElement("section");
+      cards.setAttribute("class", "kurofuda-hand");
+      (s.pending_target_cards || []).forEach((rank, idx) => {
+        cards.appendChild(
+          this._renderCardButton(
+            s,
+            rank,
+            "クリックで強制徴収（破棄）",
+            () => this.sendAction({ action: "pick_collector_target", choice_index: idx }),
+            false,
+            { awakened: rank === 1 && debtorDiscards >= 1 },
+          ),
+        );
+      });
+      panel.append(heading, cards);
+      stage.appendChild(panel);
+    } else if (isMyTurn && s.phase === "strategist_pick") {
+      const panel = document.createElement("section");
+      panel.setAttribute("class", "kurofuda-choice-panel");
+      const heading = document.createElement("strong");
+      heading.setAttribute("class", "kurofuda-purge-heading");
+      heading.textContent = "策士・先読み — 手札に残す1枚を選択";
+      const cards = document.createElement("section");
+      cards.setAttribute("class", "kurofuda-hand");
+      (s.strategist_choices || []).forEach((rank, idx) => {
+        cards.appendChild(
+          this._renderCardButton(
+            s,
+            rank,
+            "クリックで手札に保持",
+            () => this.sendAction({ action: "pick_strategist_card", choice_index: idx }),
+            false,
+            { awakened: rank === 1 && debtorDiscards >= 1 },
+          ),
+        );
+      });
+      panel.append(heading, cards);
+      stage.appendChild(panel);
+    } else if (isMyTurn && s.phase === "interrogation") {
+      const panel = document.createElement("section");
+      panel.setAttribute("class", "kurofuda-choice-panel");
+      const heading = document.createElement("strong");
+      heading.setAttribute("class", "kurofuda-purge-heading");
+      heading.textContent = "黒服・尋問 — 相手の手札を指名";
+      const grid = document.createElement("section");
+      grid.setAttribute("class", "kurofuda-interrogation-grid");
+      for (const def of s.card_defs || []) {
+        if (def.rank === 2) {
+          continue;
+        }
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.setAttribute("class", "kurofuda-mini-btn");
+        btn.dataset.tier = this._tierOf(def.rank);
+        const thumb = document.createElement("img");
+        thumb.src = this._artPath(def.rank, def.rank === 1 && debtorDiscards >= 1);
+        thumb.alt = def.name;
+        const lbl = document.createElement("strong");
+        lbl.textContent = `${def.rank}:${def.name}`;
+        btn.append(thumb, lbl);
+        btn.addEventListener("click", () => {
+          this.shell.audio.playCard();
+          this.sendAction({ action: "guess_blacksuit", rank: def.rank });
+        });
+        grid.appendChild(btn);
+      }
+      panel.append(heading, grid);
+      stage.appendChild(panel);
     }
 
     container.appendChild(stage);
@@ -377,39 +534,18 @@ export class KurofudaView extends BaseRoomView {
         );
       }
       container.appendChild(nav);
-    } else if (isMyTurn && s.phase === "interrogation") {
-      const nav = this.makeNavBar();
-      for (const def of s.card_defs || []) {
-        if (def.rank === 2) {
-          continue;
-        }
-        nav.appendChild(
-          this.makeButton(`${def.rank}:${def.name}`, "primary", () =>
-            this.sendAction({ action: "guess_blacksuit", rank: def.rank }),
-          "sm"),
-        );
-      }
-      container.appendChild(nav);
-    } else if (isMyTurn && s.phase === "collect_pick") {
-      const nav = this.makeNavBar();
-      (s.pending_target_cards || []).forEach((rank, idx) => {
-        nav.appendChild(
-          this.makeButton(`#${idx + 1} ${this._cardDef(s, rank).name}`, "danger", () =>
-            this.sendAction({ action: "pick_collector_target", choice_index: idx }),
-          ),
-        );
+    }
+
+    if (s.stage === "done" && s.results && s.results.length) {
+      const settleWrap = document.createElement("section");
+      const myRes = s.results.find((r) => r.uid === this.myUserId) || null;
+      this.renderRoomSettlement(settleWrap, {
+        roomKey: `kurofuda:${room.room_id}`,
+        myResult: myRes,
+        standings: s.results.map((r) => ({ name: r.name, net: r.net, won: r.won })),
+        headline: myRes ? (myRes.won ? "黒札・生存勝利" : "黒札・敗北") : "決着",
       });
-      container.appendChild(nav);
-    } else if (isMyTurn && s.phase === "strategist_pick") {
-      const nav = this.makeNavBar();
-      (s.strategist_choices || []).forEach((rank, idx) => {
-        nav.appendChild(
-          this.makeButton(`保持: ${rank}:${this._cardDef(s, rank).name}`, "primary", () =>
-            this.sendAction({ action: "pick_strategist_card", choice_index: idx }),
-          ),
-        );
-      });
-      container.appendChild(nav);
+      container.appendChild(settleWrap);
     }
 
     const bar = this.makeNavBar();
@@ -432,7 +568,7 @@ export class KurofudaView extends BaseRoomView {
       pLog.setAttribute("class", "log-list");
       for (const note of s.private_notes) {
         const li = document.createElement("li");
-        li.textContent = `【秘匿】${note}`;
+        li.textContent = `【秘匿】${String(note).replaceAll("**", "")}`;
         pLog.appendChild(li);
       }
       container.appendChild(pLog);
@@ -442,7 +578,7 @@ export class KurofudaView extends BaseRoomView {
     pubLog.setAttribute("class", "log-list");
     for (const line of s.public_log || []) {
       const li = document.createElement("li");
-      li.textContent = line;
+      li.textContent = String(line).replaceAll("**", "");
       pubLog.appendChild(li);
     }
     container.appendChild(pubLog);

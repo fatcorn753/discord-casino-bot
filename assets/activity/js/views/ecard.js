@@ -13,6 +13,12 @@ export class ECardView extends BaseRoomView {
     });
     this.side = "slave";
     this.vsAi = true;
+    this._lastRoomId = null;
+    this._lastRevealKey = "";
+    this._lastEmpLocked = false;
+    this._lastSlvLocked = false;
+    this._lastWatchUsed = false;
+    this._cutinTimer = null;
   }
 
   buildCreateControls(container) {
@@ -67,8 +73,67 @@ export class ECardView extends BaseRoomView {
     return el;
   }
 
+  _triggerUpsetCutin() {
+    const host = this.shell.contentEl;
+    if (!host) {
+      return;
+    }
+    const existing = document.querySelector(".ecard-upset-cutin");
+    if (existing) {
+      existing.remove();
+    }
+    if (this._cutinTimer) {
+      window.clearTimeout(this._cutinTimer);
+      this._cutinTimer = null;
+    }
+    const tpl = document.querySelector("template.tpl-ecard-upset-cutin");
+    if (!tpl) {
+      return;
+    }
+    const cutin = tpl.content.firstElementChild.cloneNode(true);
+    host.appendChild(cutin);
+    this.shell.triggerEffect("shake-lg", 540);
+    this.shell.fx.burstWin({ intensity: "big", colors: ["#ef4444", "#fb7185", "#fde047", "#ffffff"] });
+    this._cutinTimer = window.setTimeout(() => {
+      cutin.remove();
+      this._cutinTimer = null;
+    }, 2200);
+  }
+
   paintRoom(container, room) {
     const s = room.state;
+    const rev = s.last_reveal || null;
+    const revKey = rev ? `${s.round_num}:${rev.turn}:${rev.emp_card}:${rev.slv_card}` : "";
+    const isNewRoom = room.room_id !== this._lastRoomId;
+    if (isNewRoom) {
+      this._lastRoomId = room.room_id;
+      this._lastRevealKey = revKey;
+      this._lastEmpLocked = Boolean(s.emp_locked);
+      this._lastSlvLocked = Boolean(s.slv_locked);
+      this._lastWatchUsed = Boolean(s.watch_used);
+    } else {
+      if (!this._lastWatchUsed && s.watch_used) {
+        this.shell.audio.playWatchTick();
+      }
+      if (revKey && revKey !== this._lastRevealKey) {
+        this.shell.audio.playCardClash({ outcome: rev.outcome });
+        if (rev.outcome === "slave") {
+          this._triggerUpsetCutin();
+        } else if (rev.outcome === "emperor") {
+          this.shell.triggerEffect("shake-sm", 340);
+        }
+      } else if (
+        (!this._lastEmpLocked && s.emp_locked) ||
+        (!this._lastSlvLocked && s.slv_locked)
+      ) {
+        this.shell.audio.playCard();
+      }
+      this._lastRevealKey = revKey;
+      this._lastEmpLocked = Boolean(s.emp_locked);
+      this._lastSlvLocked = Boolean(s.slv_locked);
+      this._lastWatchUsed = Boolean(s.watch_used);
+    }
+
     const stage = document.createElement("section");
     stage.setAttribute("class", "game-stage");
     stage.dataset.stage = "ecard";
@@ -80,6 +145,31 @@ export class ECardView extends BaseRoomView {
       : `${s.vs_ai ? "利根川AI戦" : `第${s.round_num}/${s.total_rounds}戦`} ｜ T${s.turn} ｜ ${s.status_line}`;
     stage.appendChild(head);
 
+    if (s.stage === "lobby" && s.closes_at) {
+      this.mountTimer(stage, { label: "募集締切", deadlineTs: s.closes_at, totalSeconds: 45 });
+    } else if (s.stage === "playing" && s.turn_deadline) {
+      this.mountTimer(stage, { label: "手番制限", deadlineTs: s.turn_deadline, totalSeconds: 120 });
+    }
+
+    if (!s.vs_ai && s.scores && Object.keys(s.scores).length) {
+      const scoreRow = document.createElement("section");
+      scoreRow.setAttribute("class", "ecard-score-row");
+      const nameById = new Map();
+      if (s.emperor_uid) {
+        nameById.set(s.emperor_uid, s.emperor_name);
+      }
+      if (s.slave_uid) {
+        nameById.set(s.slave_uid, s.slave_name);
+      }
+      for (const [uid, pt] of Object.entries(s.scores)) {
+        const pill = document.createElement("span");
+        pill.setAttribute("class", "kurofuda-status-pill");
+        pill.textContent = `${nameById.get(uid) || "プレイヤー"}: ${pt} 勝`;
+        scoreRow.appendChild(pill);
+      }
+      stage.appendChild(scoreRow);
+    }
+
     if (s.quote) {
       const q = document.createElement("blockquote");
       q.setAttribute("class", "ecard-quote");
@@ -87,9 +177,31 @@ export class ECardView extends BaseRoomView {
       stage.appendChild(q);
     }
 
+    if (rev) {
+      const rTpl = document.querySelector("template.tpl-ecard-reveal");
+      if (rTpl) {
+        const rNode = rTpl.content.firstElementChild.cloneNode(true);
+        rNode.dataset.outcome = rev.outcome || "draw";
+        const empImg = rNode.querySelector('[data-side="emperor"] img');
+        const slvImg = rNode.querySelector('[data-side="slave"] img');
+        empImg.src = this.config.ecardLabels[rev.emp_card].img;
+        slvImg.src = this.config.ecardLabels[rev.slv_card].img;
+        rNode.querySelector(".ecard-reveal-turn").textContent = `直前決着 T${rev.turn}`;
+        rNode.querySelector(".ecard-reveal-outcome").textContent =
+          rev.outcome === "slave"
+            ? "奴隷・下剋上！"
+            : rev.outcome === "emperor"
+              ? "皇帝・勝利"
+              : "引き分け";
+        stage.appendChild(rNode);
+      }
+    }
+
     if (s.stage === "playing") {
       const clash = document.createElement("section");
       clash.setAttribute("class", "ecard-clash");
+      const oneLocked = Boolean(s.emp_locked) !== Boolean(s.slv_locked);
+      clash.dataset.tense = String(oneLocked && s.expected_uid === this.myUserId);
 
       const buildSide = (title, hasTrump, citizens, locked) => {
         const panel = document.createElement("article");
@@ -189,15 +301,39 @@ export class ECardView extends BaseRoomView {
       container.appendChild(log);
     }
 
-    if (s.results && s.results.length) {
-      const resList = document.createElement("ul");
-      resList.setAttribute("class", "log-list");
-      for (const r of s.results) {
+    if (s.round_results && s.round_results.length) {
+      const rrList = document.createElement("ul");
+      rrList.setAttribute("class", "log-list");
+      for (const rr of s.round_results) {
         const li = document.createElement("li");
-        li.textContent = `${r.name}: ${r.won ? "勝利" : "敗北"}（${r.net >= 0 ? "+" : ""}${Number(r.net).toLocaleString()} P）`;
-        resList.appendChild(li);
+        li.textContent = rr;
+        rrList.appendChild(li);
       }
-      container.appendChild(resList);
+      container.appendChild(rrList);
     }
+
+    if (s.results && s.results.length) {
+      const settleWrap = document.createElement("section");
+      const myRes = s.results.find((r) => r.uid === this.myUserId) || null;
+      this.renderRoomSettlement(settleWrap, {
+        roomKey: `ecard:${room.room_id}`,
+        myResult: myRes,
+        standings: s.results.map((r) => ({ name: r.name, net: r.net, won: r.won })),
+        headline: myRes ? (myRes.won ? "Eカード勝利" : "Eカード敗北") : "決着",
+      });
+      container.appendChild(settleWrap);
+    }
+  }
+
+  destroy() {
+    if (this._cutinTimer) {
+      window.clearTimeout(this._cutinTimer);
+      this._cutinTimer = null;
+    }
+    const existing = document.querySelector(".ecard-upset-cutin");
+    if (existing) {
+      existing.remove();
+    }
+    super.destroy();
   }
 }

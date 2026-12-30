@@ -1,6 +1,8 @@
 /**
  * マルチプレイヤー 5 卓共通のロビー・WebSocket 購読・部屋ライフサイクル基底クラス。
  */
+import { animateCounter } from "../fx/casino_fx.js";
+
 export class BaseRoomView {
   constructor(
     shell,
@@ -21,6 +23,8 @@ export class BaseRoomView {
     this.room = null;
     this.rooms = [];
     this.root = null;
+    this._timerInterval = null;
+    this._celebratedKey = null;
     this._onRoomState = (ev) => {
       const r = ev.detail && ev.detail.room;
       if (r && r.room_id === this.currentRoomId) {
@@ -35,6 +39,11 @@ export class BaseRoomView {
         this._paintLobby();
       }
     };
+    this._onWsStatus = (ev) => {
+      if (ev.detail && ev.detail.recovered && this.currentRoomId) {
+        this._openRoom(this.currentRoomId);
+      }
+    };
   }
 
   async render() {
@@ -46,6 +55,7 @@ export class BaseRoomView {
 
     this.api.addEventListener("room_state", this._onRoomState);
     this.api.addEventListener("rooms_list", this._onRoomsList);
+    this.api.addEventListener("ws_status", this._onWsStatus);
 
     if (this.currentRoomId) {
       await this._openRoom(this.currentRoomId);
@@ -81,6 +91,7 @@ export class BaseRoomView {
 
   async createRoom(payload) {
     try {
+      this.shell.audio.playChip();
       const data = await this.api.post("/api/rooms", { game: this.gameId, ...payload });
       this.room = data.room;
       this.currentRoomId = this.room.room_id;
@@ -93,6 +104,7 @@ export class BaseRoomView {
 
   async joinRoom(roomId) {
     try {
+      this.shell.audio.playChip();
       const data = await this.api.post(`/api/rooms/${encodeURIComponent(roomId)}/join`, {});
       this.room = data.room;
       this.currentRoomId = roomId;
@@ -108,6 +120,7 @@ export class BaseRoomView {
       return;
     }
     try {
+      this.shell.audio.playClick();
       await this.api.post(`/api/rooms/${encodeURIComponent(this.currentRoomId)}/leave`, {});
     } catch (err) {
       this.shell.showToast(err.message, "error");
@@ -123,6 +136,7 @@ export class BaseRoomView {
       return;
     }
     try {
+      this.shell.audio.playClick();
       const data = await this.api.post(`/api/rooms/${encodeURIComponent(this.currentRoomId)}/start`, {});
       this.room = data.room;
       this._paint();
@@ -182,7 +196,146 @@ export class BaseRoomView {
     }
   }
 
+  clearTimer() {
+    if (this._timerInterval) {
+      window.clearInterval(this._timerInterval);
+      this._timerInterval = null;
+    }
+  }
+
+  mountTimer(
+    container,
+    { label = "残り時間", deadlineTs = null, remainingSeconds = null, totalSeconds = 60, ticking = true, urgentSeconds = 10 },
+  ) {
+    this.clearTimer();
+    const tpl = document.querySelector("template.tpl-room-timer");
+    if (!tpl || !container) {
+      return null;
+    }
+    if (deadlineTs === null && remainingSeconds === null) {
+      return null;
+    }
+    const node = tpl.content.firstElementChild.cloneNode(true);
+    const labelEl = node.querySelector(".timer-label");
+    const remEl = node.querySelector(".timer-remaining");
+    const fillEl = node.querySelector(".timer-bar-fill");
+    labelEl.textContent = label;
+    const baseTotal = Math.max(1, Number(totalSeconds) || 60);
+    const startMs = Date.now();
+    const initialRem = Number(remainingSeconds ?? 0);
+
+    const update = () => {
+      let rem = 0;
+      if (deadlineTs !== null && Number.isFinite(Number(deadlineTs))) {
+        rem = Math.max(0, Number(deadlineTs) - Date.now() / 1000);
+      } else if (ticking) {
+        rem = Math.max(0, initialRem - (Date.now() - startMs) / 1000);
+      } else {
+        rem = Math.max(0, initialRem);
+      }
+      const pct = Math.max(0, Math.min(100, (rem / baseTotal) * 100));
+      const secText = rem >= 10 ? `${Math.ceil(rem)}秒` : `${rem.toFixed(1)}秒`;
+      remEl.textContent = secText;
+      fillEl.style.width = `${pct.toFixed(1)}%`;
+      node.dataset.urgent = String(rem > 0 && rem <= urgentSeconds);
+      node.dataset.expired = String(rem <= 0);
+      if (rem <= 0) {
+        this.clearTimer();
+      }
+    };
+
+    container.appendChild(node);
+    update();
+    if (ticking && (deadlineTs !== null || initialRem > 0)) {
+      this._timerInterval = window.setInterval(update, 250);
+    }
+    return node;
+  }
+
+  renderRoomSettlement(container, { roomKey, myResult = null, standings = [], rake = 0, headline = "" }) {
+    if (!container) {
+      return;
+    }
+    const tpl = document.querySelector("template.tpl-settlement");
+    if (!tpl) {
+      return;
+    }
+    const panel = tpl.content.firstElementChild.cloneNode(true);
+    const netEl = panel.querySelector(".settlement-net");
+    const metaEl = panel.querySelector(".settlement-meta");
+    const netVal = myResult ? Number(myResult.net || 0) : 0;
+    const isWin = myResult ? Boolean(myResult.won || netVal > 0) : false;
+    const isLose = myResult ? (!isWin && netVal < 0) : false;
+    panel.dataset.outcome = isWin ? "win" : isLose ? "lose" : "push";
+
+    if (myResult) {
+      const targetNet = netVal;
+      netEl.textContent = `${targetNet > 0 ? "+" : ""}${targetNet.toLocaleString()} P`;
+      const absSign = (v) => {
+        const r = Math.round(v);
+        return `${r > 0 ? "+" : ""}${r.toLocaleString()} P`;
+      };
+      if (this._celebratedKey !== roomKey && targetNet !== 0) {
+        animateCounter(netEl, 0, targetNet, { durationMs: 560, format: absSign });
+      }
+    } else {
+      netEl.textContent = headline || "決着";
+    }
+
+    const metaItems = [];
+    if (headline && myResult) {
+      metaItems.push(headline);
+    }
+    if (myResult && myResult.payout !== undefined) {
+      metaItems.push(`払戻: ${Number(myResult.payout).toLocaleString()} P`);
+    }
+    if (myResult && myResult.stake !== undefined) {
+      metaItems.push(`賭け金: ${Number(myResult.stake).toLocaleString()} P`);
+    }
+    if (rake > 0) {
+      metaItems.push(`場代: ${Number(rake).toLocaleString()} P`);
+    }
+    for (const txt of metaItems) {
+      const span = document.createElement("span");
+      span.textContent = txt;
+      metaEl.appendChild(span);
+    }
+
+    if (standings.length) {
+      const ul = document.createElement("ul");
+      ul.setAttribute("class", "settlement-standings");
+      for (const st of standings) {
+        const li = document.createElement("li");
+        li.dataset.winner = String(Boolean(st.won));
+        const nameSpan = document.createElement("strong");
+        nameSpan.textContent = `${st.won ? "👑 " : ""}${st.name}${st.badge ? `（${st.badge}）` : ""}`;
+        const valSpan = document.createElement("span");
+        const n = Number(st.net || 0);
+        valSpan.textContent = `${n > 0 ? "+" : ""}${n.toLocaleString()} P`;
+        valSpan.dataset.sign = n > 0 ? "pos" : n < 0 ? "neg" : "zero";
+        li.append(nameSpan, valSpan);
+        ul.appendChild(li);
+      }
+      panel.appendChild(ul);
+    }
+
+    container.appendChild(panel);
+
+    if (roomKey && this._celebratedKey !== roomKey && myResult) {
+      this._celebratedKey = roomKey;
+      if (isWin) {
+        this.shell.fx.burstWin({ intensity: Math.abs(netVal) >= 3000 ? "big" : "medium" });
+        this.shell.audio.playWin(Math.abs(netVal) >= 3000 ? "big" : "medium");
+        this.shell.triggerEffect("flash-gold", 460);
+      } else if (isLose) {
+        this.shell.audio.playLose();
+        this.shell.triggerEffect("flash-crimson", 380);
+      }
+    }
+  }
+
   _paint() {
+    this.clearTimer();
     const lobbyControls = this.root.querySelector(".room-lobby-controls");
     const listEl = this.root.querySelector(".room-list");
     const stageEl = this.root.querySelector(".room-stage");
@@ -251,9 +404,12 @@ export class BaseRoomView {
     return btn;
   }
 
-  makeCard(card) {
+  makeCard(card, { isStatic = false } = {}) {
     const tpl = document.querySelector("template.tpl-playing-card");
     const el = tpl.content.firstElementChild.cloneNode(true);
+    if (isStatic) {
+      el.dataset.static = "true";
+    }
     if (!card || card.rank === "?") {
       el.dataset.hidden = "true";
       return el;
@@ -295,9 +451,11 @@ export class BaseRoomView {
   paintRoom(_container, _room) {}
 
   destroy() {
+    this.clearTimer();
     this.shell.setCloseGuard(null);
     this.api.removeEventListener("room_state", this._onRoomState);
     this.api.removeEventListener("rooms_list", this._onRoomsList);
+    this.api.removeEventListener("ws_status", this._onWsStatus);
     this.api.subscribeRoom(null);
   }
 }
