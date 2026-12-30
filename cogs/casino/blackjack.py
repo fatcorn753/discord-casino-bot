@@ -230,14 +230,14 @@ class BlackjackView(GameOwnerView):
                     interaction,
                     embed=emb,
                     view=self.replay_view(),
-                    attachments=[file] if file is not None else discord.utils.MISSING,
+                    attachments=[file] if file is not None else [],
                 )
             f0, file0 = frames[0]
             await ui.safe_edit_message(
                 interaction,
                 embed=f0,
                 view=None,
-                attachments=[file0] if file0 is not None else discord.utils.MISSING,
+                attachments=[file0] if file0 is not None else [],
             )
             await self._show_result(frames[1:])
         else:
@@ -247,7 +247,7 @@ class BlackjackView(GameOwnerView):
                 interaction,
                 embed=emb,
                 view=self,
-                attachments=[file] if file is not None else discord.utils.MISSING,
+                attachments=[file] if file is not None else [],
             )
 
     async def _show_result(self, frames: list[tuple[discord.Embed, discord.File | None]]) -> None:

@@ -230,7 +230,7 @@ class _RefreshHandButton(discord.ui.Button["KurofudaActionView"]):
             interaction,
             embed=emb,
             view=view,
-            attachments=[hfile] if hfile is not None else discord.utils.MISSING,
+            attachments=[hfile] if hfile is not None else [],
         )
         if interaction.message is not None:
             self._post.register_hand_message(self._uid, interaction.message, view)

@@ -237,12 +237,11 @@ async def edit_original_with_file(
     view: discord.ui.View | None | Any = discord.utils.MISSING,
     file: discord.File | None = None,
 ) -> None:
-    """interaction.edit_original_response へ、画像がある場合のみ attachments を付けて更新する。"""
+    """interaction.edit_original_response で更新する。画像がなければ、前の画像を消す（残すと埋め込みの外に出る）。"""
     kw: dict[str, Any] = {"embed": embed}
     if view is not discord.utils.MISSING:
         kw["view"] = view
-    if file is not None:
-        kw["attachments"] = [file]
+    kw["attachments"] = [file] if file is not None else []
     await interaction.edit_original_response(**kw)
 
 
@@ -253,12 +252,11 @@ async def edit_message_with_file(
     view: discord.ui.View | None | Any = discord.utils.MISSING,
     file: discord.File | None = None,
 ) -> None:
-    """メッセージオブジェクトへ、画像がある場合のみ attachments を付けて更新する。"""
+    """メッセージオブジェクトを更新する。画像がなければ、前の画像を消す（残すと埋め込みの外に出る）。"""
     kw: dict[str, Any] = {"embed": embed}
     if view is not discord.utils.MISSING:
         kw["view"] = view
-    if file is not None:
-        kw["attachments"] = [file]
+    kw["attachments"] = [file] if file is not None else []
     await message.edit(**kw)
 
 

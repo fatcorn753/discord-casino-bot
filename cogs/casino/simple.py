@@ -222,11 +222,13 @@ async def play_roulette(
             result_color(ctx, net, ui.OK if payout else ui.ERROR),
         )
         r_first = ui.embed(title, head + "ボールが回り出した…" + _start(ctx), ui.GOLD)
-        r_first_file = ui.attach_embed_image(
-            r_first,
-            render_roulette_wheel(name, bet, skin=ctx.skin),
-            "roulette.jpg",
-        )
+        spinning = render_roulette_wheel(name, bet, skin=ctx.skin)  # 止まるまでの全コマで同じ画像を出す
+        r_first_file = ui.attach_embed_image(r_first, spinning, "roulette.jpg")
+        r_frames = [
+            ui.embed(title, head + f"ボールが跳ねている… `{RNG.randint(0, 36)}`", ui.GOLD),
+            ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD),
+        ]
+        r_frame_files = [ui.attach_embed_image(frame, spinning, "roulette.jpg") for frame in r_frames]
         r_final_file = ui.attach_embed_image(
             final,
             render_roulette_wheel(name, bet, result=result, won=bool(payout), net=net + ctx.jackpot_won, skin=ctx.skin),
@@ -235,16 +237,14 @@ async def play_roulette(
         await show(
             interaction,
             r_first,
-            [
-                ui.embed(title, head + f"ボールが跳ねている… `{RNG.randint(0, 36)}`", ui.GOLD),
-                ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD),
-            ],
+            r_frames,
             final,
             ReplayView(
                 deps, ctx.user_id, bet, lambda it, b: play_roulette(it, deps, b, kind, number), guild_id=ctx.guild_id
             ),
             game="ルーレット",
             first_file=r_first_file,
+            frame_files=r_frame_files,
             final_file=r_final_file,
         )
     except Exception:

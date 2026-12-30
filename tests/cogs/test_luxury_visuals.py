@@ -10,7 +10,7 @@ import discord
 import pytest
 from PIL import Image, ImageStat
 
-from cogs.casino import blackjack, poker_engine, poker_ui
+from cogs.casino import blackjack, chinchiro, pachinko, poker_engine, poker_ui, simple
 from cogs.casino.common import BeginFailure, CasinoDeps, begin_context
 from cogs.casino.visuals import (
     render_blackjack_table,
@@ -404,3 +404,75 @@ def test_poker_runout_payloads_do_not_leak_river_or_winner() -> None:
         assert first_bytes == second_bytes
 
     asyncio.run(_run())
+
+
+def _recording_interaction(log: list[tuple[discord.Embed, bool]]) -> Any:
+    """埋め込みと、「添付を指定したか」を順に記録する偽の interaction。"""
+
+    async def _record(**kw: Any) -> None:
+        if kw.get("embed") is not None:
+            log.append((kw["embed"], "file" in kw or "attachments" in kw))
+
+    return as_interaction(
+        SimpleNamespace(
+            user=SimpleNamespace(id=1, display_name="A", mention="<@1>"),
+            guild_id=10,
+            response=SimpleNamespace(send_message=_record, edit_message=_record, is_done=lambda: False),
+            edit_original_response=_record,
+            message=None,
+        )
+    )
+
+
+def test_edits_without_image_clear_the_previous_attachment() -> None:
+    """画像なしの表示へ書き換えるときは、前の画像を消す（残すと埋め込みの外に古い画像が出る）。"""
+    calls: list[dict[str, Any]] = []
+
+    async def _edit(**kw: Any) -> None:
+        calls.append(kw)
+
+    target = SimpleNamespace(edit=_edit, edit_original_response=_edit)
+    asyncio.run(ui.edit_message_with_file(target, embed=ui.embed("x")))
+    asyncio.run(ui.edit_original_with_file(as_interaction(target), embed=ui.embed("x")))
+    assert [c["attachments"] for c in calls] == [[], []]
+
+
+def test_game_frames_never_leave_a_stale_image(monkeypatch) -> None:
+    """ルーレットは全コマに画像があり、パチンコは画像のないコマで必ず前の画像を消す。"""
+    monkeypatch.setattr(simple, "STEP", 0)
+    monkeypatch.setattr(pachinko, "STEP", 0)
+    monkeypatch.setattr(pachinko, "PUSH_SECONDS", 0)
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+
+    wheel: list[tuple[discord.Embed, bool]] = []
+    asyncio.run(simple.play_roulette(_recording_interaction(wheel), deps, 100, "red"))
+    assert len(wheel) == 4
+    assert all(emb.image.url == "attachment://roulette.jpg" and touched for emb, touched in wheel)
+
+    for _ in range(5):
+        shots: list[tuple[discord.Embed, bool]] = []
+        asyncio.run(pachinko.play_pachinko(_recording_interaction(shots), deps, 100))
+        assert len(shots) >= 2
+        assert all(touched for _, touched in shots)
+
+
+def test_chinchiro_keeps_the_board_image_while_rolling(monkeypatch) -> None:
+    """チンチロは、振っている間のコマにも盤面の画像を付ける。"""
+    monkeypatch.setattr(chinchiro, "STEP", 0)
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    ctx = begin_context(deps, 10, 1, "A", 100, "チンチロ")
+    assert not isinstance(ctx, BeginFailure)
+    shots: list[tuple[discord.Embed, bool]] = []
+
+    async def _run() -> None:
+        it = _recording_interaction(shots)
+        view = chinchiro.ChinchiroView(ctx, it, [((2, 2, 5), ch.classify((2, 2, 5)))])
+        await invoke(view.roll, it)
+
+    asyncio.run(_run())
+    assert len(shots) == 2
+    assert all(emb.image.url == "attachment://chinchiro.jpg" and touched for emb, touched in shots)

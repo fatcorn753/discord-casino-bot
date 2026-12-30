@@ -273,7 +273,10 @@ class ChinchiroView(GameOwnerView):
         try:
             dice = rules.roll_dice(RNG)
             hand = rules.classify(dice)
-            await ui.safe_edit_message(interaction, embed=self.embed(rolling=True), view=None)
+            emb, cfile = self.play_payload(rolling=True)
+            await ui.safe_edit_message(
+                interaction, embed=emb, view=None, attachments=[cfile] if cfile is not None else []
+            )
             await asyncio.sleep(STEP)
             if self.ctx.done:  # 振っている間に時間切れで精算された
                 emb, cfile = self.final_payload()
@@ -281,7 +284,7 @@ class ChinchiroView(GameOwnerView):
                     interaction,
                     embed=emb,
                     view=self.replay_view(),
-                    attachments=[cfile] if cfile is not None else discord.utils.MISSING,
+                    attachments=[cfile] if cfile is not None else [],
                 )
             self.player_rolls.append((dice, hand))
             if hand.kind == rules.MENASHI and len(self.player_rolls) < rules.MAX_ROLLS:
@@ -290,7 +293,7 @@ class ChinchiroView(GameOwnerView):
                     interaction,
                     embed=emb,
                     view=self,
-                    attachments=[cfile] if cfile is not None else discord.utils.MISSING,
+                    attachments=[cfile] if cfile is not None else [],
                 )
             else:
                 self.stop()
@@ -299,7 +302,7 @@ class ChinchiroView(GameOwnerView):
                     interaction,
                     embed=emb,
                     view=self.replay_view(),
-                    attachments=[cfile] if cfile is not None else discord.utils.MISSING,
+                    attachments=[cfile] if cfile is not None else [],
                 )
         finally:
             self._roll_finished.set()

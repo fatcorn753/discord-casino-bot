@@ -617,7 +617,7 @@ class PushView(ui.OwnerView):
     async def push(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.pressed = True
         if self.pushed is not None:
-            await ui.safe_edit_message(interaction, embed=self.pushed, view=None)
+            await ui.safe_edit_message(interaction, embed=self.pushed, view=None, attachments=[])
         else:
             await ui.safe_edit_message(interaction, view=None)
         self.stop()

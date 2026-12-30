@@ -426,7 +426,7 @@ class ECardGameView(discord.ui.View):
                 interaction,
                 embed=emb,
                 view=self,
-                attachments=[ef1] if ef1 is not None else discord.utils.MISSING,
+                attachments=[ef1] if ef1 is not None else [],
             )
             await asyncio.sleep(AI_THINK_DELAY)
             emb2 = _tension_embed(
@@ -459,7 +459,7 @@ class ECardGameView(discord.ui.View):
                 interaction,
                 embed=emb,
                 view=self,
-                attachments=[ef] if ef is not None else discord.utils.MISSING,
+                attachments=[ef] if ef is not None else [],
             )
         await asyncio.sleep(REVEAL_DELAY)
 
@@ -725,7 +725,7 @@ class ECardLobbyView(discord.ui.View):
                 interaction,
                 embed=embed,
                 view=view,
-                attachments=[efile] if efile is not None else discord.utils.MISSING,
+                attachments=[efile] if efile is not None else [],
             )
         else:
             await ui.edit_message_with_file(self.message, embed=embed, view=view, file=efile)
