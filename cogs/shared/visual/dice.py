@@ -1,10 +1,14 @@
 """立体サイコロ描画（2x スーパーサンプリング・素材別スキン対応・日本の1の目は深紅）。"""
 
 from functools import lru_cache
+from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+from cogs.shared.visual.canvas import load_sprite
 from cogs.shared.visual.theme import RGBA
+
+_DICE_3D_DIR = Path(__file__).resolve().parents[3] / "assets" / "visual" / "3d"
 
 _MATERIALS: dict[str, tuple[RGBA, RGBA, RGBA, RGBA, RGBA]] = {
     # (body, bevel, highlight, pip, one_pip)
@@ -40,11 +44,17 @@ def dice_material_for_skin(skin_id: str | None) -> str:
 
 @lru_cache(maxsize=64)
 def render_die(face: int, *, material: str = "ivory", size: int = 72) -> Image.Image:
-    """2x スーパーサンプリングで立体角丸・彫り込み目のサイコロ PNG を生成する。"""
+    """Blender PBR 3D サイコロ PNG を優先ロードし、未生成時のみ 2x スーパーサンプリングへフォールバックする。"""
+    clamped = max(1, min(6, int(face)))
+    mat = material if material in _MATERIALS else "ivory"
+    rel_3d = f"3d/dice_{mat}_{clamped}.png"
+    if (_DICE_3D_DIR / f"dice_{mat}_{clamped}.png").exists():
+        return load_sprite(rel_3d, (size, size))
+
     s = size * 2
     img = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
-    body, bevel, hi, pip_col, one_col = _MATERIALS.get(material, _MATERIALS["ivory"])
+    body, bevel, hi, pip_col, one_col = _MATERIALS[mat]
     rad = int(s * 0.2)
     draw.rounded_rectangle((4, 8, s - 5, s - 3), radius=rad, fill=(0, 0, 0, 120))
     draw.rounded_rectangle((4, 4, s - 5, s - 7), radius=rad, fill=body, outline=bevel, width=6)
@@ -55,7 +65,6 @@ def render_die(face: int, *, material: str = "ivory", size: int = 72) -> Image.I
     )
     img.alpha_composite(glare)
 
-    clamped = max(1, min(6, int(face)))
     pip_r = int(s * (0.145 if clamped == 1 else 0.088))
     color = one_col if clamped == 1 else pip_col
     for fx, fy in _PIPS[clamped]:

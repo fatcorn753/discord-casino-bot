@@ -1,6 +1,7 @@
 """帝愛・地下カジノ共通ビジュアルデザインシステム。"""
 
 from cogs.shared.visual.canvas import (
+    draw_bloom_bar,
     draw_chip_stack,
     draw_diagonal_stripes,
     draw_divider,
@@ -8,8 +9,10 @@ from cogs.shared.visual.canvas import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
+    encode_jpeg,
     encode_png,
     load_sprite,
+    load_stage,
     luxury_backdrop,
     paste_alpha,
 )
@@ -35,6 +38,7 @@ __all__ = [
     "Palette",
     "balance_theme",
     "dice_material_for_skin",
+    "draw_bloom_bar",
     "draw_chip_stack",
     "draw_diagonal_stripes",
     "draw_divider",
@@ -42,8 +46,10 @@ __all__ = [
     "draw_luxury_frame",
     "draw_panel",
     "draw_pill",
+    "encode_jpeg",
     "encode_png",
     "load_sprite",
+    "load_stage",
     "luxury_backdrop",
     "mincho",
     "normalize_suit",

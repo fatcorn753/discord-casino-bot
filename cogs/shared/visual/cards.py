@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual.canvas import load_sprite
 from cogs.shared.visual.fonts import mincho
@@ -50,19 +50,26 @@ def render_playing_card(
     draw = ImageDraw.Draw(img, "RGBA")
     r = max(8, width // 11)
 
-    # 象牙色のグラデーション風ベース
+    # 物理カード厚エッジ（下端 3px）＋象牙色リネン地＋金細線
     border_col = (248, 214, 108, 255) if highlight else (202, 166, 92, 235)
     bw = 3 if highlight else 2
+    draw.rounded_rectangle((0, 2, width - 1, height - 1), radius=r, fill=(186, 170, 140, 255))
+    body_h = height - 3
+    draw.rounded_rectangle((0, 0, width - 1, body_h), radius=r, fill=(246, 239, 222, 255), outline=border_col, width=bw)
     draw.rounded_rectangle(
-        (0, 0, width - 1, height - 1), radius=r, fill=(248, 242, 226, 255), outline=border_col, width=bw
-    )
-    draw.rounded_rectangle(
-        (5, 5, width - 6, height - 6),
+        (5, 5, width - 6, body_h - 5),
         radius=max(5, r - 3),
         fill=(252, 247, 234, 255),
         outline=(212, 182, 118, 125),
         width=1,
     )
+    # ほのかな上端グロス反射
+    gloss = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(gloss).polygon(
+        [(r, 2), (int(width * 0.68), 2), (int(width * 0.28), int(height * 0.44)), (2, int(height * 0.44)), (2, r)],
+        fill=(255, 255, 255, 34),
+    )
+    img.alpha_composite(gloss)
 
     ink = (164, 26, 44, 255) if suit in _RED_SUITS else (22, 24, 30, 255)
     rank_size = max(16, int(width * 0.25))
@@ -118,26 +125,33 @@ def paste_card_with_shadow(
     angle: float = 0.0,
     glow: tuple[int, int, int, int] | None = None,
 ) -> None:
-    """カードに立体シャドウ（＋任意の金/紅光輪）を付けて配置する。"""
+    """GaussianBlur による柔らかな立体シャドウ（＋任意の金/紅光輪）を付けて配置する。"""
     cw, ch = card.size
     if glow is not None:
-        gpad = 10
+        gpad = 16
         gl = Image.new("RGBA", (cw + gpad * 2, ch + gpad * 2), (0, 0, 0, 0))
         ImageDraw.Draw(gl).rounded_rectangle(
-            (gpad - 4, gpad - 4, cw + gpad + 4, ch + gpad + 4),
+            (gpad - 3, gpad - 3, cw + gpad + 3, ch + gpad + 3),
             radius=max(10, cw // 9),
             outline=glow,
-            width=6,
+            width=7,
         )
+        gl = gl.filter(ImageFilter.GaussianBlur(radius=6))
         rotated_g = gl.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True) if angle else gl
         base.alpha_composite(rotated_g, (pos[0] - (rotated_g.width - cw) // 2, pos[1] - (rotated_g.height - ch) // 2))
 
-    shadow = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    ImageDraw.Draw(shadow).rounded_rectangle((0, 0, cw - 1, ch - 1), radius=max(8, cw // 11), fill=(0, 0, 0, 125))
+    spad = 12
+    shadow = Image.new("RGBA", (cw + spad * 2, ch + spad * 2), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        (spad, spad, cw + spad - 1, ch + spad - 1), radius=max(8, cw // 11), fill=(0, 0, 0, 145)
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=5))
     if angle:
         shadow = shadow.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
         card = card.rotate(angle, resample=Image.Resampling.BICUBIC, expand=True)
+    sx = (shadow.width - cw) // 2
+    sy = (shadow.height - ch) // 2
     dx = (card.width - cw) // 2
     dy = (card.height - ch) // 2
-    base.alpha_composite(shadow, (pos[0] - dx + 4, pos[1] - dy + 6))
+    base.alpha_composite(shadow, (pos[0] - sx + 5, pos[1] - sy + 8))
     base.alpha_composite(card, (pos[0] - dx, pos[1] - dy))

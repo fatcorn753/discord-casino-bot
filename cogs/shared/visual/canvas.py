@@ -6,7 +6,7 @@ import random
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 from cogs.shared.visual.fonts import FontObj, sanitize_text
 from cogs.shared.visual.theme import RGB, RGBA, Palette
@@ -25,6 +25,42 @@ def load_sprite(rel_path: str, size: tuple[int, int] | None = None) -> Image.Ima
     if size is not None and img.size != size:
         img = img.resize(size, Image.Resampling.LANCZOS)
     return img
+
+
+@lru_cache(maxsize=24)
+def load_stage(rel_path: str, size: tuple[int, int]) -> Image.Image | None:
+    """`assets/visual/` 配下の 3D ステージ／土台を読み込みキャッシュする（欠損時は None）。"""
+    path = _ASSET_DIR / rel_path
+    if not path.exists():
+        return None
+    img = Image.open(path).convert("RGBA")
+    if img.size != size:
+        img = img.resize(size, Image.Resampling.LANCZOS)
+    return img
+
+
+def draw_bloom_bar(
+    img: Image.Image,
+    box: tuple[int, int, int, int],
+    rgb: RGB,
+    *,
+    radius: int = 8,
+    glow_radius: int = 12,
+) -> None:
+    """GaussianBlur によるネオン発光付きの 2.5D LED バーを重ねる。"""
+    w, h = img.size
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).rounded_rectangle(box, radius=radius, fill=(rgb[0], rgb[1], rgb[2], 190))
+    glow = glow.filter(ImageFilter.GaussianBlur(radius=glow_radius))
+    img.alpha_composite(glow)
+    core = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    cdraw = ImageDraw.Draw(core)
+    cdraw.rounded_rectangle(box, radius=radius, fill=(rgb[0], rgb[1], rgb[2], 245))
+    x0, y0, x1, y1 = box
+    if x1 - x0 >= 8 and y1 - y0 >= 8:
+        bright = (min(255, rgb[0] + 95), min(255, rgb[1] + 95), min(255, rgb[2] + 95), 210)
+        cdraw.rounded_rectangle((x0 + 3, y0 + 4, x1 - 3, y1 - 4), radius=max(2, radius - 3), fill=bright)
+    img.alpha_composite(core)
 
 
 @lru_cache(maxsize=32)
@@ -188,10 +224,18 @@ def draw_panel(
     radius: int = 12,
     width: int = 1,
 ) -> None:
-    """控えめな影と細い金枠を備えた情報パネルを描く。"""
+    """多段影・上端ハイライト・下端インセット影を備えた 2.5D ベベル情報パネルを描く。"""
     x0, y0, x1, y1 = box
-    draw.rounded_rectangle((x0, y0 + 2, x1, y1 + 2), radius=radius, fill=(8, 7, 8, 255))
-    draw.rounded_rectangle(box, radius=radius, fill=_opaque_blend(fill), outline=_opaque_blend(outline), width=width)
+    draw.rounded_rectangle((x0 + 1, y0 + 5, x1 + 1, y1 + 5), radius=radius, fill=(4, 4, 5, 255))
+    draw.rounded_rectangle((x0, y0 + 3, x1, y1 + 3), radius=radius, fill=(8, 7, 9, 255))
+    body = _opaque_blend(fill)
+    ol = _opaque_blend(outline)
+    draw.rounded_rectangle(box, radius=radius, fill=body, outline=ol, width=width)
+    if x1 - x0 > 24 and y1 - y0 > 16:
+        hi = (min(255, body[0] + 34), min(255, body[1] + 30), min(255, body[2] + 24), 255)
+        lo = (max(0, body[0] - 12), max(0, body[1] - 12), max(0, body[2] - 12), 255)
+        draw.line([(x0 + radius, y0 + width), (x1 - radius, y0 + width)], fill=hi, width=1)
+        draw.line([(x0 + radius, y1 - width), (x1 - radius, y1 - width)], fill=lo, width=1)
 
 
 def draw_pill(
@@ -207,15 +251,20 @@ def draw_pill(
     pad_x: int = 12,
     pad_y: int = 4,
 ) -> int:
-    """角丸バッジ（ピル）を描画して右端 X 座標を返す。"""
+    """影と上端リムハイライトを備えた 2.5D 角丸バッジ（ピル）を描画して右端 X 座標を返す。"""
     safe = sanitize_text(text)
     tw = draw.textlength(safe, font=font)
     bbox = draw.textbbox((0, 0), safe, font=font)
     th = max(12, int(bbox[3] - bbox[1]))
     w = int(tw + pad_x * 2)
     h = th + pad_y * 2 + 2
+    fill_c = _opaque_blend(bg)
     ol = _opaque_blend(outline) if outline is not None else None
-    draw.rounded_rectangle((x, y, x + w, y + h), radius=h // 2, fill=_opaque_blend(bg), outline=ol, width=1)
+    draw.rounded_rectangle((x, y + 2, x + w, y + h + 2), radius=h // 2, fill=(6, 5, 6, 255))
+    draw.rounded_rectangle((x, y, x + w, y + h), radius=h // 2, fill=fill_c, outline=ol, width=1)
+    if w > h + 8:
+        hi = (min(255, fill_c[0] + 32), min(255, fill_c[1] + 28), min(255, fill_c[2] + 22), 255)
+        draw.line([(x + h // 2, y + 1), (x + w - h // 2, y + 1)], fill=hi, width=1)
     draw.text((x + w // 2, y + h // 2), safe, font=font, fill=_opaque_blend(fg), anchor="mm")
     return x + w
 
@@ -234,12 +283,24 @@ def draw_divider(draw: ImageDraw.ImageDraw, x0: int, x1: int, y: int, color: RGB
 def draw_chip_stack(
     img: Image.Image, center: tuple[int, int], count: int, *, sprite: str = "chip_gold.png", size: int = 38
 ) -> None:
-    """チップを少しずらして重ねた小山を描画する。"""
-    chip = load_sprite(sprite, (size, size))
+    """3D チップ優先で、接地影付きの立体チップ山を描画する。"""
+    stem = Path(sprite).stem
+    rel_3d = f"3d/{stem}_3d.png"
+    use_3d = (_ASSET_DIR / rel_3d).exists()
+    draw_size = int(size * 1.16) if use_3d else size
+    chip = load_sprite(rel_3d if use_3d else sprite, (draw_size, draw_size))
     n = max(1, min(count, 6))
     cx, cy = center
+    shadow = Image.new("RGBA", (draw_size + 16, int(draw_size * 0.72) + 12), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).ellipse(
+        (8, 6, shadow.width - 8, shadow.height - 6),
+        fill=(0, 0, 0, 145),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(radius=4))
+    img.alpha_composite(shadow, (cx - shadow.width // 2 + 3, cy - shadow.height // 2 + 12))
+    step_y = 6 if use_3d else 5
     for i in range(n):
-        img.alpha_composite(chip, (cx - size // 2, cy - size // 2 - i * 5))
+        img.alpha_composite(chip, (cx - draw_size // 2, cy - draw_size // 2 - i * step_y))
 
 
 def draw_diagonal_stripes(img: Image.Image, color: RGBA, *, step: int = 32, width: int = 10) -> None:
@@ -256,4 +317,11 @@ def encode_png(img: Image.Image) -> bytes:
     """画像を高速・軽量な RGB PNG バイト列へ変換する。"""
     buf = io.BytesIO()
     img.convert("RGB").save(buf, format="PNG", compress_level=3)
+    return buf.getvalue()
+
+
+def encode_jpeg(img: Image.Image, *, quality: int = 90) -> bytes:
+    """画像を色滲みのない高品質 JPEG 4:4:4（subsampling=0）バイト列へ変換する。"""
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=quality, subsampling=0, optimize=True)
     return buf.getvalue()

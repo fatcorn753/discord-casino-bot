@@ -2,7 +2,7 @@
 
 import io
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from cogs.shared.visual import (
     TEIAI_NOIR,
@@ -15,8 +15,9 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_png,
+    encode_jpeg,
     load_sprite,
+    load_stage,
     luxury_backdrop,
     mincho,
     paste_alpha,
@@ -150,7 +151,7 @@ def _draw_identity_header(
     shown_name = truncate_text(draw, name, f_name, 530) or "PLAYER"
     draw.text((tx, name_y), shown_name, font=f_name, fill=(248, 244, 234, 255), anchor="la")
 
-    # 差押印章（破産者）
+    # 差押印章（破産者） / 通常時は 3D エンボス金 IC チップ
     if theme.stamp_text:
         stamp = Image.new("RGBA", (156, 72), (0, 0, 0, 0))
         sdraw = ImageDraw.Draw(stamp)
@@ -159,6 +160,10 @@ def _draw_identity_header(
         sdraw.text((78, 36), theme.stamp_text, font=mincho(38), fill=(236, 58, 74, 240), anchor="mm")
         rot = stamp.rotate(14, resample=Image.Resampling.BICUBIC, expand=True)
         img.alpha_composite(rot, (_W - rot.width - 54, 86))
+    else:
+        ic_chip = load_stage("3d/ic_chip_gold_3d.png", (80, 63))
+        if ic_chip is not None:
+            paste_alpha(img, ic_chip, (_W - 134, 114), opacity=0.92)
 
 
 def _draw_balance_plate(
@@ -230,6 +235,9 @@ def _draw_asset_bar(draw: ImageDraw.ImageDraw, card: BalanceCard, theme: Balance
         seg_w = max(6.0, bw * (val / total))
         end_x = min(float(bx1), cur + seg_w)
         draw.rounded_rectangle((int(cur), by0, int(end_x), by1), radius=6, fill=col)
+        if end_x - cur > 14:
+            hi = (min(255, col[0] + 62), min(255, col[1] + 58), min(255, col[2] + 52), 255)
+            draw.line([(int(cur) + 6, by0 + 2), (int(end_x) - 6, by0 + 2)], fill=hi, width=2)
         cur = end_x
 
     f_leg = sans(14, bold=True)
@@ -331,6 +339,11 @@ def render_balance_card(
     theme = balance_theme(card.display_status, raw_color)
 
     img = luxury_backdrop(_W, _H, theme.bg_center, theme.bg_edge, grain=6).copy()
+    metal = load_stage("3d/balance_metal_bg.jpg", (_W, _H))
+    if metal is not None:
+        base_rgb = img.convert("RGB")
+        blended = ImageChops.soft_light(base_rgb, metal.convert("RGB"))
+        img = Image.blend(base_rgb, blended, 0.72).convert("RGBA")
     if theme.stripe_color is not None:
         draw_diagonal_stripes(img, theme.stripe_color, step=34, width=10)
     if theme.gold_mode:
@@ -358,4 +371,4 @@ def render_balance_card(
     _draw_asset_bar(draw, card, theme, trust_exit_fee)
     _draw_stats_grid(draw, card, theme)
     _draw_collection_footer(img, draw, card, theme)
-    return encode_png(img)
+    return encode_jpeg(img)
