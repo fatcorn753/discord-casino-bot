@@ -244,16 +244,30 @@
 
   <template class="tpl-slot-view">
     <section class="slot-view">
-      <section class="slot-cabinet">
+      <section class="slot-cabinet" data-state="idle">
+        <ul class="slot-payout-strip" aria-label="配当一覧"></ul>
         <section class="slot-reel-frame">
           <section class="slot-grid"></section>
-          <svg class="slot-lines-svg" viewBox="0 0 300 300" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <svg class="slot-lines-svg" aria-hidden="true"></svg>
+          <section class="slot-hit-badges" aria-hidden="true"></section>
+          <output class="slot-reach-overlay" hidden></output>
         </section>
       </section>
       <output class="slot-banner">8 ラインで 3 つ揃えろ</output>
       <section class="slot-controls"></section>
       <section class="slot-settlement"></section>
     </section>
+  </template>
+
+  <template class="tpl-slot-payout-item">
+    <li class="slot-payout-item">
+      <img alt="" />
+      <strong></strong>
+    </li>
+  </template>
+
+  <template class="tpl-slot-hit-pill">
+    <span class="slot-hit-pill"></span>
   </template>
 
   <template class="tpl-slot-cell">

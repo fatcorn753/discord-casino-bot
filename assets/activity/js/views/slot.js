@@ -1,12 +1,13 @@
 /**
- * スロット モーダルビュー（3×3 8 ライン・SVG 当選ライン・スキン絵柄差し替え・リーチタメ演出）。
+ * スロット モーダルビュー（3×3 8 ライン・実ピクセル SVG 当選ライン・配当バー・リーチ集中演出）。
  */
 const SPIN_SYMBOLS = ["🍒", "🍋", "🍇", "🔔", "💎", "7️⃣"];
-const REEL_TICK_MS = 75;
-const FIRST_STOP_MS = 750;
-const SECOND_STOP_MS = 680;
-const THIRD_STOP_MS = 780;
-const REACH_HOLD_MS = 1280;
+const REEL_TICK_MS = 72;
+const FIRST_STOP_MS = 700;
+const SECOND_STOP_MS = 640;
+const THIRD_STOP_MS = 740;
+const REACH_HOLD_MS = 1320;
+const SVG_NS = "http://www.w3.org/2000/svg";
 
 export class SlotView {
   constructor(shell, api, config, { defaultBet = 500 } = {}) {
@@ -19,6 +20,9 @@ export class SlotView {
     this.busy = false;
     this._stopped = false;
     this._reelTimers = [];
+    this._lastWinningLines = [];
+    this._lastHits = [];
+    this._resizeObserver = null;
   }
 
   render() {
@@ -26,6 +30,8 @@ export class SlotView {
     const tpl = document.querySelector("template.tpl-slot-view");
     this.root = tpl.content.firstElementChild.cloneNode(true);
     this.shell.contentEl.appendChild(this.root);
+
+    this._renderPayoutStrip();
 
     const grid = this.root.querySelector(".slot-grid");
     const cellTpl = document.querySelector("template.tpl-slot-cell");
@@ -39,6 +45,16 @@ export class SlotView {
       grid.appendChild(cell);
     }
 
+    const frame = this.root.querySelector(".slot-reel-frame");
+    if (window.ResizeObserver) {
+      this._resizeObserver = new window.ResizeObserver(() => {
+        if (this._lastWinningLines.length) {
+          this._drawLines(this._lastWinningLines, this._lastHits, { animate: false });
+        }
+      });
+      this._resizeObserver.observe(frame);
+    }
+
     const controls = this.root.querySelector(".slot-controls");
     const { form } = this.shell.createBetControls({
       defaultBet: this.defaultBet,
@@ -48,39 +64,133 @@ export class SlotView {
     controls.appendChild(form);
   }
 
-  _drawLines(winningLines) {
-    const svg = this.root.querySelector(".slot-lines-svg");
-    svg.replaceChildren();
-    const coord = (idx) => [(idx % 3) * 100 + 50, Math.floor(idx / 3) * 100 + 50];
-    for (const line of winningLines || []) {
-      const [a, , c] = line.indices;
-      const [x1, y1] = coord(a);
-      const [x2, y2] = coord(c);
-      const el = document.createElementNS("http://www.w3.org/2000/svg", "line");
-      el.setAttribute("x1", String(x1));
-      el.setAttribute("y1", String(y1));
-      el.setAttribute("x2", String(x2));
-      el.setAttribute("y2", String(y2));
-      svg.appendChild(el);
+  _renderPayoutStrip() {
+    const strip = this.root.querySelector(".slot-payout-strip");
+    strip.replaceChildren();
+    const tpl = document.querySelector("template.tpl-slot-payout-item");
+    for (const item of this.config.slotPayouts || []) {
+      const li = tpl.content.firstElementChild.cloneNode(true);
+      const img = li.querySelector("img");
+      img.src = this.config.slotIcons[item.symbol] || this.config.slotIcons["🍒"];
+      img.alt = item.symbol;
+      li.querySelector("strong").textContent = `×${item.mult}`;
+      if (item.mult >= 20) {
+        li.dataset.tier = "high";
+      }
+      strip.appendChild(li);
     }
   }
 
-  _findReachCells(grid) {
+  _drawLines(winningLines, hits = [], { animate = true } = {}) {
+    this._lastWinningLines = winningLines || [];
+    this._lastHits = hits || [];
+    const frame = this.root.querySelector(".slot-reel-frame");
+    const svg = this.root.querySelector(".slot-lines-svg");
+    const badges = this.root.querySelector(".slot-hit-badges");
+    svg.replaceChildren();
+    badges.replaceChildren();
+
+    if (!this._lastWinningLines.length) {
+      return;
+    }
+
+    const frameRect = frame.getBoundingClientRect();
+    const w = Math.max(1, Math.round(frameRect.width));
+    const h = Math.max(1, Math.round(frameRect.height));
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+
+    const centerOf = (idx) => {
+      const rect = this.cells[idx].getBoundingClientRect();
+      return {
+        x: rect.left - frameRect.left + rect.width * 0.5,
+        y: rect.top - frameRect.top + rect.height * 0.5,
+      };
+    };
+
+    const palette = this.config.slotLinePalette || ["#fde047"];
+    const hitByName = new Map(this._lastHits.map((ht) => [ht.name, ht]));
+    const pillTpl = document.querySelector("template.tpl-slot-hit-pill");
+    const count = this._lastWinningLines.length;
+
+    this._lastWinningLines.forEach((line, i) => {
+      const [a, b, c] = line.indices;
+      const p1 = centerOf(a);
+      const p2 = centerOf(b);
+      const p3 = centerOf(c);
+      const color = palette[i % palette.length];
+      const len = Math.hypot(p3.x - p1.x, p3.y - p1.y);
+
+      const glow = document.createElementNS(SVG_NS, "line");
+      glow.setAttribute("x1", p1.x.toFixed(1));
+      glow.setAttribute("y1", p1.y.toFixed(1));
+      glow.setAttribute("x2", p3.x.toFixed(1));
+      glow.setAttribute("y2", p3.y.toFixed(1));
+      glow.dataset.layer = "glow";
+      glow.style.stroke = color;
+      glow.style.setProperty("--line-len", `${len.toFixed(1)}`);
+      if (!animate) {
+        glow.dataset.instant = "true";
+      }
+      svg.appendChild(glow);
+
+      const core = document.createElementNS(SVG_NS, "line");
+      core.setAttribute("x1", p1.x.toFixed(1));
+      core.setAttribute("y1", p1.y.toFixed(1));
+      core.setAttribute("x2", p3.x.toFixed(1));
+      core.setAttribute("y2", p3.y.toFixed(1));
+      core.dataset.layer = "core";
+      core.style.stroke = color;
+      core.style.setProperty("--line-len", `${len.toFixed(1)}`);
+      core.style.setProperty("--line-delay", `${i * 110}ms`);
+      if (!animate) {
+        core.dataset.instant = "true";
+      }
+      svg.appendChild(core);
+
+      for (const pt of [p1, p2, p3]) {
+        const ring = document.createElementNS(SVG_NS, "circle");
+        ring.setAttribute("cx", pt.x.toFixed(1));
+        ring.setAttribute("cy", pt.y.toFixed(1));
+        ring.setAttribute("r", "12");
+        ring.dataset.role = "node";
+        ring.style.stroke = color;
+        ring.style.setProperty("--line-delay", `${i * 110}ms`);
+        svg.appendChild(ring);
+      }
+
+      const hit = hitByName.get(line.name);
+      if (hit && pillTpl) {
+        const pill = pillTpl.content.firstElementChild.cloneNode(true);
+        const offsetY = count > 1 ? (i - (count - 1) / 2) * 28 : -28;
+        pill.textContent = `${hit.symbol} ×${hit.mult}`;
+        pill.style.left = `${p2.x.toFixed(1)}px`;
+        pill.style.top = `${Math.max(18, Math.min(h - 18, p2.y + offsetY)).toFixed(1)}px`;
+        pill.style.setProperty("--pill-color", color);
+        pill.style.setProperty("--pill-delay", `${i * 110 + 180}ms`);
+        badges.appendChild(pill);
+      }
+    });
+  }
+
+  _findReachInfo(grid) {
     const reach = new Set();
-    const pairs = [
-      [0, 1],
-      [3, 4],
-      [6, 7],
-      [0, 4],
-      [6, 4],
+    const targets = new Set();
+    const lines = [
+      [0, 1, 2],
+      [3, 4, 5],
+      [6, 7, 8],
+      [0, 4, 8],
+      [6, 4, 2],
     ];
-    for (const [a, b] of pairs) {
+    for (const [a, b, c] of lines) {
       if (grid[a] && grid[a] === grid[b]) {
         reach.add(a);
         reach.add(b);
+        targets.add(c);
       }
     }
-    return reach;
+    return { reach, targets };
   }
 
   _clearTimers() {
@@ -99,18 +209,24 @@ export class SlotView {
       return;
     }
     this.busy = true;
+    const cabinet = this.root.querySelector(".slot-cabinet");
+    const reachOverlay = this.root.querySelector(".slot-reach-overlay");
     const banner = this.root.querySelector(".slot-banner");
     const settleEl = this.root.querySelector(".slot-settlement");
     settleEl.replaceChildren();
     this._drawLines([]);
     this._clearTimers();
+    cabinet.dataset.state = "spinning";
+    reachOverlay.hidden = true;
     banner.textContent = "リール回転中…";
 
     const activeCols = new Set([0, 1, 2]);
     let tick = 0;
     for (const cell of this.cells) {
       cell.dataset.win = "false";
+      cell.dataset.dim = "false";
       cell.dataset.reach = "false";
+      cell.dataset.targetReach = "false";
       cell.dataset.stopped = "false";
       cell.dataset.spinning = "true";
     }
@@ -120,6 +236,9 @@ export class SlotView {
         return;
       }
       tick += 1;
+      if (tick % 2 === 0) {
+        this.shell.audio.playReelTick();
+      }
       for (const col of activeCols) {
         for (let row = 0; row < 3; row += 1) {
           const idx = row * 3 + col;
@@ -143,12 +262,19 @@ export class SlotView {
       for (let col = 0; col < 3; col += 1) {
         let waitMs = delays[col];
         if (col === 2) {
-          const reachCells = this._findReachCells(res.display_grid);
-          if (reachCells.size > 0) {
-            for (const rIdx of reachCells) {
+          const { reach, targets } = this._findReachInfo(res.display_grid);
+          if (reach.size > 0) {
+            for (const rIdx of reach) {
               this.cells[rIdx].dataset.reach = "true";
             }
-            banner.textContent = "リーチ！！ ざわ…ざわ…";
+            for (const tIdx of targets) {
+              this.cells[tIdx].dataset.targetReach = "true";
+            }
+            cabinet.dataset.state = "reach";
+            reachOverlay.textContent = "ざわ…ざわ… リーチ！！";
+            reachOverlay.hidden = false;
+            banner.textContent = "リーチ！！ 運命の第3リール…";
+            this.shell.audio.playReach();
             waitMs = REACH_HOLD_MS;
           }
         }
@@ -157,11 +283,13 @@ export class SlotView {
           return;
         }
         activeCols.delete(col);
+        this.shell.audio.playReelStop(col);
         for (let row = 0; row < 3; row += 1) {
           const idx = row * 3 + col;
           const sym = res.display_grid[idx];
           const cell = this.cells[idx];
           cell.dataset.spinning = "false";
+          cell.dataset.targetReach = "false";
           cell.dataset.stopped = "true";
           const img = cell.querySelector("img");
           img.src = this.config.slotIcons[sym] || this.config.slotIcons["🍒"];
@@ -169,6 +297,7 @@ export class SlotView {
         }
       }
       this._clearTimers();
+      reachOverlay.hidden = true;
 
       const winSet = new Set();
       for (const ln of res.winning_lines || []) {
@@ -176,18 +305,32 @@ export class SlotView {
           winSet.add(i);
         }
       }
+      const hasWin = winSet.size > 0;
       this.cells.forEach((cell, i) => {
         cell.dataset.reach = "false";
+        cell.dataset.targetReach = "false";
         cell.dataset.win = String(winSet.has(i));
+        cell.dataset.dim = String(hasWin && !winSet.has(i));
       });
-      this._drawLines(res.winning_lines);
+      this._drawLines(res.winning_lines, res.hits);
+      cabinet.dataset.state = res.jackpot ? "jackpot" : hasWin ? "win" : "idle";
+      if (res.jackpot) {
+        this.shell.triggerEffect("shake-lg", 540);
+        this.shell.fx.burstJackpot();
+      } else if (hasWin && (res.hits || []).length >= 2) {
+        this.shell.triggerEffect("shake-sm", 360);
+      }
       banner.textContent = res.label;
-      this.shell.renderSettlement(settleEl, res.settlement, res.jackpot ? "blackjack" : res.hits.length ? "win" : "lose");
+      this.shell.renderSettlement(settleEl, res.settlement, res.jackpot ? "blackjack" : hasWin ? "win" : "lose");
     } catch (err) {
       this._clearTimers();
+      cabinet.dataset.state = "idle";
+      reachOverlay.hidden = true;
       for (const cell of this.cells) {
         cell.dataset.spinning = "false";
         cell.dataset.reach = "false";
+        cell.dataset.targetReach = "false";
+        cell.dataset.dim = "false";
       }
       banner.textContent = "エラー";
       this.shell.showToast(err.message, "error");
@@ -199,5 +342,9 @@ export class SlotView {
   destroy() {
     this._stopped = true;
     this._clearTimers();
+    if (this._resizeObserver) {
+      this._resizeObserver.disconnect();
+      this._resizeObserver = null;
+    }
   }
 }
