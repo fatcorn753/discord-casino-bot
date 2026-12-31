@@ -12,7 +12,8 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_jpeg,
+    encode_animated_webp,
+    encode_webp,
     load_sprite,
     load_stage,
     luxury_backdrop,
@@ -200,7 +201,7 @@ def render_slot_machine(
         nc = p.success if net > 0 else (p.danger if net < 0 else p.text)
         draw.text((_W - 168, 475), f"{net:+,} ペリカ", font=sans(22, bold=True), fill=nc, anchor="rm")
 
-    return encode_jpeg(img)
+    return encode_webp(img)
 
 
 @lru_cache(maxsize=2)
@@ -274,16 +275,39 @@ def _roulette_wheel_base(size: int = 396) -> Image.Image:
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 
-def render_roulette_wheel(
+def _draw_roulette_ball(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    ball_3d: Image.Image | None,
+    cx: int,
+    cy: int,
+    radius: float,
+    ang_rad: float,
+    *,
+    highlight: bool = False,
+) -> None:
+    bx = cx + math.cos(ang_rad) * radius
+    by = cy + math.sin(ang_rad) * radius
+    if highlight:
+        ring = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+        ImageDraw.Draw(ring).ellipse((bx - 16, by - 16, bx + 16, by + 16), outline=(255, 224, 96, 245), width=4)
+        img.alpha_composite(ring.filter(ImageFilter.GaussianBlur(radius=3)))
+        draw.ellipse((bx - 14, by - 14, bx + 14, by + 14), outline=(255, 242, 168, 255), width=2)
+    if ball_3d is not None:
+        img.alpha_composite(ball_3d, (int(bx) - 10, int(by) - 10))
+    else:
+        draw.ellipse((bx - 9, by - 9, bx + 9, by + 9), fill=(255, 253, 248, 255), outline=(140, 128, 108, 220), width=2)
+
+
+def _roulette_base_canvas(
     bet_label: str,
     bet: int,
     *,
-    result: int | None = None,
-    won: bool | None = None,
-    net: int | None = None,
-    skin: object = None,
-) -> bytes:
-    """ヨーロピアンルーレット盤（960×540）を描画する。"""
+    result: int | None,
+    won: bool | None,
+    net: int | None,
+    skin: object,
+) -> tuple[Image.Image, int, int, float, float]:
     p = palette_for_skin(skin_id_of(skin), default=TEIAI_NOIR)
     img = luxury_backdrop(_W, _H, p.bg_center, p.bg_edge, grain=7).copy()
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.04, corner_size=50)
@@ -317,24 +341,6 @@ def render_roulette_wheel(
         ball_pocket_r = 126.0
         ball_orbit_r = 156.0
 
-    # ボール位置（result 確定時はそのポケット、回転中は上部の軌道を回る）
-    target_num = result if result is not None else 0
-    idx = _WHEEL_ORDER.index(target_num) if target_num in _WHEEL_ORDER else 0
-    ang = math.radians(-90.0 + idx * step if result is not None else -38.0)
-    ball_r = ball_pocket_r if result is not None else ball_orbit_r
-    bx = cx + math.cos(ang) * ball_r
-    by = cy + math.sin(ang) * ball_r
-    if result is not None:
-        ring = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
-        ImageDraw.Draw(ring).ellipse((bx - 16, by - 16, bx + 16, by + 16), outline=(255, 224, 96, 245), width=4)
-        img.alpha_composite(ring.filter(ImageFilter.GaussianBlur(radius=3)))
-        draw.ellipse((bx - 14, by - 14, bx + 14, by + 14), outline=(255, 242, 168, 255), width=2)
-    ball_3d = load_stage("3d/roulette_ball_3d.png", (20, 20))
-    if ball_3d is not None:
-        img.alpha_composite(ball_3d, (int(bx) - 10, int(by) - 10))
-    else:
-        draw.ellipse((bx - 9, by - 9, bx + 9, by + 9), fill=(255, 253, 248, 255), outline=(140, 128, 108, 220), width=2)
-
     # 右パネル: 賭け内容・出目メダリオン・収支
     draw_panel(draw, (518, 66, _W - 46, _H - 66), fill=p.panel_fill, outline=(*p.gold, 180), radius=14)
     draw_gold_text(
@@ -349,7 +355,6 @@ def render_roulette_wheel(
     )
     draw.text((716, 168), f"BET {bet:,} ペリカ", font=sans(15, bold=True), fill=(*p.muted, 255), anchor="ma")
 
-    # 出目メダリオン
     mx, my, mr = 716, 276, 66
     if result is not None:
         color_name = roulette.color_of(result)
@@ -382,5 +387,39 @@ def render_roulette_wheel(
             pad_x=22,
             pad_y=7,
         )
+    return img, cx, cy, ball_pocket_r, ball_orbit_r
 
-    return encode_jpeg(img)
+
+def render_roulette_wheel(
+    bet_label: str,
+    bet: int,
+    *,
+    result: int | None = None,
+    won: bool | None = None,
+    net: int | None = None,
+    skin: object = None,
+    animated: bool = False,
+) -> bytes:
+    """ヨーロピアンルーレット盤（800px WebP）。回転中は animated=True で 12 コマ循環アニメーションを返す。"""
+    base, cx, cy, ball_pocket_r, ball_orbit_r = _roulette_base_canvas(
+        bet_label, bet, result=result, won=won, net=net, skin=skin
+    )
+    ball_3d = load_stage("3d/roulette_ball_3d.png", (20, 20))
+    if result is None and animated:
+        frames: list[Image.Image] = []
+        for k in range(12):
+            frame = base.copy()
+            fdraw = ImageDraw.Draw(frame, "RGBA")
+            ang = math.radians(-90.0 + k * 30.0)
+            _draw_roulette_ball(frame, fdraw, ball_3d, cx, cy, ball_orbit_r, ang)
+            frames.append(frame)
+        return encode_animated_webp(frames, duration_ms=85, loop=0, quality=80, method=2)
+
+    draw = ImageDraw.Draw(base, "RGBA")
+    step = 360.0 / 37.0
+    target_num = result if result is not None else 0
+    idx = _WHEEL_ORDER.index(target_num) if target_num in _WHEEL_ORDER else 0
+    ang = math.radians(-90.0 + idx * step if result is not None else -38.0)
+    ball_r = ball_pocket_r if result is not None else ball_orbit_r
+    _draw_roulette_ball(base, draw, ball_3d, cx, cy, ball_r, ang, highlight=result is not None)
+    return encode_webp(base)

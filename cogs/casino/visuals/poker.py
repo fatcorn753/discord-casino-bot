@@ -11,7 +11,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_jpeg,
+    encode_webp,
     load_sprite,
     load_stage,
     luxury_backdrop,
@@ -200,7 +200,7 @@ def render_poker_table(
             hand_label=str(seat.get("hand_label", "")),
         )
 
-    return encode_jpeg(img)
+    return encode_webp(img)
 
 
 def render_poker_hand(
@@ -252,4 +252,4 @@ def render_poker_hand(
 
     draw.text((324, 228), f"持ちペリカ  {stack:,} P", font=sans(17, bold=True), fill=p.gold_light)
     draw.text((_HW - 52, 230), f"掛金計 {total_bet:,}", font=sans(14, bold=True), fill=(*p.muted, 255), anchor="ra")
-    return encode_jpeg(img)
+    return encode_webp(img)

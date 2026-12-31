@@ -207,7 +207,7 @@ def folded_embed(table: PokerTable) -> discord.Embed:
     return ui.embed(TITLE, table.fold_reason or "卓を閉じました。", ui.INFO)
 
 
-def table_embed_and_file(table: PokerTable) -> tuple[discord.Embed, discord.File | None]:
+def table_embed_and_bytes(table: PokerTable) -> tuple[discord.Embed, bytes | None]:
     emb = table_embed(table)
     hand = table.hand
     if table.phase == engine.OPEN or hand is None:
@@ -231,7 +231,7 @@ def table_embed_and_file(table: PokerTable) -> tuple[discord.Embed, discord.File
         }
         for uid in hand.seats
     ]
-    png = render_poker_table(
+    img_bytes = render_poker_table(
         hand.board,
         hand.pot,
         rules.STREET_LABEL[hand.street],
@@ -240,7 +240,12 @@ def table_embed_and_file(table: PokerTable) -> tuple[discord.Embed, discord.File
         showdown=showdown,
         winners=winners,
     )
-    return emb, ui.attach_embed_image(emb, png, "poker_table.jpg")
+    return emb, img_bytes
+
+
+def table_embed_and_file(table: PokerTable) -> tuple[discord.Embed, discord.File | None]:
+    emb, img_bytes = table_embed_and_bytes(table)
+    return emb, ui.attach_embed_image(emb, img_bytes, "poker_table.webp")
 
 
 def runout_payloads(table: PokerTable) -> list[tuple[discord.Embed, discord.File | None]]:
@@ -275,11 +280,11 @@ def runout_payloads(table: PokerTable) -> list[tuple[discord.Embed, discord.File
             showdown=True,
             winners=(),
         )
-        payloads.append((emb, ui.attach_embed_image(emb, png, "poker_table.jpg")))
+        payloads.append((emb, ui.attach_embed_image(emb, png, "poker_table.webp")))
     return payloads
 
 
-def hand_embed_and_file(table: PokerTable, uid: int) -> tuple[discord.Embed, discord.File | None]:
+def hand_embed_and_bytes(table: PokerTable, uid: int) -> tuple[discord.Embed, bytes | None]:
     emb = hand_embed(table, uid)
     hand = table.hand
     if table.phase in (engine.OPEN, engine.FOLDED) or hand is None or uid not in hand.players:
@@ -295,7 +300,7 @@ def hand_embed_and_file(table: PokerTable, uid: int) -> tuple[discord.Embed, dis
         h_hint = rules.preflop_hint(p.hole)
         best_five = ()
     stack = table.stacks.get(uid, p.stack) if hand.finished else p.stack
-    png = render_poker_hand(
+    img_bytes = render_poker_hand(
         p.hole,
         hand.board,
         stack=stack,
@@ -304,7 +309,12 @@ def hand_embed_and_file(table: PokerTable, uid: int) -> tuple[discord.Embed, dis
         hint=h_hint,
         best_five=best_five,
     )
-    return emb, ui.attach_embed_image(emb, png, "poker_hand.jpg")
+    return emb, img_bytes
+
+
+def hand_embed_and_file(table: PokerTable, uid: int) -> tuple[discord.Embed, discord.File | None]:
+    emb, img_bytes = hand_embed_and_bytes(table, uid)
+    return emb, ui.attach_embed_image(emb, img_bytes, "poker_hand.webp")
 
 
 def table_embed(table: PokerTable) -> discord.Embed:
@@ -563,12 +573,23 @@ def table_view(
 
 
 async def _refresh_hand_messages(
-    table: PokerTable, hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage]
+    table: PokerTable,
+    hand_messages: dict[int, discord.InteractionMessage | discord.WebhookMessage],
+    last_hand_bytes: dict[int, bytes] | None = None,
 ) -> None:
     for uid, hmsg in list(hand_messages.items()):
         try:
-            hemb, hfile = hand_embed_and_file(table, uid)
-            await ui.edit_message_with_file(hmsg, embed=hemb, file=hfile)
+            hemb, hbytes = hand_embed_and_bytes(table, uid)
+            if last_hand_bytes is not None and hbytes is not None and last_hand_bytes.get(uid) == hbytes:
+                ui.keep_embed_image(hemb, "poker_hand.webp")
+                hfile = None
+                keep_h = True
+            else:
+                if last_hand_bytes is not None and hbytes is not None:
+                    last_hand_bytes[uid] = hbytes
+                hfile = ui.attach_embed_image(hemb, hbytes, "poker_hand.webp")
+                keep_h = False
+            await ui.edit_message_with_file(hmsg, embed=hemb, file=hfile, keep_attachment=keep_h)
         except discord.HTTPException:
             hand_messages.pop(uid, None)
 
@@ -609,23 +630,34 @@ async def open_poker_table(
         pass
 
     shown_runouts: set[int] = set()  # オールインの演出を見せた局
+    last_table_bytes: list[bytes | None] = [None]
+    last_hand_bytes: dict[int, bytes] = {}
 
     async def _update(t: PokerTable) -> None:
         try:
             if t.hand_num not in shown_runouts:
                 for remb, rfile in runout_payloads(t):
                     shown_runouts.add(t.hand_num)
+                    last_table_bytes[0] = None
                     await ui.edit_message_with_file(msg, embed=remb, view=None, file=rfile)
                     await asyncio.sleep(RUNOUT_SECONDS)
             view = table_view(t, hand_messages)
             if isinstance(view, RematchView):
                 view.message = msg
-            temb, tfile = table_embed_and_file(t)
-            await ui.edit_message_with_file(msg, embed=temb, view=view, file=tfile)
+            temb, tbytes = table_embed_and_bytes(t)
+            if tbytes is not None and last_table_bytes[0] == tbytes:
+                ui.keep_embed_image(temb, "poker_table.webp")
+                tfile = None
+                keep_t = True
+            else:
+                last_table_bytes[0] = tbytes
+                tfile = ui.attach_embed_image(temb, tbytes, "poker_table.webp")
+                keep_t = False
+            await ui.edit_message_with_file(msg, embed=temb, view=view, file=tfile, keep_attachment=keep_t)
         except discord.HTTPException as exc:
             _log.warning("ポーカー卓メッセージ更新失敗: %r", exc)
         if hand_messages:
-            await _refresh_hand_messages(t, hand_messages)
+            await _refresh_hand_messages(t, hand_messages, last_hand_bytes)
 
     table.add_listener(_update)
     table.schedule_start()

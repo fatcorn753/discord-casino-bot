@@ -11,7 +11,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_jpeg,
+    encode_webp,
     load_sprite,
     load_stage,
     luxury_backdrop,
@@ -232,7 +232,7 @@ def render_chinchiro_solo(
             pad_y=7,
         )
 
-    return encode_jpeg(img)
+    return encode_webp(img)
 
 
 def render_chinchiro_table(
@@ -326,4 +326,4 @@ def render_chinchiro_table(
             anchor="mm",
         )
 
-    return encode_jpeg(img)
+    return encode_webp(img)

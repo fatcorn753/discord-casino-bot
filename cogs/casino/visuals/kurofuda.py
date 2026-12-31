@@ -14,7 +14,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_jpeg,
+    encode_webp,
     load_sprite,
     luxury_backdrop,
     mincho,
@@ -275,7 +275,7 @@ def render_kurofuda_board(
     else:
         draw.text((48, fy + 16), "再起札：使用済み", font=sans(14, bold=True), fill=(176, 152, 152, 220), anchor="lm")
 
-    return encode_jpeg(img)
+    return encode_webp(img)
 
 
 def render_kurofuda_hand(
@@ -296,7 +296,7 @@ def render_kurofuda_hand(
     active = uid == game.active_uid and not game.is_finished()
     if not alive:
         draw.text((_HW // 2, 250), "脱落しました — 観戦モード", font=mincho(30), fill=(238, 182, 188, 240), anchor="mm")
-        return encode_jpeg(img)
+        return encode_webp(img)
 
     if game.phase == rules.PHASE_STRATEGIST_PICK and active and game.strategist_choices:
         cards_to_show = list(game.strategist_choices[:3])
@@ -313,7 +313,7 @@ def render_kurofuda_hand(
     )
     n = len(cards_to_show)
     if n == 0:
-        return encode_jpeg(img)
+        return encode_webp(img)
     cw, ch = (252, 286) if n <= 2 else (206, 260)
     gap = 44 if n <= 2 else 28
     total_w = n * cw + (n - 1) * gap
@@ -324,4 +324,4 @@ def render_kurofuda_hand(
         glow = (248, 214, 108, 145) if active else None
         paste_card_with_shadow(img, card_img, (sx + idx * (cw + gap), sy), glow=glow)
 
-    return encode_jpeg(img)
+    return encode_webp(img)

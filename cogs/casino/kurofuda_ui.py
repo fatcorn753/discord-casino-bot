@@ -27,27 +27,49 @@ def _remaining_counts(game: rules.KurofudaGame) -> dict[int, int]:
     return {r: rules.CARD_DEFS[r].count - used[r] for r in rules.ALL_RANKS}
 
 
+def _board_bytes(
+    match: KurofudaMatch,
+    *,
+    viewer_uid: int | None = None,
+    god_view: bool = False,
+) -> bytes | None:
+    if match.game is None or match.stage not in (engine.STAGE_PLAYING, engine.STAGE_DONE):
+        return None
+    names = {u: match.name_of(u) for u in match.game.players}
+    return render_kurofuda_board(match.game, names, match.bet, viewer_uid=viewer_uid, god_view=god_view)
+
+
+def _hand_bytes(match: KurofudaMatch, uid: int) -> bytes | None:
+    if match.game is None or match.stage != engine.STAGE_PLAYING:
+        return _board_bytes(match, viewer_uid=uid)
+    names = {u: match.name_of(u) for u in match.game.players}
+    return render_kurofuda_hand(match.game, names, uid, match.bet)
+
+
 def _attach_board_png(
     emb: discord.Embed,
     match: KurofudaMatch,
     *,
     viewer_uid: int | None = None,
     god_view: bool = False,
-    filename: str = "kurofuda_board.jpg",
+    filename: str = "kurofuda_board.webp",
 ) -> discord.File | None:
-    if match.game is None or match.stage not in (engine.STAGE_PLAYING, engine.STAGE_DONE):
-        return None
-    names = {u: match.name_of(u) for u in match.game.players}
-    png = render_kurofuda_board(match.game, names, match.bet, viewer_uid=viewer_uid, god_view=god_view)
-    return ui.attach_embed_image(emb, png, filename)
+    img_bytes = _board_bytes(match, viewer_uid=viewer_uid, god_view=god_view)
+    return ui.attach_embed_image(emb, img_bytes, filename)
 
 
 def _attach_hand_png(emb: discord.Embed, match: KurofudaMatch, uid: int) -> discord.File | None:
-    if match.game is None or match.stage != engine.STAGE_PLAYING:
-        return _attach_board_png(emb, match, viewer_uid=uid, filename="kurofuda_hand.jpg")
-    names = {u: match.name_of(u) for u in match.game.players}
-    png = render_kurofuda_hand(match.game, names, uid, match.bet)
-    return ui.attach_embed_image(emb, png, "kurofuda_hand.jpg")
+    img_bytes = _hand_bytes(match, uid)
+    return ui.attach_embed_image(emb, img_bytes, "kurofuda_hand.webp")
+
+
+def _resolve_file(
+    emb: discord.Embed, img_bytes: bytes | None, filename: str, prev: bytes | None
+) -> discord.File | None:
+    if img_bytes is not None and img_bytes == prev:
+        ui.keep_embed_image(emb, filename)
+        return None
+    return ui.attach_embed_image(emb, img_bytes, filename)
 
 
 async def _handle_action(
@@ -230,7 +252,7 @@ class _RefreshHandButton(discord.ui.Button["KurofudaActionView"]):
             interaction,
             embed=emb,
             view=view,
-            attachments=[hfile] if hfile is not None else [],
+            attachments=[hfile] if hfile is not None else discord.utils.MISSING,
         )
         if interaction.message is not None:
             self._post.register_hand_message(self._uid, interaction.message, view)
@@ -321,7 +343,7 @@ async def _send_spectator_god_panel(interaction: discord.Interaction, post: Kuro
         return
     post.spectator_names[uid] = name or f"<@{uid}>"
     embed = embeds.spectator_god_embed(post.match, spectator_names=post.spectator_name_list())
-    sfile = _attach_board_png(embed, post.match, god_view=True, filename="kurofuda_god.jpg")
+    sfile = _attach_board_png(embed, post.match, god_view=True, filename="kurofuda_god.webp")
     if interaction.response.is_done():
         try:
             sent = await ui.followup_with_file(interaction, embed=embed, file=sfile, ephemeral=True, wait=True)
@@ -439,6 +461,9 @@ class KurofudaPost:
         self.hand_views: dict[int, KurofudaActionView] = {}
         self.spectator_messages: dict[int, Any] = {}
         self.spectator_names: dict[int, str] = {}
+        self._last_lobby_img: bytes | None = None
+        self._last_hand_img: dict[int, bytes] = {}
+        self._last_spectator_img: dict[int, bytes] = {}
 
     @property
     def spectator_count(self) -> int:
@@ -500,8 +525,12 @@ class KurofudaPost:
         view = self.build_hand_view(uid)
         try:
             emb = embeds.hand_embed(self.match, uid, notice=notice, spectator_count=self.spectator_count)
-            hfile = _attach_hand_png(emb, self.match, uid)
-            await ui.edit_message_with_file(msg, embed=emb, view=view, file=hfile)
+            hbytes = _hand_bytes(self.match, uid)
+            hfile = _resolve_file(emb, hbytes, "kurofuda_hand.webp", self._last_hand_img.get(uid))
+            keep_h = hfile is None and hbytes is not None
+            if hbytes is not None:
+                self._last_hand_img[uid] = hbytes
+            await ui.edit_message_with_file(msg, embed=emb, view=view, file=hfile, keep_attachment=keep_h)
         except discord.HTTPException as exc:
             _log.warning("黒札 統合パネル更新に失敗: %r", exc)
             self.hand_messages.pop(uid, None)
@@ -518,23 +547,33 @@ class KurofudaPost:
             return
         try:
             emb = embeds.spectator_god_embed(self.match, spectator_names=self.spectator_name_list())
-            sfile = _attach_board_png(emb, self.match, god_view=True, filename="kurofuda_god.jpg")
-            await ui.edit_message_with_file(msg, embed=emb, view=None, file=sfile)
+            sbytes = _board_bytes(self.match, god_view=True)
+            sfile = _resolve_file(emb, sbytes, "kurofuda_god.webp", self._last_spectator_img.get(uid))
+            keep_s = sfile is None and sbytes is not None
+            if sbytes is not None:
+                self._last_spectator_img[uid] = sbytes
+            await ui.edit_message_with_file(msg, embed=emb, view=None, file=sfile, keep_attachment=keep_s)
         except discord.HTTPException as exc:
             _log.warning("黒札 神視点観戦パネル更新に失敗: %r", exc)
             self.spectator_messages.pop(uid, None)
 
     async def _edit_lobby(self, embed: discord.Embed, view: discord.ui.View | None) -> None:
-        bfile = _attach_board_png(embed, self.match, filename="kurofuda_board.jpg")
+        bbytes = _board_bytes(self.match)
+        bfile = _resolve_file(embed, bbytes, "kurofuda_board.webp", self._last_lobby_img)
+        keep_b = bfile is None and bbytes is not None
+        if bbytes is not None:
+            self._last_lobby_img = bbytes
         try:
-            await ui.edit_message_with_file(self.lobby_message, embed=embed, view=view, file=bfile)
+            await ui.edit_message_with_file(
+                self.lobby_message, embed=embed, view=view, file=bfile, keep_attachment=keep_b
+            )
             return
         except discord.HTTPException as exc:
             if self.lobby_fallback is None:
                 _log.warning("黒札 募集投稿の更新に失敗: %r", exc)
                 return
         try:
-            bfile2 = _attach_board_png(embed, self.match, filename="kurofuda_board.jpg") if bfile is not None else None
+            bfile2 = ui.attach_embed_image(embed, bbytes, "kurofuda_board.webp") if bbytes is not None else None
             await ui.edit_message_with_file(self.lobby_fallback, embed=embed, view=view, file=bfile2)
         except discord.HTTPException as exc:
             _log.warning("黒札 募集投稿の更新に失敗: %r", exc)

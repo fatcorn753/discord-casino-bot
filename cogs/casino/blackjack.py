@@ -114,11 +114,17 @@ class BlackjackView(GameOwnerView):
         ]
         return [ui.embed(game_title(TITLE, self.ctx), f"**ディーラー**  {hand}\n{mine}", ui.DARK) for hand in hands]
 
-    def dealer_frame_payloads(self) -> list[tuple[discord.Embed, discord.File | None]]:
-        """ディーラーの番のコマに、結果を漏らさない進行画像（伏せ札・途中ドローのみ）を添えて返す。"""
+    def dealer_frame_payloads(self, *, keep_first: bool = False) -> list[tuple[discord.Embed, discord.File | None]]:
+        """ディーラーの番のコマに、結果を漏らさない進行画像（伏せ札・途中ドローのみ）を添えて返す。
+
+        keep_first=True のとき、スタンド直前の盤面と同一の 1 コマ目は再アップロードせず既存添付を維持する。
+        """
         g = self.game
         payloads: list[tuple[discord.Embed, discord.File | None]] = []
         for idx, emb in enumerate(self.dealer_frames()):
+            if keep_first and idx == 0:
+                payloads.append((ui.keep_embed_image(emb, "blackjack_table.webp"), None))
+                continue
             shown = g.dealer[:2] if idx == 0 else g.dealer[: idx + 1]
             png = render_blackjack_table(
                 shown,
@@ -127,7 +133,7 @@ class BlackjackView(GameOwnerView):
                 reveal_dealer=idx > 0,
                 doubled=g.doubled,
             )
-            payloads.append((emb, ui.attach_embed_image(emb, png, "blackjack_table.jpg")))
+            payloads.append((emb, ui.attach_embed_image(emb, png, "blackjack_table.webp")))
         return payloads
 
     def play_payload(self) -> tuple[discord.Embed, discord.File | None]:
@@ -139,11 +145,11 @@ class BlackjackView(GameOwnerView):
             reveal_dealer=False,
             doubled=self.game.doubled,
         )
-        return emb, ui.attach_embed_image(emb, png, "blackjack_table.jpg")
+        return emb, ui.attach_embed_image(emb, png, "blackjack_table.webp")
 
     def final_payload(self) -> tuple[discord.Embed, discord.File | None]:
         emb = self.final_embed()
-        return emb, ui.attach_embed_image(emb, self._final_png, "blackjack_table.jpg")
+        return emb, ui.attach_embed_image(emb, self._final_png, "blackjack_table.webp")
 
     def replay_view(self) -> ReplayView:
         """結果の下に付ける「もう一度」ボタン（ダブルで増えた賭け金ではなく、最初の賭け金）。"""
@@ -223,21 +229,21 @@ class BlackjackView(GameOwnerView):
         if self.game.finished:
             self.stop()
             self.final_embed()  # 先に精算する。演出の途中でメッセージが消えても、結果は変わらない
-            frames = self.dealer_frame_payloads()
+            frames = self.dealer_frame_payloads(keep_first=not self.game.doubled)
             if not frames:
                 emb, file = self.final_payload()
                 return await ui.safe_edit_message(
                     interaction,
                     embed=emb,
                     view=self.replay_view(),
-                    attachments=[file] if file is not None else [],
+                    attachments=[file] if file is not None else discord.utils.MISSING,
                 )
             f0, file0 = frames[0]
             await ui.safe_edit_message(
                 interaction,
                 embed=f0,
                 view=None,
-                attachments=[file0] if file0 is not None else [],
+                attachments=[file0] if file0 is not None else discord.utils.MISSING,
             )
             await self._show_result(frames[1:])
         else:
@@ -247,7 +253,7 @@ class BlackjackView(GameOwnerView):
                 interaction,
                 embed=emb,
                 view=self,
-                attachments=[file] if file is not None else [],
+                attachments=[file] if file is not None else discord.utils.MISSING,
             )
 
     async def _show_result(self, frames: list[tuple[discord.Embed, discord.File | None]]) -> None:

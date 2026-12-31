@@ -15,7 +15,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_jpeg,
+    encode_webp,
     load_sprite,
     load_stage,
     luxury_backdrop,
@@ -371,4 +371,4 @@ def render_balance_card(
     _draw_asset_bar(draw, card, theme, trust_exit_fee)
     _draw_stats_grid(draw, card, theme)
     _draw_collection_footer(img, draw, card, theme)
-    return encode_jpeg(img)
+    return encode_webp(img)

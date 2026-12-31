@@ -49,7 +49,8 @@ async def show(
             await asyncio.sleep(STEP)
             step = f"途中のコマ {i}/{len(frames)}"
             ff = frame_files[i - 1] if i - 1 < len(frame_files) else None
-            await ui.edit_original_with_file(interaction, embed=frame, file=ff)
+            keep = ff is None and bool(frame.image.url and frame.image.url.startswith("attachment://"))
+            await ui.edit_original_with_file(interaction, embed=frame, file=ff, keep_attachment=keep)
         await asyncio.sleep(STEP)
         step = "結果の表示"
         if view is not None:
@@ -138,7 +139,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         first_file = ui.attach_embed_image(
             first_emb,
             render_slot_machine(grid, stopped_cols=0, skin=ctx.skin, bet=bet),
-            "slot.jpg",
+            "slot.webp",
         )
         mid_embeds: list[discord.Embed] = []
         mid_files: list[discord.File | None] = []
@@ -149,7 +150,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
                 ui.attach_embed_image(
                     m_emb,
                     render_slot_machine(grid, stopped_cols=stopped, skin=ctx.skin, bet=bet),
-                    "slot.jpg",
+                    "slot.webp",
                 )
             )
         hit_names = {h.name for h in slot.hits(grid)}
@@ -167,7 +168,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
                 winning_lines=win_idxs,
                 jackpot=slot.is_jackpot(grid),
             ),
-            "slot.jpg",
+            "slot.webp",
         )
         await show(
             interaction,
@@ -222,17 +223,20 @@ async def play_roulette(
             result_color(ctx, net, ui.OK if payout else ui.ERROR),
         )
         r_first = ui.embed(title, head + "ボールが回り出した…" + _start(ctx), ui.GOLD)
-        spinning = render_roulette_wheel(name, bet, skin=ctx.skin)  # 止まるまでの全コマで同じ画像を出す
-        r_first_file = ui.attach_embed_image(r_first, spinning, "roulette.jpg")
+        spinning = render_roulette_wheel(name, bet, skin=ctx.skin, animated=True)
+        r_first_file = ui.attach_embed_image(r_first, spinning, "roulette.webp")
         r_frames = [
-            ui.embed(title, head + f"ボールが跳ねている… `{RNG.randint(0, 36)}`", ui.GOLD),
-            ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD),
+            ui.keep_embed_image(
+                ui.embed(title, head + f"ボールが跳ねている… `{RNG.randint(0, 36)}`", ui.GOLD), "roulette.webp"
+            ),
+            ui.keep_embed_image(
+                ui.embed(title, head + f"もうすぐ止まる… `{RNG.randint(0, 36)}`", ui.GOLD), "roulette.webp"
+            ),
         ]
-        r_frame_files = [ui.attach_embed_image(frame, spinning, "roulette.jpg") for frame in r_frames]
         r_final_file = ui.attach_embed_image(
             final,
             render_roulette_wheel(name, bet, result=result, won=bool(payout), net=net + ctx.jackpot_won, skin=ctx.skin),
-            "roulette.jpg",
+            "roulette.webp",
         )
         await show(
             interaction,
@@ -244,7 +248,6 @@ async def play_roulette(
             ),
             game="ルーレット",
             first_file=r_first_file,
-            frame_files=r_frame_files,
             final_file=r_final_file,
         )
     except Exception:

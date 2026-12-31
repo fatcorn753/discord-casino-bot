@@ -617,7 +617,7 @@ class PushView(ui.OwnerView):
     async def push(self, interaction: discord.Interaction, button: discord.ui.Button):
         self.pressed = True
         if self.pushed is not None:
-            await ui.safe_edit_message(interaction, embed=self.pushed, view=None, attachments=[])
+            await ui.safe_edit_message(interaction, embed=ui.keep_embed_image(self.pushed, "pachinko.webp"), view=None)
         else:
             await ui.safe_edit_message(interaction, view=None)
         self.stop()
@@ -712,7 +712,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
             launch_file = ui.attach_embed_image(
                 launch_emb,
                 render_pachinko_cabinet(stage="launch", bet=bet, sets=sets, skin=ctx.skin),
-                "pachinko.jpg",
+                "pachinko.webp",
             )
             await ui.send_response_with_file(interaction, embed=launch_emb, file=launch_file)
             pushes = 0  # PUSH で待った回数（連続のセットで待ちすぎないように、PUSH_MAX まで）
@@ -725,16 +725,18 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                 f_emb = _with_legend(
                     ui.embed(game_title(TITLE, ctx), head + frame.text, frame_color(frame, i, ctx.skin)), legend
                 )
-                pf = (
-                    ui.attach_embed_image(
+                if waits:
+                    pf = ui.attach_embed_image(
                         f_emb,
                         render_pachinko_cabinet(stage="push", bet=bet, sets=sets, skin=ctx.skin),
-                        "pachinko.jpg",
+                        "pachinko.webp",
                     )
-                    if waits
-                    else None
+                else:
+                    ui.keep_embed_image(f_emb, "pachinko.webp")
+                    pf = None
+                await ui.edit_original_with_file(
+                    interaction, embed=f_emb, view=push, file=pf, keep_attachment=pf is None
                 )
-                await ui.edit_original_with_file(interaction, embed=f_emb, view=push, file=pf)
                 if push is not None:
                     await push.wait_press()
             await asyncio.sleep(STEP)
@@ -761,7 +763,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                     net=net + ctx.jackpot_won,
                     skin=ctx.skin,
                 ),
-                "pachinko.jpg",
+                "pachinko.webp",
             )
             await ui.edit_original_with_file(interaction, embed=res_emb, view=view, file=res_file)
         except discord.HTTPException as exc:

@@ -3,6 +3,7 @@
 import io
 import math
 import random
+from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 
@@ -325,3 +326,56 @@ def encode_jpeg(img: Image.Image, *, quality: int = 90) -> bytes:
     buf = io.BytesIO()
     img.convert("RGB").save(buf, format="JPEG", quality=quality, subsampling=0, optimize=True)
     return buf.getvalue()
+
+
+def _resize_for_delivery(img: Image.Image, max_width: int) -> Image.Image:
+    rgb = img.convert("RGB")
+    if rgb.width <= max_width:
+        return rgb
+    new_h = round(rgb.height * max_width / rgb.width)
+    return rgb.resize((max_width, new_h), Image.Resampling.LANCZOS)
+
+
+def encode_webp(img: Image.Image, *, max_width: int = 800, quality: int = 84, method: int = 2) -> bytes:
+    """画像を Discord 配信向けの軽量 WebP（既定最大幅 800px）バイト列へ変換する。"""
+    buf = io.BytesIO()
+    _resize_for_delivery(img, max_width).save(buf, format="WEBP", quality=quality, method=method)
+    return buf.getvalue()
+
+
+def encode_animated_webp(
+    frames: Sequence[Image.Image],
+    *,
+    duration_ms: int = 85,
+    loop: int = 0,
+    max_width: int = 800,
+    quality: int = 80,
+    method: int = 2,
+) -> bytes:
+    """複数フレームを軽量 Animated WebP バイト列へ変換する。"""
+    resized = [_resize_for_delivery(frame, max_width) for frame in frames]
+    buf = io.BytesIO()
+    resized[0].save(
+        buf,
+        format="WEBP",
+        save_all=True,
+        append_images=resized[1:],
+        duration=duration_ms,
+        loop=loop,
+        quality=quality,
+        method=method,
+        minimize_size=False,
+    )
+    return buf.getvalue()
+
+
+def _warm_webp() -> None:
+    """初回エンコード時の libwebp 初期化遅延（数百 ms）をモジュール読込時に吸収する。"""
+    try:
+        buf = io.BytesIO()
+        Image.new("RGB", (16, 16)).save(buf, format="WEBP", quality=80, method=2)
+    except Exception:
+        pass
+
+
+_warm_webp()

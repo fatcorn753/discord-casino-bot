@@ -451,13 +451,17 @@ class PublicMatchView(discord.ui.View):
         await interaction.response.send_message(embed=guide_embed(), ephemeral=True)
 
 
-def _attach_manhunt_png(emb: discord.Embed, match: ManhuntMatch, *, for_hider: bool = False) -> discord.File | None:
+def _manhunt_bytes(match: ManhuntMatch, *, for_hider: bool = False) -> bytes | None:
     if match.game is None or match.stage not in (engine.STAGE_AWAITING_HIDER, engine.STAGE_PLAYING, engine.STAGE_DONE):
         return None
     hider_unit = match.game.hider_unit if for_hider else None
-    png = render_manhunt_board(match.game, bet=match.base_bet, hider_unit=hider_unit, headline=match.status_line)
-    fname = "manhunt_hider.jpg" if for_hider else "manhunt_board.jpg"
-    return ui.attach_embed_image(emb, png, fname)
+    return render_manhunt_board(match.game, bet=match.base_bet, hider_unit=hider_unit, headline=match.status_line)
+
+
+def _attach_manhunt_png(emb: discord.Embed, match: ManhuntMatch, *, for_hider: bool = False) -> discord.File | None:
+    img_bytes = _manhunt_bytes(match, for_hider=for_hider)
+    fname = "manhunt_hider.webp" if for_hider else "manhunt_board.webp"
+    return ui.attach_embed_image(emb, img_bytes, fname)
 
 
 # --------------------------- 投稿管理 --------------------------- #
@@ -472,6 +476,8 @@ class MatchPost:
         self.hider_view: HiderConsoleView | None = None
         self.hider_message: Any = None
         self.host_message: Any = None
+        self._last_public_img: bytes | None = None
+        self._last_hider_img: bytes | None = None
 
     async def auto_open_host_hider_panel(self) -> bool:
         """募集主が潜伏者になった際、先出し Ephemeral を専用パネルへ自動昇格させる（#435）。"""
@@ -541,8 +547,18 @@ class MatchPost:
         if self.message is not None:
             try:
                 pemb = public_embed(match)
-                pfile = _attach_manhunt_png(pemb, match, for_hider=False)
-                await ui.edit_message_with_file(self.message, embed=pemb, view=self.view(), file=pfile)
+                pbytes = _manhunt_bytes(match, for_hider=False)
+                if pbytes is not None and pbytes == self._last_public_img:
+                    ui.keep_embed_image(pemb, "manhunt_board.webp")
+                    pfile = None
+                    keep_p = True
+                else:
+                    self._last_public_img = pbytes
+                    pfile = ui.attach_embed_image(pemb, pbytes, "manhunt_board.webp")
+                    keep_p = False
+                await ui.edit_message_with_file(
+                    self.message, embed=pemb, view=self.view(), file=pfile, keep_attachment=keep_p
+                )
             except discord.HTTPException as exc:
                 _log.warning("黒服狙撃の公開パネル更新に失敗: %r", exc)
         if self.hider_message is not None:
@@ -551,8 +567,18 @@ class MatchPost:
                 if hv is None and self.hider_view is not None:
                     self.hider_view.stop()
                 hemb = hider_embed(match)
-                hfile = _attach_manhunt_png(hemb, match, for_hider=True)
-                await ui.edit_message_with_file(self.hider_message, embed=hemb, view=hv, file=hfile)
+                hbytes = _manhunt_bytes(match, for_hider=True)
+                if hbytes is not None and hbytes == self._last_hider_img:
+                    ui.keep_embed_image(hemb, "manhunt_hider.webp")
+                    hfile = None
+                    keep_h = True
+                else:
+                    self._last_hider_img = hbytes
+                    hfile = ui.attach_embed_image(hemb, hbytes, "manhunt_hider.webp")
+                    keep_h = False
+                await ui.edit_message_with_file(
+                    self.hider_message, embed=hemb, view=hv, file=hfile, keep_attachment=keep_h
+                )
             except discord.HTTPException as exc:
                 _log.warning("黒服狙撃の潜伏者パネル更新に失敗: %r", exc)
         if match.finished and self.host_message is not None and self.host_message is not self.hider_message:
