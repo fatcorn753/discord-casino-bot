@@ -1,7 +1,9 @@
 """Discord Activity 向け aiohttp HTTP/WebSocket サーバ（/.proxy 透過・厳格認証・静的アセット配信）。"""
 
+import asyncio
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +30,11 @@ from services.economy import EconomyService
 _log = logging.getLogger(__name__)
 ASSETS_DIR = Path(__file__).resolve().parents[2] / "assets"
 ACTIVITY_DIR = ASSETS_DIR / "activity"
+WS_AUTH_TIMEOUT_SECONDS = 10.0
+WS_CLOSE_UNAUTHORIZED = 4401
+
+# (guild_id, user_id) がそのサーバーのメンバーかを Discord に確かめる
+MemberCheck = Callable[[int, int], Awaitable[bool]]
 
 _CLAIM_KEY = web.AppKey("activity_claims", SessionClaims)
 _PUBLIC_PATHS = frozenset(
@@ -91,6 +98,7 @@ class ActivityServer:
         solo: SoloGameManager,
         rooms: RoomHub,
         bridge: IActivityBridge,
+        is_member: MemberCheck,
         version: str = "dev",
         oauth_client: DiscordOAuthClient | None = None,
     ) -> None:
@@ -102,6 +110,7 @@ class ActivityServer:
         self._rooms = rooms
         self._dev_bots = DevBotCoordinator(rooms)
         self._bridge = bridge
+        self._is_member = is_member
         self._version = version
         self._signer = TokenSigner(cfg.session_secret, deps.casino.clock)
         self._oauth = oauth_client or DiscordOAuthClient(cfg.client_id, cfg.client_secret)
@@ -113,10 +122,10 @@ class ActivityServer:
         auth = request.headers.get("Authorization", "")
         if auth.lower().startswith("bearer "):
             return auth[7:].strip()
-        return request.query.get("token") or None
+        return None
 
-    def _authenticate(self, request: web.Request) -> SessionClaims | None:
-        claims = self._signer.verify(self._extract_token(request))
+    def _authenticate(self, token: str | None) -> SessionClaims | None:
+        claims = self._signer.verify(token)
         if claims is None:
             return None
         if not authorize_guild(self._deps.guild_repo, self._bot_config, claims.guild_id, claims.user_id):
@@ -218,6 +227,9 @@ class ActivityServer:
             return _json_err("Discord OAuth2 認証に失敗しました。", title="認証エラー", status=401)
         if not authorize_guild(self._deps.guild_repo, self._bot_config, guild_id, identity.user_id):
             return _json_err("このサーバーでは利用できません。", title="利用不可", status=403)
+        # guild_id は画面側の自己申告なので、本当にそのサーバーのメンバーかを Discord に確かめる
+        if not await self._is_member(guild_id, identity.user_id):
+            return _json_err("このサーバーのメンバーだけが利用できます。", title="利用不可", status=403)
         session_token = self._signer.issue(
             user_id=identity.user_id,
             guild_id=guild_id,
@@ -502,11 +514,12 @@ class ActivityServer:
 
     # ------------------------------ WebSocket ------------------------------ #
     async def _handle_ws(self, request: web.Request) -> web.StreamResponse:
-        claims = self._authenticate(request)
-        if claims is None:
-            return _json_err("認証に失敗しました。", title="認証エラー", status=401)
         ws = web.WebSocketResponse(heartbeat=25.0)
         await ws.prepare(request)
+        claims = await self._ws_authenticate(ws)
+        if claims is None:
+            await ws.close(code=WS_CLOSE_UNAUTHORIZED, message=b"unauthorized")
+            return ws
         client = WsClient(ws=ws, user_id=claims.user_id, guild_id=claims.guild_id)
         self._rooms.register_client(client)
         try:
@@ -520,6 +533,20 @@ class ActivityServer:
         finally:
             self._rooms.unregister_client(client)
         return ws
+
+    async def _ws_authenticate(self, ws: web.WebSocketResponse) -> SessionClaims | None:
+        """最初のメッセージ {"type": "auth", "token": ...} で認証する。
+
+        URL に付けると、アクセスログやリバースプロキシのログにトークンが残るため、本文で受け取る。
+        """
+        try:
+            msg = await asyncio.wait_for(ws.receive(), timeout=WS_AUTH_TIMEOUT_SECONDS)
+            data = json.loads(msg.data) if msg.type == WSMsgType.TEXT else None
+        except (TimeoutError, ValueError):
+            return None
+        if not isinstance(data, dict) or data.get("type") != "auth":
+            return None
+        return self._authenticate(str(data.get("token") or ""))
 
     async def _handle_ws_message(self, client: WsClient, raw: str) -> None:
         try:

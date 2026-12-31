@@ -66,13 +66,15 @@ export class CasinoApiClient extends EventTarget {
     }
     this._setWsState(this._everConnected ? "reconnecting" : "connecting");
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const wsUrl = `${proto}//${window.location.host}${this.proxyPrefix}/ws?token=${encodeURIComponent(this.token)}`;
+    const wsUrl = `${proto}//${window.location.host}${this.proxyPrefix}/ws`;
     const ws = new WebSocket(wsUrl);
     this.ws = ws;
     ws.addEventListener("open", () => {
       if (this.ws !== ws) {
         return;
       }
+      // URL に付けるとログに残るため、最初のメッセージでトークンを送る
+      ws.send(JSON.stringify({ type: "auth", token: this.token }));
       const recovered = this._everConnected;
       this._everConnected = true;
       this._reconnectDelayMs = 1500;

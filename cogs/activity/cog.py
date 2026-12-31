@@ -1,5 +1,6 @@
 """Discord Activity Cog（IActivityBridge 登録・LAUNCH_ACTIVITY 応答・HTTP/WS サーバのライフサイクル管理）。"""
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 import discord
@@ -20,6 +21,7 @@ from services.teiai import TeiaiService
 if TYPE_CHECKING:
     from cogs.shared.bot import CasinoBot
 
+_log = logging.getLogger(__name__)
 INTENT_TTL_SECONDS = 30.0
 
 
@@ -56,6 +58,7 @@ class ActivityCog(commands.Cog, IActivityBridge):
             solo=self.solo,
             rooms=self.rooms,
             bridge=self,
+            is_member=self._is_member,
             version=str(getattr(bot, "version", "dev")),
         )
 
@@ -72,6 +75,20 @@ class ActivityCog(commands.Cog, IActivityBridge):
 
     def is_enabled(self) -> bool:
         return self._cfg.enabled
+
+    async def _is_member(self, guild_id: int, user_id: int) -> bool:
+        """そのサーバーのメンバーか。Discord に確かめられないときは、通さない。"""
+        guild = self.bot.get_guild(guild_id)
+        if guild is None:
+            return False
+        try:
+            await guild.fetch_member(user_id)
+        except discord.NotFound:
+            return False
+        except discord.HTTPException as e:
+            _log.warning("Activity: メンバーの確認に失敗しました（guild=%s）: %r", guild_id, e)
+            return False
+        return True
 
     def register_launch_intent(
         self,

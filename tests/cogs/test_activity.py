@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import discord
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -45,6 +46,18 @@ class _FakeOAuth(DiscordOAuthClient):
         return self._identity
 
 
+class _FakeGuild:
+    """fetch_member だけを持つサーバー。member_ids にいない人は、Discord と同じく NotFound になる。"""
+
+    def __init__(self, member_ids: frozenset[int]) -> None:
+        self._member_ids = member_ids
+
+    async def fetch_member(self, user_id: int) -> object:
+        if user_id not in self._member_ids:
+            raise discord.NotFound(cast(Any, SimpleNamespace(status=404, reason="Not Found")), "Unknown Member")
+        return object()
+
+
 def _make_activity_cog(
     tmp_path: Path,
     *,
@@ -52,6 +65,7 @@ def _make_activity_cog(
     allowed_guild_ids: list[int] | None = None,
     require_approval: bool = False,
     identity: DiscordAuthIdentity | None = None,
+    member_ids: frozenset[int] = frozenset(),
 ) -> tuple[Any, ActivityCog]:
     cfg: dict[str, Any] = {
         "allowed_guild_ids": allowed_guild_ids if allowed_guild_ids is not None else [],
@@ -67,6 +81,7 @@ def _make_activity_cog(
         },
     }
     bot = make_test_bot(db_path=str(tmp_path / "activity.db"), config=cfg)
+    bot.get_guild = lambda gid: _FakeGuild(member_ids) if gid == 1 else None
     cog = ActivityCog(
         cast(Any, bot),
         cfg,
@@ -108,6 +123,7 @@ def test_auth_security_and_proxy_prefix(tmp_path: Path):
             allowed_guild_ids=[1],
             require_approval=True,
             identity=ident,
+            member_ids=frozenset({555}),
         )
         async with TestClient(TestServer(cog.server.app)) as client:
             assert (await client.get("/api/health")).status == 200
@@ -258,7 +274,9 @@ def test_multiplayer_ws_secrecy_and_full_flows(tmp_path: Path):
             t1 = h1["Authorization"].removeprefix("Bearer ")
             t2 = h2["Authorization"].removeprefix("Bearer ")
 
-            async with client.ws_connect(f"/ws?token={t1}") as ws1, client.ws_connect(f"/ws?token={t2}") as ws2:
+            async with client.ws_connect("/ws") as ws1, client.ws_connect("/ws") as ws2:
+                await ws1.send_json({"type": "auth", "token": t1})
+                await ws2.send_json({"type": "auth", "token": t2})
                 # ---------- 1. ポーカー: 伏せ札非漏洩 ---------- #
                 created = await (
                     await client.post("/api/rooms", headers=h1, json={"game": "poker", "bet": 500, "hands": 1})
@@ -473,6 +491,56 @@ def test_discord_integration_entry_points_and_conditional_buttons(tmp_path: Path
         # parse_activity_config 既定値
         assert parse_activity_config({}).enabled is False
         assert isinstance(ActivityConfig(), ActivityConfig)
+
+    asyncio.run(scenario())
+
+
+def test_login_requires_guild_membership(tmp_path: Path):
+    """guild_id は自己申告なので、そのサーバーのメンバーでない人はログインできない。"""
+
+    async def scenario() -> None:
+        ident = DiscordAuthIdentity("acc-tok", 666, "部外者", "")
+        bot, cog = _make_activity_cog(tmp_path, dev_bypass=False, identity=ident, member_ids=frozenset({555}))
+        async with TestClient(TestServer(cog.server.app)) as client:
+            body = {"code": "valid-code", "guild_id": 1}
+            denied = await client.post("/api/auth/token", json=body)
+            assert denied.status == 403 and "session_token" not in await denied.json()
+            # Bot がいないサーバーを名乗っても、通らない
+            assert (await client.post("/api/auth/token", json={**body, "guild_id": 2})).status == 403
+
+            # Discord に確かめられないときも、通さない
+            async def _down(_uid: int) -> None:
+                raise discord.HTTPException(cast(Any, SimpleNamespace(status=503, reason="down")), "down")
+
+            bot.get_guild = lambda _gid: SimpleNamespace(fetch_member=_down)
+            assert (await client.post("/api/auth/token", json=body)).status == 403
+
+    asyncio.run(scenario())
+
+
+def test_ws_authenticates_by_first_message_not_url(tmp_path: Path):
+    """トークンは URL では受け付けない（アクセスログに残るため）。"""
+
+    async def scenario() -> None:
+        _bot, cog = _make_activity_cog(tmp_path)
+        async with TestClient(TestServer(cog.server.app)) as client:
+            hdr = await _auth_headers(client)
+            tok = hdr["Authorization"].removeprefix("Bearer ")
+            assert (await client.get(f"/api/me?token={tok}")).status == 401
+            bad: list[Any] = [
+                {"type": "auth", "token": "bad.sig"},
+                {"type": "subscribe_room", "room_id": "x"},
+                {"type": "auth"},
+                ["auth"],
+            ]
+            for first in bad:
+                async with client.ws_connect(f"/ws?token={tok}") as ws:
+                    await ws.send_json(first)
+                    msg = await asyncio.wait_for(ws.receive(), 2)
+                    assert msg.data == 4401, first
+            async with client.ws_connect("/ws") as ws:
+                await ws.send_json({"type": "auth", "token": tok})
+                assert (await asyncio.wait_for(ws.receive_json(), 2))["type"] == "rooms_list"
 
     asyncio.run(scenario())
 
