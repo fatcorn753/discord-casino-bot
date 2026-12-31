@@ -1,5 +1,6 @@
-"""チンチロ（ソロ 960×520・卓 960×560）の黒漆丼＆3Dサイコロ描画。"""
+"""チンチロ（ソロ 960×520・卓 960×560）の黒漆丼＆3Dサイコロ描画（Activity 準拠・Animated WebP 対応）。"""
 
+import math
 from collections.abc import Sequence
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -12,6 +13,7 @@ from cogs.shared.visual import (
     draw_panel,
     draw_pill,
     draw_skin_mark,
+    encode_animated_webp,
     encode_webp,
     load_sprite,
     load_stage,
@@ -34,8 +36,68 @@ _BOWL_OFFSETS: tuple[tuple[int, int, float], ...] = (
     (-12, 34, -4.0),
 )
 
+_ROLE_BANNERS: dict[str, tuple[str, tuple[int, int, int, int], tuple[int, int, int, int]]] = {
+    rules.PINZORO: ("ピンゾロ！！ 5倍", (128, 82, 12, 244), (253, 224, 71, 255)),
+    rules.ARASHI: ("アラシ！！ 3倍", (18, 72, 48, 240), (251, 191, 36, 255)),
+    rules.SHIGORO: ("シゴロ！！ 2倍", (18, 72, 48, 240), (251, 191, 36, 255)),
+    rules.HIFUMI: ("ヒフミ… 倍払い！！", (98, 16, 28, 244), (251, 113, 133, 255)),
+}
 
-def _draw_bowl(
+_ROLE_PILL_STYLE: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int, int], tuple[int, int, int, int]]] = {
+    rules.PINZORO: ((122, 82, 14, 232), (254, 240, 138, 255), (253, 224, 71, 230)),
+    rules.ARASHI: ((16, 78, 52, 224), (167, 243, 208, 255), (52, 211, 153, 215)),
+    rules.SHIGORO: ((16, 78, 52, 224), (167, 243, 208, 255), (52, 211, 153, 215)),
+    rules.HIFUMI: ((112, 22, 36, 232), (254, 205, 211, 255), (251, 113, 133, 225)),
+    rules.MENASHI: ((38, 36, 40, 210), (179, 170, 152, 235), (120, 114, 108, 160)),
+}
+
+
+def _draw_bowl_aura(img: Image.Image, center: tuple[int, int], radius: int, *, pulse: float = 0.0) -> None:
+    cx, cy = center
+    r = int(radius * (1.28 + pulse * 0.06))
+    aura = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    adraw = ImageDraw.Draw(aura)
+    adraw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(160, 42, 32, int(44 + pulse * 18)))
+    ri = int(r * 0.72)
+    adraw.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=(216, 174, 83, int(62 + pulse * 22)))
+    img.alpha_composite(aura.filter(ImageFilter.GaussianBlur(radius=18)))
+
+
+def _draw_bowl_shell(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    center: tuple[int, int],
+    radius: int,
+    gold_rgb: tuple[int, int, int],
+) -> None:
+    cx, cy = center
+    bowl_sz = int(radius * 2.24)
+    sh = Image.new("RGBA", (bowl_sz + 24, bowl_sz + 24), (0, 0, 0, 0))
+    ImageDraw.Draw(sh).ellipse((20, 26, sh.width - 20, sh.height - 14), fill=(0, 0, 0, 175))
+    sh = sh.filter(ImageFilter.GaussianBlur(radius=9))
+    img.alpha_composite(sh, (cx - sh.width // 2, cy - sh.height // 2))
+
+    bowl_3d = load_stage("3d/chinchiro_bowl_3d.png", (bowl_sz, bowl_sz))
+    if bowl_3d is not None:
+        img.alpha_composite(bowl_3d, (cx - bowl_sz // 2, cy - bowl_sz // 2))
+        return
+    draw.ellipse(
+        (cx - radius, cy - radius, cx + radius, cy + radius), fill=(26, 16, 14, 255), outline=(*gold_rgb, 235), width=5
+    )
+    inner_r = int(radius * 0.87)
+    draw.ellipse(
+        (cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r),
+        fill=(78, 18, 22, 255),
+        outline=(*gold_rgb, 150),
+        width=2,
+    )
+    deep_r = int(radius * 0.72)
+    draw.ellipse(
+        (cx - deep_r, cy - deep_r, cx + deep_r, cy + deep_r), fill=(46, 10, 14, 255), outline=(0, 0, 0, 110), width=2
+    )
+
+
+def _draw_static_dice_in_bowl(
     img: Image.Image,
     draw: ImageDraw.ImageDraw,
     center: tuple[int, int],
@@ -46,46 +108,13 @@ def _draw_bowl(
     gold_rgb: tuple[int, int, int],
 ) -> None:
     cx, cy = center
-    bowl_sz = int(radius * 2.24)
-    # 丼の外側ソフト接地影
-    sh = Image.new("RGBA", (bowl_sz + 24, bowl_sz + 24), (0, 0, 0, 0))
-    ImageDraw.Draw(sh).ellipse((20, 26, sh.width - 20, sh.height - 14), fill=(0, 0, 0, 175))
-    sh = sh.filter(ImageFilter.GaussianBlur(radius=9))
-    img.alpha_composite(sh, (cx - sh.width // 2, cy - sh.height // 2))
-
-    bowl_3d = load_stage("3d/chinchiro_bowl_3d.png", (bowl_sz, bowl_sz))
-    if bowl_3d is not None:
-        img.alpha_composite(bowl_3d, (cx - bowl_sz // 2, cy - bowl_sz // 2))
-    else:
-        draw.ellipse(
-            (cx - radius, cy - radius, cx + radius, cy + radius),
-            fill=(26, 16, 14, 255),
-            outline=(*gold_rgb, 235),
-            width=5,
-        )
-        inner_r = int(radius * 0.87)
-        draw.ellipse(
-            (cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r),
-            fill=(78, 18, 22, 255),
-            outline=(*gold_rgb, 150),
-            width=2,
-        )
-        deep_r = int(radius * 0.72)
-        draw.ellipse(
-            (cx - deep_r, cy - deep_r, cx + deep_r, cy + deep_r),
-            fill=(46, 10, 14, 255),
-            outline=(0, 0, 0, 110),
-            width=2,
-        )
-
     if not dice:
         draw.text((cx, cy), "?", font=mincho(64), fill=(*gold_rgb, 120), anchor="mm")
         return
-
     die_size = max(50, int(radius * 0.50))
+    scale = radius / 145.0
     for idx, face in enumerate(dice[:3]):
         ox, oy, ang = _BOWL_OFFSETS[idx]
-        scale = radius / 145.0
         die = render_die(int(face), material=material, size=die_size)
         rot = die.rotate(ang, resample=Image.Resampling.BICUBIC, expand=True)
         px = int(cx + ox * scale - rot.width // 2)
@@ -95,6 +124,54 @@ def _draw_bowl(
         dsh = dsh.filter(ImageFilter.GaussianBlur(radius=5))
         img.alpha_composite(dsh, (px + (rot.width - dsh.width) // 2 + 4, py + (rot.height - dsh.height) // 2 + 6))
         img.alpha_composite(rot, (px, py))
+
+
+def _draw_rolling_dice_frame(
+    img: Image.Image,
+    center: tuple[int, int],
+    radius: int,
+    material: str,
+    k: int,
+    n_frames: int,
+) -> None:
+    cx, cy = center
+    die_size = max(46, int(radius * 0.44))
+    orbit_r = radius * 0.42
+    t = k / n_frames
+    for idx in range(3):
+        ang = t * math.tau + idx * (math.tau / 3.0)
+        bounce = abs(math.sin((t * 2.0 + idx * 0.33) * math.pi))
+        dx = cx + math.cos(ang) * orbit_r
+        dy = cy + math.sin(ang) * orbit_r * 0.72 - bounce * 20.0
+        face = ((k + idx * 2) % 6) + 1
+        rot_deg = (k * 30.0 + idx * 42.0) % 360.0
+        die = render_die(face, material=material, size=die_size)
+        rot = die.rotate(rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
+        sh_scale = max(0.55, 1.0 - bounce * 0.35)
+        sw, sh = int((die_size + 10) * sh_scale), int((die_size + 10) * 0.7 * sh_scale)
+        dsh = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+        ImageDraw.Draw(dsh).ellipse((2, 2, sw - 2, sh - 2), fill=(0, 0, 0, int(150 * sh_scale)))
+        dsh = dsh.filter(ImageFilter.GaussianBlur(radius=4))
+        img.alpha_composite(dsh, (int(dx) - sw // 2 + 3, int(cy + math.sin(ang) * orbit_r * 0.72) - sh // 2 + 12))
+        img.alpha_composite(rot, (int(dx) - rot.width // 2, int(dy) - rot.height // 2))
+
+
+def _draw_role_stamp(img: Image.Image, center: tuple[int, int], hand_kind: str) -> None:
+    meta = _ROLE_BANNERS.get(hand_kind)
+    if meta is None:
+        return
+    label, bg, border = meta
+    f = mincho(21)
+    probe = ImageDraw.Draw(img, "RGBA")
+    tw = int(probe.textlength(label, font=f))
+    bw, bh = tw + 34, 42
+    stamp = Image.new("RGBA", (bw + 16, bh + 16), (0, 0, 0, 0))
+    sdraw = ImageDraw.Draw(stamp)
+    sdraw.rounded_rectangle((10, 12, 10 + bw, 12 + bh), radius=9, fill=(0, 0, 0, 150))
+    sdraw.rounded_rectangle((8, 8, 8 + bw, 8 + bh), radius=9, fill=bg, outline=border, width=3)
+    sdraw.text((8 + bw // 2, 8 + bh // 2), label, font=f, fill=(255, 250, 224, 255), anchor="mm")
+    rot = stamp.rotate(5.0, resample=Image.Resampling.BICUBIC, expand=True)
+    img.alpha_composite(rot, (center[0] - rot.width // 2, center[1] - rot.height // 2))
 
 
 def _draw_rolls_panel(
@@ -113,7 +190,6 @@ def _draw_rolls_panel(
     outline = (*gold_rgb, 250) if highlight else (*gold_rgb, 130)
     draw_panel(draw, box, fill=panel_fill, outline=outline, radius=12, width=2 if highlight else 1)
     draw.text((x0 + 18, y0 + 14), title, font=mincho(22), fill=(252, 236, 182, 255))
-
     if not rolls:
         draw.text((x0 + 18, y0 + 62), "まだ振っていません", font=sans(14), fill=(176, 168, 156, 205))
         return
@@ -125,14 +201,9 @@ def _draw_rolls_panel(
         for d in dice[:3]:
             img.alpha_composite(render_die(int(d), material=material, size=34), (dx, y))
             dx += 38
-        h_col = (255, 226, 122) if hand.kind in (rules.PINZORO, rules.ARASHI, rules.SHIGORO) else (246, 240, 230)
-        draw.text(
-            (dx + 8, y + 17),
-            truncate_text(draw, hand.name, mincho(18), x1 - dx - 22),
-            font=mincho(18),
-            fill=h_col,
-            anchor="lm",
-        )
+        bg, fg, ol = _ROLE_PILL_STYLE.get(hand.kind, ((36, 34, 38, 205), (246, 240, 230, 255), (*gold_rgb, 120)))
+        txt = truncate_text(draw, hand.name, sans(13, bold=True), max(54, x1 - dx - 28))
+        draw_pill(draw, dx + 6, y + 4, txt, sans(13, bold=True), bg=bg, fg=fg, outline=ol, pad_x=8, pad_y=3)
         y += 44
 
 
@@ -146,8 +217,13 @@ def render_chinchiro_solo(
     net: int | None = None,
     headline: str = "",
     skin: object = None,
+    rolling: bool = False,
+    animated: bool = False,
 ) -> bytes:
-    """ソロチンチロの丼・出目・勝敗バナー（960×520）を描画する。"""
+    """ソロチンチロの丼・出目・勝敗バナー（800px WebP）。
+
+    rolling=True かつ animated=True のとき、3D サイコロ 3 個が丼内を転がる 12 コマを返す。
+    """
     sid = skin_id_of(skin)
     p = palette_for_skin(sid, default=TEIAI_NOIR)
     material = dice_material_for_skin(sid)
@@ -168,15 +244,7 @@ def render_chinchiro_solo(
     draw_skin_mark(img, skin, "地下チンチロ", mincho(28), (_SW // 2, 44))
     draw.text((_SW // 2, 58), f"BET  {bet:,} ペリカ", font=sans(14, bold=True), fill=(*p.muted, 255), anchor="ma")
 
-    shown_dice = active_dice
-    if shown_dice is None:
-        if player_rolls:
-            shown_dice = player_rolls[-1][0]
-        elif dealer_rolls:
-            shown_dice = dealer_rolls[-1][0]
-
-    _draw_bowl(img, draw, (_SW // 2, 246), 142, shown_dice, material=material, gold_rgb=p.gold)
-
+    center = (_SW // 2, 246)
     _draw_rolls_panel(
         img,
         draw,
@@ -207,9 +275,7 @@ def render_chinchiro_solo(
         border_c = p.success if outcome == "win" else (p.danger if outcome == "lose" else p.gold)
         draw_panel(draw, (110, 412, _SW - 110, 480), fill=bar_col, outline=(*border_c, 230), radius=12, width=2)
         tag = "勝利" if outcome == "win" else ("敗北" if outcome == "lose" else "引き分け")
-        main_txt = headline or tag
-        if net is not None:
-            main_txt = f"{tag}   {net:+,} ペリカ"
+        main_txt = f"{tag}   {net:+,} ペリカ" if net is not None else (headline or tag)
         draw_gold_text(
             img,
             (_SW // 2, 446),
@@ -221,11 +287,12 @@ def render_chinchiro_solo(
             anchor="mm",
         )
     else:
+        pill_txt = "賽が転がる…" if rolling else "賽を振る番…"
         draw_pill(
             draw,
             _SW // 2 - 88,
             426,
-            "賽を振る番…",
+            pill_txt,
             sans(16, bold=True),
             bg=p.panel_fill,
             fg=p.gold_light,
@@ -234,6 +301,34 @@ def render_chinchiro_solo(
             pad_y=7,
         )
 
+    shown_dice = active_dice
+    latest_hand: rules.Hand | None = None
+    if player_rolls:
+        latest_hand = player_rolls[-1][1]
+        if shown_dice is None:
+            shown_dice = player_rolls[-1][0]
+    elif dealer_rolls:
+        latest_hand = dealer_rolls[-1][1]
+        if shown_dice is None:
+            shown_dice = dealer_rolls[-1][0]
+
+    if animated and (rolling or shown_dice is None):
+        frames: list[Image.Image] = []
+        for k in range(12):
+            frame = img.copy()
+            pulse = 0.5 + 0.5 * math.sin(k * math.tau / 12.0)
+            _draw_bowl_aura(frame, center, 142, pulse=pulse)
+            _draw_bowl_shell(frame, ImageDraw.Draw(frame, "RGBA"), center, 142, p.gold)
+            _draw_rolling_dice_frame(frame, center, 142, material, k, 12)
+            frames.append(frame)
+        return encode_animated_webp(frames, duration_ms=85, loop=0, quality=78, method=2)
+
+    _draw_bowl_aura(img, center, 142)
+    draw = ImageDraw.Draw(img, "RGBA")
+    _draw_bowl_shell(img, draw, center, 142, p.gold)
+    _draw_static_dice_in_bowl(img, draw, center, 142, shown_dice, material=material, gold_rgb=p.gold)
+    if latest_hand is not None and not rolling:
+        _draw_role_stamp(img, (_SW // 2, 344), latest_hand.kind)
     return encode_webp(img)
 
 
@@ -245,8 +340,10 @@ def render_chinchiro_table(
     headline: str = "",
     jackpot_line: str = "",
     skin: object = None,
+    rolling: bool = False,
+    animated: bool = False,
 ) -> bytes:
-    """多人数チンチロ卓の丼・参加者出目一覧（960×560）を描画する。"""
+    """多人数チンチロ卓の丼・参加者出目一覧（800px WebP）。"""
     sid = skin_id_of(skin)
     p = palette_for_skin(sid, default=TEIAI_NOIR)
     material = dice_material_for_skin(sid)
@@ -269,12 +366,8 @@ def render_chinchiro_table(
             anchor="ra",
         )
 
-    _draw_bowl(img, draw, (196, 266), 124, last_dice, material=material, gold_rgb=p.gold)
-
-    # 右側: 各席の出目カード
     count = max(1, len(seats))
     row_h = min(68, max(44, 356 // count))
-    gap = 8
     y = 102
     for seat in seats[:7]:
         name = str(seat.get("name", ""))
@@ -299,7 +392,6 @@ def render_chinchiro_table(
             fill=(248, 242, 232, 255),
             anchor="lm",
         )
-
         if isinstance(dice_val, Sequence) and len(dice_val) == 3:
             ds = min(32, row_h - 16)
             dx = 588
@@ -316,7 +408,7 @@ def render_chinchiro_table(
         if isinstance(net_val, int):
             nc = p.success if net_val > 0 else (p.danger if net_val < 0 else p.muted)
             draw.text((_TW - 58, y + row_h // 2), f"{net_val:+,}", font=sans(16, bold=True), fill=nc, anchor="rm")
-        y += row_h + gap
+        y += row_h + 8
 
     if jackpot_line:
         draw_panel(
@@ -330,4 +422,20 @@ def render_chinchiro_table(
             anchor="mm",
         )
 
+    center = (196, 266)
+    if animated and (rolling or last_dice is None):
+        frames: list[Image.Image] = []
+        for k in range(12):
+            frame = img.copy()
+            pulse = 0.5 + 0.5 * math.sin(k * math.tau / 12.0)
+            _draw_bowl_aura(frame, center, 124, pulse=pulse)
+            _draw_bowl_shell(frame, ImageDraw.Draw(frame, "RGBA"), center, 124, p.gold)
+            _draw_rolling_dice_frame(frame, center, 124, material, k, 12)
+            frames.append(frame)
+        return encode_animated_webp(frames, duration_ms=85, loop=0, quality=78, method=2)
+
+    _draw_bowl_aura(img, center, 124)
+    draw = ImageDraw.Draw(img, "RGBA")
+    _draw_bowl_shell(img, draw, center, 124, p.gold)
+    _draw_static_dice_in_bowl(img, draw, center, 124, last_dice, material=material, gold_rgb=p.gold)
     return encode_webp(img)

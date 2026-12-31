@@ -217,6 +217,8 @@ def _table_bytes(table: ChinchiroTable) -> bytes | None:
             last_dice=last_dice,
             headline="サイコロ勝負中",
             skin=table.skin,
+            rolling=(last_dice is None),
+            animated=(last_dice is None),
         )
     if table.phase == engine.DONE and table.results:
         seats_payload = [
