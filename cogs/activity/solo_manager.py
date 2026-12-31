@@ -181,7 +181,12 @@ class SoloGameManager:
         session.timeout_task = None
         outcome = session.game.result()
         payout = bj_rules.payout(outcome, session.ctx.bet)
-        tags = {"blackjack"} if outcome == "blackjack" else set()
+        # ミッションの判定に使う印。チャット版（cogs/casino/blackjack.py）とそろえる
+        tags = set()
+        if outcome in ("win", "blackjack") and session.game.doubled:
+            tags.add("double_win")
+        if outcome == "blackjack":
+            tags.add("natural")
         net = session.ctx.settle(payout, tags=tags)
         settlement = serialize_settlement(session.ctx, payout, net, teiai_svc=self._deps.teiai)
         self._bj_sessions.pop(session.ctx.user_id, None)
@@ -282,7 +287,8 @@ class SoloGameManager:
         try:
             result = ro_rules.spin(self._rng)
             payout = ro_rules.payout(kind, bet, result, number)
-            net = got.settle(payout, rtp_kind=kind)
+            tags = {"roulette_number"} if kind == "number" and payout > 0 else set()
+            net = got.settle(payout, rtp_kind=kind, tags=tags)
             return True, {
                 "game": "roulette",
                 "bet": bet,

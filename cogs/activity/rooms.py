@@ -446,6 +446,8 @@ class RoomHub:
         self, eng: poker_engine.PokerTable, uid: int, action: str, payload: dict[str, Any]
     ) -> str | None:
         if action == "next_hand":
+            if uid not in eng.seats:
+                return "参加者だけが進められます。"
             return None if await eng.next_hand() else "今は次の局へ進めません。"
         raise_raw = payload.get("raise_to")
         raise_to = int(raise_raw) if isinstance(raise_raw, (int, float)) else None

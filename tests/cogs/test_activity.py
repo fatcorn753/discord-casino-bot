@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from cogs.activity.auth import (
@@ -23,8 +24,10 @@ from cogs.casino.common import CasinoDeps, ReplayView
 from cogs.economy.financials import BalanceMenuView
 from cogs.shared.bridges import IActivityBridge, NoOpActivityBridge
 from domain import features
+from domain.games import blackjack as bj_rules
 from domain.games import ecard as ecard_rules
 from domain.games import manhunt as manhunt_rules
+from domain.games import roulette as ro_rules
 from tests.fakes import as_interaction
 from tests.support import make_test_bot
 
@@ -349,7 +352,8 @@ def test_multiplayer_ws_secrecy_and_full_flows(tmp_path: Path):
                     step_res = await (await client.post(f"/api/dev/rooms/{kdid}/bot-step", headers=h3, json={})).json()
                     assert step_res["ok"] is True
                     step_bot = next(s for s in step_res["room"]["state"]["seats"] if s["uid"] == "2002")
-                    assert step_bot["hand"] is None
+                    # NPC の 1 手で決着することがある。手札は、決着したあとだけ公開される
+                    assert step_res["room"]["finished"] or step_bot["hand"] is None
                 await client.post(f"/api/rooms/{kdid}/action", headers=h3, json={"action": "forfeit"})
                 await asyncio.sleep(0.55)
 
@@ -469,6 +473,63 @@ def test_discord_integration_entry_points_and_conditional_buttons(tmp_path: Path
         # parse_activity_config 既定値
         assert parse_activity_config({}).enabled is False
         assert isinstance(ActivityConfig(), ActivityConfig)
+
+    asyncio.run(scenario())
+
+
+def test_solo_settlement_tags_match_chat_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """ミッションの判定に使う印（数字の的中・ダブル勝ち・ナチュラル）が、チャット版と同じように付く。"""
+
+    async def scenario() -> None:
+        bot, cog = _make_activity_cog(tmp_path)
+        bot.repos.wallet.for_guild(1).credit(1, 50_000, "test-fund")
+        seen: list[set[str]] = []
+        real = bot.services.casino.settle_game
+
+        def _spy(*args: Any, **kwargs: Any) -> Any:
+            seen.append(set(kwargs.get("tags") or ()))
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(bot.services.casino, "settle_game", _spy)
+        monkeypatch.setattr(ro_rules, "spin", lambda _rng: 7)
+        for kind, number, want in (("number", 7, {"roulette_number"}), ("number", 8, set()), ("red", None, set())):
+            await asyncio.sleep(0.55)
+            ok, _ = await cog.solo.roulette_spin(1, 1, "P", 100, kind, number)
+            assert ok and seen[-1] == want, kind
+
+        for outcome, double, want in (
+            ("win", True, {"double_win"}),
+            ("lose", True, set()),
+            ("win", False, set()),
+            ("blackjack", False, {"natural"}),
+        ):
+            await asyncio.sleep(0.55)
+            with monkeypatch.context() as m:
+                m.setattr(bj_rules.Game, "finished", False, raising=False)
+                m.setattr(bj_rules.Game, "result", lambda _self, o=outcome: o)
+                ok, _ = await cog.solo.bj_start(1, 1, "P", 100)
+                assert ok
+                if 1 in cog.solo._bj_sessions:
+                    ok, _ = await (cog.solo.bj_double(1, 1) if double else cog.solo.bj_stand(1, 1))
+                    assert ok
+            assert seen[-1] == want, outcome
+        cog.solo.close()
+
+    asyncio.run(scenario())
+
+
+def test_only_participants_can_advance_poker_hand(tmp_path: Path):
+    async def scenario() -> None:
+        _bot, cog = _make_activity_cog(tmp_path)
+        called: list[bool] = []
+
+        async def _next() -> bool:
+            called.append(True)
+            return True
+
+        eng = cast(Any, SimpleNamespace(seats={11: object()}, next_hand=_next))
+        assert await cog.rooms._poker_action(eng, 99, "next_hand", {}) is not None and not called
+        assert await cog.rooms._poker_action(eng, 11, "next_hand", {}) is None and called
 
     asyncio.run(scenario())
 
