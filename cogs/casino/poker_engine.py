@@ -98,6 +98,10 @@ class PokerTable:
 
     async def join(self, interaction: discord.Interaction, user_id: int, name: str) -> str | None:
         """卓に座る（バイイン額をエスクロー預かり）。入れなければ理由を返す。"""
+        return await self.join_guild(ui.guild_id_of(interaction), user_id, name)
+
+    async def join_guild(self, guild_id: int, user_id: int, name: str) -> str | None:
+        """ギルドID指定で卓に座る（Activity WS / Discord 共通入口）。"""
         async with self._lock:
             if self.phase != OPEN:
                 return "もう募集を締め切りました。"
@@ -105,7 +109,7 @@ class PokerTable:
                 return "すでにこの卓に座っています。"
             if len(self.seats) >= rules.MAX_SEATS:
                 return "満席です。"
-            got = begin_context(self.deps, ui.guild_id_of(interaction), user_id, name, self.buyin, "ポーカー")
+            got = begin_context(self.deps, guild_id, user_id, name, self.buyin, "ポーカー")
             if isinstance(got, BeginFailure):
                 return got.text or got.title
             self.seats[user_id] = got
@@ -266,14 +270,19 @@ class PokerTable:
                 self._on_hand_finished_locked()
         await self._show_and_continue()
 
-    async def act(self, uid: int, action: str) -> str | None:
+    def close(self) -> None:
+        """進行中タイマーを停止する（預かり金は動かさない）。"""
+        self._cancel_lobby()
+        self._cancel_turn()
+
+    async def act(self, uid: int, action: str, *, raise_to: int | None = None) -> str | None:
         """プレイヤーのアクションを処理する。失敗時は理由文字列、成功時は None。"""
         async with self._lock:
             if self.phase != PLAYING or self.hand is None:
                 return "いまは操作できません。"
             if uid not in self.seats:
                 return "この卓に座っていません。"
-            err = self.hand.act(uid, action)
+            err = self.hand.act(uid, action, raise_to=raise_to)
             if err is not None:
                 return err
             if self.hand.finished:

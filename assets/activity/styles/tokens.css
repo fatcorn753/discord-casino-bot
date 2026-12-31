@@ -1,0 +1,134 @@
+/* 帝愛・地下カジノ Activity 共通デザイントークン（cogs/shared/visual/theme.py 準拠） */
+
+@font-face {
+  font-family: "TeiaiMincho";
+  src: url("../../assets/fonts/ZenOldMincho-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "TeiaiSans";
+  src: url("../../assets/fonts/MPLUS1p-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "TeiaiSans";
+  src: url("../../assets/fonts/MPLUS1p-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --font-display: "TeiaiMincho", Georgia, "Hiragino Mincho ProN", serif;
+  --font-body: "TeiaiSans", system-ui, -apple-system, sans-serif;
+
+  --bg-obsidian: #0a090a;
+  --bg-velvet: #221d19;
+  --bg-panel: rgba(19, 17, 19, 0.9);
+  --bg-panel-alt: rgba(28, 24, 23, 0.88);
+  --bg-emerald: #144434;
+  --bg-crimson: #44121c;
+
+  --gold-light: #f9e6ac;
+  --gold: #d8ae53;
+  --gold-dark: #8a611c;
+  --gold-border: rgba(216, 174, 83, 0.42);
+  --gold-glow: rgba(216, 174, 83, 0.25);
+
+  --danger: #d63a4c;
+  --danger-soft: rgba(214, 58, 76, 0.18);
+  --success: #2eba7a;
+  --success-soft: rgba(46, 186, 122, 0.18);
+  --text: #f5f1e6;
+  --muted: #b3aa98;
+
+  --radius-sm: 8px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+
+  --shadow-deep: 0 24px 64px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(216, 174, 83, 0.28);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, 0.52);
+
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* スキンパレット連動（data-skin 属性で切替） */
+[data-skin="skin_vip"] {
+  --gold-light: #f8dae8;
+  --gold: #d6a6c0;
+  --gold-dark: #84426a;
+  --bg-velvet: #3a122e;
+}
+
+[data-skin="skin_numa"] {
+  --gold-light: #f6e6a2;
+  --gold: #ccaa4a;
+  --bg-velvet: #12382e;
+}
+
+[data-skin="skin_dopagaki"] {
+  --gold-light: #fff296;
+  --gold: #ffc634;
+  --bg-velvet: #441654;
+}
+
+[data-skin="skin_gaishutsu"],
+[data-skin="skin_gaishutsu_pachinko"] {
+  --gold-light: #feeba8;
+  --gold: #eeb240;
+  --bg-velvet: #4c2c12;
+}
+
+[data-skin="skin_kuro"] {
+  --gold-light: #eef2f8;
+  --gold: #c2c8d4;
+  --gold-dark: #68707e;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: radial-gradient(ellipse at 50% 0%, #2a221c 0%, #110e0e 52%, #070607 100%);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+select {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+img {
+  display: block;
+  max-width: 100%;
+}
+
+[hidden] {
+  display: none !important;
+}

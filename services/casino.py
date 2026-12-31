@@ -251,6 +251,10 @@ class CasinoService:
     def balance_of(self, guild_id: int, user_id: int) -> int:
         return self._wallet.for_guild(guild_id).balance(user_id)
 
+    def jackpot_pool(self, guild_id: int) -> int:
+        """サーバー共通ジャックポットの現在積立額。"""
+        return self._escrow.for_guild(guild_id).jackpot_pool()
+
     def escrow_amount(self, guild_id: int, escrow_id: int) -> int:
         return self._escrow.for_guild(guild_id).escrow_amount(escrow_id)
 

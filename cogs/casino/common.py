@@ -9,6 +9,7 @@ import discord
 
 from cogs.casino.texts import JACKPOT_ART, big_win_line, streak_line
 from cogs.shared import approval_guard, ui
+from cogs.shared.bridges import IActivityBridge, NoOpActivityBridge, resolve_bridge
 from cogs.shared.messages import format_notices
 from domain import features, missions, teiai
 from domain.games import jackpot
@@ -322,6 +323,7 @@ class ReplayView(ui.OwnerView):
         timeout: float = 90,
         *,
         guild_id: int | None = None,
+        activity_game: str | None = None,
     ):
         super().__init__(
             user_id,
@@ -329,6 +331,7 @@ class ReplayView(ui.OwnerView):
             owner_message="これは他の人のゲームです。`/カジノ` で自分も遊べます。",
         )
         self.deps, self.user_id, self.bet, self.replay = deps, user_id, bet, replay
+        self.activity_game = activity_game
         self.origin: discord.Interaction | None = (
             None  # この結果を出したメッセージの元になった interaction（時間切れでボタンを消すのに使う）
         )
@@ -338,6 +341,14 @@ class ReplayView(ui.OwnerView):
         # 結果を出した時点の残高。足りないボタンは押せなくする（押してから断らない）
         self.balance = None if guild_id is None else deps.casino.balance_of(guild_id, user_id)
         self._refresh_labels()
+        if bool((deps.config.get("activity") or {}).get("enabled")):
+            launch_btn = discord.ui.Button(label="カジノで開く", emoji="🎰", style=discord.ButtonStyle.secondary)
+            launch_btn.callback = self._open_activity
+            self.add_item(launch_btn)
+
+    async def _open_activity(self, interaction: discord.Interaction) -> None:
+        bridge = resolve_bridge(interaction.client, IActivityBridge) or NoOpActivityBridge()
+        await bridge.launch(interaction, game=self.activity_game or "lobby", bet=self.bet)
 
     def _refresh_labels(self) -> None:
         self.again.label = f"🔁 同じ額でもう一度（{self.bet:,}）"

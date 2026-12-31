@@ -159,6 +159,7 @@ class BlackjackView(GameOwnerView):
             self.base_bet,
             lambda it, b: play_blackjack(it, self.ctx.deps, b),
             guild_id=self.ctx.guild_id,
+            activity_game="blackjack",
         )
         view.origin = self.origin
         return view

@@ -14,6 +14,7 @@ import logging
 import discord
 
 from cogs.shared import ui
+from cogs.shared.bridges import IActivityBridge, NoOpActivityBridge, resolve_bridge
 from cogs.shared.ranking import section_lines
 from domain import financials as fin
 from domain.types import CURRENT_LIABILITY_KEYS, FIXED_KEYS, FIXED_LIABILITY_KEYS, LIQUID_KEYS, asset_groups
@@ -217,6 +218,8 @@ class BalanceMenuView(ui.OwnerView):
         user_id: int,
         guild_id: int,
         name: str,
+        *,
+        activity_enabled: bool = False,
     ):
         super().__init__(
             user_id,
@@ -228,6 +231,14 @@ class BalanceMenuView(ui.OwnerView):
         self._user_id = user_id
         self._guild_id = guild_id
         self._name = name
+        if activity_enabled:
+            btn = discord.ui.Button(label="カジノで開く", emoji="🎰", style=discord.ButtonStyle.secondary)
+            btn.callback = self._open_activity
+            self.add_item(btn)
+
+    async def _open_activity(self, interaction: discord.Interaction) -> None:
+        bridge = resolve_bridge(interaction.client, IActivityBridge) or NoOpActivityBridge()
+        await bridge.launch(interaction, game="balance")
 
     def statements_view(self) -> FinancialStatementsView:
         return FinancialStatementsView(

@@ -325,6 +325,22 @@ def test_kurofuda_public_board_does_not_leak_private_hands() -> None:
     assert render_kurofuda_board(g1, names, 500, god_view=True) != render_kurofuda_board(g2, names, 500, god_view=True)
 
 
+def test_kurofuda_awakened_debtor_hand_differs() -> None:
+    """債務者1枚目が出された後は2枚目の手札が下剋上覚醒デザインへ切り替わる。"""
+    names = {1: "カイジ", 2: "利根川"}
+    g_idle = kf.KurofudaGame([1, 2], names=names, rng=random.Random(11))
+    g_awake = kf.KurofudaGame([1, 2], names=names, rng=random.Random(11))
+    g_idle.hands[1] = [1, 7]
+    g_awake.hands[1] = [1, 7]
+    g_idle.discards[2] = []
+    g_awake.discards[2] = [1]
+    img_idle = render_kurofuda_hand(g_idle, names, 1, 500)
+    img_awake = render_kurofuda_hand(g_awake, names, 1, 500)
+    _assert_valid_webp(img_idle, (800, 409))
+    _assert_valid_webp(img_awake, (800, 409))
+    assert img_idle != img_awake
+
+
 def test_manhunt_public_board_hides_hider_identity() -> None:
     """黒服狙撃の公開盤面は潜伏者ユニットが変わっても同一の見た目になり、潜伏者専用盤面とのみ差が出る。"""
     g1 = manhunt.ManhuntGame(random.Random(5))

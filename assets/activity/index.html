@@ -1,0 +1,550 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>帝愛・地下カジノ</title>
+  <link rel="stylesheet" href="static/styles/tokens.css" />
+  <link rel="stylesheet" href="static/styles/layout.css" />
+  <link rel="stylesheet" href="static/styles/games.css" />
+</head>
+<body>
+  <section class="auth-overlay" data-screen="auth">
+    <article class="auth-card">
+      <img src="assets/visual/crest_teiai.png" alt="帝愛紋章" />
+      <h2>帝愛・地下カジノ</h2>
+      <p class="auth-status">帝愛地下ネットワークへ接続中…</p>
+      <button type="button" class="btn" data-variant="primary" data-action="dev-login" hidden>ローカル開発モードで入場</button>
+    </article>
+  </section>
+
+  <section class="app-shell" data-screen="app" hidden>
+    <header class="lobby-header">
+      <section class="brand-mark">
+        <img src="assets/visual/crest_teiai.png" alt="帝愛紋章" />
+        <header>
+          <h1 class="brand-title">帝愛・地下カジノ</h1>
+          <p class="brand-subtitle">TEIAI UNDERGROUND CASINO</p>
+        </header>
+      </section>
+      <nav class="hud-bar" aria-label="プレイヤー情報">
+        <button type="button" class="hud-chip" data-action="balance">
+          <small>残高</small>
+          <output class="hud-balance">0 P</output>
+        </button>
+        <output class="hud-chip" data-tone="debt" hidden>
+          <small>借金</small>
+          <span class="hud-debt">0 P</span>
+        </output>
+        <span class="hud-chip" data-tone="status">カタギ</span>
+        <span class="hud-chip">
+          <small>接続</small>
+          <output class="hud-player">—</output>
+        </span>
+        <button type="button" class="ws-status-pill" data-ws-state="connecting" data-action="ws-retry" aria-label="通信状態">接続中…</button>
+        <button type="button" class="hud-chip" data-action="dev-switch-user" hidden>視点切替</button>
+        <button type="button" class="hud-chip sound-toggle" data-action="toggle-sound" data-muted="false" aria-label="効果音切替">SE ON</button>
+        <input type="range" class="volume-slider" data-action="volume" min="0" max="100" step="5" value="85" aria-label="音量" />
+        <button type="button" class="hud-chip ambient-toggle" data-action="toggle-ambient" data-active="false" aria-label="地下環境音切替">環境音</button>
+      </nav>
+    </header>
+
+    <main class="lobby-main">
+      <aside class="banner-strip">
+        <strong>グランドロビー — ポップアップ卓</strong>
+        <span class="jackpot-ticker" hidden></span>
+        <span>各カードをクリックすると専用モーダルが開きます。</span>
+      </aside>
+
+      <aside class="resume-bar" hidden>
+        <strong>進行中の対局があります</strong>
+        <nav class="resume-buttons"></nav>
+      </aside>
+
+      <section aria-label="ソロゲーム">
+        <header class="section-heading">
+          <h2>地下ソロフロア</h2>
+          <span>SOLO TABLES</span>
+        </header>
+        <section class="game-grid" data-grid="solo"></section>
+      </section>
+
+      <section aria-label="マルチプレイヤー卓">
+        <header class="section-heading">
+          <h2>対人・特別卓（リアルタイム同期）</h2>
+          <span>MULTIPLAYER &amp; PVP</span>
+        </header>
+        <section class="game-grid" data-grid="multi"></section>
+      </section>
+
+      <section aria-label="会員証">
+        <header class="section-heading">
+          <h2>帝愛ファイナンス会員証</h2>
+          <span>MEMBER CARD</span>
+        </header>
+        <section class="game-grid" data-grid="account"></section>
+      </section>
+    </main>
+
+    <footer class="lobby-footer">仮想通貨「ペリカ」専用・換金不可</footer>
+  </section>
+
+  <!-- メインポップアップモーダル -->
+  <dialog class="casino-modal" aria-labelledby="modal-title-heading">
+    <header class="modal-header">
+      <section class="modal-title-group">
+        <h2 id="modal-title-heading" class="modal-title">—</h2>
+        <span class="modal-tag" hidden>SOLO</span>
+      </section>
+      <section class="modal-header-right">
+        <output class="balance-delta" hidden></output>
+        <button type="button" class="ws-status-pill" data-ws-state="connecting" data-action="ws-retry" aria-label="通信状態">接続中…</button>
+        <span class="hud-chip" data-size="sm">
+          <small>残高</small>
+          <output class="modal-balance">0 P</output>
+        </span>
+        <button type="button" class="hud-chip sound-toggle" data-action="toggle-sound" data-muted="false" aria-label="効果音切替">SE ON</button>
+        <input type="range" class="volume-slider" data-action="volume" min="0" max="100" step="5" value="85" aria-label="音量" />
+        <button type="button" class="hud-chip ambient-toggle" data-action="toggle-ambient" data-active="false" aria-label="地下環境音切替">環境音</button>
+        <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="close-modal" aria-label="閉じる">✕ 閉じる</button>
+      </section>
+    </header>
+    <canvas class="modal-fx-canvas" aria-hidden="true"></canvas>
+    <section class="modal-body">
+      <output class="modal-toast" hidden></output>
+      <section class="modal-content"></section>
+    </section>
+  </dialog>
+
+  <!-- 確認モーダル（帝愛信用ダブル・閉じる確認） -->
+  <dialog class="confirm-modal" aria-labelledby="confirm-title-heading">
+    <h3 id="confirm-title-heading" class="confirm-title">確認</h3>
+    <p class="confirm-body"></p>
+    <menu>
+      <button type="button" class="btn" data-variant="ghost" data-action="confirm-cancel">やめる</button>
+      <button type="button" class="btn" data-variant="primary" data-action="confirm-ok">実行する</button>
+    </menu>
+  </dialog>
+
+  <!-- テンプレート群 -->
+  <template class="tpl-game-card">
+    <button type="button" class="game-card">
+      <figure>
+        <img alt="" />
+        <span class="card-badge"></span>
+        <span class="room-count-badge" hidden></span>
+      </figure>
+      <section class="game-card-body">
+        <h3></h3>
+        <p></p>
+      </section>
+    </button>
+  </template>
+
+  <template class="tpl-playing-card">
+    <article class="playing-card">
+      <span class="card-corner" data-pos="tl">
+        <strong class="corner-rank"></strong>
+        <img class="corner-suit" alt="" />
+      </span>
+      <img class="card-center-suit" alt="" />
+      <span class="card-corner" data-pos="br">
+        <strong class="corner-rank"></strong>
+        <img class="corner-suit" alt="" />
+      </span>
+    </article>
+  </template>
+
+  <template class="tpl-settlement">
+    <section class="settlement-panel">
+      <output class="settlement-net"></output>
+      <section class="settlement-meta"></section>
+    </section>
+  </template>
+
+  <template class="tpl-bet-controls">
+    <form class="control-bar">
+      <label class="bet-field">
+        <span>賭け金</span>
+        <input type="number" min="10" step="10" value="500" />
+      </label>
+      <nav class="preset-row" aria-label="金額プリセット"></nav>
+      <nav class="bet-mult-row" aria-label="金額倍率">
+        <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="bet-half">½</button>
+        <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="bet-double">2×</button>
+        <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="bet-max">MAX</button>
+      </nav>
+      <button type="submit" class="btn" data-variant="primary">勝負する</button>
+    </form>
+  </template>
+
+  <template class="tpl-preset-btn">
+    <button type="button" class="btn" data-variant="ghost" data-size="sm"></button>
+  </template>
+
+  <template class="tpl-room-row">
+    <article class="room-row">
+      <section>
+        <strong class="room-title"></strong>
+        <p class="room-meta"></p>
+      </section>
+      <nav class="room-actions"></nav>
+    </article>
+  </template>
+
+  <template class="tpl-balance-view">
+    <section class="balance-view">
+      <figure class="balance-card-wrap">
+        <span class="imperial-card-shadow" aria-hidden="true"></span>
+        <article class="imperial-card-3d" role="button" tabindex="0" aria-label="帝愛ブラックカードを裏返す" data-flipped="false">
+          <span class="card-edge-slice" data-depth="1" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="2" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="3" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="4" aria-hidden="true"></span>
+          <span class="card-edge-slice" data-depth="5" aria-hidden="true"></span>
+          <section class="imperial-face" data-side="front">
+            <span class="card-surface-clip" aria-hidden="true">
+              <span class="card-glare"></span>
+              <img class="card-watermark" src="assets/visual/crest_teiai.png" alt="" />
+              <span class="card-inner-bezel"></span>
+            </span>
+            <section class="card-emboss-layer">
+              <section class="card-top-row">
+                <span class="card-tier"></span>
+                <img src="assets/visual/3d/ic_chip_gold_3d.png" alt="IC チップ" />
+              </section>
+              <span class="seized-stamp" hidden>差押</span>
+              <header>
+                <strong class="card-name"></strong>
+                <p class="card-sub"></p>
+              </header>
+              <output class="imperial-balance">0 P</output>
+              <small class="card-serial">TEIAI-VIP •••• •••• 0000</small>
+              <section class="card-badges"></section>
+            </section>
+          </section>
+          <section class="imperial-face" data-side="back">
+            <span class="card-surface-clip" aria-hidden="true">
+              <span class="card-glare"></span>
+              <span class="card-inner-bezel"></span>
+            </span>
+            <span class="card-magstripe" aria-hidden="true"></span>
+            <section class="card-back-body">
+              <section class="card-sign-strip">
+                <small>AUTHORIZED SIGNATURE</small>
+                <strong class="card-back-name"></strong>
+              </section>
+              <img class="card-back-holo" src="assets/visual/crest_teiai.png" alt="帝愛ホログラム紋章" />
+            </section>
+            <footer class="card-back-footer">
+              <span class="card-back-meta"></span>
+              <small class="card-back-serial"></small>
+            </footer>
+          </section>
+        </article>
+        <figcaption class="card-3d-hint">カーソルで立体傾き ／ クリックで裏面表示</figcaption>
+      </figure>
+      <section class="stat-grid"></section>
+    </section>
+  </template>
+
+  <template class="tpl-stat-dl">
+    <dl>
+      <dt></dt>
+      <dd></dd>
+    </dl>
+  </template>
+
+  <template class="tpl-bj-view">
+    <section class="bj-view">
+      <section class="game-stage" data-stage="blackjack">
+        <svg class="bj-table-arc" viewBox="0 0 600 90" aria-hidden="true">
+          <defs>
+            <path class="bj-arc-path" d="M 55 72 Q 300 6 545 72"></path>
+          </defs>
+          <text text-anchor="middle" x="300" y="34">BLACKJACK PAYS 3 TO 2</text>
+          <text class="bj-arc-sub" text-anchor="middle" x="300" y="54">DEALER STANDS ON 17 • CREDIT DOUBLE AVAILABLE</text>
+        </svg>
+        <section class="hand-zone">
+          <span class="hand-label">ディーラー <strong class="dealer-score">?</strong></span>
+          <section class="card-hand" data-role="dealer"></section>
+        </section>
+        <section class="table-chip-pot" hidden>
+          <section class="chip-stack" data-stack="base">
+            <img src="assets/visual/3d/chip_gold_3d.png" alt="" />
+            <img src="assets/visual/3d/chip_crimson_3d.png" alt="" />
+          </section>
+          <section class="chip-stack" data-stack="double" hidden>
+            <img src="assets/visual/3d/chip_gold_3d.png" alt="" />
+            <img src="assets/visual/3d/chip_obsidian_3d.png" alt="" />
+          </section>
+          <strong class="pot-label">0 P</strong>
+        </section>
+        <section class="hand-zone">
+          <span class="hand-label">あなた <strong class="player-score">0</strong></span>
+          <section class="card-hand" data-role="player"></section>
+        </section>
+      </section>
+      <section class="bj-actions"></section>
+      <section class="bj-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-roulette-view">
+    <section class="roulette-view">
+      <section class="roulette-layout">
+        <figure>
+          <section class="wheel-box">
+            <span class="wheel-pointer" aria-hidden="true"></span>
+            <img class="wheel-disc" src="assets/visual/3d/roulette_wheel_3d.png" alt="ルーレット盤" />
+            <img class="wheel-ball" src="assets/visual/3d/roulette_ball_3d.png" alt="ルーレット球" />
+          </section>
+          <figcaption class="wheel-result-pill">賭け方を選んでスピン</figcaption>
+          <ul class="roulette-history" aria-label="直近の出目履歴"></ul>
+        </figure>
+        <section>
+          <nav class="roulette-bets" aria-label="賭け方"></nav>
+          <nav class="number-grid" aria-label="数字ストレート" hidden></nav>
+        </section>
+      </section>
+      <section class="roulette-controls"></section>
+      <section class="roulette-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-slot-view">
+    <section class="slot-view">
+      <section class="slot-cabinet" data-state="idle">
+        <header class="slot-cabinet-top">
+          <ul class="slot-payout-strip" aria-label="配当一覧"></ul>
+          <output class="slot-reach-overlay" hidden></output>
+        </header>
+        <section class="slot-reel-frame">
+          <section class="slot-grid"></section>
+          <svg class="slot-lines-svg" aria-hidden="true"></svg>
+          <section class="slot-hit-badges" aria-hidden="true"></section>
+        </section>
+      </section>
+      <output class="slot-banner">8 ラインで 3 つ揃えろ</output>
+      <section class="slot-controls"></section>
+      <section class="slot-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-slot-payout-item">
+    <li class="slot-payout-item">
+      <img alt="" />
+      <strong></strong>
+    </li>
+  </template>
+
+  <template class="tpl-slot-hit-pill">
+    <span class="slot-hit-pill"></span>
+  </template>
+
+  <template class="tpl-slot-cell">
+    <figure class="slot-cell">
+      <img alt="" />
+    </figure>
+  </template>
+
+  <template class="tpl-chinchiro-view">
+    <section class="chinchiro-view">
+      <section class="game-stage" data-stage="chinchiro">
+        <figure class="bowl-stage">
+          <img class="bowl-bg" src="assets/visual/3d/chinchiro_bowl_3d.png" alt="漆丼" />
+          <canvas class="bowl-canvas" aria-hidden="true"></canvas>
+          <span class="turn-indicator" hidden></span>
+          <output class="role-callout" hidden></output>
+        </figure>
+        <section class="rolls-grid">
+          <article class="rolls-panel">
+            <h4>親（ディーラー）</h4>
+            <ul class="log-list" data-role="dealer-rolls"></ul>
+          </article>
+          <article class="rolls-panel">
+            <h4>あなた</h4>
+            <ul class="log-list" data-role="player-rolls"></ul>
+          </article>
+        </section>
+      </section>
+      <section class="chinchiro-controls"></section>
+      <section class="chinchiro-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-chinchiro-roll-item">
+    <li class="chinchiro-roll-item">
+      <small class="roll-order"></small>
+      <section class="roll-mini-dice"></section>
+      <strong class="roll-hand-tag"></strong>
+    </li>
+  </template>
+
+  <template class="tpl-pachinko-view">
+    <section class="pachinko-view">
+      <section class="pachinko-cabinet-stage" data-mood="normal" data-pattern="idle">
+        <span class="pachinko-side-neon" data-side="left" aria-hidden="true"></span>
+        <span class="pachinko-side-neon" data-side="right" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="0" data-color="off" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="1" data-color="off" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="2" data-color="off" aria-hidden="true"></span>
+        <span class="pachinko-orb" data-slot="3" data-color="off" aria-hidden="true"></span>
+        <img class="pachinko-cabinet-art" src="assets/visual/3d/pachinko_cabinet_3d.png" alt="沼パチンコ筐体" />
+        <section class="pachinko-lcd">
+          <span class="pachinko-aura" aria-hidden="true"></span>
+          <canvas class="pachinko-board-canvas" hidden></canvas>
+          <section class="pachinko-reels" hidden></section>
+          <output class="pachinko-fever-hud" hidden></output>
+          <output class="pachinko-cutin" hidden></output>
+          <section class="pachinko-frame-text">
+            <strong class="pachinko-headline">玉を弾く準備をしてください</strong>
+            <p class="pachinko-line">100発打ち出しでスタート入賞を狙え</p>
+          </section>
+        </section>
+        <header class="pachinko-screen-bar">
+          <span class="pachinko-progress" hidden></span>
+          <nav class="pachinko-bar-actions">
+            <button type="button" class="btn" data-variant="ghost" data-size="sm" data-action="toggle-speed" data-fast="false">標準</button>
+            <button type="button" class="btn pachinko-skip" data-variant="ghost" data-size="sm" data-action="skip" hidden>スキップ ⏭</button>
+          </nav>
+        </header>
+        <button type="button" class="push-button-live" data-action="push" hidden>
+          <svg class="push-ring-svg" viewBox="0 0 120 120" aria-hidden="true">
+            <circle cx="60" cy="60" r="54"></circle>
+          </svg>
+          <strong>PUSH!!</strong>
+          <small>押せ！</small>
+        </button>
+      </section>
+      <section class="pachinko-controls"></section>
+      <section class="pachinko-settlement"></section>
+    </section>
+  </template>
+
+  <template class="tpl-pachinko-drum">
+    <figure class="pachinko-drum" data-state="idle">
+      <strong class="pachinko-glyph">7</strong>
+      <img class="pachinko-glyph-img" alt="" hidden />
+    </figure>
+  </template>
+
+  <template class="tpl-room-view">
+    <section class="room-view">
+      <section class="room-lobby-controls"></section>
+      <section class="room-list"></section>
+      <section class="room-stage" hidden></section>
+    </section>
+  </template>
+
+  <template class="tpl-ecard-tile">
+    <button type="button" class="ecard-tile">
+      <img alt="" />
+      <span></span>
+    </button>
+  </template>
+
+  <template class="tpl-kurofuda-card">
+    <button type="button" class="kurofuda-card">
+      <figure class="kurofuda-art-wrap">
+        <img class="kurofuda-art" alt="" />
+        <span class="kurofuda-rank-badge"></span>
+        <span class="kurofuda-awaken-badge" hidden>下剋上</span>
+        <img class="kurofuda-lock-badge" src="assets/visual/lock_crimson.png" alt="出せない切り札" hidden />
+      </figure>
+      <section class="kurofuda-meta">
+        <strong class="kurofuda-name"></strong>
+        <small class="kurofuda-effect"></small>
+      </section>
+    </button>
+  </template>
+
+  <template class="tpl-kurofuda-codex-card">
+    <article class="kurofuda-card" data-mode="codex">
+      <figure class="kurofuda-art-wrap">
+        <img class="kurofuda-art" alt="" />
+        <span class="kurofuda-rank-badge"></span>
+        <span class="kurofuda-count-badge"></span>
+        <span class="kurofuda-awaken-badge" hidden>下剋上</span>
+      </figure>
+      <section class="kurofuda-meta">
+        <strong class="kurofuda-name"></strong>
+        <small class="kurofuda-effect"></small>
+        <button type="button" class="kurofuda-codex-toggle" hidden></button>
+      </section>
+    </article>
+  </template>
+
+  <template class="tpl-kurofuda-gekokujo-cutin">
+    <aside class="kurofuda-gekokujo-cutin" aria-live="assertive">
+      <span class="gekokujo-slash" data-line="1" aria-hidden="true"></span>
+      <span class="gekokujo-slash" data-line="2" aria-hidden="true"></span>
+      <figure class="gekokujo-banner">
+        <img class="gekokujo-portrait" src="assets/visual/kurofuda/card_1_awakened.jpg" alt="債務者・下剋上覚醒" />
+        <figcaption class="gekokujo-copy">
+          <small>DEBTOR AWAKENED • 2ND LAP</small>
+          <strong>下 剋 上</strong>
+          <span>鎖を断ち切る公開粛清 ── 債務者・二枚目発動</span>
+        </figcaption>
+      </figure>
+    </aside>
+  </template>
+
+  <template class="tpl-manhunt-room">
+    <article class="room-node">
+      <header class="card-top-row">
+        <strong class="node-title"></strong>
+        <span class="node-meta"></span>
+      </header>
+      <section class="unit-chips"></section>
+      <nav class="node-actions"></nav>
+    </article>
+  </template>
+
+  <template class="tpl-room-timer">
+    <aside class="room-timer" data-urgent="false" data-expired="false">
+      <header class="timer-meta">
+        <span class="timer-label">残り時間</span>
+        <strong class="timer-remaining">—</strong>
+      </header>
+      <span class="timer-bar-track" aria-hidden="true">
+        <span class="timer-bar-fill"></span>
+      </span>
+    </aside>
+  </template>
+
+  <template class="tpl-ecard-reveal">
+    <aside class="ecard-reveal-banner">
+      <figure class="ecard-reveal-card" data-side="emperor">
+        <img alt="皇帝側公開札" />
+        <figcaption>皇帝側</figcaption>
+      </figure>
+      <section class="ecard-reveal-mid">
+        <small class="ecard-reveal-turn"></small>
+        <strong class="ecard-reveal-outcome"></strong>
+      </section>
+      <figure class="ecard-reveal-card" data-side="slave">
+        <img alt="奴隷側公開札" />
+        <figcaption>奴隷側</figcaption>
+      </figure>
+    </aside>
+  </template>
+
+  <template class="tpl-ecard-upset-cutin">
+    <aside class="ecard-upset-cutin" aria-live="assertive">
+      <span class="gekokujo-slash" data-line="1" aria-hidden="true"></span>
+      <span class="gekokujo-slash" data-line="2" aria-hidden="true"></span>
+      <figure class="gekokujo-banner">
+        <img class="gekokujo-portrait" src="assets/visual/ecard_slave.png" alt="奴隷・皇帝撃破" />
+        <figcaption class="gekokujo-copy">
+          <small>SLAVE UPSET • E-CARD</small>
+          <strong>奴 隷 下 剋 上</strong>
+          <span>皇帝を討ち崩した ── 奇跡の逆転撃破</span>
+        </figcaption>
+      </figure>
+    </aside>
+  </template>
+
+  <script type="module" src="static/js/app.js"></script>
+</body>
+</html>

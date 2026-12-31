@@ -646,7 +646,7 @@ class PachinkoView(ReplayView):
         *,
         guild_id: int | None = None,
     ):
-        super().__init__(deps, user_id, per_bet * sets, replay, timeout, guild_id=guild_id)
+        super().__init__(deps, user_id, per_bet * sets, replay, timeout, guild_id=guild_id, activity_game="pachinko")
         self.per_bet, self.sets = per_bet, sets
         if sets > 1:
             self.double_bet = max(per_bet, self.double_bet // sets) * sets

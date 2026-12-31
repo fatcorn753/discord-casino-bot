@@ -18,6 +18,7 @@ from infra.catalogs import bind_catalogs
 
 bind_catalogs()
 
+from cogs.activity.cog import sync_global_preserving_entry_points  # noqa: E402
 from cogs.loader import load_all_cogs as _load_cogs  # noqa: E402
 from cogs.shared import approval_guard, ui  # noqa: E402
 from cogs.shared.bot import CasinoBot  # noqa: E402
@@ -176,7 +177,7 @@ async def setup_hook():
             "⚠ test_guild_id は開発用です。グローバルのコマンドも登録されていると、同じコマンドが2つ表示されます。本番では null にしてください。"
         )
     else:
-        await bot.tree.sync()
+        await sync_global_preserving_entry_points(bot)
         _log.info("✓ グローバルにコマンド同期（反映まで最大1時間）")
 
 
