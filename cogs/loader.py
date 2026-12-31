@@ -30,7 +30,6 @@ COG_MODULES: tuple[str, ...] = (
     "cogs.stream.cog",
     "cogs.quiz.cog",
     "cogs.raffle.cog",
-    "cogs.santa.cog",
     "cogs.weekly.cog",
     "cogs.karakuri.cog",
     "cogs.admin.cog",

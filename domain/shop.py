@@ -3,7 +3,7 @@
 import unicodedata
 from dataclasses import dataclass
 
-from domain import labor, relics, santa
+from domain import labor, relics
 from domain.errors import Outcome, fail
 from domain.ports import get_catalogs
 
@@ -161,11 +161,12 @@ NAMED_TITLE_BANNED = "@<>`*_~|#:/\\【】"
 
 
 ANNIVERSARY_TITLE = "title_500"  # PR 500 件目の記念称号
+CHRISTMAS_TITLES = ("title_santa", "title_reindeer")  # サンタの箱（2026-12-24〜25、終了）の当たり
 
 
 def kept_on_seizure(item_id: str) -> bool:
     """破産でも没収しない品か（記念称号。価値 0 で、競売にも出さない）。"""
-    return item_id in (NAMED_TITLE, ANNIVERSARY_TITLE, *santa.TITLE_IDS)
+    return item_id in (NAMED_TITLE, ANNIVERSARY_TITLE, *CHRISTMAS_TITLES)
 
 
 def title_text(item: Item, custom_name: str | None = None) -> str:
