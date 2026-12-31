@@ -80,15 +80,32 @@ export class SlotView {
     }
   }
 
-  _renderPayoutStrip() {
+  _resolveSymbolUrl(sym) {
+    const icons = this.config.slotIcons || {};
+    if (sym && icons[sym]) {
+      return icons[sym];
+    }
+    if (!sym) {
+      return icons["🍒"];
+    }
+    const hex = Array.from(sym)
+      .filter((ch) => ch.codePointAt(0) !== 0xfe0f)
+      .map((ch) => ch.codePointAt(0).toString(16).padStart(4, "0"))
+      .join("_");
+    return hex ? `assets/visual/emoji/${hex}.png` : icons["🍒"];
+  }
+
+  _renderPayoutStrip(reelSymbols = null) {
     const strip = this.root.querySelector(".slot-payout-strip");
     strip.replaceChildren();
     const tpl = document.querySelector("template.tpl-slot-payout-item");
+    const map = reelSymbols || {};
     for (const item of this.config.slotPayouts || []) {
       const li = tpl.content.firstElementChild.cloneNode(true);
       const img = li.querySelector("img");
-      img.src = this.config.slotIcons[item.symbol] || this.config.slotIcons["🍒"];
-      img.alt = item.symbol;
+      const mapped = map[item.symbol] || item.symbol;
+      img.src = this._resolveSymbolUrl(mapped);
+      img.alt = mapped;
       li.querySelector("strong").textContent = `×${item.mult}`;
       if (item.mult >= 20) {
         li.dataset.tier = "high";
@@ -239,6 +256,7 @@ export class SlotView {
 
     const activeCols = new Set([0, 1, 2]);
     let tick = 0;
+    let activeReelMap = null;
     for (const cell of this.cells) {
       cell.dataset.win = "false";
       cell.dataset.dim = "false";
@@ -259,9 +277,10 @@ export class SlotView {
       for (const col of activeCols) {
         for (let row = 0; row < 3; row += 1) {
           const idx = row * 3 + col;
-          const sym = SPIN_SYMBOLS[(tick + row * 2 + col * 3) % SPIN_SYMBOLS.length];
+          const baseSym = SPIN_SYMBOLS[(tick + row * 2 + col * 3) % SPIN_SYMBOLS.length];
+          const sym = (activeReelMap && activeReelMap[baseSym]) || baseSym;
           const img = this.cells[idx].querySelector("img");
-          img.src = this.config.slotIcons[sym] || this.config.slotIcons["🍒"];
+          img.src = this._resolveSymbolUrl(sym);
           img.alt = sym;
         }
       }
@@ -273,6 +292,12 @@ export class SlotView {
       this.defaultBet = bet;
       if (res.skin && res.skin.palette_key) {
         this.shell.setSkin(res.skin.palette_key);
+      }
+      if (res.skin && res.skin.reel_symbols && Object.keys(res.skin.reel_symbols).length) {
+        activeReelMap = res.skin.reel_symbols;
+        this._renderPayoutStrip(activeReelMap);
+      } else {
+        this._renderPayoutStrip(null);
       }
 
       const delays = [FIRST_STOP_MS, SECOND_STOP_MS, THIRD_STOP_MS];
@@ -310,7 +335,7 @@ export class SlotView {
           cell.dataset.targetReach = "false";
           cell.dataset.stopped = "true";
           const img = cell.querySelector("img");
-          img.src = this.config.slotIcons[sym] || this.config.slotIcons["🍒"];
+          img.src = this._resolveSymbolUrl(sym);
           img.alt = sym;
         }
       }

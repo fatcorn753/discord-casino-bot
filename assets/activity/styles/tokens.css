@@ -88,6 +88,34 @@
   --gold-dark: #68707e;
 }
 
+[data-skin="skin_ikiri"] {
+  --gold-light: #fff082;
+  --gold: #ffd238;
+  --gold-dark: #a26c0e;
+  --bg-velvet: #182252;
+}
+
+[data-skin="skin_meme"] {
+  --gold-light: #faee9a;
+  --gold: #dcc248;
+  --gold-dark: #826816;
+  --bg-velvet: #1c3620;
+}
+
+[data-skin="skin_gold_dice"] {
+  --gold-light: #fff2b8;
+  --gold: #e8ba48;
+  --gold-dark: #8e6216;
+  --bg-velvet: #443212;
+}
+
+[data-skin="skin_glass_dice"] {
+  --gold-light: #fae6aa;
+  --gold: #d8ae53;
+  --gold-dark: #8a5e1c;
+  --bg-velvet: #44121c;
+}
+
 *,
 *::before,
 *::after {
