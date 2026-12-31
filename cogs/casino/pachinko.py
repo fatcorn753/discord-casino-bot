@@ -555,6 +555,26 @@ def top_round(results: list) -> int:
     return max((x for r in results for s in r.spins for x in s.rounds), default=0)
 
 
+def result_reels(frames: list, top: int, skin=None) -> tuple[str, str, str]:
+    """結果の絵に見せる出目（スキンの絵柄に差し替え済み）。
+
+    10倍・30倍は絵柄が決まっている。小当たりとハズレは、演出で最後に止まった出目に合わせる（文と絵を食い違わせない）。
+    """
+    table = (skin.reel_symbols if skin else None) or {}
+    if top >= 10:
+        symbol = pachinko.pick_reels(top, "", random.Random(0))[0]
+        return (table.get(symbol, symbol),) * 3
+    for frame in reversed(frames):
+        for line in reversed(frame.text.split("\n")):
+            cells = [c.strip() for c in line.strip("┃ ").split("┃")]
+            if not line.startswith("┃") or len(cells) != 3 or SPINNING in cells:
+                continue
+            if (len(set(cells)) == 1) == (top > 0):
+                return cells[0], cells[1], cells[2]
+    plain = (pachinko.SMALL[0],) * 3 if top else ("4️⃣", "2️⃣", "7️⃣")  # 演出で出目を見せなかったとき
+    return table.get(plain[0], plain[0]), table.get(plain[1], plain[1]), table.get(plain[2], plain[2])
+
+
 def flavor_text(top: int) -> str:
     """結果の一言。いちばん大きいラウンドで決まる。"""
     key = "激アツ確変" if top >= 30 else ("大当たり" if top >= 10 else ("小当たり" if top else "ハズレ"))
@@ -761,6 +781,7 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                     top_mult=top,
                     chains=max_chains,
                     net=net + ctx.jackpot_won,
+                    reels=result_reels(frames, top, ctx.skin),
                     skin=ctx.skin,
                 ),
                 "pachinko.webp",

@@ -228,21 +228,8 @@ _SKIN_PALETTES: dict[str, Palette] = {
     ),
 }
 
-_XMAS_PALETTE = Palette(
-    bg_center=(18, 62, 42),
-    bg_edge=(24, 8, 12),
-    panel_fill=(14, 26, 20, 228),
-    panel_alt=(46, 16, 22, 210),
-    gold_light=(252, 236, 180),
-    gold=(220, 178, 86),
-    gold_dark=(140, 96, 28),
-    accent=(220, 56, 72),
-    danger=(232, 62, 76),
-    success=(56, 202, 132),
-    text=(248, 244, 236),
-    muted=(194, 188, 174),
-    border=(220, 178, 86, 210),
-)
+# 季節演出（catalogs/skins.yaml の seasons）の色。item_id の先頭で引く（5ゲームで同じ色を使う）
+_SEASON_PALETTES: dict[str, Palette] = {}
 
 
 def skin_id_of(skin: object) -> str | None:
@@ -253,13 +240,15 @@ def skin_id_of(skin: object) -> str | None:
     return str(item_id) if item_id else None
 
 
+def own_palette(skin_id: str) -> Palette | None:
+    """そのスキンのために決めた色（決めていなければ None）。"""
+    season = next((p for prefix, p in _SEASON_PALETTES.items() if skin_id.startswith(prefix)), None)
+    return season or _SKIN_PALETTES.get(skin_id)
+
+
 def palette_for_skin(skin_id: str | None, *, default: Palette = TEIAI_NOIR) -> Palette:
     """装備スキン ID に応じたカラーパレットを返す。"""
-    if not skin_id:
-        return default
-    if skin_id.startswith("season_xmas_"):
-        return _XMAS_PALETTE
-    return _SKIN_PALETTES.get(skin_id, default)
+    return (own_palette(skin_id) if skin_id else None) or default
 
 
 def _rgb_from_int(color: int) -> RGB:

@@ -1,5 +1,7 @@
 """地下パチンコ筐体液晶（960×540）のラグジュアリー描画（全スキンカラー対応）。"""
 
+from collections.abc import Sequence
+
 from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
@@ -9,6 +11,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
+    draw_skin_mark,
     encode_webp,
     load_stage,
     luxury_backdrop,
@@ -16,6 +19,7 @@ from cogs.shared.visual import (
     palette_for_skin,
     sans,
     skin_id_of,
+    symbol_sprite,
     truncate_text,
 )
 
@@ -23,6 +27,7 @@ _W, _H = 960, 540
 
 
 def _draw_reel_box(
+    img: Image.Image,
     draw: ImageDraw.ImageDraw,
     box: tuple[int, int, int, int],
     text: str,
@@ -40,13 +45,28 @@ def _draw_reel_box(
     draw.rounded_rectangle(
         (x0 + 4, y0 + 4, x1 - 4, y1 - 4), radius=11, outline=(*gold_rgb, 255) if lit else (92, 82, 68, 255), width=1
     )
+    keycap = text[:1].isdigit()  # 1️⃣〜7️⃣ は、盤面の字体の数字で書く
+    sprite = None if keycap or text == "?" else symbol_sprite(text, 96)
+    if sprite is not None:
+        img.alpha_composite(sprite, ((x0 + x1) // 2 - 48, (y0 + y1) // 2 - 46))
+        return
     draw.text(
         ((x0 + x1) // 2, (y0 + y1) // 2 + 2),
-        text,
+        text[:1],
         font=mincho(68),
         fill=(255, 244, 196) if lit else (232, 224, 210),
         anchor="mm",
     )
+
+
+def _draw_symbol_strip(img: Image.Image, skin: object) -> None:
+    """液晶の上端に、スキンの絵柄を並べる（この絵は演出の間ずっと残る。出目は明かさない）。"""
+    symbols = list(dict.fromkeys((getattr(skin, "reel_symbols", None) or {}).values()))
+    sprites = [s for s in (symbol_sprite(x, 30) for x in symbols) if s is not None]
+    x = _W // 2 - (len(sprites) * 42 - 12) // 2
+    for sprite in sprites:
+        img.alpha_composite(sprite, (x, 132))
+        x += 42
 
 
 def render_pachinko_cabinet(
@@ -59,9 +79,13 @@ def render_pachinko_cabinet(
     net: int | None = None,
     headline: str = "",
     subline: str = "",
+    reels: Sequence[str] = ("4️⃣", "2️⃣", "7️⃣"),
     skin: object = None,
 ) -> bytes:
-    """地下パチンコ筐体（stage: 'launch' | 'push' | 'result'）を 960×540 PNG で描画する。"""
+    """地下パチンコ筐体（stage: 'launch' | 'push' | 'result'）を 960×540 PNG で描画する。
+
+    reels は結果に見せる出目（スキンの絵柄に差し替えたあとのもの）。
+    """
     p = palette_for_skin(skin_id_of(skin), default=TEIAI_NOIR)
     img = luxury_backdrop(_W, _H, p.bg_center, p.bg_edge, grain=7).copy()
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.05, corner_size=50)
@@ -87,6 +111,7 @@ def render_pachinko_cabinet(
         bot_rgb=p.gold_dark,
         anchor="ma",
     )
+    draw_skin_mark(img, skin, "地下パチンコ", mincho(28), (_W // 2, 46))
     draw.text((_W // 2, 62), bet_txt, font=sans(13, bold=True), fill=(*p.muted, 255), anchor="ma")
 
     # 保留玉インジケーター（4玉・立体光沢＆発光）
@@ -123,22 +148,19 @@ def render_pachinko_cabinet(
             bot_rgb=(162, 18, 34),
             anchor="mm",
         )
+        _draw_symbol_strip(img, skin)
         draw.text((_W // 2, 326), "運命の一撃 — ボタンを押せ", font=mincho(24), fill=p.gold_light, anchor="mm")
     elif stage == "launch":
         for idx, val in enumerate(("?", "?", "?")):
             rx0 = 186 + idx * 204
-            _draw_reel_box(draw, (rx0, 174, rx0 + 180, 312), val, gold_rgb=p.gold, accent_rgb=led_col, lit=False)
+            _draw_reel_box(img, draw, (rx0, 174, rx0 + 180, 312), val, gold_rgb=p.gold, accent_rgb=led_col, lit=False)
         draw.text((_W // 2, 362), headline or "玉を打ち出し中…", font=mincho(24), fill=p.gold_light, anchor="mm")
+        _draw_symbol_strip(img, skin)
     else:
         lit = top_mult >= 10
-        digits = (
-            ("7", "7", "7")
-            if top_mult >= 30
-            else (("7", "7", "7") if top_mult >= 10 else (("3", "3", "3") if top_mult > 0 else ("4", "2", "7")))
-        )
-        for idx, val in enumerate(digits):
+        for idx, val in enumerate(reels[:3]):
             rx0 = 186 + idx * 204
-            _draw_reel_box(draw, (rx0, 152, rx0 + 180, 286), val, gold_rgb=p.gold, accent_rgb=led_col, lit=lit)
+            _draw_reel_box(img, draw, (rx0, 152, rx0 + 180, 286), val, gold_rgb=p.gold, accent_rgb=led_col, lit=lit)
         main_txt = headline or (
             "激アツ確変"
             if top_mult >= 30

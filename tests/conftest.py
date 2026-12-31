@@ -33,9 +33,6 @@ def pytest_configure(config):
         "markers", "real_market: 帝愛の出品(#72)を本物の設定で出すテスト（既定では1日0回にして、棚に並べない）"
     )
     config.addinivalue_line(
-        "markers", "real_seasons: 季節演出を本物の設定で確かめるテスト（既定では季節演出なしにする）"
-    )
-    config.addinivalue_line(
         "markers", "real_daily_lottery: デイリーくじ(#359)を乱数で引くテスト（既定では rng 未指定時に ×1.0 固定）"
     )
 
@@ -74,10 +71,8 @@ def no_teiai_market(request, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def no_seasons(request, monkeypatch):
-    """季節演出（クリスマスなど）が、テストを実行した日付によって見た目を変えないよう、既定では季節演出なしにする。"""
-    if request.node.get_closest_marker("real_seasons"):
-        return
+def no_seasons(monkeypatch):
+    """季節演出が、テストを実行した日付によって見た目を変えないよう、既定では季節演出なしにする。"""
     monkeypatch.setattr(skins, "SEASONS", ())
 
 

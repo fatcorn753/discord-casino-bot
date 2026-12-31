@@ -12,13 +12,13 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter
 from cogs.shared.visual.fonts import FontObj, sanitize_text
 from cogs.shared.visual.theme import RGB, RGBA, Palette
 
-_ASSET_DIR = Path(__file__).resolve().parents[3] / "assets" / "visual"
+ASSET_DIR = Path(__file__).resolve().parents[3] / "assets" / "visual"
 
 
-@lru_cache(maxsize=96)
+@lru_cache(maxsize=192)
 def load_sprite(rel_path: str, size: tuple[int, int] | None = None) -> Image.Image:
     """`assets/visual/` から透過 PNG スプライトを読み込みキャッシュする（欠損時は透過プレースホルダ）。"""
-    path = _ASSET_DIR / rel_path
+    path = ASSET_DIR / rel_path
     if not path.exists():
         w, h = size or (64, 64)
         return Image.new("RGBA", (w, h), (0, 0, 0, 0))
@@ -31,7 +31,7 @@ def load_sprite(rel_path: str, size: tuple[int, int] | None = None) -> Image.Ima
 @lru_cache(maxsize=24)
 def load_stage(rel_path: str, size: tuple[int, int]) -> Image.Image | None:
     """`assets/visual/` 配下の 3D ステージ／土台を読み込みキャッシュする（欠損時は None）。"""
-    path = _ASSET_DIR / rel_path
+    path = ASSET_DIR / rel_path
     if not path.exists():
         return None
     img = Image.open(path).convert("RGBA")
@@ -287,7 +287,7 @@ def draw_chip_stack(
     """3D チップ優先で、接地影付きの立体チップ山を描画する。"""
     stem = Path(sprite).stem
     rel_3d = f"3d/{stem}_3d.png"
-    use_3d = (_ASSET_DIR / rel_3d).exists()
+    use_3d = (ASSET_DIR / rel_3d).exists()
     draw_size = int(size * 1.16) if use_3d else size
     chip = load_sprite(rel_3d if use_3d else sprite, (draw_size, draw_size))
     n = max(1, min(count, 6))

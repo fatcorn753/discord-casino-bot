@@ -132,6 +132,7 @@ class BlackjackView(GameOwnerView):
                 self.ctx.bet,
                 reveal_dealer=idx > 0,
                 doubled=g.doubled,
+                skin=self.ctx.skin,
             )
             payloads.append((emb, ui.attach_embed_image(emb, png, "blackjack_table.webp")))
         return payloads
@@ -144,6 +145,7 @@ class BlackjackView(GameOwnerView):
             self.ctx.bet,
             reveal_dealer=False,
             doubled=self.game.doubled,
+            skin=self.ctx.skin,
         )
         return emb, ui.attach_embed_image(emb, png, "blackjack_table.webp")
 
@@ -209,6 +211,7 @@ class BlackjackView(GameOwnerView):
             doubled=g.doubled,
             outcome=res,
             net=net + self.ctx.jackpot_won,
+            skin=self.ctx.skin,
         )
         return self._final
 

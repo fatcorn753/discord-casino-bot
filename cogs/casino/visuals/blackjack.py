@@ -2,25 +2,29 @@
 
 from collections.abc import Sequence
 
-from PIL import Image, ImageDraw, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from cogs.shared.visual import (
     VELVET_EMERALD,
+    Palette,
     draw_chip_stack,
     draw_divider,
     draw_gold_text,
     draw_luxury_frame,
     draw_panel,
     draw_pill,
+    draw_skin_mark,
     encode_webp,
     load_stage,
     luxury_backdrop,
     mincho,
     normalize_suit,
+    palette_for_skin,
     paste_card_with_shadow,
     render_card_back,
     render_playing_card,
     sans,
+    skin_id_of,
 )
 from domain.games import blackjack as bj_rules
 
@@ -83,6 +87,19 @@ def _draw_total_badge(
     )
 
 
+def _table_surface(palette: Palette) -> Image.Image:
+    """卓の下地。スキンの色があるときは、3D の卓の陰影を残したまま、その色に染める。"""
+    stage = load_stage("3d/stage_blackjack_3d.jpg", (_W, _H))
+    if stage is None:
+        return luxury_backdrop(_W, _H, palette.bg_center, palette.bg_edge, grain=7).copy()
+    if palette is VELVET_EMERALD:
+        return stage.copy()
+    r, g, b = palette.bg_center
+    light = (min(255, r * 2), min(255, g * 2), min(255, b * 2))
+    shade = ImageOps.autocontrast(stage.convert("L"), cutoff=1)
+    return ImageOps.colorize(shade, black=palette.bg_edge, mid=palette.bg_center, white=light).convert("RGBA")
+
+
 def render_blackjack_table(
     dealer_cards: Sequence[tuple[str, str]],
     player_cards: Sequence[tuple[str, str]],
@@ -92,11 +109,11 @@ def render_blackjack_table(
     doubled: bool = False,
     outcome: str | None = None,
     net: int | None = None,
+    skin: object = None,
 ) -> bytes:
     """ブラックジャック卓を描画する。"""
-    p = VELVET_EMERALD
-    stage = load_stage("3d/stage_blackjack_3d.jpg", (_W, _H))
-    img = stage.copy() if stage is not None else luxury_backdrop(_W, _H, p.bg_center, p.bg_edge, grain=7).copy()
+    p = palette_for_skin(skin_id_of(skin), default=VELVET_EMERALD)
+    img = _table_surface(p)
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.065, corner_size=54)
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -115,6 +132,7 @@ def render_blackjack_table(
         bot_rgb=p.gold_dark,
         anchor="ma",
     )
+    draw_skin_mark(img, skin, "BLACKJACK", mincho(26), (_W // 2, 44), size=30)
     draw.text(
         (_W // 2, 60),
         "PAYS 3 TO 2   •   DEALER STANDS ON ALL 17",

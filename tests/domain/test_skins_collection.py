@@ -307,7 +307,6 @@ def test_vip_pachinko_reel_symbols_and_deco_are_single_emoji_and_do_not_clash(sk
     assert all(
         _graphemes(v) == 1 for k, v in vip.frame_deco.items() if _graphemes(k) == 1
     )  # 長い鍵（見出しの一部）は除く
-    assert all(s.reel_symbols is None for season in skins.SEASONS for s in season.skins)
 
 
 def test_vip_pachinko_shows_black_rose_symbols_only_when_equipped():
