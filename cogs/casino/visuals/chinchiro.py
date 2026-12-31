@@ -11,6 +11,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
+    draw_skin_mark,
     encode_webp,
     load_sprite,
     load_stage,
@@ -164,6 +165,7 @@ def render_chinchiro_solo(
         bot_rgb=p.gold_dark,
         anchor="ma",
     )
+    draw_skin_mark(img, skin, "地下チンチロ", mincho(28), (_SW // 2, 44))
     draw.text((_SW // 2, 58), f"BET  {bet:,} ペリカ", font=sans(14, bold=True), fill=(*p.muted, 255), anchor="ma")
 
     shown_dice = active_dice
@@ -255,6 +257,8 @@ def render_chinchiro_table(
     draw_gold_text(
         img, (44, 24), "地下チンチロの卓", mincho(26), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark
     )
+    half = int(mincho(26).getlength("地下チンチロの卓") / 2)
+    draw_skin_mark(img, skin, "地下チンチロの卓", mincho(26), (44 + half, 42), right_only=True)
     draw.text((44, 58), f"BET {bet:,} P  •  {len(seats)}人", font=sans(14, bold=True), fill=(*p.muted, 255))
     if headline:
         draw.text(

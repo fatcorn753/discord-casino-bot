@@ -12,6 +12,7 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
+    draw_skin_mark,
     encode_animated_webp,
     encode_webp,
     load_sprite,
@@ -21,6 +22,7 @@ from cogs.shared.visual import (
     palette_for_skin,
     sans,
     skin_id_of,
+    symbol_sprite,
     truncate_text,
 )
 from domain.games import roulette, slot
@@ -68,21 +70,6 @@ _WHEEL_ORDER: tuple[int, ...] = (
     26,
 )
 
-_SYMBOL_ICON: dict[str, str] = {
-    "🍒": "slot_icons/cherry.png",
-    "🍋": "slot_icons/lemon.png",
-    "🍇": "slot_icons/grape.png",
-    "🔔": "slot_icons/bell.png",
-    "💎": "slot_icons/diamond.png",
-    "7️⃣": "slot_icons/seven.png",
-    "🥜": "slot_icons/peanut.png",
-    "🍢": "slot_icons/yakitori.png",
-    "🍻": "slot_icons/cheers.png",
-    "🥩": "slot_icons/steak.png",
-    "🎟️": "slot_icons/ticket.png",
-    "🍺": "slot_icons/beer.png",
-}
-
 
 def render_slot_machine(
     grid: Sequence[str],
@@ -108,6 +95,7 @@ def render_slot_machine(
     draw_gold_text(
         img, (_W // 2, 26), title, mincho(28), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark, anchor="ma"
     )
+    draw_skin_mark(img, skin, title, mincho(28), (_W // 2, 46))
     if bet:
         draw.text(
             (_W // 2, 62),
@@ -157,8 +145,7 @@ def render_slot_machine(
                 )
             if col < stopped_cols and idx < len(grid):
                 sym = table.get(grid[idx], grid[idx])
-                icon_path = _SYMBOL_ICON.get(sym, _SYMBOL_ICON.get(grid[idx], "slot_icons/seven.png"))
-                sprite = load_sprite(icon_path, (78, 78))
+                sprite = symbol_sprite(sym, 78) or load_sprite("slot_icons/seven.png", (78, 78))
                 img.alpha_composite(sprite, (cx0 + (cw - 78) // 2, cy0 + (ch - 78) // 2))
             else:
                 img.alpha_composite(spin_icon, (cx0 + (cw - 76) // 2, cy0 + (ch - 76) // 2))
@@ -346,6 +333,7 @@ def _roulette_base_canvas(
     draw_gold_text(
         img, (716, 98), "ROULETTE", mincho(28), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark, anchor="ma"
     )
+    draw_skin_mark(img, skin, "ROULETTE", mincho(28), (716, 118))
     draw.text(
         (716, 140),
         f"賭け: {truncate_text(draw, bet_label, sans(16, bold=True), 340)}",

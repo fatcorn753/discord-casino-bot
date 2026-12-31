@@ -20,6 +20,7 @@ from cogs.shared.visual.canvas import (
 )
 from cogs.shared.visual.cards import normalize_suit, paste_card_with_shadow, render_card_back, render_playing_card
 from cogs.shared.visual.dice import dice_material_for_skin, render_die
+from cogs.shared.visual.emoji import draw_skin_mark, symbol_path, symbol_sprite
 from cogs.shared.visual.fonts import mincho, sanitize_text, sans, truncate_text
 from cogs.shared.visual.theme import (
     TEIAI_NOIR,
@@ -38,6 +39,9 @@ __all__ = [
     "VELVET_EMERALD",
     "BalanceTheme",
     "Palette",
+    "draw_skin_mark",
+    "symbol_path",
+    "symbol_sprite",
     "balance_theme",
     "dice_material_for_skin",
     "draw_bloom_bar",
