@@ -685,3 +685,9 @@ def test_titles_are_confiscated_not_auctioned_and_old_title_listings_are_purged(
         assert eco.auction.purge_unlistable_auctions() == 1
     assert "title_zawa" not in {e["item_id"] for e in eco.auction.auction_list(time.time())}
     assert shop.STREAK_GUARD in {e["item_id"] for e in eco.auction.auction_list(time.time())}  # 出せる品は、残る
+
+
+def test_christmas_titles_remain_after_the_event():
+    """サンタの箱は終わったが、当たった人の称号は残す。価値 0 で、破産でも没収しない。"""
+    for title_id in shop.CHRISTMAS_TITLES:
+        assert shop.BY_ID[title_id].price == 0 and shop.kept_on_seizure(title_id)
