@@ -25,6 +25,7 @@ class ActivityConfig:
     """config.json の activity 設定セクション。"""
 
     enabled: bool = False
+    replace_commands: bool = False
     client_id: str = ""
     client_secret: str = ""
     host: str = "127.0.0.1"
@@ -44,6 +45,7 @@ def parse_activity_config(config: Mapping[str, Any]) -> ActivityConfig:
     secret = str(raw.get("session_secret") or "").strip() or secrets.token_hex(32)
     return ActivityConfig(
         enabled=bool(raw.get("enabled", False)),
+        replace_commands=bool(raw.get("replace_commands", False)),
         client_id=str(raw.get("client_id") or "").strip(),
         client_secret=str(raw.get("client_secret") or "").strip(),
         host=str(raw.get("host") or "127.0.0.1").strip(),

@@ -12,6 +12,7 @@
     },
     "activity": {
         "enabled": false,
+        "replace_commands": false,
         "client_id": "",
         "client_secret": "",
         "host": "127.0.0.1",

@@ -66,12 +66,14 @@ def _make_activity_cog(
     require_approval: bool = False,
     identity: DiscordAuthIdentity | None = None,
     member_ids: frozenset[int] = frozenset(),
+    replace_commands: bool = False,
 ) -> tuple[Any, ActivityCog]:
     cfg: dict[str, Any] = {
         "allowed_guild_ids": allowed_guild_ids if allowed_guild_ids is not None else [],
         "require_approval": require_approval,
         "activity": {
             "enabled": True,
+            "replace_commands": replace_commands,
             "client_id": "1234567890",
             "client_secret": "secret",
             "host": "127.0.0.1",
@@ -415,7 +417,7 @@ def test_multiplayer_ws_secrecy_and_full_flows(tmp_path: Path):
 
 def test_discord_integration_entry_points_and_conditional_buttons(tmp_path: Path):
     async def scenario() -> None:
-        bot, cog = _make_activity_cog(tmp_path)
+        bot, cog = _make_activity_cog(tmp_path, replace_commands=True)
         launched: list[bool] = []
 
         async def _launch_activity() -> None:
@@ -598,6 +600,25 @@ def test_only_participants_can_advance_poker_hand(tmp_path: Path):
         eng = cast(Any, SimpleNamespace(seats={11: object()}, next_hand=_next))
         assert await cog.rooms._poker_action(eng, 99, "next_hand", {}) is not None and not called
         assert await cog.rooms._poker_action(eng, 11, "next_hand", {}) is None and called
+
+    asyncio.run(scenario())
+
+
+def test_chat_commands_stay_chat_unless_replaced(tmp_path: Path):
+    """有効にしただけなら `/カジノ <ゲーム>` はチャット版のまま。無効なら `開く` 自体を出さない。"""
+
+    async def scenario() -> None:
+        bot, cog = _make_activity_cog(tmp_path)
+        svc = bot.services
+        on = Casino(bot.config, svc.casino, svc.economy, svc.teiai, bot.repos.guild)
+        off = Casino({}, svc.casino, svc.economy, svc.teiai, bot.repos.guild)
+        fake_it = as_interaction(SimpleNamespace(client=bot))  # type: ignore[arg-type]
+        assert cog.is_enabled() and await on._maybe_launch_activity(fake_it, "slot", bet=100) is False
+        assert on.casino.get_command("開く") is not None
+        assert off.casino.get_command("開く") is None
+        assert off.casino.get_command("スロット") is not None
+        # 無効な Cog を作っても、ほかの Cog の一覧は変わらない
+        assert Casino(bot.config, svc.casino, svc.economy, svc.teiai, bot.repos.guild).casino.get_command("開く")
 
     asyncio.run(scenario())
 

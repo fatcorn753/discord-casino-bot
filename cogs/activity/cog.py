@@ -76,6 +76,9 @@ class ActivityCog(commands.Cog, IActivityBridge):
     def is_enabled(self) -> bool:
         return self._cfg.enabled
 
+    def takes_over_commands(self) -> bool:
+        return self._cfg.enabled and self._cfg.replace_commands
+
     async def _is_member(self, guild_id: int, user_id: int) -> bool:
         """そのサーバーのメンバーか。Discord に確かめられないときは、通さない。"""
         guild = self.bot.get_guild(guild_id)

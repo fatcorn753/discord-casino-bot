@@ -264,6 +264,10 @@ class IActivityBridge:
     def is_enabled(self) -> bool:
         raise NotImplementedError
 
+    def takes_over_commands(self) -> bool:
+        """`/カジノ <ゲーム>` を、チャット版ではなく Activity で開くか。"""
+        raise NotImplementedError
+
     def register_launch_intent(
         self,
         guild_id: int,
@@ -293,6 +297,9 @@ class NoOpActivityBridge(IActivityBridge):
     """ActivityCog 未ロード・無効時の既定実装（LSP 準拠）。"""
 
     def is_enabled(self) -> bool:
+        return False
+
+    def takes_over_commands(self) -> bool:
         return False
 
     def register_launch_intent(

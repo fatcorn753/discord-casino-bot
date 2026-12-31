@@ -1,6 +1,14 @@
 # Discord Activity（帝愛・地下カジノ ポップアップモーダル UI）
 
-`/カジノ 開く`（および App Launcher の Entry Point・結果画面/残高の「カジノで開く」ボタン）から、全 9 ゲームと帝愛ブラックカードを Discord 内のポップアップモーダル UI で遊べる拡張機能です。`activity.enabled: true` の環境では、`/カジノ ブラックジャック` や `/カジノ スロット` などの各ゲームコマンド自体も直接ポップアップモーダルを起動します（無効時は従来のチャット版で動作）。
+`/カジノ 開く`（および App Launcher の Entry Point・結果画面/残高の「カジノで開く」ボタン）から、全 9 ゲームと帝愛ブラックカードを Discord 内のポップアップモーダル UI で遊べる拡張機能です。`activity.enabled` の初期値は `false` で、そのあいだは `/カジノ 開く` もボタンも出ません。
+
+`/カジノ ブラックジャック` などの各ゲームコマンドは、有効にしても従来のチャット版のままです。`activity.replace_commands: true` にすると、各ゲームコマンドも Activity を開きます（このとき引き継ぐのは賭け金だけで、賭け方・数字・回数などの指定は画面で選び直します）。
+
+## 有効にする前に必要なこと
+
+- **途中経過と結果を Discord のチャンネルにも出す（未実装）**: 操作は Activity の中だけでよいが、ほかの人の勝負が見えるように、対局の途中経過と結果はチャンネルへ投稿する。ポーカーの伏せ札などの秘匿情報は投稿に含めない。投稿先は、起動したチャンネル（セッションの `channel_id` は画面側の自己申告なので、そのサーバーのチャンネルかを確かめてから使う）。
+- `/help` のゲームのページに `/カジノ 開く` の案内を足す。
+- 下の「`config.json` の設定」と「Developer Portal の設定手順」を済ませ、実際の Discord で全ゲームを確かめる。
 
 ## 認証
 
@@ -20,6 +28,7 @@
 ```json
 "activity": {
     "enabled": false,
+    "replace_commands": false,
     "client_id": "",
     "client_secret": "",
     "host": "127.0.0.1",
@@ -30,6 +39,7 @@
 ```
 
 - `enabled`: `true` にすると Bot 起動時に同一プロセス内で `aiohttp.web` HTTP/WebSocket サーバが立ち上がります。
+- `replace_commands`: `true` にすると、`/カジノ <ゲーム>` もチャット版ではなく Activity を開きます。
 - `client_id` / `client_secret`: Discord Developer Portal の OAuth2 資格情報。
 - `host` / `port`: リッスン先。本番では `127.0.0.1` にバインドし、リバースプロキシ（Caddy / nginx / Cloudflare Tunnel）で HTTPS 終端してください。
 - `dev_bypass`: **ローカル検証専用**。`host` が loopback（`127.0.0.1` / `localhost` / `::1`）かつ接続元が loopback の場合のみ `/api/auth/dev` が有効になります。本番では必ず `false` にしてください。

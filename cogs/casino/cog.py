@@ -51,6 +51,8 @@ class Casino(commands.Cog):
             guild_repo=guild_repo,
             config=config,
         )
+        if not (config.get("activity") or {}).get("enabled"):
+            self.casino.remove_command("開く")  # 使えないコマンドを一覧に出さない
 
     async def cog_unload(self) -> None:
         """アンロード時に、稼働中のチンチロ卓・黒服狙撃マッチのタイマーをすべて止める。
@@ -109,7 +111,7 @@ class Casino(commands.Cog):
         bet: int | None = None,
     ) -> bool:
         bridge = resolve_bridge(interaction.client, IActivityBridge)
-        if bridge is None or not bridge.is_enabled():
+        if bridge is None or not bridge.takes_over_commands():
             return False
         await bridge.launch(interaction, game=game, bet=bet)
         return True
