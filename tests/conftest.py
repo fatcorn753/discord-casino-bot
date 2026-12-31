@@ -75,7 +75,7 @@ def no_teiai_market(request, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_seasons(request, monkeypatch):
-    """季節演出（クリスマスなど）が、テストを実行した日付によって見た目を変えないよう、既定では季節演出なしにする。"""
+    """季節演出（お正月など）が、テストを実行した日付によって見た目を変えないよう、既定では季節演出なしにする。"""
     if request.node.get_closest_marker("real_seasons"):
         return
     monkeypatch.setattr(skins, "SEASONS", ())

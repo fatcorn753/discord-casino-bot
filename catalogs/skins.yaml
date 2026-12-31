@@ -633,64 +633,81 @@ skins:
 # 季節演出: 期間中だけ、変更品を装備していない人の見た目になる（装備している人は、装備が優先）。
 # start はその時刻を含み、end は含まない（タイムゾーンをつける）。配当・確率は変えない
 seasons:
-  - id: christmas_2026
-    name: クリスマス
-    start: "2026-11-21T00:00:00+09:00"
-    end: "2026-12-26T00:00:00+09:00"
-    daily_title: "🎁 サンタからのプレゼント"
-    daily_line: "🎅 枕元に、サンタからプレゼントが届いたみたいだ…！"
-    house_horse_icon: "🦌"  # 競馬: 帝愛の馬が、トナカイの見た目で走る
+  - id: newyear_2027
+    name: お正月
+    start: "2027-01-01T00:00:00+09:00"
+    end: "2027-01-08T00:00:00+09:00"  # 松の内（1/7）まで
+    daily_title: "🧧 帝愛からのお年玉"
+    daily_line: "🎍 ぽち袋が届いた…！ 今年もよろしくお願いします"
+    house_horse_icon: "🐑"  # 競馬: 帝愛の馬が、今年の干支（未）の見た目で走る
     skins:
-      - item_id: season_xmas_dice
+      - item_id: season_newyear_dice
         games: ["チンチロ"]
-        title_prefix: "🎄 "
-        start_line: "🎅 サンタ帽の黒服が、丼を差し出す… 「メリークリスマス」"
-        win_line: "🎁 サンタ帽の黒服「…今夜のプレゼントです」"
-        lose_line: "🎅 サンタ帽の黒服「…悪い子には、石炭を」"
-        dice_mark: "❄️"
-        dice_mark_once: true  # 雪の飾りは、最左のサイコロだけ（全部に付けると見づらい）
+        title_prefix: "🎍 "
+        start_line: "🎍 紋付袴の黒服が、丼を差し出す… 「あけまして、おめでとうございます」"
+        win_line: "🧧 紋付袴の黒服「…お年玉です。お納めください」"
+        lose_line: "🍵 紋付袴の黒服「…お茶でも、いかがですか」"
+        dice_mark: "🌸"
+        dice_mark_once: true  # 飾りは、最左のサイコロだけ（全部に付けると見づらい）
         role_win:
-          pinzoro: "🎄 聖夜のピンゾロ…ッ！！ 5倍…！ 鈴の音が鳴り響く…！"
-          arashi: "❄️ 吹雪の嵐…ッ！ 3倍…！ 丼に雪が舞う…"
-          shigoro: "🔔 シゴロ…！ 2倍…。ジングルベルが聞こえる…"
-          me: "🎁 目で勝ち…！ 小さなプレゼントが、丼の底に…"
-          menashi: "🎅 親のヒフミ…！ サンタが、そっと助けてくれた…"
-          hifumi: "🎅 親のヒフミ…！ 倍もらう…！ 靴下が、はち切れそうだ…"
+          pinzoro: "🌅 初日の出のピンゾロ…ッ！！ 5倍…！ 丼の底から、朝日が昇る…！"
+          arashi: "🗻 新春の嵐…ッ！ 3倍…！ 富士の頂まで、賽が駆け上がる…"
+          shigoro: "🦅 シゴロ…！ 2倍…。鷹が、高く舞い上がった…"
+          me: "🍆 目で勝ち…！ 茄子が一つ、ころりと実った…"
+          menashi: "🧧 親が目なし…！ ぽち袋が、そっと置かれていた…"
+          hifumi: "🧧 親のヒフミ…！ 倍もらう…！ お年玉が、二袋になった…"
         role_lose:
-          pinzoro: "親のピンゾロ…。5倍払い…。サンタは来なかった…"
-          arashi: "親の嵐…。3倍払い…。プレゼントが吹雪に消えた…"
-          shigoro: "親のシゴロ…。2倍払い…。ベルの音が遠ざかる…"
-          me: "親の目が上…。ツリーの飾りが、一つ落ちた…"
-          menashi: "目なしは、サンタも助けてくれない…。親の勝ち…"
-          hifumi: "ヒフミ…。倍払い…。靴下の中には、請求書が…"
-        roll_mark: "🔔"
+          pinzoro: "親のピンゾロ…。5倍払い…。初日の出は、親の側から昇った…"
+          arashi: "親の嵐…。3倍払い…。門松が、風で倒れた…"
+          shigoro: "親のシゴロ…。2倍払い…。凧の糸が、ぷつりと切れた…"
+          me: "親の目が上…。羽根つきの羽根が、足元に落ちた…"
+          menashi: "目なし…。福笑いの目が、見つからない… 親の勝ち…"
+          hifumi: "ヒフミ…。倍払い…。お年玉を、配る側になってしまった…"
+        roll_mark: "🎵"
 
-      - item_id: season_xmas_pachinko
+      - item_id: season_newyear_pachinko
         games: ["パチンコ"]
-        title_prefix: "🎄 "
-        start_line: "🔔 ジングルベルが流れる台に、玉を弾く…"
-        win_line: "🎁 台から、プレゼントがあふれ出した！"
-        lose_line: "❄️ 玉は、雪のように溶けていった…"
-        banner: "# 🎅 サンタが来た…！！ 🎁"
-        banner_big: "# 🎅🎄 サンタが、袋ごと置いていった…！！！ 🎁🎁"
+        title_prefix: "🎍 "
+        start_line: "🎍 獅子舞が見守る台に、今年の初打ち…"
+        win_line: "🧧 台から、お年玉があふれ出した！"
+        lose_line: "🪁 玉は、凧といっしょに空へ消えていった…"
+        banner: "# 🗻 一富士…！ 新春の大当たり…！！ 🎍"
+        banner_big: "# 🌅🗻 初日の出…！ 新年、激アツの幕開け…！！！ 🗻🌅"
+        reel_symbols:  # 一富士（10倍）・二鷹・三茄子。30倍は初日の出
+          "1️⃣": "🍊"
+          "2️⃣": "🍡"
+          "3️⃣": "🪁"
+          "4️⃣": "🎍"
+          "5️⃣": "🍆"
+          "6️⃣": "🦅"
+          "7️⃣": "🗻"
+          "🔥": "🌅"
 
-      - item_id: season_xmas_blackjack
+      - item_id: season_newyear_blackjack
         games: ["ブラックジャック"]
-        title_prefix: "🎄 "
-        start_line: "🎅 サンタ帽のディーラーが、カードを配る…"
-        win_line: "🎁 ディーラー「メリークリスマス。プレゼントです」"
-        lose_line: "🎅 ディーラー「…今年は、いい子にしていましたか？」"
+        title_prefix: "🎍 "
+        start_line: "🎍 晴れ着のディーラーが、書き初めのようにカードを配る…"
+        win_line: "🧧 ディーラー「おめでとうございます。お年玉です」"
+        lose_line: "🍵 ディーラー「…お年玉は、またの機会に」"
 
-      - item_id: season_xmas_slot
+      - item_id: season_newyear_slot
         games: ["スロット"]
-        title_prefix: "🎄 "
-        start_line: "🔔 リールに雪の結晶が回る…"
-        win_line: "🎁 リールから、プレゼントが転がり出た！"
-        lose_line: "❄️ リールに、雪だけが積もった…"
+        title_prefix: "🎍 "
+        start_line: "🎍 初夢の絵柄が、リールを回る…"
+        win_line: "🧧 リールから、お年玉が転がり出た！"
+        lose_line: "🪁 初夢は、目が覚めたら消えていた…"
+        banner: "# 🗻 一富士が揃った…！！ 初夢、現実に…！ 🗻"
+        reel_symbols:  # 高い順に、一富士・二鷹・三茄子
+          "🍒": "🍊"
+          "🍋": "🍡"
+          "🍇": "🎍"
+          "🔔": "🍆"
+          "💎": "🦅"
+          "7️⃣": "🗻"
 
-      - item_id: season_xmas_roulette
+      - item_id: season_newyear_roulette
         games: ["ルーレット"]
-        title_prefix: "🎄 "
-        start_line: "🔔 ツリーの飾りのような玉が、盤を回る…"
-        win_line: "🎁 玉が、プレゼントの上で止まった！"
-        lose_line: "❄️ 玉は、冷たい雪の上に落ちた…"
+        title_prefix: "🎍 "
+        start_line: "🎍 独楽のように、玉が盤を回る…"
+        win_line: "🧧 玉が、ぽち袋の上で止まった！"
+        lose_line: "🪁 玉は、羽根のように、ひらりと逃げていった…"
