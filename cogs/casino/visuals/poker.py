@@ -97,10 +97,40 @@ def _draw_seat_plate(
 
     status_txt = "FOLD" if folded else ("ALL-IN" if all_in else ("TURN" if active else ""))
     if status_txt:
-        s_bg = (116, 24, 38, 225) if all_in else ((112, 82, 20, 230) if active else (50, 52, 58, 210))
-        s_fg = (255, 226, 140, 255) if active else (242, 238, 232, 255)
+        # Activity .poker-seat-badge 準拠（WIN=金, ALL-IN=#fb7185, FOLD=#cbd5e1）
+        if all_in:
+            s_bg, s_fg, s_ol = (136, 20, 48, 228), (254, 205, 211, 255), (251, 113, 133, 240)
+        elif active:
+            s_bg, s_fg, s_ol = (112, 82, 20, 230), (254, 240, 138, 255), (253, 224, 71, 240)
+        else:
+            s_bg, s_fg, s_ol = (56, 62, 72, 215), (203, 213, 225, 255), (148, 163, 184, 180)
         sw = int(draw.textlength(status_txt, font=sans(10, bold=True)))
-        draw_pill(draw, x1 - sw - 22, y0 + 7, status_txt, sans(10, bold=True), bg=s_bg, fg=s_fg, pad_x=7, pad_y=2)
+        draw_pill(
+            draw,
+            x1 - sw - 22,
+            y0 + 7,
+            status_txt,
+            sans(10, bold=True),
+            bg=s_bg,
+            fg=s_fg,
+            outline=s_ol,
+            pad_x=7,
+            pad_y=2,
+        )
+    elif winner:
+        sw = int(draw.textlength("WIN", font=sans(10, bold=True)))
+        draw_pill(
+            draw,
+            x1 - sw - 22,
+            y0 + 7,
+            "WIN",
+            sans(10, bold=True),
+            bg=(118, 86, 16, 235),
+            fg=(254, 240, 138, 255),
+            outline=(253, 224, 71, 245),
+            pad_x=7,
+            pad_y=2,
+        )
 
     draw.text(
         (x0 + 12, y0 + 35), f"{stack:,} P", font=sans(19, bold=True), fill=p.gold_light if not folded else name_col

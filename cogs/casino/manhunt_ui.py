@@ -455,7 +455,13 @@ def _manhunt_bytes(match: ManhuntMatch, *, for_hider: bool = False) -> bytes | N
     if match.game is None or match.stage not in (engine.STAGE_AWAITING_HIDER, engine.STAGE_PLAYING, engine.STAGE_DONE):
         return None
     hider_unit = match.game.hider_unit if for_hider else None
-    return render_manhunt_board(match.game, bet=match.base_bet, hider_unit=hider_unit, headline=match.status_line)
+    return render_manhunt_board(
+        match.game,
+        bet=match.base_bet,
+        hider_unit=hider_unit,
+        headline=match.status_line,
+        animated=(not match.finished),
+    )
 
 
 def _attach_manhunt_png(emb: discord.Embed, match: ManhuntMatch, *, for_hider: bool = False) -> discord.File | None:

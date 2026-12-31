@@ -3,19 +3,23 @@
 公開盤面では生存者／勝者の非公開手札および未使用の再起札を絶対に描画しない。
 """
 
+import math
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 from cogs.shared.visual import (
+    KUROFUDA_NOIR,
     VELVET_CRIMSON,
+    Palette,
     draw_divider,
     draw_gold_text,
     draw_luxury_frame,
     draw_panel,
     draw_pill,
+    encode_animated_webp,
     encode_webp,
     load_sprite,
     luxury_backdrop,
@@ -83,14 +87,16 @@ def _build_card_scrim(size: tuple[int, int], base_rgb: tuple[int, int, int]) -> 
 
 
 def _tier_colors(rank: int) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int, int]]:
-    # (bg_top, bg_bot, border_rgba)
-    if rank >= 9:
-        return (72, 20, 26), (20, 7, 10), (248, 208, 104, 255)
+    # Activity games.css の 5 ティア（low / mid / high / imperial / rebel）と厳密一致
+    if rank >= 10:
+        return (72, 18, 24), (20, 7, 10), (232, 72, 88, 255)
+    if rank == 9:
+        return (72, 50, 18), (22, 14, 8), (247, 213, 116, 255)
     if rank >= 7:
-        return (44, 34, 16), (14, 11, 8), (226, 184, 92, 240)
+        return (44, 34, 16), (14, 11, 8), (216, 174, 83, 245)
     if rank >= 4:
-        return (32, 28, 38), (12, 11, 16), (190, 168, 118, 225)
-    return (30, 22, 24), (11, 9, 11), (156, 134, 126, 210)
+        return (34, 30, 38), (12, 11, 16), (184, 163, 120, 230)
+    return (30, 22, 24), (11, 9, 11), (143, 120, 114, 215)
 
 
 def _awakened_debtor_colors() -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int, int]]:
@@ -229,8 +235,42 @@ def _render_mini_discard(rank: int, *, w: int = 44, h: int = 62, awakened: bool 
     return img
 
 
+def _kurofuda_palette(game: rules.KurofudaGame) -> Palette:
+    """債務者 1 枚以上で Activity 同様の深紅下剋上モードへ切り替える。"""
+    return VELVET_CRIMSON if game.total_debtor_discards() >= 1 else KUROFUDA_NOIR
+
+
+def _draw_gekokujo_pulse_frame(base: Image.Image, margin: int, k: int, n_frames: int) -> Image.Image:
+    frame = base.copy()
+    w, h = frame.size
+    pulse = 0.5 + 0.5 * math.sin(k * math.tau / n_frames)
+    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(glow).rounded_rectangle(
+        (margin, margin, w - margin - 1, h - margin - 1),
+        radius=18,
+        outline=(244, 63, 94, int(90 + pulse * 135)),
+        width=6,
+    )
+    frame.alpha_composite(glow.filter(ImageFilter.GaussianBlur(radius=6)))
+    fdraw = ImageDraw.Draw(frame, "RGBA")
+    fdraw.rounded_rectangle(
+        (margin, margin, w - margin - 1, h - margin - 1),
+        radius=18,
+        outline=(253, 224, 71, int(90 + pulse * 110)),
+        width=2,
+    )
+    # 枠上辺・下辺を逆方向に走る紅金シマー帯（下剋上待機／発動の緊張感＋フレーム保持）
+    span = max(80, w // 5)
+    travel = w - margin * 2 - span
+    tx = margin + int((k / n_frames) * travel)
+    bx = (w - margin - span) - int((k / n_frames) * travel)
+    fdraw.line([(tx, margin), (tx + span, margin)], fill=(255, 240, 162, 240), width=4)
+    fdraw.line([(bx, h - margin - 1), (bx + span, h - margin - 1)], fill=(251, 113, 133, 240), width=4)
+    return frame
+
+
 def _draw_hud(img: Image.Image, draw: ImageDraw.ImageDraw, game: rules.KurofudaGame, bet: int, w: int) -> None:
-    p = VELVET_CRIMSON
+    p = _kurofuda_palette(game)
     draw_gold_text(img, (42, 28), "黒札", mincho(30), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark)
     draw.text((112, 39), f"KUROFUDA  •  BET {bet:,}", font=sans(13, bold=True), fill=(*p.muted, 255))
 
@@ -274,8 +314,9 @@ def _draw_player_lane(
     discards: Sequence[int],
     reveal_cards: Sequence[int] = (),
     awakened_debtor_discard: bool = False,
+    palette: Palette = KUROFUDA_NOIR,
 ) -> None:
-    p = VELVET_CRIMSON
+    p = palette
     x0, y0, x1, y1 = box
     if winner:
         outline, fill, bw = (255, 224, 114, 255), (54, 34, 14, 238), 3
@@ -364,9 +405,10 @@ def render_kurofuda_board(
     *,
     viewer_uid: int | None = None,
     god_view: bool = False,
+    animated: bool = False,
 ) -> bytes:
-    """黒札の公開／神視点盤面（960×560）。非公開手札と未使用再起札は絶対に描画しない。"""
-    p = VELVET_CRIMSON
+    """黒札の公開／神視点盤面（800px WebP）。非公開手札と未使用再起札は絶対に描画しない。"""
+    p = _kurofuda_palette(game)
     img = luxury_backdrop(_BW, _BH, p.bg_center, p.bg_edge, grain=7).copy()
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.06, corner_size=52)
     draw = ImageDraw.Draw(img, "RGBA")
@@ -397,6 +439,7 @@ def render_kurofuda_board(
             discards=game.discards.get(uid, ()),
             reveal_cards=reveal,
             awakened_debtor_discard=(uid == gekokujo_uid),
+            palette=p,
         )
         y += lane_h + gap
 
@@ -419,6 +462,9 @@ def render_kurofuda_board(
     else:
         draw.text((48, fy + 16), "再起札：使用済み", font=sans(14, bold=True), fill=(176, 152, 152, 220), anchor="lm")
 
+    if animated and game.total_debtor_discards() >= 1:
+        frames = [_draw_gekokujo_pulse_frame(img, 14, k, 8) for k in range(8)]
+        return encode_animated_webp(frames, duration_ms=110, loop=0, quality=78, method=2)
     return encode_webp(img)
 
 
@@ -427,9 +473,11 @@ def render_kurofuda_hand(
     names: dict[int, str],
     uid: int,
     bet: int,
+    *,
+    animated: bool = False,
 ) -> bytes:
-    """参加者専用の統合手札パネル（860×440）。本人の札を大判オリジナル黒札として描く。"""
-    p = VELVET_CRIMSON
+    """参加者専用の統合手札パネル（800px WebP）。本人の札を大判オリジナル黒札として描く。"""
+    p = _kurofuda_palette(game)
     img = luxury_backdrop(_HW, _HH, p.bg_center, p.bg_edge, grain=6).copy()
     draw_luxury_frame(img, p, margin=12, watermark_opacity=0.045, corner_size=44)
     draw = ImageDraw.Draw(img, "RGBA")
@@ -472,4 +520,7 @@ def render_kurofuda_hand(
         glow = (244, 63, 94, 195) if is_awakened else ((248, 214, 108, 145) if active else None)
         paste_card_with_shadow(img, card_img, (sx + idx * (cw + gap), sy), glow=glow)
 
+    if animated and debtor_awakened:
+        frames = [_draw_gekokujo_pulse_frame(img, 12, k, 8) for k in range(8)]
+        return encode_animated_webp(frames, duration_ms=110, loop=0, quality=78, method=2)
     return encode_webp(img)

@@ -318,7 +318,7 @@ def _draw_collection_footer(
         )
     draw.text(
         (_W - 48, fy + 13),
-        f"ID {int(card.stats['user_id']) % 1_000_000:06d}",
+        f"TEIAI-VIP •••• •••• {int(card.stats['user_id']) % 10_000:04d}",
         font=sans(13, bold=True),
         fill=(158, 150, 138, 220),
         anchor="rm",

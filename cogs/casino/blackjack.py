@@ -212,6 +212,7 @@ class BlackjackView(GameOwnerView):
             outcome=res,
             net=net + self.ctx.jackpot_won,
             skin=self.ctx.skin,
+            animated=(res in ("blackjack", "win")),
         )
         return self._final
 
