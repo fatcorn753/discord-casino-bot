@@ -1,4 +1,4 @@
-"""季節演出（catalogs/skins.yaml の seasons）: 期間中だけ、装備のない人の見た目とデイリーの文言が変わる。"""
+"""季節演出の仕組み（中身は見本。本物は catalogs/skins.yaml の seasons）: 期間中だけ、装備のない人の見た目とデイリーの文言が変わる。"""
 
 import datetime
 
@@ -10,11 +10,35 @@ from domain.types import DailyResult
 from infra.catalogs.shop import SeasonConfig, SkinConfig
 from tests.fakes import must
 
-pytestmark = pytest.mark.real_seasons
-
 JST = datetime.timezone(datetime.timedelta(hours=9))
 NEW_YEAR = datetime.datetime(2027, 1, 1, 9, 0, tzinfo=JST)
 GAMES = ("チンチロ", "パチンコ", "ブラックジャック", "スロット", "ルーレット")
+
+
+def _sample_skin(game: str, key: str) -> skins.Skin:
+    return skins.Skin(
+        f"season_newyear_{key}", (game,), "🎍 ", "始まり", "勝ち", "負け", dice_mark="🌸", dice_mark_once=True
+    )
+
+
+SAMPLE = skins.Season(
+    "newyear",
+    "お正月",
+    datetime.datetime(2027, 1, 1, tzinfo=JST),
+    datetime.datetime(2027, 1, 8, tzinfo=JST),
+    tuple(
+        _sample_skin(g, k) for g, k in zip(GAMES, ("dice", "pachinko", "blackjack", "slot", "roulette"), strict=True)
+    ),
+    "🧧 お年玉",
+    "ぽち袋が届いた…！",
+    "🐑",
+)
+
+
+@pytest.fixture(autouse=True)
+def sample_season(no_seasons, monkeypatch):
+    """カタログに季節演出がない時期でも仕組みを確かめられるよう、見本の季節を入れる。"""
+    monkeypatch.setattr(skins, "SEASONS", (SAMPLE,))
 
 
 def at(*args) -> datetime.datetime:
@@ -78,7 +102,7 @@ def test_house_horses_run_as_the_zodiac_sheep_only_during_the_season():
 
 
 def test_new_year_dice_mark_sits_only_on_the_leftmost_die():
-    """お正月の 🌸 は、最左のサイコロだけに付く（全部に付けると見づらい）。色の玉の飾りは、今までどおり全部に付く。"""
+    """季節の飾り（dice_mark_once）は、最左のサイコロだけに付く（全部に付けると見づらい）。色の玉の飾りは、今までどおり全部に付く。"""
     from cogs.casino.texts import DICE_FACES, skin_dice_text
 
     new_year = must(skins.skin_for({}, "チンチロ", NEW_YEAR))

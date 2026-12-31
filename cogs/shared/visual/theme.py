@@ -229,23 +229,7 @@ _SKIN_PALETTES: dict[str, Palette] = {
 }
 
 # 季節演出（catalogs/skins.yaml の seasons）の色。item_id の先頭で引く（5ゲームで同じ色を使う）
-_SEASON_PALETTES: dict[str, Palette] = {
-    "season_newyear_": Palette(  # 紅白と金
-        bg_center=(142, 26, 34),
-        bg_edge=(44, 8, 14),
-        panel_fill=(46, 12, 16, 230),
-        panel_alt=(70, 18, 24, 212),
-        gold_light=(255, 246, 214),
-        gold=(236, 192, 88),
-        gold_dark=(158, 104, 24),
-        accent=(255, 236, 226),
-        danger=(255, 112, 104),
-        success=(120, 224, 150),
-        text=(255, 250, 242),
-        muted=(232, 200, 188),
-        border=(236, 192, 88, 215),
-    ),
-}
+_SEASON_PALETTES: dict[str, Palette] = {}
 
 
 def skin_id_of(skin: object) -> str | None:

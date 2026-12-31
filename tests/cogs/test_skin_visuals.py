@@ -47,6 +47,12 @@ def test_every_skin_changes_the_picture_of_its_games(skin):
         assert RENDER[game](skin) != RENDER[game](None), game
 
 
+@pytest.mark.parametrize("game", RENDER)
+def test_every_game_picture_can_show_a_skin(game):
+    """専用のスキンを売っていないゲーム（ブラックジャックなど）も、季節演出で変わるように、描画は受け取れる。"""
+    assert RENDER[game](skins.SKINS["skin_vip"]) != RENDER[game](None)
+
+
 def test_the_chinchiro_table_picture_follows_the_skin():
     assert render_chinchiro_table(100, [], skin=skins.SKINS["skin_kuro"]) != render_chinchiro_table(100, [])
 
