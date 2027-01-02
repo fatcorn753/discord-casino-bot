@@ -174,9 +174,12 @@ def render_manhunt_board(
             img.alpha_composite(sp, (bx, 28))
     draw.text((628, 43), "残弾", font=sans(13, bold=True), fill=p.gold_light, anchor="rm")
 
-    # 潜伏者のバーストノルマ
-    q_txt = f"ノルマ {game.hider_bursts}/{rules.HIDER_BURST_QUOTA}"
-    q_bg = (146, 26, 40, 232) if game.hider_bursts >= rules.HIDER_BURST_QUOTA else (28, 32, 44, 226)
+    # 裏ノルマの回数は、潜伏者がバーストした部屋にいたことの手がかりになる。公開の盤面には達成かどうかだけを出す
+    if hider_unit is not None:
+        q_txt = f"ノルマ {game.hider_bursts}/{rules.HIDER_BURST_QUOTA}"
+    else:
+        q_txt = "ノルマ達成" if game.quota_achieved else "ノルマ未達"
+    q_bg = (146, 26, 40, 232) if game.quota_achieved else (28, 32, 44, 226)
     draw_pill(
         draw, 720, 29, q_txt, sans(13, bold=True), bg=q_bg, fg=p.gold_light, outline=(*p.gold, 180), pad_x=14, pad_y=4
     )

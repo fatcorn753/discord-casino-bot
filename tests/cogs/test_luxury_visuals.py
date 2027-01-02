@@ -706,6 +706,7 @@ def test_manhunt_is_still_and_no_leak() -> None:
     g1 = manhunt.ManhuntGame(random.Random(5))
     g2 = manhunt.ManhuntGame(random.Random(5))
     g2.hider_unit = next(u for u in manhunt.UNIT_IDS if u != g1.hider_unit)
+    g2.hider_bursts = 1  # 未達成のうちは、裏ノルマの回数も公開の盤面に出さない
     p1 = render_manhunt_board(g1, bet=1_000, hider_unit=None)
     p2 = render_manhunt_board(g2, bet=1_000, hider_unit=None)
     _assert_valid_webp(p1, (800, 450), max_bytes=120_000)
