@@ -70,27 +70,6 @@ def _name_of(uid: int, host_ctx: GameContext, guest_ctx: GameContext | None) -> 
     return f"<@{uid}>"
 
 
-def _hand_text(rnd: ECardRound, uid: int) -> str:
-    trump_icon = "👑" if uid == rnd.emperor_uid else "⛓️"
-    trump_part = f"{trump_icon}×1" if rnd.has_trump(uid) else f"{trump_icon}×0"
-    return f"{trump_part} / 👤×{rnd.citizens_left(uid)}"
-
-
-def _history_lines(rnd: ECardRound) -> str:
-    if not rnd.history:
-        return "（まだカードは伏せられていません）"
-    lines: list[str] = []
-    for turn, emp_c, slv_c, outcome in rnd.history:
-        if outcome == "draw":
-            mark = "引き分け"
-        elif outcome == SIDE_EMPEROR:
-            mark = "👑 皇帝側 勝利！"
-        else:
-            mark = "⛓️ 奴隷側 下剋上！"
-        lines.append(f"T{turn}: {CARD_LABEL[emp_c]} vs {CARD_LABEL[slv_c]} → **{mark}**")
-    return "\n".join(lines)
-
-
 def _lobby_embed(ctx: GameContext, side: str) -> discord.Embed:
     ai_ok = ctx.bet <= AI_MAX_BET
     mult = SLAVE_MULT if side == SIDE_SLAVE else EMPEROR_MULT
@@ -111,15 +90,6 @@ def _lobby_embed(ctx: GameContext, side: str) -> discord.Embed:
     emb = ui.embed(game_title("🃏 Eカード — 対戦相手を募集中", ctx), desc, ui.GOLD)
     emb.set_footer(text=f"受付は {LOBBY_SECONDS}秒間 ｜ 皇帝 ＞ 市民 ＞ 奴隷 ＞ 皇帝")
     return emb
-
-
-def _player_status(rnd: ECardRound, uid: int) -> str:
-    order = "先攻" if uid == rnd.first_uid else "後攻"
-    if uid in rnd.picks:
-        return f"🃏 伏せ済み（{order}）"
-    if uid == rnd.expected_uid:
-        return f"⏳ **伏せる番（{order}）**"
-    return f"🕒 待機中（{order}）"
 
 
 def _ecard_image(
@@ -171,8 +141,6 @@ def _board_embed(
     last_round_banner: str = "",
 ) -> discord.Embed:
     rnd = match.current
-    emp_name = _name_of(rnd.emperor_uid, host_ctx, guest_ctx)
-    slv_name = _name_of(rnd.slave_uid, host_ctx, guest_ctx)
     first_name = _name_of(rnd.first_uid, host_ctx, guest_ctx)
     second_name = _name_of(rnd.second_uid, host_ctx, guest_ctx)
 
@@ -187,22 +155,13 @@ def _board_embed(
     if match.vs_ai and quote:
         parts.append(f"*{quote}*")
 
-    emp_status = _player_status(rnd, rnd.emperor_uid)
-    slv_status = _player_status(rnd, rnd.slave_uid)
-
-    parts.append(
-        f"\n**ターン {rnd.turn} / 5**（先攻: {first_name} → 後攻: {second_name}）\n"
-        f"👑 皇帝側: **{emp_name}**（残: {_hand_text(rnd, rnd.emperor_uid)}）— {emp_status}\n"
-        f"⛓️ 奴隷側: **{slv_name}**（残: {_hand_text(rnd, rnd.slave_uid)}）— {slv_status}"
-    )
-    if rnd.slave_uid != TONEGAWA_UID:
-        watch_line = (
-            "⌚ 利根川の時計: **使用済み**" + (f"（勝利倍率 ×{SLAVE_WATCH_MULT:g}）" if match.vs_ai else "")
-            if rnd.watch_used
-            else "⌚ 利根川の時計: **残り1回**（皇帝が先に伏せた1T・3Tに覗き見可）"
-        )
-        parts.append(watch_line)
-    parts.append(f"\n**これまでの盤面**\n{_history_lines(rnd)}")
+    parts.append(f"\n**ターン {rnd.turn} / 5**（先攻: {first_name} → 後攻: {second_name}）")
+    if rnd.expected_uid is not None:
+        parts.append(f"⏳ **{_name_of(rnd.expected_uid, host_ctx, guest_ctx)}** が伏せる番")
+    if rnd.slave_uid != TONEGAWA_UID and not rnd.watch_used:
+        parts.append("⌚ 利根川の時計は、皇帝が先に伏せた1T・3Tに使えます")
+    elif rnd.watch_used and match.vs_ai:
+        parts.append(f"⌚ 時計を使ったので、勝利倍率は **×{SLAVE_WATCH_MULT:g}** です")
     if not match.vs_ai and match.round_results:
         parts.append("\n**対戦スコア**\n" + "\n".join(match.round_results))
 
@@ -217,28 +176,15 @@ def _tension_embed(
     guest_ctx: GameContext | None,
     match: ECardMatch,
     stage_text: str,
-    *,
-    both_locked: bool,
 ) -> discord.Embed:
     """カードオープン前の緊張（タメ）を演出する盤面。"""
     rnd = match.current
-    emp_name = _name_of(rnd.emperor_uid, host_ctx, guest_ctx)
-    slv_name = _name_of(rnd.slave_uid, host_ctx, guest_ctx)
-    emp_st = "🃏 伏せ済み" if both_locked or rnd.emperor_uid in rnd.picks else "🤔 思考中…"
-    slv_st = "🃏 伏せ済み" if both_locked or rnd.slave_uid in rnd.picks else "🤔 思考中…"
     header = (
         f"🕴️ **利根川AI戦**（賭け金: **{ui.pelica(host_ctx.bet)}**）"
         if match.vs_ai
         else f"⚔️ **第{match.round_num}戦 / 全2戦**（賭け金: 各 **{ui.pelica(host_ctx.bet)}**）"
     )
-    desc = (
-        f"{header}\n\n"
-        f"**ターン {rnd.turn} / 5**\n"
-        f"👑 皇帝側: **{emp_name}**（残: {_hand_text(rnd, rnd.emperor_uid)}）— {emp_st}\n"
-        f"⛓️ 奴隷側: **{slv_name}**（残: {_hand_text(rnd, rnd.slave_uid)}）— {slv_st}\n\n"
-        f"### {stage_text}\n"
-        f"\n**これまでの盤面**\n{_history_lines(rnd)}"
-    )
+    desc = f"{header}\n\n**ターン {rnd.turn} / 5**\n### {stage_text}"
     emb = ui.embed(game_title("🃏 Eカード", host_ctx), desc, ui.GOLD)
     emb.set_footer(text="ざわ…… ざわ……")
     return emb
@@ -251,10 +197,9 @@ def _ai_result_embed(
     net: int,
     quote: str,
 ) -> discord.Embed:
-    rnd = match.current
     won = match.winner_uid == host_ctx.user_id
     headline = "🎉 **勝利！！** 利根川を打ち破った！" if won else "💀 **敗北…** 帝愛の壁は厚い…"
-    extra = f"{headline}\n*{quote}*\n\n**最終盤面**\n{_history_lines(rnd)}\n"
+    extra = f"{headline}\n*{quote}*\n"
     body = result_lines(host_ctx, payout, net, extra=extra)
     color = result_color(host_ctx, net, ui.OK if won else ui.ERROR)
     return ui.embed(game_title("🃏 Eカード（決着）", host_ctx), body, color)
@@ -277,12 +222,10 @@ def _pvp_result_embed(
         title_line = f"🏆 **{win_name} の完全勝利（2勝0敗）！**\n獲得: **{ui.pelica(payout)}**（純損益 **{signed(net)}ペリカ** / 場代{int(PVP_RAKE * 100)}%）"
         color = ui.OK
     rounds_text = "\n".join(f"・{line}" for line in match.round_results)
-    final_board = _history_lines(match.current)
     desc = (
         f"{title_line}\n\n"
         f"**対戦カード**: {host_name} vs {guest_name}（各 {ui.pelica(host_ctx.bet)}）\n"
-        f"**試合経過**\n{rounds_text}\n\n"
-        f"**第2戦 盤面**\n{final_board}"
+        f"**試合経過**\n{rounds_text}"
     )
     return ui.embed("🃏 Eカード（対人戦 決着）", desc, color)
 
@@ -432,7 +375,6 @@ class ECardGameView(discord.ui.View):
                 self.guest_ctx,
                 self.match,
                 "ざわ…ざわ… 利根川がじっとこちらを見つめている……",
-                both_locked=False,
             )
             ef1 = self._board_file(
                 emb,
@@ -459,7 +401,6 @@ class ECardGameView(discord.ui.View):
                     self.guest_ctx,
                     self.match,
                     "🃏 両者セット完了……！ オープンっ……！！",
-                    both_locked=True,
                 ),
                 "ecard_table.webp",
             )
@@ -470,7 +411,6 @@ class ECardGameView(discord.ui.View):
                 self.guest_ctx,
                 self.match,
                 "🃏 両者セット完了……！ ざわ…ざわ… オープンっ……！！",
-                both_locked=True,
             )
             ef = self._board_file(
                 emb,
@@ -572,7 +512,7 @@ class ECardGameView(discord.ui.View):
 
             emb_r1 = ui.embed(
                 game_title("🃏 Eカード（第1戦 決着）", self.host_ctx),
-                f"### {banner}\n\n**第1戦 盤面**\n{_history_lines(rnd)}\n\n*陣営を交代して第2戦を開始します……*",
+                f"### {banner}\n\n*陣営を交代して第2戦を開始します……*",
                 ui.GOLD,
             )
             ef_r1 = self._board_file(

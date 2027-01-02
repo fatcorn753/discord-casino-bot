@@ -146,7 +146,7 @@ def _two_player_table(turn_seconds: float = 30.0) -> engine.PokerTable:
     return table
 
 
-def test_all_in_opens_the_board_street_by_street_without_the_result():
+def test_all_in_opens_the_board_street_by_street_without_the_result(monkeypatch):
     """プリフロップのオールインでも、場札を 0 → 3 → 4 枚と開いてから結果へ進む。途中のコマに、残りの札や勝者を出さない。"""
     from cogs.casino import poker_ui
 
@@ -161,12 +161,14 @@ def test_all_in_opens_the_board_street_by_street_without_the_result():
             assert await table.act(uid, "all_in" if table.hand.current_bet <= 100 else "check_call") is None
         assert table.phase == engine.FINISHED and table.hand.runout_from == 0
         texts = [e.description or "" for e in poker_ui.runout_embeds(table)]
-        assert [t.count("🂠") for t in texts] == [5, 2, 1]
-        assert rules.card_text(table.hand.board[4]) not in "".join(t.split("💰")[0] for t in texts)
+        assert len(texts) == 3  # 札は絵に出す（5枚目を漏らさないことは test_luxury_visuals で確かめる）
         assert not any("👑" in t or "勝利" in t for t in texts)
         # 手札パネルの額は、勝ち分を足したあとの額
+        drawn: list[int] = []
+        monkeypatch.setattr(poker_ui, "render_poker_hand", lambda *_a, stack, **_k: drawn.append(stack) or b"")
         for uid in (1, 2):
-            assert f"{table.stacks[uid]:,}ペリカ" in (poker_ui.hand_embed(table, uid).description or "")
+            poker_ui.hand_embed_and_bytes(table, uid)
+        assert drawn == [table.stacks[1], table.stacks[2]]
 
     asyncio.run(_run())
 

@@ -26,7 +26,7 @@ GRID = ("🍒", "🍋", "🍇", "🔔", "💎", "7️⃣", "🍒", "🍋", "🍇
 
 RENDER: dict[str, Callable[[Any], bytes]] = {
     "チンチロ": lambda s: render_chinchiro_solo([], [], 100, active_dice=(1, 2, 3), skin=s),
-    "パチンコ": lambda s: render_pachinko_cabinet(stage="launch", bet=100, skin=s),
+    "パチンコ": lambda s: render_pachinko_cabinet(bet=100, skin=s),
     "ブラックジャック": lambda s: render_blackjack_table([("A", "♠")], [("9", "♥")], 100, skin=s),
     "スロット": lambda s: render_slot_machine(GRID, skin=s, bet=100),
     "ルーレット": lambda s: render_roulette_wheel("赤", 100, result=1, skin=s),

@@ -87,14 +87,11 @@ class BlackjackView(GameOwnerView):
 
     def embed(self) -> discord.Embed:
         g = self.game
-        hole = f"{rules.hand_text(g.dealer[:1])} `？`"
         start = [self.ctx.skin.start_line] if self.ctx.skin and len(g.player) == 2 else []  # 最初の表示の地の文
         body = "\n".join(
             [
                 *start,
                 f"賭け金: **{ui.pelica(self.ctx.bet)}**",
-                f"\n**ディーラー**  {hole}",
-                f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）",
             ]
         )
         if len(g.player) == 2:
@@ -106,13 +103,8 @@ class BlackjackView(GameOwnerView):
         g = self.game
         if rules.value(g.player) > 21:  # バーストは、その場で決着
             return []
-        mine = f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）"
-        hands = [f"{rules.hand_text(g.dealer[:1])} `？`　伏せ札をめくる…"]
-        hands += [
-            f"{rules.hand_text(g.dealer[:n])}（**{rules.value(g.dealer[:n])}**）　もう1枚引く…"
-            for n in range(2, len(g.dealer))
-        ]
-        return [ui.embed(game_title(TITLE, self.ctx), f"**ディーラー**  {hand}\n{mine}", ui.DARK) for hand in hands]
+        notes = ["伏せ札をめくる…", *["もう1枚引く…"] * (len(g.dealer) - 2)]
+        return [ui.embed(game_title(TITLE, self.ctx), note, ui.DARK) for note in notes]
 
     def dealer_frame_payloads(self, *, keep_first: bool = False) -> list[tuple[discord.Embed, discord.File | None]]:
         """ディーラーの番のコマに、結果を漏らさない進行画像（伏せ札・途中ドローのみ）を添えて返す。
@@ -192,10 +184,7 @@ class BlackjackView(GameOwnerView):
             [
                 *(["⏱️ 操作がなかったので、スタンドにしました。"] if self._timed_out else []),
                 *banner,
-                f"**ディーラー**  {rules.hand_text(g.dealer)}（**{rules.value(g.dealer)}**）",
-                f"**あなた**  {rules.hand_text(g.player)}（**{rules.value(g.player)}**）"
-                + ("　ダブルダウン" if g.doubled else ""),
-                f"\n**{text}**",
+                f"**{text}**",
                 result_lines(self.ctx, payout, net, flair(res, g)),
             ]
         )

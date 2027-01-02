@@ -670,7 +670,7 @@ def test_push_button_shows_the_pushed_frame_and_the_wait_ends_on_its_own(monkeyp
         await view.push.callback(as_interaction(it))
         assert await view.wait_press(0.01) is True
         assert edits == [{"embed": pushed, "view": None}]
-        assert pushed.image.url == "attachment://pachinko.webp"
+        assert pushed.image.url is None  # 絵は結果の1枚だけ。押したコマは文字だけ
         idle = play_pa.PushView(1, None)
         assert await idle.wait_press(0.01) is False
 

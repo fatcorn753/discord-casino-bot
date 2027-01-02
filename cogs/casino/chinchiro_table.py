@@ -194,30 +194,7 @@ async def _say(interaction: discord.Interaction, text: str) -> None:
 
 
 def _table_bytes(table: ChinchiroTable) -> bytes | None:
-    if table.phase == engine.ROLLING:
-        leaders = set(table.leaders)
-        seats_payload = [
-            {
-                "name": table.name_of(uid),
-                "dice": table.rolls[uid][-1][0] if table.rolls.get(uid) else None,
-                "hand_name": table.rolls[uid][-1][1].name if table.rolls.get(uid) else "順番待ち",
-                "best": uid in leaders,
-                "net": None,
-            }
-            for uid in table.order
-        ]
-        last_dice = None
-        if table.last_thrown is not None:
-            l_uid = table.last_thrown[0]
-            if table.rolls.get(l_uid):
-                last_dice = table.rolls[l_uid][-1][0]
-        return render_chinchiro_table(
-            table.bet,
-            seats_payload,
-            last_dice=last_dice,
-            headline="サイコロ勝負中",
-            skin=table.skin,
-        )
+    """決着の絵。振っている間は文字だけで進める（1振りごとに差し替えると、そのたびにぼやけるため）。"""
     if table.phase == engine.DONE and table.results:
         seats_payload = [
             {

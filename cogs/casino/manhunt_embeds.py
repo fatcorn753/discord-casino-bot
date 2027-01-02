@@ -45,32 +45,6 @@ def _guard_clock_text(match: ManhuntMatch, game: rules.ManhuntGame) -> str:
     return f"⏱️ 黒服残時間: **{int(match.live_guard_clock())}秒**（停止中）"
 
 
-def _board_block(game: rules.ManhuntGame, *, dir_map: dict[str, str] | None = None) -> str:
-    """等幅コードブロックで4部屋表を整形する（全角2桁・半角1桁で列幅固定、可変幅絵文字不使用。#436）。"""
-    latest = game.latest_turn()
-    summary_by_id = {s.room_id: s for s in latest.summaries} if latest and latest.turn == game.turn else {}
-    header = "方向  部屋  報  定員  状態" if dir_map else "部屋  報  定員  状態"
-    rows = [header]
-    occ_lines: list[str] = []
-    for rid in rules.ROOM_IDS:
-        room = game.rooms[rid]
-        sr = short_room(rid)
-        mod = "+" if room.capacity_mod > 0 else ("-" if room.capacity_mod < 0 else " ")
-        summary = summary_by_id.get(rid)
-        if summary is not None:
-            units = summary.units
-            state = "バースト" if summary.burst else (f"生存 {summary.reward_per_unit:.2f}" if units else "空室")
-        else:
-            units = tuple(uid for uid in game.alive_units() if game.positions[uid] == rid)
-            state = "待機"
-        dir_col = f"{dir_map.get(rid, '    ')}  " if dir_map else ""
-        rows.append(f"{dir_col}{sr}    {room.reward}   {len(units)}/{room.capacity}{mod}  {state}")
-        members = ", ".join(units) if units else "無人"
-        prefix = "👉 " if dir_map and rid in dir_map else ""
-        occ_lines.append(f"{prefix}**{sr}** `{members}`")
-    return "```\n" + "\n".join(rows) + "\n```\n" + "\n".join(occ_lines)
-
-
 def _fmt_move(move: rules.MoveLog) -> str:
     src, dst = short_room(move.src), short_room(move.dst)
     if move.src != move.dst:
@@ -216,19 +190,13 @@ def public_embed(match: ManhuntMatch) -> discord.Embed:
     )
     desc = (
         f"🕶️ 黒服: **{guard_name}**　vs　🎭 潜伏者: **{hider_name}**\n"
-        f"ターン: **{game.turn}/{rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（**{ui.pelica(match.current_stake)}**）\n"
-        f"{clock_text}　｜　🔫 残弾: **{game.bullets}/{rules.BULLETS}**（1T最大{rules.MAX_SHOTS_PER_TURN}発）\n"
+        f"賭け額: **{ui.pelica(match.current_stake)}**　｜　{clock_text}　｜　🔫 1T最大{rules.MAX_SHOTS_PER_TURN}発\n"
         f"{quota_text}{guard_raise_note}{pending_note}\n"
         f"状態: {_phase_label(game)}{_deadline_tag(match, skip_in_guard=True)}\n"
     )
     if match.status_line:
         desc += f"\n> {match.status_line}"
     embed = ui.embed(_title(match), desc, ui.DARK)
-    embed.add_field(
-        name="🏠 4部屋の状況（環状: R1↔R2↔R3↔R4↔R1）",
-        value=_board_block(game),
-        inline=False,
-    )
     embed.add_field(name="📜 直近の移動ログ", value="\n".join(_recent_move_lines(game)), inline=False)
     shots = _shot_lines(game)
     if shots:
@@ -259,8 +227,7 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
     desc = (
         f"あなたの正体: **`{game.hider_unit}`**（現在地 `{short_room(cur)}`）\n"
         f"裏ノルマ進捗: **{game.hider_bursts}/{rules.HIDER_BURST_QUOTA}**（{quota_status}）　｜　💎 報酬: **{game.hider_reward_score:.2f}pt**（戦利品 {loot_pct}%/{max_pct}%）\n"
-        f"ターン: **{game.turn}/{rules.MAX_TURNS}**　｜　倍率: **{game.bet_rate}倍**（**{ui.pelica(match.current_stake)}**）\n"
-        f"{clock_text}　｜　残弾: **{game.bullets}/{rules.BULLETS}**"
+        f"賭け額: **{ui.pelica(match.current_stake)}**　｜　{clock_text}"
         f"{reserve_note}\n"
         f"フェーズ: {_phase_label(game)}{_deadline_tag(match, skip_in_guard=True)}"
     )
@@ -276,15 +243,10 @@ def hider_embed(match: ManhuntMatch) -> discord.Embed:
             value="\n".join(_next_rooms_lines(game, dir_map=dir_map)),
             inline=False,
         )
-        embed.add_field(
-            name="🏠 今ターンの結果",
-            value=_board_block(game),
-            inline=False,
-        )
     else:
         embed.add_field(
-            name="🧭 盤面と移動候補（[左]/[留]/[右] が移動可能）",
-            value=_board_block(game, dir_map=dir_map),
+            name="🧭 移動できる部屋",
+            value="　".join(f"{tag} **{short_room(rid)}**" for rid, tag in dir_map.items()),
             inline=False,
         )
     return embed

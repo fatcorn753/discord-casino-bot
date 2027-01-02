@@ -94,49 +94,27 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
             + (f"\n{ctx.skin.start_line}" if ctx.skin else ""),
             ui.DARK,
         )
-        start_file = ui.attach_embed_image(
-            start_emb,
-            await ui.render_off_loop(render_chinchiro_solo, [], [], bet, skin=ctx.skin, rolling=True, animated=True),
-            "chinchiro.webp",
-        )
-        await ui.send_response_with_file(interaction, embed=start_emb, file=start_file)
+        await interaction.response.send_message(embed=start_emb)
     except Exception:
         ctx.abort()
         raise
     try:
         shown = []
-        for idx, (dice, hand) in enumerate(dealer_rolls):
+        for dice, hand in dealer_rolls:
             await asyncio.sleep(STEP)
-            roll_emb = ui.keep_embed_image(
-                ui.embed(
-                    game_title(TITLE, ctx),
-                    ((_rolls_text(shown, "親", ctx.skin) + "\n\n") if shown else "") + _rolling_text(ctx.skin),
-                    ui.DARK,
-                ),
-                "chinchiro.webp",
+            roll_emb = ui.embed(
+                game_title(TITLE, ctx),
+                ((_rolls_text(shown, "親", ctx.skin) + "\n\n") if shown else "") + _rolling_text(ctx.skin),
+                ui.DARK,
             )
             await interaction.edit_original_response(embed=roll_emb)
             await asyncio.sleep(STEP)
             shown.append((dice, hand))
             land_emb = ui.embed(game_title(TITLE, ctx), _rolls_text(shown, "親", ctx.skin), ui.DARK)
-            if idx < len(dealer_rolls) - 1:
-                await ui.edit_original_with_file(
-                    interaction,
-                    embed=ui.keep_embed_image(land_emb, "chinchiro.webp"),
-                    file=None,
-                    keep_attachment=True,
-                )
-            else:
-                land_file = ui.attach_embed_image(
-                    land_emb,
-                    render_chinchiro_solo(shown, [], bet, skin=ctx.skin),
-                    "chinchiro.webp",
-                )
-                await ui.edit_original_with_file(interaction, embed=land_emb, file=land_file)
+            await interaction.edit_original_response(embed=land_emb)
         view = ChinchiroView(ctx, interaction, dealer_rolls)
         await asyncio.sleep(STEP)
-        turn_emb = ui.keep_embed_image(view.embed(), "chinchiro.webp")
-        await ui.edit_original_with_file(interaction, embed=turn_emb, view=view, file=None, keep_attachment=True)
+        await interaction.edit_original_response(embed=view.embed(), view=view)
     except discord.HTTPException as exc:
         if not is_display_lost(exc):
             ctx.abort()
@@ -164,16 +142,6 @@ class ChinchiroView(GameOwnerView):
         self._final_png: bytes | None = None
 
     # --------------------------- 表示 --------------------------- #
-    def play_payload(self, rolling: bool = False) -> tuple[discord.Embed, discord.File | None]:
-        emb = self.embed(rolling=rolling)
-        png = render_chinchiro_solo(
-            self.dealer_rolls,
-            self.player_rolls,
-            self.ctx.bet,
-            skin=self.ctx.skin,
-        )
-        return emb, ui.attach_embed_image(emb, png, "chinchiro.webp")
-
     def final_payload(self) -> tuple[discord.Embed, discord.File | None]:
         emb = self.final_embed()
         return emb, ui.attach_embed_image(emb, self._final_png, "chinchiro.webp")
@@ -292,7 +260,7 @@ class ChinchiroView(GameOwnerView):
         try:
             dice = rules.roll_dice(RNG)
             hand = rules.classify(dice)
-            roll_emb = ui.keep_embed_image(self.embed(rolling=True), "chinchiro.webp")
+            roll_emb = self.embed(rolling=True)
             await ui.safe_edit_message(interaction, embed=roll_emb, view=None)
             await asyncio.sleep(STEP)
             if self.ctx.done:  # 振っている間に時間切れで精算された
@@ -305,13 +273,7 @@ class ChinchiroView(GameOwnerView):
                 )
             self.player_rolls.append((dice, hand))
             if hand.kind == rules.MENASHI and len(self.player_rolls) < rules.MAX_ROLLS:
-                emb, cfile = self.play_payload()
-                await ui.safe_edit_message(
-                    interaction,
-                    embed=emb,
-                    view=self,
-                    attachments=[cfile] if cfile is not None else discord.utils.MISSING,
-                )
+                await ui.safe_edit_message(interaction, embed=self.embed(), view=self)
             else:
                 self.stop()
                 emb, cfile = self.final_payload()
