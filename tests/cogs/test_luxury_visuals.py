@@ -3,6 +3,7 @@
 import asyncio
 import io
 import random
+import threading
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -528,3 +529,203 @@ def test_ui_keep_embed_image_sets_attachment_url() -> None:
     out = ui.keep_embed_image(emb, "sample.webp")
     assert out is emb
     assert emb.image.url == "attachment://sample.webp"
+
+
+def test_slot_animated_spin_and_no_mid_reupload(monkeypatch) -> None:
+    """スロット回転時は 12 コマの Animated WebP を返し、play_slot 途中コマは再送しない。"""
+    grid = ("7️⃣", "7️⃣", "7️⃣", "🍒", "🍋", "🍇", "🔔", "💎", "🍒")
+    data = render_slot_machine(grid, stopped_cols=0, bet=1_000, animated=True)
+    _assert_valid_webp(data, (800, 450), max_bytes=180_000)
+    assert getattr(Image.open(io.BytesIO(data)), "n_frames", 1) == 12
+
+    monkeypatch.setattr(simple, "STEP", 0)
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    shots: list[tuple[discord.Embed, bool]] = []
+    asyncio.run(simple.play_slot(_recording_interaction(shots), deps, 100))
+    assert len(shots) == 4
+    assert all(emb.image.url == "attachment://slot.webp" for emb, _ in shots)
+    assert [touched for _, touched in shots] == [True, False, False, True]
+
+
+def test_pachinko_animated_launch_and_push() -> None:
+    """沼パチンコは launch (12 コマ) と push (10 コマ) で軽量 Animated WebP を返す。"""
+    launch = render_pachinko_cabinet(stage="launch", bet=500, sets=1, animated=True)
+    _assert_valid_webp(launch, (800, 450), max_bytes=180_000)
+    assert getattr(Image.open(io.BytesIO(launch)), "n_frames", 1) == 12
+
+    push = render_pachinko_cabinet(stage="push", bet=500, sets=1, animated=True)
+    _assert_valid_webp(push, (800, 450), max_bytes=160_000)
+    assert getattr(Image.open(io.BytesIO(push)), "n_frames", 1) == 10
+
+
+def test_chinchiro_animated_roll_and_dealer_no_mid_reupload(monkeypatch) -> None:
+    """チンチロのソロは rolling+animated で 12 コマ WebP を返し（毎手番送り直す卓は静止画）、親の中間振り直しは再送しない。"""
+    solo = render_chinchiro_solo([], [], 500, rolling=True, animated=True)
+    _assert_valid_webp(solo, (800, 433), max_bytes=180_000)
+    assert getattr(Image.open(io.BytesIO(solo)), "n_frames", 1) == 12
+
+    table = render_chinchiro_table(
+        1_000,
+        [{"name": "A", "dice": None, "hand_name": "順番待ち", "best": False, "net": None}],
+        last_dice=None,
+    )
+    _assert_valid_webp(table, (800, 467), max_bytes=180_000)
+    assert getattr(Image.open(io.BytesIO(table)), "n_frames", 1) == 1
+
+    monkeypatch.setattr(chinchiro, "STEP", 0)
+    monkeypatch.setattr(
+        ch,
+        "play_hand",
+        lambda _rng: [((1, 2, 4), ch.classify((1, 2, 4))), ((4, 5, 6), ch.classify((4, 5, 6)))],
+    )
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    shots: list[tuple[discord.Embed, bool]] = []
+    asyncio.run(chinchiro.play_chinchiro(_recording_interaction(shots), deps, 100))
+    # start(True) -> roll1(False) -> land1中間(False) -> roll2(False) -> land2確定(True) -> turn(False)
+    assert [touched for _, touched in shots] == [True, False, False, False, True, False]
+    assert all(emb.image.url == "attachment://chinchiro.webp" for emb, _ in shots)
+
+
+@pytest.mark.parametrize(
+    ("module", "render", "play"),
+    [
+        (simple, "render_slot_machine", lambda it, deps: simple.play_slot(it, deps, 100)),
+        (simple, "render_roulette_wheel", lambda it, deps: simple.play_roulette(it, deps, 100, "red")),
+        (pachinko, "render_pachinko_cabinet", lambda it, deps: pachinko.play_pachinko(it, deps, 100)),
+        (chinchiro, "render_chinchiro_solo", lambda it, deps: chinchiro.play_chinchiro(it, deps, 100)),
+    ],
+)
+def test_multi_frame_render_does_not_block_event_loop(monkeypatch, module, render, play) -> None:
+    """複数コマの描画は別スレッドで行う（数百 ms かかり、そのまま呼ぶと全員の操作が止まる）。"""
+    on_main: list[bool] = []
+    original = getattr(module, render)
+
+    def spy(*args, **kw):
+        if kw.get("animated"):
+            on_main.append(threading.current_thread() is threading.main_thread())
+        return original(*args, **kw)
+
+    monkeypatch.setattr(module, render, spy)
+    monkeypatch.setattr(module, "STEP", 0)
+    monkeypatch.setattr(pachinko, "PUSH_SECONDS", 0)
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    asyncio.run(play(_recording_interaction([]), deps))
+    assert on_main and not any(on_main)
+
+
+def test_ecard_animated_tense_and_upset_render() -> None:
+    """Eカードは未公開緊張状態で 10 コマ脈動 WebP を返し、下剋上公開時も正常描画される。"""
+    tense = render_ecard_table(
+        header="利根川AI戦",
+        turn=1,
+        emperor_name="利根川",
+        slave_name="カイジ",
+        emp_has_trump=True,
+        emp_citizens=4,
+        slv_has_trump=True,
+        slv_citizens=4,
+        emp_status="伏せ済み",
+        slv_status="伏せ済み",
+        history=[],
+        emp_locked=True,
+        slv_locked=True,
+        banner="ざわ…ざわ…",
+        animated=True,
+    )
+    _assert_valid_webp(tense, (800, 450), max_bytes=160_000)
+    assert getattr(Image.open(io.BytesIO(tense)), "n_frames", 1) == 10
+
+    upset = render_ecard_table(
+        header="対人戦",
+        turn=2,
+        emperor_name="A",
+        slave_name="B",
+        emp_has_trump=False,
+        emp_citizens=3,
+        slv_has_trump=False,
+        slv_citizens=3,
+        emp_status="公開",
+        slv_status="公開",
+        history=[(2, ecard.EMPEROR, ecard.SLAVE, ecard.SIDE_SLAVE)],
+        emp_card=ecard.EMPEROR,
+        slv_card=ecard.SLAVE,
+        banner="奴隷・下剋上！",
+    )
+    _assert_valid_webp(upset, (800, 450))
+
+
+def test_blackjack_win_is_still_and_hidden_dealer_value() -> None:
+    """BJ の結果は止まった 1 枚で、伏せ札時は 1 枚目のみ基準の非漏洩表示になる。"""
+    win = render_blackjack_table(
+        [("K", "♣"), ("8", "♦")],
+        [("A", "♠"), ("Q", "♥")],
+        2_000,
+        reveal_dealer=True,
+        doubled=True,
+        outcome="blackjack",
+        net=3_000,
+    )
+    _assert_valid_webp(win, (800, 450), max_bytes=120_000)
+    assert getattr(Image.open(io.BytesIO(win)), "n_frames", 1) == 1
+
+    # 伏せ札（2 枚目）が変わっても画像は同一（結果非漏洩）
+    h1 = render_blackjack_table([("A", "♠"), ("9", "♥")], [("10", "♦"), ("8", "♣")], 1_000, reveal_dealer=False)
+    h2 = render_blackjack_table([("A", "♠"), ("2", "♣")], [("10", "♦"), ("8", "♣")], 1_000, reveal_dealer=False)
+    assert h1 == h2
+
+
+def test_kurofuda_gekokujo_is_still_and_no_leak() -> None:
+    """黒札は債務者 1 枚以上でも毎手番送り直すので静止画で、非公開手札・再起札を漏らさない。"""
+    names = {1: "アリス", 2: "ボブ"}
+    g1 = kf.KurofudaGame([1, 2], names=names, rng=random.Random(7))
+    g2 = kf.KurofudaGame([1, 2], names=names, rng=random.Random(7))
+    g1.discards[1] = [1]
+    g2.discards[1] = [1]
+    g1.hands[1], g2.hands[1] = [2], [10]
+    g1.hands[2], g2.hands[2] = [3], [9]
+    g1.comeback, g2.comeback = 4, 8
+    b1 = render_kurofuda_board(g1, names, 500)
+    b2 = render_kurofuda_board(g2, names, 500)
+    _assert_valid_webp(b1, (800, 467), max_bytes=160_000)
+    assert getattr(Image.open(io.BytesIO(b1)), "n_frames", 1) == 1
+    assert b1 == b2
+
+    hand = render_kurofuda_hand(g1, names, 1, 500)
+    _assert_valid_webp(hand, (800, 409), max_bytes=160_000)
+    assert getattr(Image.open(io.BytesIO(hand)), "n_frames", 1) == 1
+
+
+def test_manhunt_is_still_and_no_leak() -> None:
+    """黒服狙撃は毎ターン送り直すので静止画で、公開盤面は潜伏者を漏らさない。"""
+    g1 = manhunt.ManhuntGame(random.Random(5))
+    g2 = manhunt.ManhuntGame(random.Random(5))
+    g2.hider_unit = next(u for u in manhunt.UNIT_IDS if u != g1.hider_unit)
+    p1 = render_manhunt_board(g1, bet=1_000, hider_unit=None)
+    p2 = render_manhunt_board(g2, bet=1_000, hider_unit=None)
+    _assert_valid_webp(p1, (800, 450), max_bytes=120_000)
+    assert getattr(Image.open(io.BytesIO(p1)), "n_frames", 1) == 1
+    assert p1 == p2
+
+
+def test_activity_and_attachment_theme_and_dice_consistency() -> None:
+    """Activity の config.json / tokens.css と Python ビジュアル側のスキン・サイコロ素材定義が完全一致する。"""
+    import json
+    from pathlib import Path
+
+    from cogs.shared.visual.dice import dice_material_for_skin
+    from cogs.shared.visual.theme import _SKIN_PALETTES
+
+    root = Path(__file__).resolve().parents[2]
+    cfg = json.loads((root / "assets" / "activity" / "config.json").read_text(encoding="utf-8"))
+    for skin_id, expected_mat in cfg["diceAssets"]["skinMap"].items():
+        assert dice_material_for_skin(skin_id) == expected_mat, f"{skin_id} のサイコロ素材が不一致"
+
+    tokens_css = (root / "assets" / "activity" / "styles" / "tokens.css").read_text(encoding="utf-8")
+    missing = [sid for sid in _SKIN_PALETTES if f'[data-skin="{sid}"]' not in tokens_css]
+    assert not missing, f"tokens.css に未定義のスキンパレットがあります: {missing}"

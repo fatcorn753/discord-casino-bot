@@ -89,6 +89,38 @@ VELVET_CRIMSON = Palette(
     border=(216, 174, 83, 200),
 )
 
+KUROFUDA_NOIR = Palette(
+    bg_center=(42, 24, 68),
+    bg_edge=(12, 9, 18),
+    panel_fill=(18, 13, 26, 228),
+    panel_alt=(28, 19, 40, 212),
+    gold_light=(249, 230, 172),
+    gold=(216, 174, 83),
+    gold_dark=(138, 97, 28),
+    accent=(167, 139, 250),
+    danger=(232, 72, 88),
+    success=(52, 211, 153),
+    text=(246, 242, 250),
+    muted=(186, 176, 202),
+    border=(167, 139, 250, 195),
+)
+
+MANHUNT_TACTICAL = Palette(
+    bg_center=(52, 22, 24),
+    bg_edge=(8, 7, 10),
+    panel_fill=(14, 13, 16, 232),
+    panel_alt=(24, 20, 22, 216),
+    gold_light=(249, 230, 172),
+    gold=(216, 174, 83),
+    gold_dark=(138, 97, 28),
+    accent=(224, 122, 95),
+    danger=(251, 113, 133),
+    success=(52, 211, 153),
+    text=(245, 241, 230),
+    muted=(186, 174, 166),
+    border=(224, 122, 95, 195),
+)
+
 _SKIN_PALETTES: dict[str, Palette] = {
     "skin_vip": Palette(
         bg_center=(58, 18, 46),

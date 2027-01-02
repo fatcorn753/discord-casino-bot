@@ -96,7 +96,7 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
         )
         start_file = ui.attach_embed_image(
             start_emb,
-            render_chinchiro_solo([], [], bet, skin=ctx.skin),
+            await ui.render_off_loop(render_chinchiro_solo, [], [], bet, skin=ctx.skin, rolling=True, animated=True),
             "chinchiro.webp",
         )
         await ui.send_response_with_file(interaction, embed=start_emb, file=start_file)
@@ -105,7 +105,7 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
         raise
     try:
         shown = []
-        for dice, hand in dealer_rolls:
+        for idx, (dice, hand) in enumerate(dealer_rolls):
             await asyncio.sleep(STEP)
             roll_emb = ui.keep_embed_image(
                 ui.embed(
@@ -119,12 +119,20 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
             await asyncio.sleep(STEP)
             shown.append((dice, hand))
             land_emb = ui.embed(game_title(TITLE, ctx), _rolls_text(shown, "親", ctx.skin), ui.DARK)
-            land_file = ui.attach_embed_image(
-                land_emb,
-                render_chinchiro_solo(shown, [], bet, skin=ctx.skin),
-                "chinchiro.webp",
-            )
-            await ui.edit_original_with_file(interaction, embed=land_emb, file=land_file)
+            if idx < len(dealer_rolls) - 1:
+                await ui.edit_original_with_file(
+                    interaction,
+                    embed=ui.keep_embed_image(land_emb, "chinchiro.webp"),
+                    file=None,
+                    keep_attachment=True,
+                )
+            else:
+                land_file = ui.attach_embed_image(
+                    land_emb,
+                    render_chinchiro_solo(shown, [], bet, skin=ctx.skin),
+                    "chinchiro.webp",
+                )
+                await ui.edit_original_with_file(interaction, embed=land_emb, file=land_file)
         view = ChinchiroView(ctx, interaction, dealer_rolls)
         await asyncio.sleep(STEP)
         turn_emb = ui.keep_embed_image(view.embed(), "chinchiro.webp")

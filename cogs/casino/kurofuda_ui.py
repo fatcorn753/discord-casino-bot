@@ -36,14 +36,25 @@ def _board_bytes(
     if match.game is None or match.stage not in (engine.STAGE_PLAYING, engine.STAGE_DONE):
         return None
     names = {u: match.name_of(u) for u in match.game.players}
-    return render_kurofuda_board(match.game, names, match.bet, viewer_uid=viewer_uid, god_view=god_view)
+    return render_kurofuda_board(
+        match.game,
+        names,
+        match.bet,
+        viewer_uid=viewer_uid,
+        god_view=god_view,
+    )
 
 
 def _hand_bytes(match: KurofudaMatch, uid: int) -> bytes | None:
     if match.game is None or match.stage != engine.STAGE_PLAYING:
         return _board_bytes(match, viewer_uid=uid)
     names = {u: match.name_of(u) for u in match.game.players}
-    return render_kurofuda_hand(match.game, names, uid, match.bet)
+    return render_kurofuda_hand(
+        match.game,
+        names,
+        uid,
+        match.bet,
+    )
 
 
 def _attach_board_png(

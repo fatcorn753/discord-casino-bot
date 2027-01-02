@@ -138,21 +138,16 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         first_emb = _with_legend(ui.embed(title, _slot_board(grid, 0, table) + _start(ctx), ui.GOLD), legend)
         first_file = ui.attach_embed_image(
             first_emb,
-            render_slot_machine(grid, stopped_cols=0, skin=ctx.skin, bet=bet),
+            await ui.render_off_loop(render_slot_machine, grid, stopped_cols=0, skin=ctx.skin, bet=bet, animated=True),
             "slot.webp",
         )
-        mid_embeds: list[discord.Embed] = []
-        mid_files: list[discord.File | None] = []
-        for stopped in range(1, slot.SIZE):
-            m_emb = _with_legend(ui.embed(title, _slot_board(grid, stopped, table), ui.GOLD), legend)
-            mid_embeds.append(m_emb)
-            mid_files.append(
-                ui.attach_embed_image(
-                    m_emb,
-                    render_slot_machine(grid, stopped_cols=stopped, skin=ctx.skin, bet=bet),
-                    "slot.webp",
-                )
+        mid_embeds: list[discord.Embed] = [
+            ui.keep_embed_image(
+                _with_legend(ui.embed(title, _slot_board(grid, stopped, table), ui.GOLD), legend),
+                "slot.webp",
             )
+            for stopped in range(1, slot.SIZE)
+        ]
         hit_names = {h.name for h in slot.hits(grid)}
         win_idxs = [idxs for line_name, idxs in slot.LINES if line_name in hit_names]
         final_emb = _with_legend(final, legend)
@@ -185,7 +180,6 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
             ),
             game="スロット",
             first_file=first_file,
-            frame_files=mid_files,
             final_file=final_file,
         )
     except Exception:
@@ -230,7 +224,7 @@ async def play_roulette(
             result_color(ctx, net, ui.OK if payout else ui.ERROR),
         )
         r_first = ui.embed(title, head + "ボールが回り出した…" + _start(ctx), ui.GOLD)
-        spinning = render_roulette_wheel(name, bet, skin=ctx.skin, animated=True)
+        spinning = await ui.render_off_loop(render_roulette_wheel, name, bet, skin=ctx.skin, animated=True)
         r_first_file = ui.attach_embed_image(r_first, spinning, "roulette.webp")
         r_frames = [
             ui.keep_embed_image(

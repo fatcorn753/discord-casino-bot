@@ -1,4 +1,4 @@
-"""ブラックジャック卓（960×540）のラグジュアリー PNG 描画。"""
+"""ブラックジャック卓（960×540）のラグジュアリー WebP 描画（Activity 準拠・Animated WebP 対応）。"""
 
 from collections.abc import Sequence
 
@@ -11,7 +11,6 @@ from cogs.shared.visual import (
     draw_divider,
     draw_gold_text,
     draw_luxury_frame,
-    draw_panel,
     draw_pill,
     draw_skin_mark,
     encode_webp,
@@ -68,23 +67,104 @@ def _draw_hand(
 
 
 def _draw_total_badge(
-    draw: ImageDraw.ImageDraw, center_x: int, y: int, label: str, total_text: str, *, accent: tuple[int, int, int]
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    center_x: int,
+    y: int,
+    label: str,
+    total_text: str,
+    *,
+    accent: tuple[int, int, int],
+    lit: bool = False,
 ) -> None:
     txt = f"{label}  {total_text}"
     f = sans(15, bold=True)
     tw = int(draw.textlength(txt, font=f))
+    bw = tw + 26
+    x0 = center_x - bw // 2
+    if lit:
+        gl = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+        ImageDraw.Draw(gl).rounded_rectangle((x0 - 4, y - 4, x0 + bw + 4, y + 32), radius=16, fill=(253, 224, 71, 130))
+        img.alpha_composite(gl.filter(ImageFilter.GaussianBlur(radius=6)))
     draw_pill(
         draw,
-        center_x - (tw + 26) // 2,
+        x0,
         y,
         txt,
         f,
         bg=(10, 22, 18, 228),
-        fg=(248, 244, 232, 255),
-        outline=(*accent, 215),
+        fg=(254, 240, 138, 255) if lit else (248, 244, 232, 255),
+        outline=(*accent, 235 if lit else 215),
         pad_x=13,
         pad_y=4,
     )
+
+
+def _draw_bet_chip_pot(
+    img: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    bet: int,
+    doubled: bool,
+    p: Palette,
+) -> None:
+    """Activity .table-chip-pot 準拠の 3D チップ山付きベットピルを左側に配置する。"""
+    px, py = 58, 396
+    bet_txt = f"{bet:,} P"
+    f = sans(16, bold=True)
+    tw = int(draw.textlength(bet_txt, font=f))
+    pill_w = tw + (104 if doubled else 78)
+    pill_h = 46
+    draw.rounded_rectangle(
+        (px, py, px + pill_w, py + pill_h),
+        radius=23,
+        fill=(10, 9, 10, 210),
+        outline=(*p.gold, 140),
+        width=1,
+    )
+    draw_chip_stack(img, (px + 26, py + 23), 2, sprite="chip_gold.png", size=24)
+    draw_chip_stack(img, (px + 42, py + 23), 2, sprite="chip_crimson.png", size=24)
+    text_x = px + 64
+    if doubled:
+        draw_chip_stack(img, (px + 58, py + 23), 2, sprite="chip_obsidian.png", size=24)
+        text_x = px + 80
+    draw.text((text_x, py + pill_h // 2), bet_txt, font=f, fill=p.gold_light, anchor="lm")
+
+
+def _draw_outcome_ribbon(
+    img: Image.Image,
+    outcome: str,
+    net: int | None,
+) -> None:
+    label, bg_col, fg_rgb = _OUTCOME_META[outcome]
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.rectangle((0, 250, _W, 304), fill=(8, 12, 10, 212))
+    draw.line([(0, 250), (_W, 250)], fill=(*fg_rgb, 210), width=2)
+    draw.line([(0, 304), (_W, 304)], fill=(*fg_rgb, 210), width=2)
+    draw_gold_text(
+        img,
+        (_W // 2, 277),
+        label,
+        mincho(28),
+        top_rgb=(255, 250, 232),
+        mid_rgb=fg_rgb,
+        bot_rgb=(max(0, fg_rgb[0] - 60), max(0, fg_rgb[1] - 60), max(0, fg_rgb[2] - 50)),
+        anchor="mm",
+    )
+    if net is not None:
+        net_s = f"{net:+,} ペリカ"
+        nw = int(draw.textlength(net_s, font=sans(16, bold=True)))
+        draw_pill(
+            draw,
+            _W - nw - 68,
+            260,
+            net_s,
+            sans(16, bold=True),
+            bg=bg_col,
+            fg=(255, 250, 240, 255),
+            outline=(*fg_rgb, 220),
+            pad_x=14,
+            pad_y=5,
+        )
 
 
 def _table_surface(palette: Palette) -> Image.Image:
@@ -117,7 +197,6 @@ def render_blackjack_table(
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.065, corner_size=54)
     draw = ImageDraw.Draw(img, "RGBA")
 
-    # 卓上アーチ風装飾ライン（ディーラー背後の控えめな飾り）＋タイトル可読性用ソフトシャドウ
     draw.arc((180, -140, _W - 180, 175), start=18, end=162, fill=(*p.gold, 56), width=2)
     title_bg = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
     ImageDraw.Draw(title_bg).rounded_rectangle((_W // 2 - 170, 22, _W // 2 + 170, 72), radius=24, fill=(4, 10, 8, 175))
@@ -141,24 +220,23 @@ def render_blackjack_table(
         anchor="ma",
     )
 
-    # ディーラー領域
-    dealer_total = str(bj_rules.value(dealer_cards)) if reveal_dealer else "?"
+    if reveal_dealer:
+        dealer_total = str(bj_rules.value(dealer_cards))
+    elif dealer_cards:
+        dealer_total = f"{bj_rules.value(dealer_cards[:1])}+?"
+    else:
+        dealer_total = "?"
     dealer_accent = p.danger if reveal_dealer and bj_rules.value(dealer_cards) > 21 else p.gold
-    _draw_total_badge(draw, _W // 2, 76, "DEALER", dealer_total, accent=dealer_accent)
+    _draw_total_badge(img, draw, _W // 2, 76, "DEALER", dealer_total, accent=dealer_accent)
     _draw_hand(img, dealer_cards, _W // 2, 108, hide_second=not reveal_dealer)
 
-    # 中央セパレータ & 賭け金チップ山
     draw_divider(draw, 110, _W - 110, 276, (*p.gold, 110))
-    chip_count = 2 if bet < 1000 else (4 if bet < 10000 else 6)
-    draw_chip_stack(img, (124, 388), chip_count, sprite="chip_gold.png" if bet >= 5000 else "chip_crimson.png", size=44)
-    draw_panel(draw, (64, 424, 186, 480), fill=p.panel_fill, outline=(*p.gold, 170), radius=10)
-    draw.text((125, 434), "BET", font=sans(11, bold=True), fill=(*p.muted, 255), anchor="ma")
-    draw.text((125, 452), f"{bet:,}", font=sans(19, bold=True), fill=p.gold_light, anchor="ma")
+    _draw_bet_chip_pot(img, draw, bet, doubled, p)
     if doubled:
         draw_pill(
             draw,
             _W - 186,
-            436,
+            408,
             "DOUBLE DOWN",
             sans(12, bold=True),
             bg=(104, 72, 18, 232),
@@ -168,43 +246,13 @@ def render_blackjack_table(
             pad_y=5,
         )
 
-    # プレイヤー領域
     player_val = bj_rules.value(player_cards)
     won = outcome in ("win", "blackjack")
+    p_lit = outcome == "blackjack" or player_val == 21
+    p_accent = p.danger if player_val > 21 else ((253, 224, 71) if p_lit else (p.success if won else p.gold))
+    _draw_total_badge(img, draw, _W // 2, 478, "YOU", str(player_val), accent=p_accent, lit=p_lit)
+
     _draw_hand(img, player_cards, _W // 2, 326, highlight=won)
-    p_accent = p.danger if player_val > 21 else (p.success if won else p.gold)
-    _draw_total_badge(draw, _W // 2, 478, "YOU", str(player_val), accent=p_accent)
-
-    # 決着リボン
     if outcome and outcome in _OUTCOME_META:
-        label, bg_col, fg_rgb = _OUTCOME_META[outcome]
-        draw.rectangle((0, 250, _W, 304), fill=(8, 12, 10, 212))
-        draw.line([(0, 250), (_W, 250)], fill=(*fg_rgb, 210), width=2)
-        draw.line([(0, 304), (_W, 304)], fill=(*fg_rgb, 210), width=2)
-        draw_gold_text(
-            img,
-            (_W // 2, 277),
-            label,
-            mincho(28),
-            top_rgb=(255, 250, 232),
-            mid_rgb=fg_rgb,
-            bot_rgb=(max(0, fg_rgb[0] - 60), max(0, fg_rgb[1] - 60), max(0, fg_rgb[2] - 50)),
-            anchor="mm",
-        )
-        if net is not None:
-            net_s = f"{net:+,} ペリカ"
-            nw = int(draw.textlength(net_s, font=sans(16, bold=True)))
-            draw_pill(
-                draw,
-                _W - nw - 68,
-                260,
-                net_s,
-                sans(16, bold=True),
-                bg=bg_col,
-                fg=(255, 250, 240, 255),
-                outline=(*fg_rgb, 220),
-                pad_x=14,
-                pad_y=5,
-            )
-
+        _draw_outcome_ribbon(img, outcome, net)
     return encode_webp(img)

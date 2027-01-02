@@ -130,6 +130,7 @@ def _ecard_image(
     reveal_last: bool = False,
     both_locked: bool = False,
     banner: str = "",
+    animated: bool = False,
 ) -> bytes:
     rnd = match.current
     header = "利根川AI戦" if match.vs_ai else f"第{match.round_num}戦 / 全2戦"
@@ -158,6 +159,7 @@ def _ecard_image(
         show_watch=(rnd.slave_uid != TONEGAWA_UID),
         watch_used=rnd.watch_used,
         banner=banner,
+        animated=animated,
     )
 
 
@@ -434,7 +436,15 @@ class ECardGameView(discord.ui.View):
             )
             ef1 = self._board_file(
                 emb,
-                _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=False, banner="ざわ…ざわ…"),
+                await ui.render_off_loop(
+                    _ecard_image,
+                    self.host_ctx,
+                    self.guest_ctx,
+                    self.match,
+                    both_locked=False,
+                    banner="ざわ…ざわ…",
+                    animated=True,
+                ),
             )
             await ui.safe_edit_message(
                 interaction,
@@ -443,18 +453,17 @@ class ECardGameView(discord.ui.View):
                 attachments=[ef1] if ef1 is not None else discord.utils.MISSING,
             )
             await asyncio.sleep(AI_THINK_DELAY)
-            emb2 = _tension_embed(
-                self.host_ctx,
-                self.guest_ctx,
-                self.match,
-                "🃏 両者セット完了……！ オープンっ……！！",
-                both_locked=True,
+            emb2 = ui.keep_embed_image(
+                _tension_embed(
+                    self.host_ctx,
+                    self.guest_ctx,
+                    self.match,
+                    "🃏 両者セット完了……！ オープンっ……！！",
+                    both_locked=True,
+                ),
+                "ecard_table.webp",
             )
-            ef2 = self._board_file(
-                emb2,
-                _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=True, banner="オープンっ……！！"),
-            )
-            await ui.edit_message_with_file(self.message, embed=emb2, view=self, file=ef2, keep_attachment=ef2 is None)
+            await ui.edit_message_with_file(self.message, embed=emb2, view=self, file=None, keep_attachment=True)
         else:
             emb = _tension_embed(
                 self.host_ctx,
@@ -465,7 +474,15 @@ class ECardGameView(discord.ui.View):
             )
             ef = self._board_file(
                 emb,
-                _ecard_image(self.host_ctx, self.guest_ctx, self.match, both_locked=True, banner="オープンっ……！！"),
+                await ui.render_off_loop(
+                    _ecard_image,
+                    self.host_ctx,
+                    self.guest_ctx,
+                    self.match,
+                    both_locked=True,
+                    banner="オープンっ……！！",
+                    animated=True,
+                ),
             )
             await ui.safe_edit_message(
                 interaction,

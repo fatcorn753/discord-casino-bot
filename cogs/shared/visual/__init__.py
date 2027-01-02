@@ -23,6 +23,8 @@ from cogs.shared.visual.dice import dice_material_for_skin, render_die
 from cogs.shared.visual.emoji import draw_skin_mark, symbol_path, symbol_sprite
 from cogs.shared.visual.fonts import mincho, sanitize_text, sans, truncate_text
 from cogs.shared.visual.theme import (
+    KUROFUDA_NOIR,
+    MANHUNT_TACTICAL,
     TEIAI_NOIR,
     VELVET_CRIMSON,
     VELVET_EMERALD,
@@ -34,6 +36,8 @@ from cogs.shared.visual.theme import (
 )
 
 __all__ = [
+    "KUROFUDA_NOIR",
+    "MANHUNT_TACTICAL",
     "TEIAI_NOIR",
     "VELVET_CRIMSON",
     "VELVET_EMERALD",

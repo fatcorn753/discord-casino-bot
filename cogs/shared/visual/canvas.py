@@ -346,7 +346,7 @@ def encode_webp(img: Image.Image, *, max_width: int = 800, quality: int = 84, me
 def encode_animated_webp(
     frames: Sequence[Image.Image],
     *,
-    duration_ms: int = 85,
+    duration_ms: int | Sequence[int] = 85,
     loop: int = 0,
     max_width: int = 800,
     quality: int = 80,
@@ -354,13 +354,14 @@ def encode_animated_webp(
 ) -> bytes:
     """複数フレームを軽量 Animated WebP バイト列へ変換する。"""
     resized = [_resize_for_delivery(frame, max_width) for frame in frames]
+    duration: int | list[int] = list(duration_ms) if isinstance(duration_ms, Sequence) else duration_ms
     buf = io.BytesIO()
     resized[0].save(
         buf,
         format="WEBP",
         save_all=True,
         append_images=resized[1:],
-        duration=duration_ms,
+        duration=duration,
         loop=loop,
         quality=quality,
         method=method,

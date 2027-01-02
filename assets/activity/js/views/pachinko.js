@@ -166,17 +166,32 @@ export class PachinkoView {
     });
   }
 
+  _resolveSymbolUrl(sym) {
+    const icons = this.config.slotIcons || {};
+    if (sym && icons[sym]) {
+      return icons[sym];
+    }
+    if (!sym || sym === "🌀") {
+      return null;
+    }
+    const hex = Array.from(sym)
+      .filter((ch) => ch.codePointAt(0) !== 0xfe0f)
+      .map((ch) => ch.codePointAt(0).toString(16).padStart(4, "0"))
+      .join("_");
+    return hex ? `assets/visual/emoji/${hex}.png` : null;
+  }
+
   _paintDrumSymbol(drum, sym) {
     const glyph = drum.querySelector(".pachinko-glyph");
     const img = drum.querySelector(".pachinko-glyph-img");
     const meta = (this.pCfg.symbolMeta || {})[sym];
-    const iconUrl = (this.config.slotIcons || {})[sym];
+    const iconUrl = this._resolveSymbolUrl(sym);
     if (meta) {
       glyph.textContent = meta.text;
       glyph.hidden = false;
       img.hidden = true;
       drum.dataset.style = meta.style;
-    } else if (iconUrl && sym !== "🌀") {
+    } else if (iconUrl) {
       img.src = iconUrl;
       img.alt = sym;
       img.hidden = false;

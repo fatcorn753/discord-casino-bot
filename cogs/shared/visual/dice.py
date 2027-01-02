@@ -37,6 +37,8 @@ def dice_material_for_skin(skin_id: str | None) -> str:
         return "ruby"
     if skin_id == "skin_kuro":
         return "obsidian"
+    if skin_id == "skin_vip":
+        return "frost"
     return "ivory"
 
 

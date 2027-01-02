@@ -10,7 +10,9 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageOps
 
 from cogs.shared.visual import (
+    KUROFUDA_NOIR,
     VELVET_CRIMSON,
+    Palette,
     draw_divider,
     draw_gold_text,
     draw_luxury_frame,
@@ -83,14 +85,16 @@ def _build_card_scrim(size: tuple[int, int], base_rgb: tuple[int, int, int]) -> 
 
 
 def _tier_colors(rank: int) -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int, int]]:
-    # (bg_top, bg_bot, border_rgba)
-    if rank >= 9:
-        return (72, 20, 26), (20, 7, 10), (248, 208, 104, 255)
+    # Activity games.css の 5 ティア（low / mid / high / imperial / rebel）と厳密一致
+    if rank >= 10:
+        return (72, 18, 24), (20, 7, 10), (232, 72, 88, 255)
+    if rank == 9:
+        return (72, 50, 18), (22, 14, 8), (247, 213, 116, 255)
     if rank >= 7:
-        return (44, 34, 16), (14, 11, 8), (226, 184, 92, 240)
+        return (44, 34, 16), (14, 11, 8), (216, 174, 83, 245)
     if rank >= 4:
-        return (32, 28, 38), (12, 11, 16), (190, 168, 118, 225)
-    return (30, 22, 24), (11, 9, 11), (156, 134, 126, 210)
+        return (34, 30, 38), (12, 11, 16), (184, 163, 120, 230)
+    return (30, 22, 24), (11, 9, 11), (143, 120, 114, 215)
 
 
 def _awakened_debtor_colors() -> tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int, int]]:
@@ -229,8 +233,13 @@ def _render_mini_discard(rank: int, *, w: int = 44, h: int = 62, awakened: bool 
     return img
 
 
+def _kurofuda_palette(game: rules.KurofudaGame) -> Palette:
+    """債務者 1 枚以上で Activity 同様の深紅下剋上モードへ切り替える。"""
+    return VELVET_CRIMSON if game.total_debtor_discards() >= 1 else KUROFUDA_NOIR
+
+
 def _draw_hud(img: Image.Image, draw: ImageDraw.ImageDraw, game: rules.KurofudaGame, bet: int, w: int) -> None:
-    p = VELVET_CRIMSON
+    p = _kurofuda_palette(game)
     draw_gold_text(img, (42, 28), "黒札", mincho(30), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark)
     draw.text((112, 39), f"KUROFUDA  •  BET {bet:,}", font=sans(13, bold=True), fill=(*p.muted, 255))
 
@@ -274,8 +283,9 @@ def _draw_player_lane(
     discards: Sequence[int],
     reveal_cards: Sequence[int] = (),
     awakened_debtor_discard: bool = False,
+    palette: Palette = KUROFUDA_NOIR,
 ) -> None:
-    p = VELVET_CRIMSON
+    p = palette
     x0, y0, x1, y1 = box
     if winner:
         outline, fill, bw = (255, 224, 114, 255), (54, 34, 14, 238), 3
@@ -365,8 +375,8 @@ def render_kurofuda_board(
     viewer_uid: int | None = None,
     god_view: bool = False,
 ) -> bytes:
-    """黒札の公開／神視点盤面（960×560）。非公開手札と未使用再起札は絶対に描画しない。"""
-    p = VELVET_CRIMSON
+    """黒札の公開／神視点盤面（800px WebP）。非公開手札と未使用再起札は絶対に描画しない。"""
+    p = _kurofuda_palette(game)
     img = luxury_backdrop(_BW, _BH, p.bg_center, p.bg_edge, grain=7).copy()
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.06, corner_size=52)
     draw = ImageDraw.Draw(img, "RGBA")
@@ -397,6 +407,7 @@ def render_kurofuda_board(
             discards=game.discards.get(uid, ()),
             reveal_cards=reveal,
             awakened_debtor_discard=(uid == gekokujo_uid),
+            palette=p,
         )
         y += lane_h + gap
 
@@ -428,8 +439,8 @@ def render_kurofuda_hand(
     uid: int,
     bet: int,
 ) -> bytes:
-    """参加者専用の統合手札パネル（860×440）。本人の札を大判オリジナル黒札として描く。"""
-    p = VELVET_CRIMSON
+    """参加者専用の統合手札パネル（800px WebP）。本人の札を大判オリジナル黒札として描く。"""
+    p = _kurofuda_palette(game)
     img = luxury_backdrop(_HW, _HH, p.bg_center, p.bg_edge, grain=6).copy()
     draw_luxury_frame(img, p, margin=12, watermark_opacity=0.045, corner_size=44)
     draw = ImageDraw.Draw(img, "RGBA")

@@ -731,7 +731,9 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
             )
             launch_file = ui.attach_embed_image(
                 launch_emb,
-                render_pachinko_cabinet(stage="launch", bet=bet, sets=sets, skin=ctx.skin),
+                await ui.render_off_loop(
+                    render_pachinko_cabinet, stage="launch", bet=bet, sets=sets, skin=ctx.skin, animated=True
+                ),
                 "pachinko.webp",
             )
             await ui.send_response_with_file(interaction, embed=launch_emb, file=launch_file)
@@ -748,7 +750,9 @@ async def play_pachinko(interaction: discord.Interaction, deps: CasinoDeps, bet:
                 if waits:
                     pf = ui.attach_embed_image(
                         f_emb,
-                        render_pachinko_cabinet(stage="push", bet=bet, sets=sets, skin=ctx.skin),
+                        await ui.render_off_loop(
+                            render_pachinko_cabinet, stage="push", bet=bet, sets=sets, skin=ctx.skin, animated=True
+                        ),
                         "pachinko.webp",
                     )
                 else:

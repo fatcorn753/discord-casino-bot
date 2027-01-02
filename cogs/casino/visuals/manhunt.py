@@ -6,7 +6,7 @@
 from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
-    TEIAI_NOIR,
+    MANHUNT_TACTICAL,
     draw_gold_text,
     draw_luxury_frame,
     draw_panel,
@@ -44,11 +44,16 @@ def _draw_room_card(
     hider_unit: str | None,
     reward_per_unit: float | None,
 ) -> None:
-    p = TEIAI_NOIR
+    p = MANHUNT_TACTICAL
     x0, y0, x1, y1 = box
-    outline = (242, 62, 78, 255) if burst else (*p.gold, 175)
-    fill = (54, 14, 22, 238) if burst else (16, 18, 24, 232)
-    draw_panel(draw, box, fill=fill, outline=outline, radius=14, width=3 if burst else 2)
+    hider_here = hider_unit is not None and hider_unit in units
+    if burst:
+        outline, fill, bw = (242, 62, 78, 255), (54, 14, 22, 238), 3
+    elif hider_here:
+        outline, fill, bw = (52, 211, 153, 255), (14, 28, 24, 236), 3
+    else:
+        outline, fill, bw = (*p.gold, 175), (16, 18, 24, 232), 2
+    draw_panel(draw, box, fill=fill, outline=outline, radius=14, width=bw)
 
     sr = rules.short_room(room_id)
     draw.text((x0 + 20, y0 + 16), sr, font=mincho(28), fill=p.gold_light)
@@ -104,8 +109,8 @@ def _draw_room_card(
     ux, uy = x0 + 22, y0 + 88
     for idx, uid in enumerate(units):
         is_me = hider_unit is not None and uid == hider_unit
-        bg = (118, 86, 18, 242) if is_me else (30, 34, 44, 235)
-        ol = (255, 226, 114, 255) if is_me else (*p.gold, 130)
+        bg = (16, 78, 56, 242) if is_me else (30, 34, 44, 235)
+        ol = (52, 211, 153, 255) if is_me else (*p.gold, 130)
         bx0 = ux + (idx % 5) * 66
         by0 = uy + (idx // 5) * 42
         draw.rounded_rectangle((bx0, by0, bx0 + 54, by0 + 34), radius=8, fill=bg, outline=ol, width=2 if is_me else 1)
@@ -113,9 +118,27 @@ def _draw_room_card(
             (bx0 + 27, by0 + 17),
             uid,
             font=sans(18, bold=True),
-            fill=(255, 242, 186) if is_me else (240, 238, 232),
+            fill=(167, 243, 208) if is_me else (240, 238, 232),
             anchor="mm",
         )
+
+
+def _draw_tactical_grid(img: Image.Image) -> None:
+    grid = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+    gdraw = ImageDraw.Draw(grid)
+    col = (224, 122, 95, 16)
+    for x in range(0, _W, 28):
+        gdraw.line([(x, 0), (x, _H)], fill=col, width=1)
+    for y in range(0, _H, 28):
+        gdraw.line([(0, y), (_W, y)], fill=col, width=1)
+    img.alpha_composite(grid)
+
+
+def _draw_radar_hub(img: Image.Image) -> None:
+    cx, cy, r = 480, 315, 34
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(16, 18, 26, 255), outline=(249, 230, 172, 220), width=2)
+    draw.text((cx, cy), "RING", font=sans(12, bold=True), fill=(249, 230, 172), anchor="mm")
 
 
 def render_manhunt_board(
@@ -125,9 +148,10 @@ def render_manhunt_board(
     hider_unit: str | None = None,
     headline: str = "",
 ) -> bytes:
-    """黒服狙撃の環状4部屋戦術盤面（960×540）を描画する。"""
-    p = TEIAI_NOIR
-    img = luxury_backdrop(_W, _H, (28, 32, 42), (9, 10, 14), grain=6).copy()
+    """黒服狙撃の環状4部屋戦術盤面（800px WebP）。"""
+    p = MANHUNT_TACTICAL
+    img = luxury_backdrop(_W, _H, p.bg_center, p.bg_edge, grain=6).copy()
+    _draw_tactical_grid(img)
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.045, corner_size=48)
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -180,8 +204,6 @@ def render_manhunt_board(
     draw.line([(424, 424), (536, 424)], fill=link_col, width=3)
     draw.line([(239, 294), (239, 336)], fill=link_col, width=3)
     draw.line([(721, 294), (721, 336)], fill=link_col, width=3)
-    draw.ellipse((446, 282, 514, 348), fill=(16, 18, 26, 255), outline=(*p.gold, 210), width=2)
-    draw.text((480, 315), "RING", font=sans(12, bold=True), fill=p.gold_light, anchor="mm")
 
     latest = game.latest_turn()
     summary_by_id = {s.room_id: s for s in latest.summaries} if latest and latest.turn == game.turn else {}
@@ -209,4 +231,5 @@ def render_manhunt_board(
             reward_per_unit=rpu,
         )
 
+    _draw_radar_hub(img)
     return encode_webp(img)
