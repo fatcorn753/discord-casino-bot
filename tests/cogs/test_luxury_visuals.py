@@ -11,7 +11,8 @@ import discord
 import pytest
 from PIL import Image, ImageStat
 
-from cogs.casino import blackjack, chinchiro, pachinko, poker_engine, poker_ui, simple
+from cogs.casino import blackjack, chinchiro, chinchiro_table, pachinko, poker_engine, poker_ui, simple
+from cogs.casino import chinchiro_engine as table_engine
 from cogs.casino.common import BeginFailure, CasinoDeps, begin_context
 from cogs.casino.visuals import (
     render_blackjack_table,
@@ -281,11 +282,10 @@ def test_all_casino_visual_renderers() -> None:
     )
 
     grid = ("7️⃣", "7️⃣", "7️⃣", "🍒", "🍋", "🍇", "🔔", "💎", "🍒")
-    _assert_valid_webp(render_slot_machine(grid, stopped_cols=1, bet=100), (800, 450))
+    _assert_valid_webp(render_slot_machine(grid, bet=100), (800, 450))
     _assert_valid_webp(
         render_slot_machine(
             grid,
-            stopped_cols=3,
             skin=skins.SKINS["skin_gaishutsu"],
             bet=100,
             net=10000,
@@ -294,16 +294,14 @@ def test_all_casino_visual_renderers() -> None:
         ),
         (800, 450),
     )
-    _assert_valid_webp(render_roulette_wheel("赤", 100), (800, 450))
     _assert_valid_webp(render_roulette_wheel("赤", 100, result=1, won=True, net=100), (800, 450))
 
     for sk_id in (None, "skin_vip", "skin_numa", "skin_dopagaki", "skin_gaishutsu_pachinko"):
         sk = skins.SKINS[sk_id] if sk_id else None
-        for stage in ("launch", "push", "result"):
-            _assert_valid_webp(
-                render_pachinko_cabinet(stage=stage, bet=500, top_mult=30, chains=3, net=15000, skin=sk),
-                (800, 450),
-            )
+        _assert_valid_webp(
+            render_pachinko_cabinet(bet=500, top_mult=30, chains=3, net=15000, skin=sk),
+            (800, 450),
+        )
 
     mgame = manhunt.ManhuntGame(random.Random(3))
     mgame.resolve_moves(manhunt.MOVE_STAY, random.Random(4))
@@ -452,48 +450,70 @@ def test_edits_without_image_clear_the_previous_attachment() -> None:
     assert [c["attachments"] for c in calls] == [[], []]
 
 
-def test_game_frames_never_leave_a_stale_image(monkeypatch) -> None:
-    """ルーレットは全コマで画像を維持しつつ途中再送をせず、パチンコも全コマで筐体画像を維持する。"""
+@pytest.mark.parametrize(
+    ("play", "image"),
+    [
+        (lambda it, deps: simple.play_slot(it, deps, 100), "slot.webp"),
+        (lambda it, deps: simple.play_roulette(it, deps, 100, "red"), "roulette.webp"),
+        (lambda it, deps: pachinko.play_pachinko(it, deps, 100), "pachinko.webp"),
+    ],
+    ids=["slot", "roulette", "pachinko"],
+)
+def test_solo_games_upload_one_picture_with_the_result(monkeypatch, play, image) -> None:
+    """途中は文字だけで進め、絵は結果に1枚だけ付ける（差し替えるたびに、ぼやけた仮の絵が出るため）。"""
     monkeypatch.setattr(simple, "STEP", 0)
     monkeypatch.setattr(pachinko, "STEP", 0)
     monkeypatch.setattr(pachinko, "PUSH_SECONDS", 0)
     bot = make_test_bot()
     bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
     deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
-
-    wheel: list[tuple[discord.Embed, bool]] = []
-    asyncio.run(simple.play_roulette(_recording_interaction(wheel), deps, 100, "red"))
-    assert len(wheel) == 4
-    assert all(emb.image.url == "attachment://roulette.webp" for emb, _ in wheel)
-    assert [touched for _, touched in wheel] == [True, False, False, True]
-
-    for _ in range(5):
+    for _ in range(3):
         shots: list[tuple[discord.Embed, bool]] = []
-        asyncio.run(pachinko.play_pachinko(_recording_interaction(shots), deps, 100))
-        assert len(shots) >= 2
-        assert all(emb.image.url == "attachment://pachinko.webp" for emb, _ in shots)
-        assert shots[0][1] and shots[-1][1]
+        asyncio.run(play(_recording_interaction(shots), deps))
+        assert len(shots) >= 3
+        assert not any(emb.image.url or touched for emb, touched in shots[:-1])
+        assert shots[-1][0].image.url == f"attachment://{image}" and shots[-1][1]
 
 
-def test_chinchiro_keeps_the_board_image_while_rolling(monkeypatch) -> None:
-    """チンチロは、振っている間は再送せず盤面画像を維持し、確定時だけ画像を差し替える。"""
+def test_chinchiro_uploads_one_picture_with_the_result(monkeypatch) -> None:
+    """チンチロは、親の番も自分の番も文字だけで進め、決着の1枚だけ絵を付ける。"""
     monkeypatch.setattr(chinchiro, "STEP", 0)
+    monkeypatch.setattr(
+        ch,
+        "play_hand",
+        lambda _rng: [((1, 2, 4), ch.classify((1, 2, 4))), ((4, 5, 6), ch.classify((4, 5, 6)))],
+    )
     bot = make_test_bot()
-    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
+    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
     deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
-    ctx = begin_context(deps, 10, 1, "A", 100, "チンチロ")
+    opening: list[tuple[discord.Embed, bool]] = []
+    asyncio.run(chinchiro.play_chinchiro(_recording_interaction(opening), deps, 100))
+    assert len(opening) == 6  # 始まり → 振る・出目 ×2 → 自分の番
+    assert not any(emb.image.url or touched for emb, touched in opening)
+
+    # 上の手（uid=1）は自分の番で止めたままなので、別の人で続きを見る
+    bot.repos.for_guild(10).wallet.credit(2, 50_000, "テスト")
+    ctx = begin_context(deps, 10, 2, "B", 100, "チンチロ")
     assert not isinstance(ctx, BeginFailure)
+    throws = iter([(1, 2, 4), (2, 2, 6)])  # 目なし → 6の目
+    monkeypatch.setattr(ch, "roll_dice", lambda _rng: next(throws))
     shots: list[tuple[discord.Embed, bool]] = []
 
     async def _run() -> None:
         it = _recording_interaction(shots)
         view = chinchiro.ChinchiroView(ctx, it, [((2, 2, 5), ch.classify((2, 2, 5)))])
         await invoke(view.roll, it)
+        await invoke(view.roll, it)
 
     asyncio.run(_run())
-    assert len(shots) == 2
-    assert all(emb.image.url == "attachment://chinchiro.webp" for emb, _ in shots)
-    assert [touched for _, touched in shots] == [False, True]
+    assert len(shots) == 4
+    assert not any(emb.image.url or touched for emb, touched in shots[:-1])
+    assert shots[-1][0].image.url == "attachment://chinchiro.webp" and shots[-1][1]
+
+
+def test_chinchiro_table_has_no_picture_until_the_result() -> None:
+    table = SimpleNamespace(phase=table_engine.ROLLING)
+    assert chinchiro_table._table_bytes(cast(Any, table)) is None
 
 
 def test_blackjack_stand_frame0_reuses_existing_image() -> None:
@@ -516,14 +536,6 @@ def test_blackjack_stand_frame0_reuses_existing_image() -> None:
         _assert_valid_webp(_file_bytes(file), (800, 450))
 
 
-def test_roulette_animated_spin_returns_multi_frame_webp() -> None:
-    """ルーレット回転時は 12 コマの軽量 Animated WebP を返す。"""
-    data = render_roulette_wheel("赤", 1_000, animated=True)
-    _assert_valid_webp(data, (800, 450), max_bytes=160_000)
-    img = Image.open(io.BytesIO(data))
-    assert getattr(img, "n_frames", 1) == 12
-
-
 def test_ui_keep_embed_image_sets_attachment_url() -> None:
     emb = ui.embed("x")
     out = ui.keep_embed_image(emb, "sample.webp")
@@ -531,92 +543,13 @@ def test_ui_keep_embed_image_sets_attachment_url() -> None:
     assert emb.image.url == "attachment://sample.webp"
 
 
-def test_slot_animated_spin_and_no_mid_reupload(monkeypatch) -> None:
-    """スロット回転時は 12 コマの Animated WebP を返し、play_slot 途中コマは再送しない。"""
-    grid = ("7️⃣", "7️⃣", "7️⃣", "🍒", "🍋", "🍇", "🔔", "💎", "🍒")
-    data = render_slot_machine(grid, stopped_cols=0, bet=1_000, animated=True)
-    _assert_valid_webp(data, (800, 450), max_bytes=180_000)
-    assert getattr(Image.open(io.BytesIO(data)), "n_frames", 1) == 12
-
-    monkeypatch.setattr(simple, "STEP", 0)
-    bot = make_test_bot()
-    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
-    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
-    shots: list[tuple[discord.Embed, bool]] = []
-    asyncio.run(simple.play_slot(_recording_interaction(shots), deps, 100))
-    assert len(shots) == 4
-    assert all(emb.image.url == "attachment://slot.webp" for emb, _ in shots)
-    assert [touched for _, touched in shots] == [True, False, False, True]
-
-
-def test_pachinko_animated_launch_and_push() -> None:
-    """沼パチンコは launch (12 コマ) と push (10 コマ) で軽量 Animated WebP を返す。"""
-    launch = render_pachinko_cabinet(stage="launch", bet=500, sets=1, animated=True)
-    _assert_valid_webp(launch, (800, 450), max_bytes=180_000)
-    assert getattr(Image.open(io.BytesIO(launch)), "n_frames", 1) == 12
-
-    push = render_pachinko_cabinet(stage="push", bet=500, sets=1, animated=True)
-    _assert_valid_webp(push, (800, 450), max_bytes=160_000)
-    assert getattr(Image.open(io.BytesIO(push)), "n_frames", 1) == 10
-
-
-def test_chinchiro_animated_roll_and_dealer_no_mid_reupload(monkeypatch) -> None:
-    """チンチロのソロは rolling+animated で 12 コマ WebP を返し（毎手番送り直す卓は静止画）、親の中間振り直しは再送しない。"""
-    solo = render_chinchiro_solo([], [], 500, rolling=True, animated=True)
-    _assert_valid_webp(solo, (800, 433), max_bytes=180_000)
-    assert getattr(Image.open(io.BytesIO(solo)), "n_frames", 1) == 12
-
-    table = render_chinchiro_table(
-        1_000,
-        [{"name": "A", "dice": None, "hand_name": "順番待ち", "best": False, "net": None}],
-        last_dice=None,
-    )
-    _assert_valid_webp(table, (800, 467), max_bytes=180_000)
-    assert getattr(Image.open(io.BytesIO(table)), "n_frames", 1) == 1
-
-    monkeypatch.setattr(chinchiro, "STEP", 0)
-    monkeypatch.setattr(
-        ch,
-        "play_hand",
-        lambda _rng: [((1, 2, 4), ch.classify((1, 2, 4))), ((4, 5, 6), ch.classify((4, 5, 6)))],
-    )
-    bot = make_test_bot()
-    bot.repos.for_guild(10).wallet.credit(1, 5_000, "テスト")
-    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
-    shots: list[tuple[discord.Embed, bool]] = []
-    asyncio.run(chinchiro.play_chinchiro(_recording_interaction(shots), deps, 100))
-    # start(True) -> roll1(False) -> land1中間(False) -> roll2(False) -> land2確定(True) -> turn(False)
-    assert [touched for _, touched in shots] == [True, False, False, False, True, False]
-    assert all(emb.image.url == "attachment://chinchiro.webp" for emb, _ in shots)
-
-
-@pytest.mark.parametrize(
-    ("module", "render", "play"),
-    [
-        (simple, "render_slot_machine", lambda it, deps: simple.play_slot(it, deps, 100)),
-        (simple, "render_roulette_wheel", lambda it, deps: simple.play_roulette(it, deps, 100, "red")),
-        (pachinko, "render_pachinko_cabinet", lambda it, deps: pachinko.play_pachinko(it, deps, 100)),
-        (chinchiro, "render_chinchiro_solo", lambda it, deps: chinchiro.play_chinchiro(it, deps, 100)),
-    ],
-)
-def test_multi_frame_render_does_not_block_event_loop(monkeypatch, module, render, play) -> None:
+def test_multi_frame_render_runs_off_the_event_loop() -> None:
     """複数コマの描画は別スレッドで行う（数百 ms かかり、そのまま呼ぶと全員の操作が止まる）。"""
-    on_main: list[bool] = []
-    original = getattr(module, render)
 
-    def spy(*args, **kw):
-        if kw.get("animated"):
-            on_main.append(threading.current_thread() is threading.main_thread())
-        return original(*args, **kw)
+    def draw() -> bytes:
+        return str(threading.current_thread() is threading.main_thread()).encode()
 
-    monkeypatch.setattr(module, render, spy)
-    monkeypatch.setattr(module, "STEP", 0)
-    monkeypatch.setattr(pachinko, "PUSH_SECONDS", 0)
-    bot = make_test_bot()
-    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
-    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
-    asyncio.run(play(_recording_interaction([]), deps))
-    assert on_main and not any(on_main)
+    assert asyncio.run(ui.render_off_loop(draw)) == b"False"
 
 
 def test_ecard_animated_tense_and_upset_render() -> None:

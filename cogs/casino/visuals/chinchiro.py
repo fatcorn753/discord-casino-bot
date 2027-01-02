@@ -1,6 +1,5 @@
-"""チンチロ（ソロ 960×520・卓 960×560）の黒漆丼＆3Dサイコロ描画（Activity 準拠・Animated WebP 対応）。"""
+"""チンチロ（ソロ 960×520・卓 960×560）の黒漆丼＆3Dサイコロ描画（Activity 準拠）。"""
 
-import math
 from collections.abc import Sequence
 
 from PIL import Image, ImageDraw, ImageFilter
@@ -13,7 +12,6 @@ from cogs.shared.visual import (
     draw_panel,
     draw_pill,
     draw_skin_mark,
-    encode_animated_webp,
     encode_webp,
     load_sprite,
     load_stage,
@@ -52,14 +50,14 @@ _ROLE_PILL_STYLE: dict[str, tuple[tuple[int, int, int, int], tuple[int, int, int
 }
 
 
-def _draw_bowl_aura(img: Image.Image, center: tuple[int, int], radius: int, *, pulse: float = 0.0) -> None:
+def _draw_bowl_aura(img: Image.Image, center: tuple[int, int], radius: int) -> None:
     cx, cy = center
-    r = int(radius * (1.28 + pulse * 0.06))
+    r = int(radius * 1.28)
     aura = Image.new("RGBA", img.size, (0, 0, 0, 0))
     adraw = ImageDraw.Draw(aura)
-    adraw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(160, 42, 32, int(44 + pulse * 18)))
+    adraw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(160, 42, 32, 44))
     ri = int(r * 0.72)
-    adraw.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=(216, 174, 83, int(62 + pulse * 22)))
+    adraw.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=(216, 174, 83, 62))
     img.alpha_composite(aura.filter(ImageFilter.GaussianBlur(radius=18)))
 
 
@@ -126,36 +124,6 @@ def _draw_static_dice_in_bowl(
         img.alpha_composite(rot, (px, py))
 
 
-def _draw_rolling_dice_frame(
-    img: Image.Image,
-    center: tuple[int, int],
-    radius: int,
-    material: str,
-    k: int,
-    n_frames: int,
-) -> None:
-    cx, cy = center
-    die_size = max(46, int(radius * 0.44))
-    orbit_r = radius * 0.42
-    t = k / n_frames
-    for idx in range(3):
-        ang = t * math.tau + idx * (math.tau / 3.0)
-        bounce = abs(math.sin((t * 2.0 + idx * 0.33) * math.pi))
-        dx = cx + math.cos(ang) * orbit_r
-        dy = cy + math.sin(ang) * orbit_r * 0.72 - bounce * 20.0
-        face = ((k + idx * 2) % 6) + 1
-        rot_deg = (k * 30.0 + idx * 42.0) % 360.0
-        die = render_die(face, material=material, size=die_size)
-        rot = die.rotate(rot_deg, resample=Image.Resampling.BILINEAR, expand=True)
-        sh_scale = max(0.55, 1.0 - bounce * 0.35)
-        sw, sh = int((die_size + 10) * sh_scale), int((die_size + 10) * 0.7 * sh_scale)
-        dsh = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
-        ImageDraw.Draw(dsh).ellipse((2, 2, sw - 2, sh - 2), fill=(0, 0, 0, int(150 * sh_scale)))
-        dsh = dsh.filter(ImageFilter.GaussianBlur(radius=4))
-        img.alpha_composite(dsh, (int(dx) - sw // 2 + 3, int(cy + math.sin(ang) * orbit_r * 0.72) - sh // 2 + 12))
-        img.alpha_composite(rot, (int(dx) - rot.width // 2, int(dy) - rot.height // 2))
-
-
 def _draw_role_stamp(img: Image.Image, center: tuple[int, int], hand_kind: str) -> None:
     meta = _ROLE_BANNERS.get(hand_kind)
     if meta is None:
@@ -217,13 +185,8 @@ def render_chinchiro_solo(
     net: int | None = None,
     headline: str = "",
     skin: object = None,
-    rolling: bool = False,
-    animated: bool = False,
 ) -> bytes:
-    """ソロチンチロの丼・出目・勝敗バナー（800px WebP）。
-
-    rolling=True かつ animated=True のとき、3D サイコロ 3 個が丼内を転がる 12 コマを返す。
-    """
+    """ソロチンチロの丼・出目・勝敗バナー（800px WebP）。"""
     sid = skin_id_of(skin)
     p = palette_for_skin(sid, default=TEIAI_NOIR)
     material = dice_material_for_skin(sid)
@@ -287,12 +250,11 @@ def render_chinchiro_solo(
             anchor="mm",
         )
     else:
-        pill_txt = "賽が転がる…" if rolling else "賽を振る番…"
         draw_pill(
             draw,
             _SW // 2 - 88,
             426,
-            pill_txt,
+            "賽を振る番…",
             sans(16, bold=True),
             bg=p.panel_fill,
             fg=p.gold_light,
@@ -312,22 +274,11 @@ def render_chinchiro_solo(
         if shown_dice is None:
             shown_dice = dealer_rolls[-1][0]
 
-    if animated and (rolling or shown_dice is None):
-        frames: list[Image.Image] = []
-        for k in range(12):
-            frame = img.copy()
-            pulse = 0.5 + 0.5 * math.sin(k * math.tau / 12.0)
-            _draw_bowl_aura(frame, center, 142, pulse=pulse)
-            _draw_bowl_shell(frame, ImageDraw.Draw(frame, "RGBA"), center, 142, p.gold)
-            _draw_rolling_dice_frame(frame, center, 142, material, k, 12)
-            frames.append(frame)
-        return encode_animated_webp(frames, duration_ms=85, loop=0, quality=78, method=2)
-
     _draw_bowl_aura(img, center, 142)
     draw = ImageDraw.Draw(img, "RGBA")
     _draw_bowl_shell(img, draw, center, 142, p.gold)
     _draw_static_dice_in_bowl(img, draw, center, 142, shown_dice, material=material, gold_rgb=p.gold)
-    if latest_hand is not None and not rolling:
+    if latest_hand is not None:
         _draw_role_stamp(img, (_SW // 2, 344), latest_hand.kind)
     return encode_webp(img)
 

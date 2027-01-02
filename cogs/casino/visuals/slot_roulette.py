@@ -14,14 +14,12 @@ from cogs.shared.visual import (
     draw_panel,
     draw_pill,
     draw_skin_mark,
-    encode_animated_webp,
     encode_webp,
     load_sprite,
     load_stage,
     luxury_backdrop,
     mincho,
     palette_for_skin,
-    paste_alpha,
     sans,
     skin_id_of,
     symbol_sprite,
@@ -179,18 +177,17 @@ def _draw_slot_winning_lines(
             draw.ellipse((px - 14, py - 14, px + 14, py + 14), outline=(*col, 210), width=2)
 
 
-def _slot_base_canvas(
+def render_slot_machine(
     grid: Sequence[str],
     *,
-    stopped_cols: int,
-    skin: object,
-    bet: int,
-    net: int | None,
-    label: str,
-    winning_lines: Sequence[tuple[int, int, int]],
-    jackpot: bool,
-    animated_spin: bool,
-) -> tuple[Image.Image, dict[str, str], Palette]:
+    skin: object = None,
+    bet: int = 0,
+    net: int | None = None,
+    label: str = "",
+    winning_lines: Sequence[tuple[int, int, int]] = (),
+    jackpot: bool = False,
+) -> bytes:
+    """マホガニー＆真鍮ベゼルの 3×3 スロット筐体の結果（800px WebP）。"""
     sid = skin_id_of(skin)
     p = palette_for_skin(sid, default=TEIAI_NOIR)
     table = dict(getattr(skin, "reel_symbols", None) or {}) if skin is not None else {}
@@ -236,7 +233,6 @@ def _slot_base_canvas(
         )
 
     centers: dict[int, tuple[int, int]] = {}
-    spin_icon = load_sprite("slot_icons/spin.png", (76, 76))
     for idx in range(slot.SIZE * slot.SIZE):
         row, col = divmod(idx, slot.SIZE)
         cx0 = _GRID_X + col * (_CELL_W + _GAP_X)
@@ -250,18 +246,16 @@ def _slot_base_canvas(
                 outline=(*p.gold, 220),
                 width=2,
             )
-        if col < stopped_cols and idx < len(grid):
+        if idx < len(grid):
             sym = table.get(grid[idx], grid[idx])
             sprite = symbol_sprite(sym, 78) or load_sprite("slot_icons/seven.png", (78, 78))
             img.alpha_composite(sprite, (cx0 + (_CELL_W - 78) // 2, cy0 + (_CELL_H - 78) // 2))
-        elif not animated_spin:
-            img.alpha_composite(spin_icon, (cx0 + (_CELL_W - 76) // 2, cy0 + (_CELL_H - 76) // 2))
 
-    if winning_lines and stopped_cols >= slot.SIZE:
+    if winning_lines:
         _draw_slot_winning_lines(img, draw, winning_lines, centers)
 
     draw_panel(draw, (140, 448, _W - 140, 502), fill=p.panel_fill, outline=(*p.gold, 175), radius=12)
-    status_txt = label or ("回転中…" if stopped_cols < 3 else "ハズレ")
+    status_txt = label or "ハズレ"
     draw.text(
         (168, 475), truncate_text(draw, status_txt, mincho(21), 430), font=mincho(21), fill=p.gold_light, anchor="lm"
     )
@@ -271,83 +265,7 @@ def _slot_base_canvas(
     elif bet:
         draw.text((_W - 168, 475), "8 LINES", font=sans(16, bold=True), fill=(*p.muted, 255), anchor="rm")
 
-    return img, table, p
-
-
-def _draw_spinning_reel_cell(
-    frame: Image.Image,
-    sprites: Sequence[Image.Image],
-    cx0: int,
-    cy0: int,
-    phase: float,
-) -> None:
-    """セル内クリップで 2 枚の絵柄が滑らかに縦スクロールする回転表現を重ねる。"""
-    pad = 6
-    cw, ch = _CELL_W - pad * 2, _CELL_H - pad * 2
-    cell = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
-    n = len(sprites)
-    pos = phase % n
-    base_i = int(pos)
-    frac = pos - base_i
-    spr_w, spr_h = sprites[0].size
-    x = (cw - spr_w) // 2
-    y_curr = int((ch - spr_h) // 2 + frac * ch)
-    y_prev = y_curr - ch
-    cell.alpha_composite(sprites[base_i % n], (x, y_curr))
-    cell.alpha_composite(sprites[(base_i + 1) % n], (x, y_prev))
-    frame.alpha_composite(cell, (cx0 + pad, cy0 + pad))
-
-
-def render_slot_machine(
-    grid: Sequence[str],
-    *,
-    stopped_cols: int = 3,
-    skin: object = None,
-    bet: int = 0,
-    net: int | None = None,
-    label: str = "",
-    winning_lines: Sequence[tuple[int, int, int]] = (),
-    jackpot: bool = False,
-    animated: bool = False,
-) -> bytes:
-    """マホガニー＆真鍮ベゼルの 3×3 スロット筐体（800px WebP）。
-
-    animated=True かつ未停止列があるとき、12 コマの縦スクロール回転 Animated WebP を返す。
-    """
-    spin_anim = animated and stopped_cols < slot.SIZE
-    base, table, p = _slot_base_canvas(
-        grid,
-        stopped_cols=stopped_cols,
-        skin=skin,
-        bet=bet,
-        net=net,
-        label=label,
-        winning_lines=winning_lines,
-        jackpot=jackpot,
-        animated_spin=spin_anim,
-    )
-    if not spin_anim:
-        return encode_webp(base)
-
-    sprites = [
-        symbol_sprite(table.get(sym, sym), 72) or load_sprite("slot_icons/seven.png", (72, 72)) for sym in slot.SYMBOLS
-    ]
-    n_syms = len(sprites)
-    unstopped = [(row, col) for row in range(slot.SIZE) for col in range(stopped_cols, slot.SIZE)]
-    frames: list[Image.Image] = []
-    for k in range(12):
-        frame = base.copy()
-        for row, col in unstopped:
-            cx0 = _GRID_X + col * (_CELL_W + _GAP_X)
-            cy0 = _GRID_Y + row * (_CELL_H + _GAP_Y)
-            phase = (k / 12.0) * n_syms + row + col * 2.0
-            _draw_spinning_reel_cell(frame, sprites, cx0, cy0, phase)
-        # 回転中インジケーターの微光ドット
-        fdraw = ImageDraw.Draw(frame, "RGBA")
-        pulse = 160 + int(80 * math.sin(k * math.tau / 12.0))
-        fdraw.ellipse((152, 471, 160, 479), fill=(*p.gold_light, pulse))
-        frames.append(frame)
-    return encode_animated_webp(frames, duration_ms=80, loop=0, quality=78, method=2)
+    return encode_webp(img)
 
 
 @lru_cache(maxsize=2)
@@ -421,11 +339,11 @@ def _roulette_wheel_base(size: int = 396) -> Image.Image:
 
 
 @lru_cache(maxsize=2)
-def _numbered_wheel_disc(wheel_sz: int = 424) -> tuple[Image.Image, float, float]:
-    """3D ホイール＋37 数字を合成した回転用ディスクをキャッシュする。"""
+def _numbered_wheel_disc(wheel_sz: int = 424) -> tuple[Image.Image, float]:
+    """3D ホイール＋37 数字を合成した盤をキャッシュする。"""
     wheel_3d = load_stage("3d/roulette_wheel_3d.png", (wheel_sz, wheel_sz))
     if wheel_3d is None:
-        return _roulette_wheel_base(396), 126.0, 156.0
+        return _roulette_wheel_base(396), 126.0
     disc = wheel_3d.copy()
     draw = ImageDraw.Draw(disc, "RGBA")
     cx = cy = wheel_sz // 2
@@ -439,7 +357,7 @@ def _numbered_wheel_disc(wheel_sz: int = 424) -> tuple[Image.Image, float, float
         ty = cy + math.sin(mid_ang) * num_r
         draw.text((tx + 1, ty + 1), str(num), font=f_num, fill=(0, 0, 0, 210), anchor="mm")
         draw.text((tx, ty), str(num), font=f_num, fill=(255, 252, 244, 255), anchor="mm")
-    return disc, 156.0 * scale, 216.0 * scale
+    return disc, 156.0 * scale
 
 
 def _draw_wheel_pointer(draw: ImageDraw.ImageDraw, cx: int, top_y: int) -> None:
@@ -458,29 +376,24 @@ def _draw_roulette_ball(
     cy: int,
     radius: float,
     ang_rad: float,
-    *,
-    highlight: bool = False,
-    opacity: float = 1.0,
 ) -> None:
     bx = cx + math.cos(ang_rad) * radius
     by = cy + math.sin(ang_rad) * radius
-    if highlight:
-        ring = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
-        ImageDraw.Draw(ring).ellipse((bx - 16, by - 16, bx + 16, by + 16), outline=(255, 224, 96, 245), width=4)
-        img.alpha_composite(ring.filter(ImageFilter.GaussianBlur(radius=3)))
-        draw.ellipse((bx - 14, by - 14, bx + 14, by + 14), outline=(255, 242, 168, 255), width=2)
+    ring = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
+    ImageDraw.Draw(ring).ellipse((bx - 16, by - 16, bx + 16, by + 16), outline=(255, 224, 96, 245), width=4)
+    img.alpha_composite(ring.filter(ImageFilter.GaussianBlur(radius=3)))
+    draw.ellipse((bx - 14, by - 14, bx + 14, by + 14), outline=(255, 242, 168, 255), width=2)
     if ball_3d is not None:
-        paste_alpha(img, ball_3d, (int(bx) - 10, int(by) - 10), opacity=opacity)
+        img.alpha_composite(ball_3d, (int(bx) - 10, int(by) - 10))
     else:
-        a = int(255 * opacity)
-        draw.ellipse((bx - 9, by - 9, bx + 9, by + 9), fill=(255, 253, 248, a), outline=(140, 128, 108, a), width=2)
+        draw.ellipse((bx - 9, by - 9, bx + 9, by + 9), fill=(255, 253, 248, 255), outline=(140, 128, 108, 255), width=2)
 
 
 def _roulette_base_canvas(
     bet_label: str,
     bet: int,
     *,
-    result: int | None,
+    result: int,
     won: bool | None,
     net: int | None,
     skin: object,
@@ -512,19 +425,11 @@ def _roulette_base_canvas(
     draw.text((716, 168), f"BET {bet:,} ペリカ", font=sans(15, bold=True), fill=(*p.muted, 255), anchor="ma")
 
     mx, my, mr = 716, 276, 66
-    if result is not None:
-        color_name = roulette.color_of(result)
-        mc = (
-            (22, 132, 72, 255)
-            if color_name == "緑"
-            else ((172, 28, 44, 255) if color_name == "赤" else (24, 24, 28, 255))
-        )
-        draw.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=mc, outline=(*p.gold_light, 240), width=5)
-        draw.text((mx, my - 6), str(result), font=mincho(48), fill=(255, 250, 240), anchor="mm")
-        draw.text((mx, my + 34), color_name, font=sans(14, bold=True), fill=(246, 232, 198), anchor="mm")
-    else:
-        draw.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=(26, 22, 24, 235), outline=(*p.gold, 160), width=3)
-        draw.text((mx, my), "回転中", font=mincho(24), fill=p.gold_light, anchor="mm")
+    color_name = roulette.color_of(result)
+    mc = (22, 132, 72, 255) if color_name == "緑" else ((172, 28, 44, 255) if color_name == "赤" else (24, 24, 28, 255))
+    draw.ellipse((mx - mr, my - mr, mx + mr, my + mr), fill=mc, outline=(*p.gold_light, 240), width=5)
+    draw.text((mx, my - 6), str(result), font=mincho(48), fill=(255, 250, 240), anchor="mm")
+    draw.text((mx, my + 34), color_name, font=sans(14, bold=True), fill=(246, 232, 198), anchor="mm")
 
     if won is not None and net is not None:
         tag = "的中！" if won else "ハズレ"
@@ -550,51 +455,26 @@ def render_roulette_wheel(
     bet_label: str,
     bet: int,
     *,
-    result: int | None = None,
+    result: int,
     won: bool | None = None,
     net: int | None = None,
     skin: object = None,
-    animated: bool = False,
 ) -> bytes:
-    """ヨーロピアンルーレット盤（800px WebP）。回転中は animated=True で盤面＋球逆回転の 12 コマを返す。"""
+    """ヨーロピアンルーレット盤の結果（800px WebP）。"""
     base, wx, wy, wheel_sz, fallback_sz = _roulette_base_canvas(
         bet_label, bet, result=result, won=won, net=net, skin=skin
     )
-    disc, ball_pocket_r, ball_orbit_r = _numbered_wheel_disc(wheel_sz)
+    disc, ball_pocket_r = _numbered_wheel_disc(wheel_sz)
     is_3d = disc.size[0] == wheel_sz
     draw_x, draw_y = (wx, wy) if is_3d else (74, 72)
     disc_sz = wheel_sz if is_3d else fallback_sz
     cx, cy = draw_x + disc_sz // 2, draw_y + disc_sz // 2
     ball_3d = load_stage("3d/roulette_ball_3d.png", (20, 20))
 
-    if result is None and animated:
-        # 外周ポケット数字を鮮明に保ちつつ、中央ターレットを時計回り・玉を反時計回り＋残像で回転させる
-        base.alpha_composite(disc, (draw_x, draw_y))
-        r_in = int(disc_sz * 0.255)
-        inner_mask = Image.new("L", disc.size, 0)
-        mid = disc_sz // 2
-        ImageDraw.Draw(inner_mask).ellipse((mid - r_in, mid - r_in, mid + r_in, mid + r_in), fill=255)
-        frames: list[Image.Image] = []
-        for k in range(12):
-            frame = base.copy()
-            rot_in = disc.rotate(-k * 30.0, resample=Image.Resampling.BILINEAR, expand=False)
-            frame.paste(rot_in, (draw_x, draw_y), inner_mask)
-            fdraw = ImageDraw.Draw(frame, "RGBA")
-            ang = math.radians(-90.0 - k * 30.0)
-            _draw_roulette_ball(frame, fdraw, ball_3d, cx, cy, ball_orbit_r, ang + math.radians(16), opacity=0.25)
-            _draw_roulette_ball(frame, fdraw, ball_3d, cx, cy, ball_orbit_r, ang + math.radians(8), opacity=0.5)
-            _draw_roulette_ball(frame, fdraw, ball_3d, cx, cy, ball_orbit_r, ang)
-            _draw_wheel_pointer(fdraw, cx, draw_y - 2)
-            frames.append(frame)
-        return encode_animated_webp(frames, duration_ms=85, loop=0, quality=76, method=2)
-
     base.alpha_composite(disc, (draw_x, draw_y))
     draw = ImageDraw.Draw(base, "RGBA")
     step = 360.0 / 37.0
-    target_num = result if result is not None else 0
-    idx = _WHEEL_ORDER.index(target_num) if target_num in _WHEEL_ORDER else 0
-    ang = math.radians(-90.0 + idx * step if result is not None else -38.0)
-    ball_r = ball_pocket_r if result is not None else ball_orbit_r
-    _draw_roulette_ball(base, draw, ball_3d, cx, cy, ball_r, ang, highlight=result is not None)
+    ang = math.radians(-90.0 + _WHEEL_ORDER.index(result) * step)
+    _draw_roulette_ball(base, draw, ball_3d, cx, cy, ball_pocket_r, ang)
     _draw_wheel_pointer(draw, cx, draw_y - 2)
     return encode_webp(base)
