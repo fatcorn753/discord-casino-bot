@@ -319,14 +319,14 @@ def _pachinko_shell_base(
     draw_gold_text(
         img,
         (_W // 2, 26),
-        "沼パチンコ",
+        "地下パチンコ",
         mincho(28),
         top_rgb=p.gold_light,
         mid_rgb=p.gold,
         bot_rgb=p.gold_dark,
         anchor="ma",
     )
-    draw_skin_mark(img, skin, "沼パチンコ", mincho(28), (_W // 2, 46))
+    draw_skin_mark(img, skin, "地下パチンコ", mincho(28), (_W // 2, 46))
     draw.text((_W // 2, 62), bet_txt, font=sans(13, bold=True), fill=(*p.muted, 255), anchor="ma")
 
     orb_colors = [
