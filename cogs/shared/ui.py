@@ -1,8 +1,9 @@
 """画面の部品: 埋め込みの生成とペリカの表記。"""
 
+import asyncio
 import datetime
 import io
-from collections.abc import Hashable, Sequence
+from collections.abc import Callable, Hashable, Sequence
 from typing import TYPE_CHECKING, Any, cast
 
 import discord
@@ -179,6 +180,11 @@ async def post_public(
     if wait:
         kw["wait"] = True
     return await interaction.followup.send(*args, **kw)
+
+
+async def render_off_loop(render: Callable[..., bytes], *args: Any, **kw: Any) -> bytes:
+    """描画を別スレッドで行う。複数コマの描画は数百 ms かかり、そのまま呼ぶと全員の操作が止まる。"""
+    return await asyncio.to_thread(render, *args, **kw)
 
 
 def attach_embed_image(embed: discord.Embed, png: bytes | None, filename: str) -> discord.File | None:

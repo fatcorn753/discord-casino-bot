@@ -3,8 +3,6 @@
 公開盤面では潜伏者本人のユニットを絶対にハイライトしない（hider_unit を渡さないこと）。
 """
 
-import math
-
 from PIL import Image, ImageDraw, ImageFilter
 
 from cogs.shared.visual import (
@@ -13,7 +11,6 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_animated_webp,
     encode_webp,
     load_sprite,
     luxury_backdrop,
@@ -137,26 +134,10 @@ def _draw_tactical_grid(img: Image.Image) -> None:
     img.alpha_composite(grid)
 
 
-def _draw_radar_hub(img: Image.Image, *, angle_deg: float | None = None, pulse: float = 0.0) -> None:
+def _draw_radar_hub(img: Image.Image) -> None:
     cx, cy, r = 480, 315, 34
-    if angle_deg is not None:
-        glow = Image.new("RGBA", (_W, _H), (0, 0, 0, 0))
-        gr = int(r + 5 + pulse * 5)
-        ImageDraw.Draw(glow).ellipse((cx - gr, cy - gr, cx + gr, cy + gr), fill=(224, 122, 95, int(90 + pulse * 95)))
-        img.alpha_composite(glow.filter(ImageFilter.GaussianBlur(radius=5)))
     draw = ImageDraw.Draw(img, "RGBA")
     draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(16, 18, 26, 255), outline=(249, 230, 172, 220), width=2)
-    if angle_deg is not None:
-        draw.pieslice(
-            (cx - r + 4, cy - r + 4, cx + r - 4, cy + r - 4),
-            start=angle_deg - 42,
-            end=angle_deg,
-            fill=(52, 211, 153, 86),
-        )
-        rad = math.radians(angle_deg)
-        draw.line(
-            [(cx, cy), (cx + math.cos(rad) * (r - 4), cy + math.sin(rad) * (r - 4))], fill=(110, 231, 183, 235), width=2
-        )
     draw.text((cx, cy), "RING", font=sans(12, bold=True), fill=(249, 230, 172), anchor="mm")
 
 
@@ -166,7 +147,6 @@ def render_manhunt_board(
     bet: int,
     hider_unit: str | None = None,
     headline: str = "",
-    animated: bool = False,
 ) -> bytes:
     """黒服狙撃の環状4部屋戦術盤面（800px WebP）。"""
     p = MANHUNT_TACTICAL
@@ -250,15 +230,6 @@ def render_manhunt_board(
             hider_unit=hider_unit,
             reward_per_unit=rpu,
         )
-
-    if animated:
-        frames: list[Image.Image] = []
-        for k in range(8):
-            frame = img.copy()
-            pulse = 0.5 + 0.5 * math.sin(k * math.tau / 8.0)
-            _draw_radar_hub(frame, angle_deg=(k * 45.0) - 90.0, pulse=pulse)
-            frames.append(frame)
-        return encode_animated_webp(frames, duration_ms=110, loop=0, quality=78, method=2)
 
     _draw_radar_hub(img)
     return encode_webp(img)

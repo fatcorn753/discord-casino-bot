@@ -460,7 +460,6 @@ def _manhunt_bytes(match: ManhuntMatch, *, for_hider: bool = False) -> bytes | N
         bet=match.base_bet,
         hider_unit=hider_unit,
         headline=match.status_line,
-        animated=(not match.finished),
     )
 
 

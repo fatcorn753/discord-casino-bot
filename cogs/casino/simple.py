@@ -138,7 +138,7 @@ async def play_slot(interaction: discord.Interaction, deps: CasinoDeps, bet: int
         first_emb = _with_legend(ui.embed(title, _slot_board(grid, 0, table) + _start(ctx), ui.GOLD), legend)
         first_file = ui.attach_embed_image(
             first_emb,
-            render_slot_machine(grid, stopped_cols=0, skin=ctx.skin, bet=bet, animated=True),
+            await ui.render_off_loop(render_slot_machine, grid, stopped_cols=0, skin=ctx.skin, bet=bet, animated=True),
             "slot.webp",
         )
         mid_embeds: list[discord.Embed] = [
@@ -224,7 +224,7 @@ async def play_roulette(
             result_color(ctx, net, ui.OK if payout else ui.ERROR),
         )
         r_first = ui.embed(title, head + "ボールが回り出した…" + _start(ctx), ui.GOLD)
-        spinning = render_roulette_wheel(name, bet, skin=ctx.skin, animated=True)
+        spinning = await ui.render_off_loop(render_roulette_wheel, name, bet, skin=ctx.skin, animated=True)
         r_first_file = ui.attach_embed_image(r_first, spinning, "roulette.webp")
         r_frames = [
             ui.keep_embed_image(

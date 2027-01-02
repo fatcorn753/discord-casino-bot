@@ -340,8 +340,6 @@ def render_chinchiro_table(
     headline: str = "",
     jackpot_line: str = "",
     skin: object = None,
-    rolling: bool = False,
-    animated: bool = False,
 ) -> bytes:
     """多人数チンチロ卓の丼・参加者出目一覧（800px WebP）。"""
     sid = skin_id_of(skin)
@@ -423,17 +421,6 @@ def render_chinchiro_table(
         )
 
     center = (196, 266)
-    if animated and (rolling or last_dice is None):
-        frames: list[Image.Image] = []
-        for k in range(12):
-            frame = img.copy()
-            pulse = 0.5 + 0.5 * math.sin(k * math.tau / 12.0)
-            _draw_bowl_aura(frame, center, 124, pulse=pulse)
-            _draw_bowl_shell(frame, ImageDraw.Draw(frame, "RGBA"), center, 124, p.gold)
-            _draw_rolling_dice_frame(frame, center, 124, material, k, 12)
-            frames.append(frame)
-        return encode_animated_webp(frames, duration_ms=85, loop=0, quality=78, method=2)
-
     _draw_bowl_aura(img, center, 124)
     draw = ImageDraw.Draw(img, "RGBA")
     _draw_bowl_shell(img, draw, center, 124, p.gold)

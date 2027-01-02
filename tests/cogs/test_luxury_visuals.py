@@ -3,6 +3,7 @@
 import asyncio
 import io
 import random
+import threading
 from types import SimpleNamespace
 from typing import Any, cast
 
@@ -560,7 +561,7 @@ def test_pachinko_animated_launch_and_push() -> None:
 
 
 def test_chinchiro_animated_roll_and_dealer_no_mid_reupload(monkeypatch) -> None:
-    """チンチロのソロ／卓は rolling+animated で 12 コマ WebP を返し、親の中間振り直しは再送しない。"""
+    """チンチロのソロは rolling+animated で 12 コマ WebP を返し（毎手番送り直す卓は静止画）、親の中間振り直しは再送しない。"""
     solo = render_chinchiro_solo([], [], 500, rolling=True, animated=True)
     _assert_valid_webp(solo, (800, 433), max_bytes=180_000)
     assert getattr(Image.open(io.BytesIO(solo)), "n_frames", 1) == 12
@@ -569,11 +570,9 @@ def test_chinchiro_animated_roll_and_dealer_no_mid_reupload(monkeypatch) -> None
         1_000,
         [{"name": "A", "dice": None, "hand_name": "順番待ち", "best": False, "net": None}],
         last_dice=None,
-        rolling=True,
-        animated=True,
     )
     _assert_valid_webp(table, (800, 467), max_bytes=180_000)
-    assert getattr(Image.open(io.BytesIO(table)), "n_frames", 1) == 12
+    assert getattr(Image.open(io.BytesIO(table)), "n_frames", 1) == 1
 
     monkeypatch.setattr(chinchiro, "STEP", 0)
     monkeypatch.setattr(
@@ -589,6 +588,35 @@ def test_chinchiro_animated_roll_and_dealer_no_mid_reupload(monkeypatch) -> None
     # start(True) -> roll1(False) -> land1中間(False) -> roll2(False) -> land2確定(True) -> turn(False)
     assert [touched for _, touched in shots] == [True, False, False, False, True, False]
     assert all(emb.image.url == "attachment://chinchiro.webp" for emb, _ in shots)
+
+
+@pytest.mark.parametrize(
+    ("module", "render", "play"),
+    [
+        (simple, "render_slot_machine", lambda it, deps: simple.play_slot(it, deps, 100)),
+        (simple, "render_roulette_wheel", lambda it, deps: simple.play_roulette(it, deps, 100, "red")),
+        (pachinko, "render_pachinko_cabinet", lambda it, deps: pachinko.play_pachinko(it, deps, 100)),
+        (chinchiro, "render_chinchiro_solo", lambda it, deps: chinchiro.play_chinchiro(it, deps, 100)),
+    ],
+)
+def test_multi_frame_render_does_not_block_event_loop(monkeypatch, module, render, play) -> None:
+    """複数コマの描画は別スレッドで行う（数百 ms かかり、そのまま呼ぶと全員の操作が止まる）。"""
+    on_main: list[bool] = []
+    original = getattr(module, render)
+
+    def spy(*args, **kw):
+        if kw.get("animated"):
+            on_main.append(threading.current_thread() is threading.main_thread())
+        return original(*args, **kw)
+
+    monkeypatch.setattr(module, render, spy)
+    monkeypatch.setattr(module, "STEP", 0)
+    monkeypatch.setattr(pachinko, "PUSH_SECONDS", 0)
+    bot = make_test_bot()
+    bot.repos.for_guild(10).wallet.credit(1, 50_000, "テスト")
+    deps = CasinoDeps(bot.services.casino, bot.services.teiai, bot.repos.guild, bot.config)
+    asyncio.run(play(_recording_interaction([]), deps))
+    assert on_main and not any(on_main)
 
 
 def test_ecard_animated_tense_and_upset_render() -> None:
@@ -632,9 +660,9 @@ def test_ecard_animated_tense_and_upset_render() -> None:
     _assert_valid_webp(upset, (800, 450))
 
 
-def test_blackjack_animated_win_and_hidden_dealer_value() -> None:
-    """BJ は勝利時 8 コマの金光沢 WebP を返し、伏せ札時は 1 枚目のみ基準の非漏洩表示になる。"""
-    win_anim = render_blackjack_table(
+def test_blackjack_win_is_still_and_hidden_dealer_value() -> None:
+    """BJ の結果は止まった 1 枚で、伏せ札時は 1 枚目のみ基準の非漏洩表示になる。"""
+    win = render_blackjack_table(
         [("K", "♣"), ("8", "♦")],
         [("A", "♠"), ("Q", "♥")],
         2_000,
@@ -642,10 +670,9 @@ def test_blackjack_animated_win_and_hidden_dealer_value() -> None:
         doubled=True,
         outcome="blackjack",
         net=3_000,
-        animated=True,
     )
-    _assert_valid_webp(win_anim, (800, 450), max_bytes=120_000)
-    assert getattr(Image.open(io.BytesIO(win_anim)), "n_frames", 1) == 8
+    _assert_valid_webp(win, (800, 450), max_bytes=120_000)
+    assert getattr(Image.open(io.BytesIO(win)), "n_frames", 1) == 1
 
     # 伏せ札（2 枚目）が変わっても画像は同一（結果非漏洩）
     h1 = render_blackjack_table([("A", "♠"), ("9", "♥")], [("10", "♦"), ("8", "♣")], 1_000, reveal_dealer=False)
@@ -653,8 +680,8 @@ def test_blackjack_animated_win_and_hidden_dealer_value() -> None:
     assert h1 == h2
 
 
-def test_kurofuda_animated_gekokujo_and_no_leak() -> None:
-    """黒札は債務者 1 枚以上で 8 コマ脈動 WebP を返し、非公開手札・再起札を漏らさない。"""
+def test_kurofuda_gekokujo_is_still_and_no_leak() -> None:
+    """黒札は債務者 1 枚以上でも毎手番送り直すので静止画で、非公開手札・再起札を漏らさない。"""
     names = {1: "アリス", 2: "ボブ"}
     g1 = kf.KurofudaGame([1, 2], names=names, rng=random.Random(7))
     g2 = kf.KurofudaGame([1, 2], names=names, rng=random.Random(7))
@@ -663,26 +690,26 @@ def test_kurofuda_animated_gekokujo_and_no_leak() -> None:
     g1.hands[1], g2.hands[1] = [2], [10]
     g1.hands[2], g2.hands[2] = [3], [9]
     g1.comeback, g2.comeback = 4, 8
-    b1 = render_kurofuda_board(g1, names, 500, animated=True)
-    b2 = render_kurofuda_board(g2, names, 500, animated=True)
+    b1 = render_kurofuda_board(g1, names, 500)
+    b2 = render_kurofuda_board(g2, names, 500)
     _assert_valid_webp(b1, (800, 467), max_bytes=160_000)
-    assert getattr(Image.open(io.BytesIO(b1)), "n_frames", 1) == 8
+    assert getattr(Image.open(io.BytesIO(b1)), "n_frames", 1) == 1
     assert b1 == b2
 
-    h_anim = render_kurofuda_hand(g1, names, 1, 500, animated=True)
-    _assert_valid_webp(h_anim, (800, 409), max_bytes=160_000)
-    assert getattr(Image.open(io.BytesIO(h_anim)), "n_frames", 1) == 8
+    hand = render_kurofuda_hand(g1, names, 1, 500)
+    _assert_valid_webp(hand, (800, 409), max_bytes=160_000)
+    assert getattr(Image.open(io.BytesIO(hand)), "n_frames", 1) == 1
 
 
-def test_manhunt_animated_radar_and_no_leak() -> None:
-    """黒服狙撃は animated=True で 8 コマレーダースキャン WebP を返し、公開盤面は潜伏者を漏らさない。"""
+def test_manhunt_is_still_and_no_leak() -> None:
+    """黒服狙撃は毎ターン送り直すので静止画で、公開盤面は潜伏者を漏らさない。"""
     g1 = manhunt.ManhuntGame(random.Random(5))
     g2 = manhunt.ManhuntGame(random.Random(5))
     g2.hider_unit = next(u for u in manhunt.UNIT_IDS if u != g1.hider_unit)
-    p1 = render_manhunt_board(g1, bet=1_000, hider_unit=None, animated=True)
-    p2 = render_manhunt_board(g2, bet=1_000, hider_unit=None, animated=True)
+    p1 = render_manhunt_board(g1, bet=1_000, hider_unit=None)
+    p2 = render_manhunt_board(g2, bet=1_000, hider_unit=None)
     _assert_valid_webp(p1, (800, 450), max_bytes=120_000)
-    assert getattr(Image.open(io.BytesIO(p1)), "n_frames", 1) == 8
+    assert getattr(Image.open(io.BytesIO(p1)), "n_frames", 1) == 1
     assert p1 == p2
 
 

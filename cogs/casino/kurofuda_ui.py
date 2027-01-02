@@ -42,7 +42,6 @@ def _board_bytes(
         match.bet,
         viewer_uid=viewer_uid,
         god_view=god_view,
-        animated=(match.game.total_debtor_discards() >= 1),
     )
 
 
@@ -55,7 +54,6 @@ def _hand_bytes(match: KurofudaMatch, uid: int) -> bytes | None:
         names,
         uid,
         match.bet,
-        animated=(match.game.total_debtor_discards() >= 1),
     )
 
 

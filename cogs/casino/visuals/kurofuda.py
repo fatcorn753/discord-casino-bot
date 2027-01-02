@@ -3,12 +3,11 @@
 公開盤面では生存者／勝者の非公開手札および未使用の再起札を絶対に描画しない。
 """
 
-import math
 from collections.abc import Sequence
 from functools import lru_cache
 from pathlib import Path
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageOps
 
 from cogs.shared.visual import (
     KUROFUDA_NOIR,
@@ -19,7 +18,6 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_panel,
     draw_pill,
-    encode_animated_webp,
     encode_webp,
     load_sprite,
     luxury_backdrop,
@@ -240,35 +238,6 @@ def _kurofuda_palette(game: rules.KurofudaGame) -> Palette:
     return VELVET_CRIMSON if game.total_debtor_discards() >= 1 else KUROFUDA_NOIR
 
 
-def _draw_gekokujo_pulse_frame(base: Image.Image, margin: int, k: int, n_frames: int) -> Image.Image:
-    frame = base.copy()
-    w, h = frame.size
-    pulse = 0.5 + 0.5 * math.sin(k * math.tau / n_frames)
-    glow = Image.new("RGBA", (w, h), (0, 0, 0, 0))
-    ImageDraw.Draw(glow).rounded_rectangle(
-        (margin, margin, w - margin - 1, h - margin - 1),
-        radius=18,
-        outline=(244, 63, 94, int(90 + pulse * 135)),
-        width=6,
-    )
-    frame.alpha_composite(glow.filter(ImageFilter.GaussianBlur(radius=6)))
-    fdraw = ImageDraw.Draw(frame, "RGBA")
-    fdraw.rounded_rectangle(
-        (margin, margin, w - margin - 1, h - margin - 1),
-        radius=18,
-        outline=(253, 224, 71, int(90 + pulse * 110)),
-        width=2,
-    )
-    # 枠上辺・下辺を逆方向に走る紅金シマー帯（下剋上待機／発動の緊張感＋フレーム保持）
-    span = max(80, w // 5)
-    travel = w - margin * 2 - span
-    tx = margin + int((k / n_frames) * travel)
-    bx = (w - margin - span) - int((k / n_frames) * travel)
-    fdraw.line([(tx, margin), (tx + span, margin)], fill=(255, 240, 162, 240), width=4)
-    fdraw.line([(bx, h - margin - 1), (bx + span, h - margin - 1)], fill=(251, 113, 133, 240), width=4)
-    return frame
-
-
 def _draw_hud(img: Image.Image, draw: ImageDraw.ImageDraw, game: rules.KurofudaGame, bet: int, w: int) -> None:
     p = _kurofuda_palette(game)
     draw_gold_text(img, (42, 28), "黒札", mincho(30), top_rgb=p.gold_light, mid_rgb=p.gold, bot_rgb=p.gold_dark)
@@ -405,7 +374,6 @@ def render_kurofuda_board(
     *,
     viewer_uid: int | None = None,
     god_view: bool = False,
-    animated: bool = False,
 ) -> bytes:
     """黒札の公開／神視点盤面（800px WebP）。非公開手札と未使用再起札は絶対に描画しない。"""
     p = _kurofuda_palette(game)
@@ -462,9 +430,6 @@ def render_kurofuda_board(
     else:
         draw.text((48, fy + 16), "再起札：使用済み", font=sans(14, bold=True), fill=(176, 152, 152, 220), anchor="lm")
 
-    if animated and game.total_debtor_discards() >= 1:
-        frames = [_draw_gekokujo_pulse_frame(img, 14, k, 8) for k in range(8)]
-        return encode_animated_webp(frames, duration_ms=110, loop=0, quality=78, method=2)
     return encode_webp(img)
 
 
@@ -473,8 +438,6 @@ def render_kurofuda_hand(
     names: dict[int, str],
     uid: int,
     bet: int,
-    *,
-    animated: bool = False,
 ) -> bytes:
     """参加者専用の統合手札パネル（800px WebP）。本人の札を大判オリジナル黒札として描く。"""
     p = _kurofuda_palette(game)
@@ -520,7 +483,4 @@ def render_kurofuda_hand(
         glow = (244, 63, 94, 195) if is_awakened else ((248, 214, 108, 145) if active else None)
         paste_card_with_shadow(img, card_img, (sx + idx * (cw + gap), sy), glow=glow)
 
-    if animated and debtor_awakened:
-        frames = [_draw_gekokujo_pulse_frame(img, 12, k, 8) for k in range(8)]
-        return encode_animated_webp(frames, duration_ms=110, loop=0, quality=78, method=2)
     return encode_webp(img)

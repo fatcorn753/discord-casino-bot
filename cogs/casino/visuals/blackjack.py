@@ -1,6 +1,5 @@
 """ブラックジャック卓（960×540）のラグジュアリー WebP 描画（Activity 準拠・Animated WebP 対応）。"""
 
-import math
 from collections.abc import Sequence
 
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
@@ -14,7 +13,6 @@ from cogs.shared.visual import (
     draw_luxury_frame,
     draw_pill,
     draw_skin_mark,
-    encode_animated_webp,
     encode_webp,
     load_stage,
     luxury_backdrop,
@@ -48,7 +46,6 @@ def _draw_hand(
     *,
     hide_second: bool = False,
     highlight: bool = False,
-    glow_alpha: int = 130,
 ) -> None:
     cw, ch = 96, 134
     n = len(cards)
@@ -65,7 +62,7 @@ def _draw_hand(
             sprite = render_card_back(cw, ch)
         else:
             sprite = render_playing_card(rank, normalize_suit(suit), width=cw, height=ch, highlight=highlight)
-        glow = (248, 214, 108, glow_alpha) if highlight else None
+        glow = (248, 214, 108, 130) if highlight else None
         paste_card_with_shadow(img, sprite, (px, int(py)), angle=angle, glow=glow)
 
 
@@ -137,21 +134,10 @@ def _draw_outcome_ribbon(
     img: Image.Image,
     outcome: str,
     net: int | None,
-    *,
-    sweep_pos: float | None = None,
 ) -> None:
     label, bg_col, fg_rgb = _OUTCOME_META[outcome]
     draw = ImageDraw.Draw(img, "RGBA")
     draw.rectangle((0, 250, _W, 304), fill=(8, 12, 10, 212))
-    if sweep_pos is not None:
-        sx = int(-140 + sweep_pos * (_W + 280))
-        sheen = Image.new("RGBA", (_W, 54), (0, 0, 0, 0))
-        ImageDraw.Draw(sheen).polygon(
-            [(sx, 0), (sx + 100, 0), (sx + 58, 54), (sx - 42, 54)],
-            fill=(255, 244, 188, 72),
-        )
-        img.alpha_composite(sheen, (0, 250))
-        draw = ImageDraw.Draw(img, "RGBA")
     draw.line([(0, 250), (_W, 250)], fill=(*fg_rgb, 210), width=2)
     draw.line([(0, 304), (_W, 304)], fill=(*fg_rgb, 210), width=2)
     draw_gold_text(
@@ -204,9 +190,8 @@ def render_blackjack_table(
     outcome: str | None = None,
     net: int | None = None,
     skin: object = None,
-    animated: bool = False,
 ) -> bytes:
-    """ブラックジャック卓を描画する（animated=True 勝利時は 8 コマの金光沢スイープを返す）。"""
+    """ブラックジャック卓を描画する。"""
     p = palette_for_skin(skin_id_of(skin), default=VELVET_EMERALD)
     img = _table_surface(p)
     draw_luxury_frame(img, p, margin=14, watermark_opacity=0.065, corner_size=54)
@@ -266,16 +251,6 @@ def render_blackjack_table(
     p_lit = outcome == "blackjack" or player_val == 21
     p_accent = p.danger if player_val > 21 else ((253, 224, 71) if p_lit else (p.success if won else p.gold))
     _draw_total_badge(img, draw, _W // 2, 478, "YOU", str(player_val), accent=p_accent, lit=p_lit)
-
-    if animated and won and outcome in _OUTCOME_META:
-        frames: list[Image.Image] = []
-        for k in range(8):
-            frame = img.copy()
-            pulse = 0.5 + 0.5 * math.sin(k * math.tau / 8.0)
-            _draw_hand(frame, player_cards, _W // 2, 326, highlight=True, glow_alpha=int(95 + pulse * 105))
-            _draw_outcome_ribbon(frame, outcome, net, sweep_pos=k / 8.0)
-            frames.append(frame)
-        return encode_animated_webp(frames, duration_ms=95, loop=0, quality=78, method=2)
 
     _draw_hand(img, player_cards, _W // 2, 326, highlight=won)
     if outcome and outcome in _OUTCOME_META:

@@ -96,7 +96,7 @@ async def play_chinchiro(interaction: discord.Interaction, deps: CasinoDeps, bet
         )
         start_file = ui.attach_embed_image(
             start_emb,
-            render_chinchiro_solo([], [], bet, skin=ctx.skin, rolling=True, animated=True),
+            await ui.render_off_loop(render_chinchiro_solo, [], [], bet, skin=ctx.skin, rolling=True, animated=True),
             "chinchiro.webp",
         )
         await ui.send_response_with_file(interaction, embed=start_emb, file=start_file)

@@ -436,7 +436,8 @@ class ECardGameView(discord.ui.View):
             )
             ef1 = self._board_file(
                 emb,
-                _ecard_image(
+                await ui.render_off_loop(
+                    _ecard_image,
                     self.host_ctx,
                     self.guest_ctx,
                     self.match,
@@ -473,7 +474,8 @@ class ECardGameView(discord.ui.View):
             )
             ef = self._board_file(
                 emb,
-                _ecard_image(
+                await ui.render_off_loop(
+                    _ecard_image,
                     self.host_ctx,
                     self.guest_ctx,
                     self.match,
