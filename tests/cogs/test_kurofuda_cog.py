@@ -306,21 +306,21 @@ def test_showdown_hides_survivor_hands_on_public_board_and_logs():
         match.game.deck.clear()
         res = await match.play_card(P1, 1)  # 用心棒 -> 山札切れ手札比べ（P1:8 > P2:5）
         assert res.ok and match.game.end_reason == rules.END_SHOWDOWN
+        # 開いた手札は絵にだけ出す。公開の絵は、敗者（P2）の手札で変わり、勝者（P1）の手札では変わらない
         pub = embeds.result_embed(match)
-        pub_field = pub.fields[0].value or ""
-        # 敗者（P2:5）の手札は公開し、勝者（P1:8）の手札と未使用再起札は伏せる
-        assert rules.card_label(rules.RANK_COLLECTOR) in pub_field
-        assert rules.card_label(rules.RANK_INFORMANT) not in pub_field
-        assert pub_field.count("🂠（伏せ）") == 2
+        text = (pub.description or "") + "".join(f"{f.name}{f.value}" for f in pub.fields)
+        assert rules.card_label(rules.RANK_INFORMANT) not in text
+        public = kurofuda_ui._board_bytes(match)
+        own = kurofuda_ui._board_bytes(match, viewer_uid=P1)
+        god = kurofuda_ui._board_bytes(match, god_view=True)
+        assert public != own and own != god
+        match.game.hands[P1] = [rules.RANK_STRATEGIST]
+        assert kurofuda_ui._board_bytes(match) == public
+        assert kurofuda_ui._board_bytes(match, viewer_uid=P1) != own
+        match.game.hands[P2] = [rules.RANK_BODYGUARD]
+        assert kurofuda_ui._board_bytes(match) != public
         # 公開ログにも手札名は出さない
         assert all(rules.card_short(rules.RANK_INFORMANT) not in line for line in match.game.logs)
-        # 勝者本人のパネルには自分の手札が見える
-        p1_field = embeds.result_embed(match, viewer_uid=P1).fields[0].value or ""
-        assert rules.card_label(rules.RANK_INFORMANT) in p1_field
-        # 神視点では全公開
-        god_field = embeds.result_embed(match, god_view=True).fields[0].value or ""
-        assert rules.card_label(rules.RANK_INFORMANT) in god_field
-        assert rules.card_label(rules.RANK_COLLECTOR) in god_field
 
     asyncio.run(_run())
 

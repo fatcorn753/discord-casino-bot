@@ -524,9 +524,9 @@ def test_host_as_hider_auto_opens_panel_and_ui_improvements(bot, monkeypatch):
         # マッチング成立のメンション通知が送られている（#436-3）
         assert any(f"<@{HIDER_UID}>" in (s.get("content") or "") and s.get("delete_after") for s in chan.sent)
 
-        # 移動フェーズの潜伏者パネルは1表統合（🧭 盤面と移動候補）、時計は停止中表記（#436-4, #436-5）
+        # 移動フェーズの潜伏者パネルは移動できる部屋だけ（盤面は絵）、時計は停止中表記（#436-4, #436-5）
         move_emb = ui_mod.hider_embed(m)
-        assert [f.name for f in move_emb.fields] == ["🧭 盤面と移動候補（[左]/[留]/[右] が移動可能）"]
+        assert [f.name for f in move_emb.fields] == ["🧭 移動できる部屋"]
         assert "停止中" in must(move_emb.description)
 
         # 公開パネルの潜伏者ボタンは 🎭 アイコン（#436-2）

@@ -76,26 +76,15 @@ def _player_status_line(match: KurofudaMatch, game: rules.KurofudaGame, uid: int
     return f"{header}\n捨て札: {_format_discards(game.discards[uid])}"
 
 
-def _board_header_lines(
-    match: KurofudaMatch,
-    game: rules.KurofudaGame,
-    *,
-    spectator_count: int = 0,
-    spectator_names: tuple[str, ...] = (),
-) -> list[str]:
-    debtors = game.total_debtor_discards()
-    debtor_state = "下剋上待機（次で公開粛清）" if debtors == 1 else ("下剋上発動済み" if debtors >= 2 else "未出")
-    comeback_state = "裏向き残あり" if game.comeback is not None else "使用済み"
-    alive_count = len(game.alive_players())
-    count = spectator_count or len(spectator_names)
-    spectate_part = f" ｜ 観戦: **{count}人**" if count > 0 else ""
-    return [
-        f"賭け金: 各 **{ui.pelica(match.bet)}** ｜ 生存: **{alive_count}/{len(game.players)}人** ｜ "
-        f"ターン **{game.turn}** ｜ 山札: **{len(game.deck)}枚**{spectate_part}",
-        f"再起札: **{comeback_state}** ｜ 債務者: **{debtors}/2**（{debtor_state}）",
-        "",
-        _phase_prompt(match, game),
-    ]
+def _board_header_lines(match: KurofudaMatch, game: rules.KurofudaGame, *, spectator_count: int = 0) -> list[str]:
+    """絵に出ないことだけを書く（山札・再起札・債務者・捨て札・脱落は、盤面の絵にある）。"""
+    lines = [_phase_prompt(match, game)]
+    pending = [match.name_of(u) for u in game.alive_players() if game.strategist_pending.get(u, False)]
+    if pending:
+        lines.append(f"🦉 次のターンに策士の先読み: {'・'.join(pending)}")
+    if spectator_count > 0:
+        lines.append(f"👁️ 観戦: **{spectator_count}人**")
+    return lines
 
 
 def lobby_embed(match: KurofudaMatch) -> discord.Embed:
@@ -139,21 +128,11 @@ def board_embed(
     if match.stage == engine.STAGE_DONE:
         return result_embed(match)
 
-    desc_parts = _board_header_lines(
-        match,
-        game,
-        spectator_count=spectator_count,
-        spectator_names=spectator_names,
-    )
+    desc_parts = _board_header_lines(match, game, spectator_count=spectator_count or len(spectator_names))
     if match.status_line:
         desc_parts.append(f"> {match.status_line}")
 
     emb = ui.embed(_title(match), "\n".join(desc_parts), ui.INFO)
-    emb.add_field(
-        name="プレイヤー",
-        value="\n\n".join(_player_status_line(match, game, uid) for uid in game.players),
-        inline=False,
-    )
     emb.add_field(name="未公開の残り（山札＋手札＋再起札）", value=_remaining_counts_text(game), inline=False)
     recent = game.logs[-6:] if game.logs else ["（まだ行動はありません）"]
     emb.add_field(name="直近のログ", value="\n".join(recent), inline=False)
@@ -175,31 +154,16 @@ def spectator_god_embed(
     if game is None:
         return ui.embed(_title(match, " — 神視点観戦"), "まだ対戦は始まっていません。", ui.INFO)
     if match.stage == engine.STAGE_DONE:
-        return result_embed(match, god_view=True)
+        return result_embed(match)
 
-    desc_parts = _board_header_lines(match, game, spectator_names=spectator_names)
+    desc_parts = _board_header_lines(match, game, spectator_count=len(spectator_names))
     if match.status_line:
         desc_parts.append(f"> {match.status_line}")
 
     emb = ui.embed(_title(match, " — 👁️ 神視点観戦"), "\n".join(desc_parts), ui.GOLD)
-    hand_lines: list[str] = []
-    for uid in game.players:
-        status = "💀脱落" if not game.alive.get(uid, False) else ("◀手番" if uid == game.active_uid else "生存")
-        if game.alive.get(uid, False) and game.protected.get(uid, False):
-            status = f"{status}・🛡️鉄壁"
-        cards_txt = " / ".join(rules.card_label(c) for c in game.hands[uid]) or "（なし）"
-        hand_lines.append(f"**{match.name_of(uid)}** [{status}]: {cards_txt}")
-    comeback_txt = rules.card_label(game.comeback) if game.comeback is not None else "（使用済み）"
-    hand_lines.append(f"**再起札**: {comeback_txt}")
     if game.strategist_choices:
         choices_txt = " / ".join(rules.card_label(c) for c in game.strategist_choices)
-        hand_lines.append(f"**策士の3択**: {choices_txt}")
-    emb.add_field(name="🔮 全員の手札・再起札（神視点）", value="\n".join(hand_lines), inline=False)
-    emb.add_field(
-        name="プレイヤー（捨て札）",
-        value="\n\n".join(_player_status_line(match, game, uid) for uid in game.players),
-        inline=False,
-    )
+        emb.add_field(name="🦉 策士の3択", value=choices_txt, inline=False)
     recent = game.logs[-5:] if game.logs else ["（まだ行動はありません）"]
     emb.add_field(name="直近のログ", value="\n".join(recent), inline=False)
     emb.set_footer(text="※ 神視点パネルです（観戦者名は公開盤面に表示されます）。手番ごとに自動更新")
@@ -262,7 +226,7 @@ def hand_embed(match: KurofudaMatch, uid: int, notice: str = "", *, spectator_co
     if game is None:
         return ui.embed(_title(match, " — 盤面・手札"), "まだ対戦は始まっていません。", ui.INFO)
     if match.stage == engine.STAGE_DONE:
-        emb = result_embed(match, viewer_uid=uid)
+        emb = result_embed(match)
         notes = game.private_notes.get(uid, [])
         if notes:
             emb.add_field(name="🔒 あなただけの秘密メモ", value="\n".join(notes[-5:]), inline=False)
@@ -311,12 +275,8 @@ def guide_embed() -> discord.Embed:
     return emb
 
 
-def result_embed(
-    match: KurofudaMatch,
-    *,
-    viewer_uid: int | None = None,
-    god_view: bool = False,
-) -> discord.Embed:
+def result_embed(match: KurofudaMatch) -> discord.Embed:
+    """決着の文章。開いた手札・再起札・脱落は、盤面の絵に出る（見る人ごとに伏せ方が違う）。"""
     game = match.game
     assert game is not None
     winners = game.winner_uids
@@ -344,28 +304,7 @@ def result_embed(
         )
         color = ui.OK
 
-    reveal_lines: list[str] = []
-    for uid in game.players:
-        alive = game.alive.get(uid, False)
-        status = "👑勝利" if uid in winners else ("💀脱落" if not alive else "生存")
-        if not alive:
-            cards_txt = "（脱落・捨て札公開済み）"
-        elif god_view or uid not in winners or uid == viewer_uid:
-            cards_txt = " / ".join(rules.card_label(c) for c in game.hands[uid]) or "（なし）"
-        else:
-            cards_txt = "🂠（伏せ）"
-        reveal_lines.append(f"**{match.name_of(uid)}** [{status}]: {cards_txt}")
-    if game.comeback is None:
-        comeback = "（使用済み）"
-    elif god_view:
-        comeback = rules.card_label(game.comeback)
-    else:
-        comeback = "🂠（伏せ）"
-    reveal_lines.append(f"**再起札**: {comeback}")
-
-    field_title = "最終結果・手札"
     emb = ui.embed(_title(match, "（決着）"), f"{headline}\n\n{match.status_line}", color)
-    emb.add_field(name=field_title, value="\n".join(reveal_lines), inline=False)
     if game.logs:
         emb.add_field(name="終盤のログ", value="\n".join(game.logs[-8:]), inline=False)
     notices = [f"・{match.name_of(r.user_id)}: {n}" for r in match.results for n in r.notices]

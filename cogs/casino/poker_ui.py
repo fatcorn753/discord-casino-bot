@@ -18,28 +18,6 @@ TITLE = "🃏 テキサスホールデム"
 RUNOUT_SECONDS = 2.0  # オールインのあと、場札を開く間隔
 
 
-def _board_cards_large(board: list[rules.Card]) -> str:
-    """場札を大きく見やすく並べる（未公開カードは 🂠 で表示）。"""
-    shown = [f"` {rules.card_text(c)} `" for c in board]
-    hidden = ["` 🂠 `"] * (5 - len(board))
-    return " ".join(shown + hidden)
-
-
-def _seat_status(hand: rules.PokerHand, uid: int) -> str:
-    p = hand.players[uid]
-    mark = "▶" if hand.current_uid == uid else "　"
-    if p.folded:
-        state = "🏳️ 降り"
-    elif p.all_in:
-        state = "💥 ALL-IN"
-    elif hand.current_uid == uid:
-        state = "⏳ 手番"
-    else:
-        state = "待機"
-    street_part = f"（この周 `{p.street_bet:,}`）" if p.street_bet > 0 else ""
-    return f"{mark} **{p.name}** [{state}]　持ち **{p.stack:,}** ｜ 掛金計 **{p.total_bet:,}**{street_part}"
-
-
 def _hand_tag(table: PokerTable) -> str:
     return f"第 {table.hand_num}/{table.total_hands} 局" if table.total_hands > 1 else "1局勝負"
 
@@ -71,9 +49,7 @@ def playing_embed(table: PokerTable) -> discord.Embed:
     assert hand is not None
     street = rules.STREET_LABEL[hand.street]
     mode = f"vs {rules.DEALER_NAME}" if table.vs_dealer else f"{len(hand.seats)}人対人戦"
-    seats_text = "\n".join(_seat_status(hand, uid) for uid in hand.seats)
     recent_logs = "\n".join(f"・{line}" for line in hand.logs[-4:])
-    bet_summary = f"💰 ポット: **{ui.pelica(hand.pot)}**　｜　現在のベット: **{hand.current_bet:,}**"
     turn_line = ""
     if hand.current_uid is not None:
         if hand.current_uid == rules.DEALER_UID:
@@ -91,10 +67,9 @@ def playing_embed(table: PokerTable) -> discord.Embed:
             turn_line = f"▶ **{hand.names[uid]}** の番　{call_part}{raise_part}{deadline}"
     e = ui.embed(
         f"{TITLE} — {_hand_tag(table)}・{street}（{mode}）",
-        f"### 🃏 場札\n# {_board_cards_large(hand.board)}\n{bet_summary}\n\n{turn_line}",
+        f"{turn_line}\n💰 現在のベット: **{hand.current_bet:,}**".strip(),
         ui.GOLD,
     )
-    e.add_field(name="🪑 参加者（持ちペリカ / この局の掛金）", value=seats_text, inline=False)
     if recent_logs:
         e.add_field(name="📜 直近の動き", value=recent_logs, inline=False)
     e.set_footer(text="「🃏 手札を見る」で自分の2枚と現在の役を確認できます（自分だけに見えます）")
@@ -107,17 +82,13 @@ def runout_embeds(table: PokerTable) -> list[discord.Embed]:
     if hand is None or not hand.finished or hand.runout_from is None:
         return []
     start = hand.runout_from
-    holes = "\n".join(
-        f"**{p.name}**　{rules.cards_text(p.hole)}" for p in (hand.players[u] for u in hand.seats) if not p.folded
-    )
     embeds = []
     for shown in [start, *(n for n in (3, 4) if n > start)]:
         note = "💥 オールイン！ 手札を開いて、残りの場札をめくります…" if shown == start else "…次の1枚…"
         embeds.append(
             ui.embed(
                 f"{TITLE} — {_hand_tag(table)}・オールイン勝負",
-                f"### 🃏 場札\n# {_board_cards_large(hand.board[:shown])}\n"
-                f"💰 ポット: **{ui.pelica(hand.pot)}**\n\n{holes}\n\n{note}",
+                note,
                 ui.GOLD,
             )
         )
@@ -135,7 +106,7 @@ def _hand_result_lines(table: PokerTable) -> list[str]:
         net = s.net[uid]
         after = s.payouts[uid]
         if s.showdown and not p.folded:
-            hand_info = f"　{rules.cards_text(p.hole)}（**{s.hand_labels[uid]}**）"
+            hand_info = f"　**{s.hand_labels[uid]}**"
         elif p.folded:
             hand_info = "　（フォールド）"
         else:
@@ -156,9 +127,7 @@ def between_hands_embed(table: PokerTable) -> discord.Embed:
     )
     e = ui.embed(
         f"{TITLE} — 第 {table.hand_num}/{table.total_hands} 局 結果",
-        f"### 🃏 場札\n# {_board_cards_large(hand.board)}\n"
-        f"{head}\n"
-        f"💰 ポット: **{ui.pelica(hand.pot)}**（場代 {s.rake:,}ペリカ）",
+        f"{head}\n💰 ポット: **{ui.pelica(hand.pot)}**（場代 {s.rake:,}ペリカ）",
         ui.INFO,
     )
     e.add_field(
@@ -190,9 +159,7 @@ def result_embed(table: PokerTable) -> discord.Embed:
 
     e = ui.embed(
         f"{TITLE} — 最終決着！（全 {table.hand_num} 局）",
-        f"### 🃏 最終局の場札\n# {_board_cards_large(hand.board)}\n"
-        f"🏆 {champ_names} の勝利！\n"
-        f"バイイン: {table.buyin:,}ペリカ　｜　通算場代: {table.total_rake:,}ペリカ",
+        f"🏆 {champ_names} の勝利！\nバイイン: {table.buyin:,}ペリカ　｜　通算場代: {table.total_rake:,}ペリカ",
         ui.OK,
     )
     e.add_field(name="🏁 最終精算結果", value="\n".join(final_lines), inline=False)
@@ -422,28 +389,13 @@ def hand_embed(table: PokerTable, uid: int) -> discord.Embed:
     if hand is None or uid not in hand.players:
         return ui.embed("🃏 あなたの手札", "現在は次の局を待っています。", ui.INFO)
     p = hand.players[uid]
-    if len(hand.board) >= 3:
-        sc, five = rules.best_hand_with_cards(list(p.hole) + hand.board)
-        extra = (
-            f"\n✨ いまの役: **{rules.hand_name(sc)}**（{rules.hand_hint(sc)}）\n"
-            f"🧩 役を作る5枚: {rules.cards_text(five)}"
-        )
-    else:
-        extra = f"\n💡 手札メモ: {rules.preflop_hint(p.hole)}"
-    board_note = f"\n場札: {_board_cards_large(hand.board)}" if hand.board else ""
-    # 局が終わったら、勝った分を足したあとの額を出す（手の中の額は、賭けて減ったまま）
-    stack = table.stacks.get(uid, p.stack) if hand.finished else p.stack
+    # 札・役・持ちペリカは絵に出るので、文章には絵にない状態だけを書く
     status_note = ""
     if table.phase == engine.FINISHED:
-        status_note = "\n🏁 ゲーム終了（精算済み）"
+        status_note = "🏁 ゲーム終了（精算済み）"
     elif p.folded:
-        status_note = "\n🏳️ この局はフォールド済み"
-    e = ui.embed(
-        f"🃏 あなたの手札（{_hand_tag(table)}・自分だけに見えます）",
-        f"# ` {rules.card_text(p.hole[0])} ` ` {rules.card_text(p.hole[1])} `{extra}{board_note}{status_note}\n"
-        f"持ちペリカ: **{ui.pelica(stack)}** ｜ この局の掛金計: **{p.total_bet:,}**",
-        ui.INFO,
-    )
+        status_note = "🏳️ この局はフォールド済み"
+    e = ui.embed(f"🃏 あなたの手札（{_hand_tag(table)}・自分だけに見えます）", status_note, ui.INFO)
     e.set_footer(text="場札や手札が変わると、この画面も自動で更新されます")
     return e
 
